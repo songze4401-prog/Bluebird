@@ -911,6 +911,32 @@ function isAbortError(error) {
   );
 }
 
+// 流式空闲超时（供应商卡死防线）：流式回包两块数据之间若长时间无动静，
+// 判定供应商停住，中止上游并记 timeout。只管"停顿"，不管总时长——
+// 模型慢生成不受影响。调整 env BLUEBIRD_STREAM_IDLE_TIMEOUT_MS（默认 30000
+// 毫秒，0 或负数关闭，上限 300000），设 0 可回退到旧行为。
+// 注意它与 SDK 的 timeout（默认 90000，管请求发出到拿到响应头/整包）不冲突：
+// 流式 body 一旦开始流动，那个计时器已结束，这道看门狗在它之后接管。
+const STREAM_IDLE_TIMEOUT_DEFAULT_MS = 30000;
+const STREAM_IDLE_TIMEOUT_MAX_MS = 300000;
+
+function readStreamIdleTimeoutMs() {
+  const raw = process.env.BLUEBIRD_STREAM_IDLE_TIMEOUT_MS;
+  if (raw === undefined || String(raw).trim() === '') {
+    return STREAM_IDLE_TIMEOUT_DEFAULT_MS;
+  }
+  const value = Number(raw);
+  if (!Number.isFinite(value) || value < 0) return STREAM_IDLE_TIMEOUT_DEFAULT_MS;
+  return Math.min(value, STREAM_IDLE_TIMEOUT_MAX_MS);
+}
+
+function streamIdleTimeoutError() {
+  return new ModelCallError(
+    'timeout',
+    '模型服务商响应超时（流式数据长时间无更新）'
+  );
+}
+
 function wrapMonitoredStream(
   stream,
   monitor,
@@ -923,6 +949,67 @@ function wrapMonitoredStream(
   let settled = false;
   let usage = null;
   let finalPending = false;
+
+  // 流式停顿防线：每次等上游下一块数据都用"idle 计时器"竞速。计时器到点
+  // 说明供应商停住：中止上游（后续迟到的数据静默丢弃）并记 timeout。
+  let timedOut = false;
+  const abortUpstream = iterator => {
+    try {
+      if (
+        stream &&
+        stream.controller &&
+        typeof stream.controller.abort === 'function'
+      ) {
+        stream.controller.abort();
+      }
+    } catch (_) {
+      /* 中止失败不影响超时结论 */
+    }
+    try {
+      if (iterator && typeof iterator.return === 'function') {
+        const returned = iterator.return();
+        if (returned && typeof returned.catch === 'function') {
+          returned.catch(() => {});
+        }
+      }
+    } catch (_) {
+      /* 同上 */
+    }
+  };
+  const nextWithIdle = iterator => {
+    const idleMs = readStreamIdleTimeoutMs();
+    if (!Number.isFinite(idleMs) || idleMs <= 0) return iterator.next();
+    return new Promise((resolve, reject) => {
+      let decided = false;
+      const timer = setTimeout(() => {
+        if (decided) return;
+        decided = true;
+        timedOut = true;
+        abortUpstream(iterator);
+        reject(streamIdleTimeoutError());
+      }, idleMs);
+      const pending = iterator.next();
+      // 超时后上游若迟到结算，一律吞掉，避免未观察的拒绝。
+      pending.then(
+        () => {},
+        () => {}
+      );
+      pending.then(
+        value => {
+          if (decided) return;
+          decided = true;
+          clearTimeout(timer);
+          resolve(value);
+        },
+        error => {
+          if (decided) return;
+          decided = true;
+          clearTimeout(timer);
+          reject(error);
+        }
+      );
+    });
+  };
 
   const finish = (status, errorCode = null) => {
     if (settled) return;
@@ -958,13 +1045,14 @@ function wrapMonitoredStream(
           return {
             async next() {
               if (signal && signal.aborted) throw cancelled();
+              if (timedOut) throw streamIdleTimeoutError();
               if (finalPending) {
                 finalPending = false;
                 finish('success');
                 return { done: true, value: undefined };
               }
               try {
-                const step = await iterator.next();
+                const step = await nextWithIdle(iterator);
                 if (signal && signal.aborted) throw cancelled();
                 if (step.done) {
                   const flushed =
@@ -986,6 +1074,10 @@ function wrapMonitoredStream(
                 }
                 return step;
               } catch (error) {
+                if (timedOut) {
+                  finish('failed', 'timeout');
+                  throw streamIdleTimeoutError();
+                }
                 if ((signal && signal.aborted) || isAbortError(error)) {
                   throw cancelled();
                 }
@@ -1315,6 +1407,9 @@ module.exports = {
   getMemoryClient,
   enterProviderGate,
   streamSettleKind,
+  // 供测试检查流式收尾语义，不参与业务逻辑
+  wrapMonitoredStream,
+  readStreamIdleTimeoutMs,
 };
 
 // 启动警告：测试旁路一旦带进生产，自定义 Base URL 就能打内网。
