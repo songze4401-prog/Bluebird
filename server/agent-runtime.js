@@ -588,7 +588,16 @@ async function executeToolCall(name, rawArgs, context) {
     def.risk === 'high_risk' &&
     typeof def.autoConfirm === 'function' &&
     def.autoConfirm() === true;
-  if (def.risk === 'high_risk' && !pendingFlow && !autoConfirmFlow) {
+  // W3：委派任务只有在 workspace.write 审批执行后才会拿到这份授权。
+  // 授权只代表“该任务可在工作区内写入”，路径/扩展名/总量仍由工具层与 scope 校验。
+  const writeAuth = context && context.writeAuthorization;
+  const approvedWrite =
+    def.name === 'workspace_write' &&
+    writeAuth &&
+    writeAuth.approved === true &&
+    typeof writeAuth.taskId === 'string' &&
+    writeAuth.taskId.length > 0;
+  if (def.risk === 'high_risk' && !pendingFlow && !autoConfirmFlow && !approvedWrite) {
     monitor.complete({
       ok: false,
       code: 'confirmation_required',
@@ -600,6 +609,27 @@ async function executeToolCall(name, rawArgs, context) {
       code: 'confirmation_required',
       error: '高风险工具需要后端确认，当前没有已授权的确认流程',
     };
+  }
+  if (approvedWrite) {
+    const rawContent = rawArgs && typeof rawArgs === 'object' ? rawArgs.content : '';
+    const maxBytes =
+      writeAuth.scope && Number.isInteger(writeAuth.scope.maxBytes)
+        ? writeAuth.scope.maxBytes
+        : null;
+    const bytes = Buffer.byteLength(String(rawContent || ''), 'utf8');
+    if (maxBytes !== null && bytes > maxBytes) {
+      monitor.complete({
+        ok: false,
+        code: 'write_scope_exceeded',
+        durationMs: Date.now() - startedAt,
+        executed: false,
+      });
+      return {
+        ok: false,
+        code: 'write_scope_exceeded',
+        error: `写入超出任务授权上限（${maxBytes} 字节，本次 ${bytes} 字节）`,
+      };
+    }
   }
 
   // 显式区分只读工具与有副作用的写入工具：写入工具必须在运行层拿到
@@ -1000,6 +1030,10 @@ async function runAgentTurn({
   failOpen = null,
   // P2：任务执行器的副作用幂等闸门；主控直聊不传，行为完全不变。
   sideEffect = null,
+  // W3：任务级写入授权；只有 workspace.write 审批执行后由 agents/runtime 传入。
+  writeAuthorization = null,
+  // W4：最终汇总轮仍有 pending 步骤时，服务端强制对应工具先补齐。
+  forcedToolNames = [],
   credentialKey = null,
   stream = false,
   onDelta = null,
@@ -1102,6 +1136,7 @@ async function runAgentTurn({
       round,
       sideEffect,
       failOpen,
+      writeAuthorization,
     };
     let result = await executeToolCall(toolName, rawArgs, toolContext);
     toolCallCount += 1;
@@ -1125,6 +1160,7 @@ async function runAgentTurn({
     else consecutiveFailures += 1;
 
     const summary = buildToolSummary(result);
+    const evidence = sanitizeToolEvidence(result);
 
     console.log(
       `[agent-tool] round=${round} name=${toolName}` +
@@ -1140,6 +1176,9 @@ async function runAgentTurn({
         ok: result.ok === true,
         ...(result.code ? { code: result.code } : {}),
         ...(result.deduped ? { deduped: true } : {}),
+        ...(String(process.env.BLUEBIRD_RECOVERY_EVIDENCE || '1').trim() !== '0' && evidence
+          ? { evidence }
+          : {}),
         summary,
       });
     }
@@ -1158,7 +1197,6 @@ async function runAgentTurn({
       }
     }
 
-    const evidence = sanitizeToolEvidence(result);
     toolSteps.push({
       name: toolName,
       ok: result.ok === true,
@@ -1269,15 +1307,20 @@ async function runAgentTurn({
       round === 1 &&
       delegationRequired &&
       requestSpecs.some(spec => spec.function.name === 'delegate_to_bot');
-    // 强制优先级：记忆落库 > 委派建任务 > 指定读回工具。一句话同时命中多个
-    // 意图时先保住不可逆的那一侧；读回侧还有服务端后置条件兜底。
+    // 强制优先级：记忆落库 > 委派建任务 > 指定读回工具 > W4 账本待办工具。
+    const forcedLedgerTool =
+      round === 1 && Array.isArray(forcedToolNames)
+        ? forcedToolNames.find(name => requestSpecs.some(spec => spec.function.name === name))
+        : null;
     const forcedToolName = forceMemoryTool
       ? 'memory_remember'
       : forceDelegateTool
         ? 'delegate_to_bot'
         : forceReadTool
           ? preferredReadTool
-          : null;
+          : forcedLedgerTool
+            ? forcedLedgerTool
+            : null;
     // 只有「本轮之前没有工具回执」时才按 token 流下发：一旦有回执，最终正文必须
     // 先过 Claim Guard / 后置条件再发，不能把未核对的声明先推给客户端。
     const streamThisRound = stream === true && toolSteps.length === 0;

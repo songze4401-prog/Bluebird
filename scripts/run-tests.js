@@ -55,6 +55,12 @@ const env = {
   BLUEBIRD_WORKSPACE_AUTO_CONFIRM: '0',
   BLUEBIRD_WORKSPACE_DIR: path.join(dataDir, 'workspace'),
   BLUEBIRD_RETRIEVAL_ROOTS: '',
+  // W1 默认开启；普通回归按旧口径跑，专项测试在文件内自行打开。
+  BLUEBIRD_TURN_RECEIPTS: '0',
+  // W4 默认开启；普通回归按旧口径跑，账本专项测试显式打开。
+  BLUEBIRD_TASK_LEDGER: '0',
+  // W5 默认开启；普通回归保持旧结果形状，恢复证据专项测试显式打开。
+  BLUEBIRD_RECOVERY_EVIDENCE: '0',
 };
 
 const failed = [];

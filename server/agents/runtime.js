@@ -6,6 +6,7 @@
  * 两个入口的差别只有消息构造、结果交付对象与是否记录任务。
  */
 const crypto = require('crypto');
+const fs = require('fs');
 // agent-runtime 经惰性加载解环（解环 P1，2026-11-21）：runtime 与
 // agent-runtime 的顶层互相依赖（agent-runtime→tool-dispatch-bot→orchestrator
 // →router→runtime→agent-runtime 加载期环）由此打断；两个符号只在运行期用。
@@ -87,6 +88,52 @@ let scheduling = false;
 
 function nowIso() {
   return new Date().toISOString();
+}
+
+// W5：恢复时只复核已尝试的工作区写入路径，保留相对路径、大小与 hash，
+// 绝不把文件正文带进任务结果或父会话消息。
+function inspectAttemptedWrites(records) {
+  if (String(process.env.BLUEBIRD_RECOVERY_EVIDENCE || '1').trim() === '0') return [];
+  if (!Array.isArray(records) || !records.length) return [];
+  let workspace = null;
+  try {
+    workspace = require('../tool-workspace');
+  } catch (_) {
+    return [];
+  }
+  if (!workspace.isEnabled()) return [];
+  const seen = new Set();
+  const out = [];
+  for (const raw of records) {
+    const relativePath = String(raw && raw.path ? raw.path : '').slice(0, 200);
+    if (!relativePath || seen.has(relativePath)) continue;
+    seen.add(relativePath);
+    const item = { path: relativePath };
+    if (raw.backup && /^[A-Za-z0-9._-]{1,120}$/.test(raw.backup)) item.backup = raw.backup;
+    try {
+      const resolved = workspace.resolveWithinRoot(relativePath);
+      const absolutePath =
+        typeof resolved === 'string' ? resolved : resolved && resolved.absolutePath;
+      if (!absolutePath || !fs.existsSync(absolutePath)) {
+        item.exists = false;
+        item.status = 'missing';
+      } else if (fs.statSync(absolutePath).isFile()) {
+        const content = fs.readFileSync(absolutePath);
+        item.exists = true;
+        item.size = content.length;
+        item.sha256 = crypto.createHash('sha256').update(content).digest('hex');
+        item.status = 'present';
+      } else {
+        item.exists = null;
+        item.status = 'not_a_file';
+      }
+    } catch (_) {
+      item.exists = null;
+      item.status = 'unverifiable';
+    }
+    out.push(item);
+  }
+  return out.slice(0, 20);
 }
 
 // B-02 重试决策归属：Gateway / 模型适配层只返回结果与错误（含 retryable 事实），
@@ -616,6 +663,10 @@ async function execute({
   failOpen = null,
   // §20 第 349 步：本次运行的写入资格令牌（由 runTask 铸造，只留在内存）。
   fencingToken = null,
+  // W3：任务级写入授权（只有 workspace.write 审批执行后由 runTask 传入）。
+  writeAuthorization = null,
+  // W5：部分结果收集器，由 runTask 持有，失败收口时仍有证据可用。
+  partialCollector = null,
   runId: runIdOverride = null,
   stream = false,
   onDelta = null,
@@ -634,6 +685,7 @@ async function execute({
     goal,
   });
   const policy = buildPolicy({ config, allowedTools, toolsSupported, budget });
+  const collector = partialCollector || { toolSteps: [], evidence: [], changes: [], writes: [] };
   const evidence = [];
   const changes = [];
   const artifactInputs = [];
@@ -676,6 +728,7 @@ async function execute({
       toolAuthorizer,
       onToolDenied,
       failOpen,
+      writeAuthorization,
       sideEffect: sideEffectGuard,
       stream,
       onDelta,
@@ -697,6 +750,15 @@ async function execute({
         }
       },
       onToolEvent: event => {
+        if (event.type === 'tool_end') {
+          collector.toolSteps.push({
+            name: event.name,
+            ok: event.ok === true,
+            summary: event.summary || '',
+            ...(event.code ? { code: event.code } : {}),
+            ...(event.evidence ? { evidence: event.evidence } : {}),
+          });
+        }
         const eventType =
           event.type === 'tool_start'
             ? 'tool.started'
@@ -720,6 +782,23 @@ async function execute({
       },
       onToolResult: result => {
         progressToolCalls += 1;
+        // W5：并行沉淀部分结果，失败收口时不再交空壳。
+        extractEvidence(result.name, result.result, collector.evidence, collector.changes);
+        if (result.ok === true && result.name === 'workspace_write') {
+          const writePath =
+            result.result && result.result.path
+              ? result.result.path
+              : result.result && result.result.evidence && result.result.evidence.path;
+          if (writePath) {
+            collector.writes.push({
+              path: String(writePath).slice(0, 200),
+              backup:
+                result.result && result.result.backup
+                  ? String(result.result.backup).slice(0, 120)
+                  : null,
+            });
+          }
+        }
         extractEvidence(result.name, result.result, evidence, changes);
         collectArtifacts(result.name, result.result, artifactInputs);
         if (result.ok && result.name === 'memory_search') {
@@ -986,11 +1065,14 @@ function handleWaitingApprovalExpiry(taskId) {
 
 approvalDeadline.setExpireHandler(handleWaitingApprovalExpiry);
 
-async function runTask(taskId) {
+async function runTask(taskId, { resumeFromApproval = false } = {}) {
   const task = tasks.getRawTask(taskId);
   if (!task) return;
   // waiting_approval 是暂停态，不是终态；由 approvals.execute/reject 收尾。
   if (tasks.isTerminalStatus(task.status) || task.status === 'waiting_approval') return;
+  // W3：审批执行已把任务迁到 running；这里跳过 accepted/running 的重复迁移，
+  // 但仍走租约、预算、fencing 与完整工具链。
+  const alreadyRunning = resumeFromApproval && task.status === 'running';
   // Phase 1 交付物 2：依赖未就绪不在执行侧启动。
   // 判定复用 dependencies.isReady（与 tasks.nextQueuedTask 是同一实现），
   // 这里只是防「取队后依赖态变化」的二次确认，未就绪立即回队列。
@@ -1005,6 +1087,8 @@ async function runTask(taskId) {
   let authorityLost = false;
   let deadlineTimer = null;
   let heartbeatTimer = null;
+  // W5：即使 execute() 在中途抛错，这些由工具事件/结果回调沉淀的证据也能收口。
+  const partial = { toolSteps: [], evidence: [], changes: [], writes: [] };
 
   const recordCheckpoint = ({ round = 0, toolCalls = 0, phase = 'progress' } = {}) => {
     const checkpoint = {
@@ -1103,7 +1187,7 @@ async function runTask(taskId) {
       ) {
         return;
       }
-    } else {
+    } else if (!alreadyRunning) {
       tasks.transitionTask(task.taskId, {
         to: 'accepted',
         runId,
@@ -1168,11 +1252,13 @@ async function runTask(taskId) {
 
     // ---- start ----
     const runningSince = Date.now();
-    tasks.transitionTask(task.taskId, {
-      to: 'running',
-      startedAt: new Date(runningSince).toISOString(),
-      retryAt: null,
-    });
+    if (!alreadyRunning) {
+      tasks.transitionTask(task.taskId, {
+        to: 'running',
+        startedAt: new Date(runningSince).toISOString(),
+        retryAt: null,
+      });
+    }
     // P5 注入点：任务已进入 running，回合还没开始。
     crashHook.hold('task.after-running');
     safeEvent(
@@ -1289,8 +1375,13 @@ async function runTask(taskId) {
     });
     // 只认工具标签里显式的 high_risk；任务类型驱动的 R3（action.execute 等）
     // 不在 runtime 抬审校（理由见上）。
+    // W3：写入已由人工 workspace.write 审批授权时，审批本身就是高风险门；
+    // 不再二次抬独立审校，否则每个已批准写入都要再等一个 reviewer 任务，
+    // 60s deadline 内很容易被误判成 recovery。确定性验证仍然保留。
     const reviewRaised =
-      toolRiskLabels.includes('high_risk') && task.requiresReview !== true;
+      toolRiskLabels.includes('high_risk') &&
+      task.requiresReview !== true &&
+      task.writeApproved !== true;
     if (reviewRaised) {
       tasks.updateTask(task.taskId, { requiresReview: true });
     }
@@ -1373,6 +1464,18 @@ async function runTask(taskId) {
       signal: controller.signal,
       toolAuthorizer: authorizer,
       fencingToken,
+      // W3：只有审批执行路径写入 writeApproved=true；未授权任务在工具层
+      // 仍会收到 confirmation_required，不会因为任务有 workspace_write 就放行。
+      partialCollector: partial,
+      writeAuthorization:
+        task.writeApproved === true
+          ? {
+              approved: true,
+              taskId: task.taskId,
+              approvalId: task.writeApprovalId || null,
+              scope: task.writeApprovalScope || null,
+            }
+          : null,
       // 作用域取自任务记录（planId/planVersion 是创建时冻结的），
       // 老任务缺这两个字段时如实传 null——判定侧会拒绝而不是当成"无计划继续跑"。
       failOpen: {
@@ -1894,15 +1997,46 @@ async function runTask(taskId) {
     // 部分结果且本次失败本可重试（被风暴判据或 attempt 上限拦下）时，
     // 落 task.decision_requested 请求决策，不留静默终态。
     const partialRefs = collectPartialOutcome(task.taskId);
+    const attemptedWrites = inspectAttemptedWrites(partial.writes);
+    // sideEffectGuard 属于 execute() 内层；runTask 只按保守证据判断：
+    // recovery + 已尝试写入/副作用错误码一律按“不确定”处理，不猜已失败。
+    const sideEffectUncertain =
+      status === 'recovery' &&
+      (String(errorCode).startsWith('side_effect_') || partial.writes.length > 0);
+    const sideEffectState = sideEffectUncertain
+      ? 'uncertain'
+      : attemptedWrites.length
+        ? 'applied'
+        : 'none';
+    const needsReview = status === 'recovery' && sideEffectState !== 'none';
+    const partialSummary = partial.toolSteps.length
+      ? `任务未完成（${errorCode}）：已执行 ${partial.toolSteps.length} 项工具，已保留工具回执与证据；缺口与未完成原因见 errorCode。`
+      : '';
     const failureResult = normalizeWorkerResult({
       status,
-      summary: partialRefs.length
-        ? `任务未完成（${errorCode}）：已交付 ${partialRefs.length} 项部分结果，缺口与未完成原因见 errorCode 与审计事件（§17 FM-6）。`
-        : '',
+      summary:
+        partialSummary ||
+        (partialRefs.length
+          ? `任务未完成（${errorCode}）：已交付 ${partialRefs.length} 项部分结果，缺口与未完成原因见 errorCode 与审计事件（§17 FM-6）。`
+          : ''),
       artifacts: partialRefs,
+      evidence: partial.evidence,
+      toolSteps: partial.toolSteps,
+      changes: partial.changes,
       errorCode,
       runId,
       finishedAt: nowIso(),
+      sideEffectState,
+      requiresReview: needsReview,
+      recovery: {
+        attemptedWrites,
+        nextSteps:
+          sideEffectState === 'uncertain'
+            ? ['按列出的路径与 sha256 人工核对服务端文件', '确认后再决定是否重跑剩余步骤']
+            : sideEffectState === 'applied'
+              ? ['核对已写文件的 hash 与内容', '确认后执行剩余步骤']
+              : ['按错误码重试或调整任务目标'],
+      },
     });
     tasks.transitionTask(task.taskId, {
       to: status,
@@ -2488,6 +2622,7 @@ module.exports = {
   startTask,
   cancelTask,
   runTask,
+  inspectAttemptedWrites,
   initializeTaskQueue,
   convergeWorkflowPlans,
   convergeFencingTokens,

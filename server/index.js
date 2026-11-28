@@ -14,6 +14,9 @@ const orchestrationChat = require('./orchestration-chat');
 const agentApprovals = require('./agents/approvals');
 const toolWorkspace = require('./tool-workspace');
 const workspacePending = require('./workspace-pending');
+const turnReceipts = require('./turn-receipts');
+const agentLedger = require('./agent-ledger');
+const { estimateTokens } = require('./text-utils');
 const skillsLoader = require('./skills-loader');
 const { createSkillsRouter } = require('./routes/skills');
 // 启用状态经依赖注入进入 skills-loader（拆接口，SCC 冻结门禁 R1）：
@@ -24,6 +27,7 @@ skillsLoader.setEnablementProvider(() => getPersonaConfig().enabledSkills || [])
 // BLUEBIRD_MONITORING=0 可关闭，前端会显示 disabled 而不是健康。
 const monitoring = require('./monitoring');
 const { createMonitoringRouter } = require('./monitoring/routes');
+const auditCapture = require('./monitoring/audit-capture');
 
 // 模型客户端统一由 model-adapter.js 按服务商配置创建（内置 DeepSeek 从
 // DEEPSEEK_API_KEY 派生）。缺 key 时服务照常启动（管理接口可用），
@@ -1093,7 +1097,15 @@ async function prepareChatRequest(req) {
     policyMode: agentPolicy.mode,
     policyToolCount: listToolSpecs(agentPolicy).length,
   }).allowed;
-  const toolsReserveTokens = agentPossible ? estimateAgentToolsReserve() : 0;
+  // W1/W4：回执与长任务账本 system 块都要占输入预算，先算出来再预留，
+  // 避免在 input-guard 之后追加导致实际请求超出窗口。
+  const turnReceiptNote = turnReceipts.buildTurnReceiptNote(storedItems);
+  agentLedger.ensureLedger(sessionId, userText);
+  const ledgerNote = agentLedger.buildLedgerContextBlock(sessionId);
+  const systemNote = [turnReceiptNote, ledgerNote].filter(Boolean).join('\n\n');
+  const receiptReserveTokens = systemNote ? estimateTokens(systemNote) : 0;
+  const toolsReserveTokens =
+    (agentPossible ? estimateAgentToolsReserve() : 0) + receiptReserveTokens;
 
   let contextRuntime;
   const contextBuildStartedAt = Date.now();
@@ -1199,8 +1211,20 @@ async function prepareChatRequest(req) {
 
   const contextTrace = contextRuntime.traceApi;
   const systemPrompt = contextRuntime.systemPrompt;
-  const requestMessages = contextRuntime.messages;
+  // W1/W4：把最近轮次回执与长任务账本作为独立 system 块插在当前 user 之前。
+  // 不拼进 assistant 正文；note 为空时 messages 原样返回（旧行为零变化）。
+  const receiptInjection = turnReceipts.injectTurnReceipts(
+    contextRuntime.messages,
+    storedItems,
+    systemNote
+  );
+  const requestMessages = receiptInjection.messages;
   const promptHistory = contextRuntime.historyMessages;
+  if (receiptInjection.note) {
+    console.log(
+      `[system-notes] session=${sessionId} injected=true length=${receiptInjection.note.length} ledger=${Boolean(ledgerNote)}`
+    );
+  }
 
   console.log(
     `[context] runtime session=${sessionId}` +
@@ -1226,6 +1250,13 @@ async function prepareChatRequest(req) {
       ` toolsReserve=${contextRuntime.measurement.toolsReserveTokens}`
   );
 
+  // W6-1：默认关闭；开启后只留截断 Prompt 与请求 id 的加密摘要。
+  auditCapture.capture({
+    requestId,
+    event: 'prompt',
+    payload: { userText, sessionId },
+  });
+
   return {
     ctx: {
       requestId,
@@ -1240,6 +1271,8 @@ async function prepareChatRequest(req) {
       userContent,
       promptHistory,
       requestMessages,
+      // W4：最终汇总轮仍有 pending 步骤时，强制对应工具先补齐。
+      ledgerForcedTools: agentLedger.forcedToolsForPending(sessionId, userText),
       systemPrompt,
       personaConfig,
       agentPolicy,
@@ -1278,18 +1311,112 @@ async function prepareChatRequest(req) {
   };
 }
 
+// W1：本轮工具回执状态。agentOn=false 的普通聊天不写字段（旧响应零变化），
+// 也不把闲聊回复标记成需要核对的执行轮次。
+// W6-4：记忆写入的交付状态只认工具回执，不认模型自称。
+function memoryDeliveryFromToolSteps(steps) {
+  const list = Array.isArray(steps) ? steps : [];
+  const step = list.find(item => item && item.name === 'memory_remember');
+  if (!step) return null;
+  const evidence = step.evidence && typeof step.evidence === 'object' ? step.evidence : {};
+  const state = ['pending', 'applied', 'rejected'].includes(evidence.deliveryState)
+    ? evidence.deliveryState
+    : /等待用户确认|待确认/.test(String(step.summary || ''))
+      ? 'pending'
+      : /未写入|拒绝/.test(String(step.summary || ''))
+        ? 'rejected'
+        : 'applied';
+  const text =
+    state === 'pending'
+      ? '记忆更正待确认：尚未生效，确认后才会用于后续会话检索。'
+      : state === 'rejected'
+        ? '记忆更正未被接受：当前记忆保持不变。'
+        : '记忆更正已生效：已写入并可用于后续检索。';
+  return { state, text };
+}
+
+function receiptStatusFor(agentOn, toolSteps) {
+  if (!agentOn) return null;
+  const steps = Array.isArray(toolSteps) ? toolSteps : [];
+  if (!steps.length) return 'no_tool_calls';
+  if (steps.some(step => step && step.pendingConfirmation)) return 'pending';
+  if (steps.some(step => step && step.ok !== true)) return 'failed';
+  return 'executed';
+}
+
+// W4：只在“长任务最终交付”或“回复退化成一条工具摘要”时替换成账本清单，
+// 普通进度轮仍由模型自由表达，避免每轮都刷一份长清单。
+function shouldReplaceWithLedger(reply, userText, ledger) {
+  if (!ledger || !Array.isArray(ledger.steps) || !ledger.steps.length) return false;
+  const text = String(reply || '').trim();
+  const toolSummary =
+    /^(?:工作区|已读取|已覆盖|已创建|已追加|已写入|已列出|已删除)[^\n]{0,48}$/.test(text);
+  const finalIntent = /汇总|总结|最终|全部|整个|清单|剩余|进度/.test(String(userText || ''));
+  const { pending } = agentLedger.counts(ledger);
+  const hasStepCoverage = ledger.steps.some(step =>
+    new RegExp(`步骤${step.index}|(?:^|[^\\d])${step.index}[.、]`).test(text)
+  );
+  if (!toolSummary && !finalIntent && hasStepCoverage) return false;
+  if (pending && !finalIntent && !toolSummary) return false;
+  return toolSummary || (finalIntent && (!hasStepCoverage || text.length < 80));
+}
+
 // 收尾：清洗情绪标签 -> 分条 -> 落盘 -> presence。
 // isClientGone 是函数：流式路由里客户端可能在生成中途断开，取值发生在收尾时刻。
 // toolSteps：Agent 工具执行摘要（可选）。作为消息独立字段挂在最后一条
 // assistant 消息上并随落盘保存，绝不拼进 content；普通聊天不传即零变化。
+// receiptStatus：W1 的回执状态，供下一轮投影注入“有回执/无回执”提示。
 function completeChatTurn({
   ctx,
   rawReply,
   isClientGone,
   userMessageReceivedAt,
   toolSteps,
+  receiptStatus = null,
 }) {
   const { sessionId, userText, userMessageId, attachments, personaConfig } = ctx;
+
+  // W2：交付前最后一道校验。即使前面的 Claim Guard 因没有工具调用/重试失败
+  // 没改写，也不能把“已创建/已发送/已派发”直接落盘。
+  const deliveryMismatch = claimGuard.detectClaimMismatch(
+    rawReply,
+    Array.isArray(toolSteps) ? toolSteps : [],
+    { userText }
+  );
+  if (
+    claimGuard.claimGuardEnabled() &&
+    deliveryMismatch &&
+    !String(rawReply).includes('【服务端完成校验】')
+  ) {
+    const notice = claimGuard.buildDeliveryNotice(deliveryMismatch, toolSteps, rawReply);
+    rawReply =
+      deliveryMismatch.bType === 'no_receipt'
+        ? notice
+        : `${String(rawReply).trim()}\n\n${notice}`;
+    console.warn(
+      `[delivery-claim-guard] session=${sessionId} type=${deliveryMismatch.aType}/${deliveryMismatch.bType}`
+    );
+  }
+
+  // W6-1：最终工具回执与回复 hash；不存回复正文。
+  auditCapture.capture({
+    requestId: ctx.requestId,
+    event: 'tool_receipts',
+    payload: { toolSteps, receiptStatus, replyHash: auditCapture.hash(rawReply) },
+  });
+
+  // W4：用服务端账本收口最终交付；B/F 的“已创建 b-step3.txt / 已读取 4 字节”
+  // 这类工具摘要不再代替 3/15 步清单。
+  agentLedger.bindReceipts(sessionId, toolSteps, userText);
+  const ledgerDelivery = agentLedger.buildDeliverySummary(sessionId);
+  const ledgerForCheck = agentLedger.getLedger(sessionId);
+  if (
+    ledgerDelivery &&
+    shouldReplaceWithLedger(rawReply, userText, ledgerForCheck)
+  ) {
+    rawReply = ledgerDelivery;
+    console.warn(`[task-ledger] session=${sessionId} delivery=replaced`);
+  }
 
   const { reply: moodStripped, mood } = stripMoodTags(rawReply);
   // 工具协议文本兜底（2026-11-22）：工具未启用（如视觉模型轮次）或模型把
@@ -1334,6 +1461,7 @@ function completeChatTurn({
       ? { attachments: replyAttachments }
       : {}),
     ...(index === segments.length - 1 && hasToolSteps ? { toolSteps } : {}),
+    ...(index === segments.length - 1 && receiptStatus ? { receiptStatus } : {}),
   }));
 
   const stamped = [
@@ -1448,13 +1576,14 @@ function completeChatTurn({
     reply,
     // 分条后的气泡数组：新客户端按此逐条展示；每条都是已落盘的独立消息
     replies: assistantMessages.map(
-      ({ id, content, createdAt, attachments: att, toolSteps: steps }) => ({
+      ({ id, content, createdAt, attachments: att, toolSteps: steps, receiptStatus: status }) => ({
         id,
         content,
         createdAt,
         ...(att ? { attachments: att } : {}),
         // Agent 工具执行摘要（仅最后一格可能出现）：独立字段，不含敏感内容
         ...(steps ? { toolSteps: steps } : {}),
+        ...(status ? { receiptStatus: status } : {}),
       })
     ),
     persisted,
@@ -1467,6 +1596,12 @@ function completeChatTurn({
     assistantAttachments: replyAttachments,
     // Agent 工具执行摘要：有则随响应返回，无则整个字段不出现（旧响应零变化）
     ...(hasToolSteps ? { toolSteps } : {}),
+    // W1：本轮回执状态（executed/failed/pending/no_tool_calls/not_applicable）
+    ...(receiptStatus ? { receiptStatus } : {}),
+    // W6-4：记忆已生效/待确认的显式交付状态
+    ...(memoryDeliveryFromToolSteps(toolSteps)
+      ? { memoryDelivery: memoryDeliveryFromToolSteps(toolSteps) }
+      : {}),
     // 服务端统一时间，供前端展示，避免客户端时钟偏差
     createdAt: now,
   };
@@ -1861,6 +1996,7 @@ app.post('/chat', requireAuth, async (req, res) => {
         abortSignal: disconnect.signal,
         messages: ctx.requestMessages,
         policy: ctx.agentPolicy,
+        forcedToolNames: ctx.ledgerForcedTools || [],
         onRequest: requestMeta => recordSentForContext(ctx, requestMeta),
       });
 
@@ -1902,12 +2038,13 @@ app.post('/chat', requireAuth, async (req, res) => {
         }
       }
 
-      // Claim Guard 在工具循环结束后最多重生成一次；重试不带 tools，绝不重跑工具。
-      if (Array.isArray(toolSteps) && toolSteps.length) {
+      // W2：Claim Guard 对零工具轮也生效；有工具时最多无工具重生成一次，
+      // 绝不重跑工具。
+      {
         const reconciled = await reconcileAgentClaim({
           ctx,
           rawReply,
-          toolSteps,
+          toolSteps: Array.isArray(toolSteps) ? toolSteps : [],
           abortSignal: disconnect.signal,
           round: outcome.rounds || 1,
         });
@@ -1975,6 +2112,7 @@ app.post('/chat', requireAuth, async (req, res) => {
       isClientGone: () => clientGone,
       userMessageReceivedAt,
       ...(toolSteps ? { toolSteps } : {}),
+      receiptStatus: receiptStatusFor(agentOn, toolSteps),
     });
 
     // 非 Agent 路径的 trace 收尾（无工具调用，同样输出结构化 trace）
@@ -2329,6 +2467,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
         },
         messages: ctx.requestMessages,
         policy: ctx.agentPolicy,
+        forcedToolNames: ctx.ledgerForcedTools || [],
         onRequest: requestMeta => recordSentForContext(ctx, requestMeta),
       });
 
@@ -2394,12 +2533,12 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
         }
 
         // 编排块处理会改写最终回复，因此核对必须位于编排之后、delta 之前。
-        // Claim Guard 最多无工具重生成一次，绝不重跑本轮工具。
-        if (Array.isArray(toolSteps) && toolSteps.length) {
+        // W2：零工具轮也要核对完成声明；有工具时最多无工具重生成一次。
+        {
           const reconciled = await reconcileAgentClaim({
             ctx,
             rawReply,
-            toolSteps,
+            toolSteps: Array.isArray(toolSteps) ? toolSteps : [],
             abortSignal: disconnect.signal,
             round: outcome.rounds || 1,
           });
@@ -2580,6 +2719,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
       isClientGone: () => clientGone,
       userMessageReceivedAt,
       ...(toolSteps ? { toolSteps } : {}),
+      receiptStatus: receiptStatusFor(agentOn, toolSteps),
     });
   } catch (error) {
     console.error('AI stream finalize error:', error);

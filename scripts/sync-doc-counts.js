@@ -107,6 +107,16 @@ const NOTES = {
     'workflow half-state crash injection (C3): a real SIGKILL right after the plan file is fsynced but before the task exists leaves exactly one durable orphan plan and zero task pointers (killed only after the marker, never by polling), and a constructed keyed-to-missing-plan task is fail-closed to recovery with plan_missing on restart while a healthy control task stays queued',
   'agent-crash-injection':
     'real SIGKILL crash injection (P5): handler-returned-but-unrecorded leaves one unknown ledger row and recovery without re-running the handler, artifacts persisted before state commit stay pending-commit and converge as pending, approval-record-before-state-move self-heals to waiting_approval, an interrupted read-only run leaves no intermediate state',
+  'agent-continuity-audit':
+    'W0 known-gap baseline (todo): cross-turn tool receipts, zero-tool completion claims, and readback regex false positive; strict evidence is npm run audit:agent -- --run',
+  'agent-write-approval':
+    'W3 delegated write approval: task waits in waiting_approval, approve+execute sets writeApproved/scope and resumes Worker, unauthorized writes stay confirmation_required, scope overflow denied',
+  'agent-ledger':
+    'W4 numbered step ledger: parse 第N步/步骤N, bind tool receipts to steps, inject pending steps, detect stalls, and replace tool-summary final replies with a server-authored delivery checklist',
+  'agent-recovery-evidence':
+    'W5 recovery evidence: keep tool receipts and side-effect state in recovery results, verify attempted workspace writes with hash, and deliver a partial-result checklist to the parent session',
+  'monitoring-audit-capture':
+    'W6 controlled audit replay: encrypted short-retention prompt/tool-receipt snapshots, owner-only requestId lookup, and claim.mismatch rule/hash fields',
   'agent-approval-recovery':
     'approval execution idempotency (P3): begin-before-handler, crash-after-execution resumes to recovery without re-running the handler, a succeeded ledger row converges to executed instead of failed, approval-record-before-state-move (W5) leaves no dangling task, orphan waiting_approval tasks converge to recovery',
   'agent-artifact-content':
