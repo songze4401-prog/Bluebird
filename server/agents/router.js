@@ -312,7 +312,7 @@ function decideInternal(input, options = {}) {
       continue;
     }
     // §26 Worker 维度熔断：连续故障的 Agent 先不进候选池，
-    // 与“队列满”“并发饱和”是三种不同原因，各用各的码，便于路由事件按原因聚合。
+    // 与"队列满""并发饱和"是三种不同原因，各用各的码，便于路由事件按原因聚合。
     const circuit = (load.circuitByAgent || {})[agent.botId];
     if (circuit && circuit.allowed === false) {
       decision.rejected.push({
@@ -383,9 +383,9 @@ function emptyLoad() {
 }
 
 /**
- * 只把“当前不健康”的 Worker 列进负载快照：decide() 要保持纯函数契约
+ * 只把"当前不健康"的 Worker 列进负载快照：decide() 要保持纯函数契约
  * （只读 Agent 描述、路由配置和负载快照，不写存储），所以熔断状态在这里读，
- * 判定处只看传入的快照。状态文件读坏时按“无熔断”处理并交给下一次写入显式报错——
+ * 判定处只看传入的快照。状态文件读坏时按"无熔断"处理并交给下一次写入显式报错——
  * 让路由因为观测文件损坏而全量拒绝，是把观测故障升级成可用性故障。
  */
 function collectOpenCircuits() {
@@ -450,7 +450,7 @@ function normalizeOrchestration(value) {
       ? value.candidateOrder.slice(0, 10).map(item => String(item).slice(0, 80))
       : [],
     saturatedAgentIds: Array.isArray(value.saturatedAgentIds)
-      ? value.saturatedAgentIds.slice(0, 10).map(String)
+      ? value.saturatedAgentIds.slice(0, 10).map(item => String(item).slice(0, 80))
       : [],
     allocation: value.allocation ? String(value.allocation).slice(0, 40) : null,
     selectedAgentId: value.selectedAgentId
