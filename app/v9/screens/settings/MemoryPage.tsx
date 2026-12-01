@@ -10,7 +10,6 @@ import {
   V9_MEMORY_WRITES,
   type V9Memory,
 } from '../../data/settings-mock';
-import { V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
 
 const MEMORY_TABS = [
@@ -373,8 +372,6 @@ export function MemoryPage({ onBack }: { onBack: () => void }) {
     </SettingsPage>
   );
 }
-
-const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
 
 const styles = { ...memorySharedStyles, ...StyleSheet.create({
   manageBody: { paddingTop: 14, gap: 9 },

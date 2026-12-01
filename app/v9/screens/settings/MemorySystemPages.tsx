@@ -6,7 +6,6 @@ import { memorySharedStyles } from './memorySharedStyles';
 import { V9Icon, type V9IconName } from '../../assets/icons';
 import { SettingsCard, SettingsPage, SettingsRow, SettingsSegment } from '../../components/settings/SettingsPrimitives';
 import { V9_ALERTS, V9_METRICS, V9_STORAGE, V9_TRACES } from '../../data/settings-mock';
-import { V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
 
 const RANGES = [{ id: '1h', label: '1小时' }, { id: '24h', label: '24小时' }, { id: '7d', label: '7天' }] as const;
@@ -111,8 +110,6 @@ export function SystemPage({ onBack }: { onBack: () => void }) {
     </SettingsPage>
   );
 }
-
-const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
 
 const styles = { ...memorySharedStyles, ...StyleSheet.create({
   summaryCard: { padding: 16, marginBottom: 14 },
