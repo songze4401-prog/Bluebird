@@ -29,7 +29,7 @@ module.exports = defineConfig([
   // 范围：只约束组件层（app/**）；lib/ 属于网络层，
   //   由 lib/api/client 承担，不在此规则范围内。
   //
-  // 2026-11-19 旧壳删除：原 App.tsx 模式替换为 v7 壳目录 app/**
+  // 2026-11-19 旧壳删除：规则收敛到 app/**（现为 v9 UI）
   // （lint 脚本用 `expo lint app` 显式扫描 app/**，components/ 已随 v7 删除；
   //   当前 app/ 内没有直接 fetch 调用，规则为预防性护栏）。
   {
