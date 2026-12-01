@@ -26,14 +26,14 @@ module.exports = defineConfig([
   //   阶段 1 已把这 17 处全部收口到 lib/api/client（PR #24），组件层不再
   //   直接 fetch，因此本规则提升为 error：新代码一旦绕过网络层就立即失败。
   //
-  // 范围：只约束组件层（app/** + components/**）；lib/ 属于网络层，
+  // 范围：只约束组件层（app/**）；lib/ 属于网络层，
   //   由 lib/api/client 承担，不在此规则范围内。
   //
   // 2026-11-19 旧壳删除：原 App.tsx 模式替换为 v7 壳目录 app/**
-  // （expo lint 默认扫描 /app 与 /components，app/** 在默认范围内即生效；
+  // （lint 脚本用 `expo lint app` 显式扫描 app/**，components/ 已随 v7 删除；
   //   当前 app/ 内没有直接 fetch 调用，规则为预防性护栏）。
   {
-    files: ['app/**/*.{js,jsx,ts,tsx}', 'components/**/*.{js,jsx,ts,tsx}'],
+    files: ['app/**/*.{js,jsx,ts,tsx}'],
     rules: {
       'no-restricted-syntax': [
         'error',

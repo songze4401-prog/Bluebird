@@ -162,8 +162,7 @@
           "probe": "API_PATHS.modelProviders",
           "ui": true,
           "consumers": [
-            "hooks/useModelSelection.ts",
-            "components/ModelManageSheet.tsx"
+            "hooks/useModelSelection.ts"
           ]
         },
         {
@@ -183,10 +182,9 @@
         {
           "name": "记忆读取 / 审计视图 / 删除 / 按会话清理 / 确认 / 驳回 / 归档 / 写入尝试",
           "probe": "API_PATHS.memory",
-          "ui": true,
-          "consumers": [
-            "components/MemoryCenterSheet.tsx"
-          ]
+          "ui": false,
+          "consumers": [],
+          "note": "v7 界面移除后暂无前端消费者。"
         },
         {
           "name": "待确认候选 GET /memory/pending",
@@ -205,20 +203,16 @@
         {
           "name": "画像读取 GET /profile",
           "probe": "API_PATHS.profile",
-          "ui": true,
-          "consumers": [
-            "components/MemoryCenterSheet.tsx"
-          ],
-          "note": "P6 Memory Center 画像页；从 memory.json 派生，includeInactive 可查看历史。"
+          "ui": false,
+          "consumers": [],
+          "note": "P6 Memory Center 画像页；从 memory.json 派生，includeInactive 可查看历史。 v7 界面移除后暂无前端消费者。"
         },
         {
           "name": "画像反馈 POST /profile/feedback",
           "probe": "API_PATHS.profileFeedback",
-          "ui": true,
-          "consumers": [
-            "components/MemoryCenterSheet.tsx"
-          ],
-          "note": "Memory Center 画像页的确认/否认/纠正；feedbackId 幂等，结果写审计。"
+          "ui": false,
+          "consumers": [],
+          "note": "Memory Center 画像页的确认/否认/纠正；feedbackId 幂等，结果写审计。 v7 界面移除后暂无前端消费者。"
         }
       ]
     },
@@ -346,19 +340,16 @@
         {
           "name": "任务列表 / 详情 / 创建",
           "probe": "API_PATHS.agentTasks",
-          "ui": true,
-          "consumers": [
-            "app/HomeScreen.tsx"
-          ]
+          "ui": false,
+          "consumers": [],
+          "note": "v7 界面移除后暂无前端消费者。"
         },
         {
           "name": "取消任务 POST /agent-tasks/:taskId/cancel",
           "probe": "API_PATHS.agentTaskCancel",
-          "ui": true,
-          "consumers": [
-            "components/TaskDetailSheet.tsx"
-          ],
-          "note": "取消能力在服务端可用；v7 任务详情对可取消状态提供「取消任务」入口（R5 接入）。"
+          "ui": false,
+          "consumers": [],
+          "note": "取消能力在服务端可用；v7 任务详情对可取消状态提供「取消任务」入口（R5 接入）。 v7 界面移除后暂无前端消费者。"
         }
       ]
     },
@@ -399,10 +390,9 @@
         {
           "name": "总览 / Trace / 事件 / 审计 / 工具 / 模型 / 告警 / 健康",
           "probe": "API_PATHS.monitoringOverview",
-          "ui": true,
-          "consumers": [
-            "components/MonitoringSheet.tsx"
-          ]
+          "ui": false,
+          "consumers": [],
+          "note": "v7 界面移除后暂无前端消费者。"
         },
         {
           "name": "监控元信息 GET /monitoring/meta",
@@ -567,20 +557,16 @@
         {
           "name": "GET /skills 技能清单与启用状态",
           "probe": "API_PATHS.skillsList",
-          "ui": true,
-          "consumers": [
-            "components/SkillsSheet.tsx"
-          ],
-          "note": "设置页技能面板数据源；技能来自 skills/<slug>/SKILL.md 扫描。"
+          "ui": false,
+          "consumers": [],
+          "note": "设置页技能面板数据源；技能来自 skills/<slug>/SKILL.md 扫描。 v7 界面移除后暂无前端消费者。"
         },
         {
           "name": "PUT /skills 切换技能启用状态",
           "probe": "API_PATHS.skillsUpdate",
-          "ui": true,
-          "consumers": [
-            "components/SkillsSheet.tsx"
-          ],
-          "note": "写 persona.enabledSkills（走 saveConfig 全量校验），重启后仍生效。"
+          "ui": false,
+          "consumers": [],
+          "note": "写 persona.enabledSkills（走 saveConfig 全量校验），重启后仍生效。 v7 界面移除后暂无前端消费者。"
         }
       ]
     }
