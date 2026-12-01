@@ -1,0 +1,134 @@
+import React from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
+
+import { V9Icon } from '../../assets/icons';
+import { V9_SIZES } from '../../theme';
+import { useV9 } from '../../V9Provider';
+
+export function ChatIdentity({
+  onHistory,
+  onNewChat,
+  onProfile,
+}: {
+  onHistory: () => void;
+  onNewChat: () => void;
+  onProfile: () => void;
+}) {
+  const { colors } = useV9();
+
+  return (
+    <View testID="chat:header" style={styles.identity}>
+      <View style={[styles.panel, { backgroundColor: colors.surface }]}>
+        <Pressable
+          testID="chat:history-button"
+          accessibilityRole="button"
+          accessibilityLabel="历史对话"
+          onPress={onHistory}
+          style={styles.action}
+        >
+          <V9Icon name="menu-lines" size={23} strokeWidth={1.9} color={colors.ink} />
+        </Pressable>
+        <View testID="chat:header-divider" style={styles.divider} />
+        <View style={styles.grow} />
+        <Pressable
+          testID="chat:new-chat-button"
+          accessibilityRole="button"
+          accessibilityLabel="新对话"
+          onPress={onNewChat}
+          style={[styles.action, styles.newAction]}
+        >
+          <V9Icon name="nav-chat" size={23} strokeWidth={1.9} color={colors.ink} />
+        </Pressable>
+      </View>
+      <Pressable
+        testID="chat:avatar"
+        accessibilityRole="button"
+        accessibilityLabel="打开 Bluebird 资料"
+        onPress={onProfile}
+        style={[styles.avatarBubble, { backgroundColor: colors.surface }]}
+      >
+        <View style={styles.brand}>
+          <V9Icon name="plus" size={28} strokeWidth={1.8} color="#151715" />
+        </View>
+        <View
+          testID="chat:status-dot"
+          style={[styles.statusDot, { borderColor: colors.surface, backgroundColor: colors.up }]}
+        />
+      </Pressable>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  identity: {
+    height: V9_SIZES.identity,
+    marginTop: 14,
+    marginHorizontal: 18,
+    zIndex: 8,
+  },
+  panel: {
+    position: 'absolute',
+    left: 22,
+    top: 0,
+    width: 152,
+    height: V9_SIZES.navHeight,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingLeft: 46,
+    paddingRight: 8,
+    borderRadius: V9_SIZES.navHeight / 2,
+  },
+  action: {
+    width: 37,
+    height: 37,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 18.5,
+  },
+  newAction: {
+    marginRight: 10,
+  },
+  divider: {
+    width: 1.5,
+    height: 20,
+    marginHorizontal: 6,
+    borderRadius: 1,
+  },
+  grow: {
+    flex: 1,
+  },
+  avatarBubble: {
+    position: 'absolute',
+    left: 0,
+    top: (V9_SIZES.navHeight - V9_SIZES.avatarBubble) / 2,
+    width: V9_SIZES.avatarBubble,
+    height: V9_SIZES.avatarBubble,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: V9_SIZES.avatarBubble / 2,
+    zIndex: 3,
+  },
+  brand: {
+    width: V9_SIZES.avatar,
+    height: V9_SIZES.avatar,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: V9_SIZES.avatar / 2,
+    backgroundColor: '#ffffff',
+    shadowColor: '#151715',
+    shadowOpacity: 0.18,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 10,
+  },
+  statusDot: {
+    position: 'absolute',
+    left: 53,
+    top: 1,
+    width: V9_SIZES.statusDot,
+    height: V9_SIZES.statusDot,
+    borderWidth: 2.5,
+    borderRadius: V9_SIZES.statusDot / 2,
+    zIndex: 4,
+  },
+});

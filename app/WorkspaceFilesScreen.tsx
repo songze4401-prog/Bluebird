@@ -373,6 +373,7 @@ export function WorkspaceFilesScreen({ visible }: { visible: boolean }) {
           {notice ? <Text style={styles.notice}>{notice}</Text> : null}
           {listError ? <View style={styles.errorBox}><Text style={styles.errorText}>{listError}</Text><Pressable onPress={() => void refreshList()}><Text style={styles.inlineAction}>重试</Text></Pressable></View> : null}
           <ScrollView
+            testID="workspace-file-scroll"
             style={styles.list}
             contentContainerStyle={[styles.listContent, { paddingBottom: insets.bottom + 112 }]}
             keyboardShouldPersistTaps="handled"
@@ -380,18 +381,27 @@ export function WorkspaceFilesScreen({ visible }: { visible: boolean }) {
           >
             {loading && items.length === 0 ? <ActivityIndicator color={t.ink} style={styles.loader} /> : null}
             {!loading && !listError && items.length === 0 ? <Text style={styles.empty}>{debouncedSearch ? '没有找到匹配项' : '这个工作区还没有文件'}</Text> : null}
-            {items.map(entry => (
-              <Pressable key={entry.path} onPress={() => openEntry(entry)} accessibilityRole="button" accessibilityLabel={`${entry.type === 'dir' ? '文件夹' : '文件'} ${entry.name}`} style={styles.fileRow}>
-                <View style={[styles.fileBadge, entry.type === 'dir' ? styles.folderBadge : styles.fileBadgePlain]}>
-                  <Text style={styles.fileBadgeText}>{entry.type === 'dir' ? '夹' : entry.name.split('.').pop()?.slice(0, 3).toUpperCase() || '文'}</Text>
-                </View>
-                <View style={styles.fileMain}>
-                  <Text numberOfLines={1} style={styles.fileName}>{entry.name}</Text>
-                  <Text numberOfLines={1} style={styles.fileMeta}>{formatTime(entry.mtime)}{entry.type === 'file' ? ` · ${formatSize(entry.size)}` : ' · 文件夹'}</Text>
-                </View>
-                <Text style={styles.chevron}>{entry.type === 'dir' ? '›' : '›'}</Text>
-              </Pressable>
-            ))}
+            <View testID="workspace-file-grid" style={styles.fileGrid}>
+              {items.map(entry => (
+                <Pressable
+                  key={entry.path}
+                  testID={`workspace-file-${entry.path}`}
+                  onPress={() => openEntry(entry)}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${entry.type === 'dir' ? '文件夹' : '文件'} ${entry.name}`}
+                  style={styles.fileCard}
+                >
+                  <View style={[styles.fileBadge, entry.type === 'dir' ? styles.folderBadge : styles.fileBadgePlain]}>
+                    <Text style={styles.fileBadgeText}>{entry.type === 'dir' ? '夹' : entry.name.split('.').pop()?.slice(0, 3).toUpperCase() || '文'}</Text>
+                  </View>
+                  <View style={styles.fileMain}>
+                    <Text numberOfLines={1} style={styles.fileName}>{entry.name}</Text>
+                    <Text numberOfLines={1} style={styles.fileMeta}>{formatTime(entry.mtime)}{entry.type === 'file' ? ` · ${formatSize(entry.size)}` : ' · 文件夹'}</Text>
+                  </View>
+                  <Text style={styles.chevron}>›</Text>
+                </Pressable>
+              ))}
+            </View>
           </ScrollView>
         </>
       ) : (
@@ -434,7 +444,7 @@ export function WorkspaceFilesScreen({ visible }: { visible: boolean }) {
           {editing && (
             <View style={[styles.saveBar, { paddingBottom: insets.bottom + 96 }]}>
               <Text style={styles.versionMeta}>修改时间：{formatTime(activeFile.mtime)} · {formatSize(activeFile.size)}</Text>
-              <Pressable onPress={() => void saveChanges()} disabled={saving || conflict || draft === activeFile.content} style={[styles.primaryButton, (saving || conflict || draft === activeFile.content) && styles.disabled]}>
+              <Pressable testID="workspace-save" onPress={() => void saveChanges()} disabled={saving || conflict || draft === activeFile.content} style={[styles.primaryButton, (saving || conflict || draft === activeFile.content) && styles.disabled]}>
                 {saving ? <ActivityIndicator color={t.on} /> : <Text style={styles.primaryText}>{conflict ? '检测到冲突' : '保存更改'}</Text>}
               </Pressable>
             </View>
@@ -489,15 +499,28 @@ function createStyles(t: ReturnType<typeof useUi>['tokens'], fontDelta: number) 
     listContent: { paddingBottom: 110 },
     loader: { marginTop: 32 },
     empty: { color: t.mut, fontSize: 14 + fontDelta, textAlign: 'center', marginTop: 50 },
-    fileRow: { minHeight: 68, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: t.soft, paddingVertical: 10 },
-    fileBadge: { width: 42, height: 42, borderRadius: 13, alignItems: 'center', justifyContent: 'center', marginRight: 12 },
+    fileGrid: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', rowGap: 14 },
+    fileCard: {
+      width: '48%',
+      aspectRatio: 1,
+      borderRadius: 18,
+      backgroundColor: t.surface,
+      padding: 14,
+      justifyContent: 'space-between',
+      shadowColor: '#17171a',
+      shadowOpacity: 0.06,
+      shadowRadius: 8,
+      shadowOffset: { width: 0, height: 2 },
+      elevation: 2,
+    },
+    fileBadge: { width: 38, height: 38, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
     folderBadge: { backgroundColor: t.card },
     fileBadgePlain: { backgroundColor: t.soft },
     fileBadgeText: { color: t.ink, fontSize: 10, fontWeight: '800' },
-    fileMain: { flex: 1, minWidth: 0 },
+    fileMain: { width: '100%', minWidth: 0 },
     fileName: { color: t.ink, fontSize: 15 + fontDelta, fontWeight: '600' },
     fileMeta: { color: t.mut, fontSize: 11 + fontDelta, marginTop: 4 },
-    chevron: { color: t.mut, fontSize: 25, marginLeft: 8 },
+    chevron: { position: 'absolute', top: 9, right: 13, color: t.mut, fontSize: 23 },
     notice: { color: t.sec, fontSize: 12 + fontDelta, marginBottom: 8 },
     errorBox: { padding: 12, borderRadius: 12, backgroundColor: t.soft, marginBottom: 8, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
     errorText: { flex: 1, color: t.down, fontSize: 13 + fontDelta },

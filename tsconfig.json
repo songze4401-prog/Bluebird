@@ -2,5 +2,8 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true
-  }
+  },
+  // artifacts/ 是冻结参考、预览入口和本地工具的集合，不是产品源码；
+  // 其中的旧代码快照和预览入口不应参与主项目的类型检查。
+  "exclude": ["node_modules", "artifacts"]
 }

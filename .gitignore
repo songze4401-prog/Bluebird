@@ -16,3 +16,13 @@ audit-agent-e2e.json
 
 # Phase 4 离线评测的临时数据目录（快照走 eval-baselines/ 单独提交）
 .eval-data/
+
+# v9 UI parity：只保留冻结参考与设计规范（验收/测试硬依赖），
+# 排除截图、对照图、验证报告、旧代码快照和一次性捕获脚本。
+artifacts/v9-preview/screenshots/
+artifacts/v9-verification/
+artifacts/v9-verification-pw/
+artifacts/v9-freeze/workspace-snapshot/
+artifacts/v9-preview/capture-parity.mjs
+artifacts/v9-preview/capture-parity-playwright.mjs
+artifacts/v9-preview/compare-parity-playwright.mjs

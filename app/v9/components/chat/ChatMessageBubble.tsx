@@ -1,0 +1,211 @@
+import React from 'react';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { V9Icon } from '../../assets/icons';
+import type { V9ChatMessage } from '../../data/chat-mock';
+import { V9_RADII } from '../../theme';
+import { useV9 } from '../../V9Provider';
+
+export function ChatMessageBubble({
+  message,
+  onLongPress,
+  onImagePress,
+  toolOpen = false,
+  onToolToggle,
+}: {
+  message: V9ChatMessage;
+  onLongPress: () => void;
+  onImagePress: () => void;
+  toolOpen?: boolean;
+  onToolToggle?: () => void;
+}) {
+  const { colors, fontScale } = useV9();
+  const fontSize = 14 * fontScale;
+
+  return (
+    <Pressable
+      testID={`chat:message:${message.id}`}
+      accessibilityRole="button"
+      accessibilityLabel={
+        message.role === 'user'
+          ? message.images?.length && !message.text
+            ? '图片消息，长按或按回车打开操作'
+            : '用户消息，长按或按回车打开操作'
+          : '模型回复，长按或按回车打开操作'
+      }
+      onLongPress={onLongPress}
+      style={[styles.message, message.role === 'user' ? styles.user : styles.assistant]}
+    >
+      <Text style={[styles.meta, { color: colors.mut }]}>
+        {message.time}{message.favorite ? ' ★' : ''}
+      </Text>
+      {message.images?.map((image, index) => (
+        <Pressable
+          key={`${message.id}-image-${index}`}
+          testID={`chat:sent-image:${message.id}:${index}`}
+          accessibilityRole="button"
+          accessibilityLabel="打开图片预览"
+          onPress={() => onImagePress()}
+          style={[styles.sentImage, { backgroundColor: colors.soft }]}
+        >
+          <Image source={image.source} style={styles.sentImageInner} resizeMode="cover" />
+        </Pressable>
+      ))}
+      {(message.text || message.numbered) && (
+        <View
+          style={[
+            styles.bubble,
+            message.role === 'user' ? styles.userBubble : styles.assistantBubble,
+            {
+              backgroundColor: message.role === 'user' ? colors.card : colors.surface,
+              shadowColor: colors.ink,
+            },
+          ]}
+        >
+          {message.numbered ? (
+            <View style={styles.numbered}>
+              {message.numbered.map((item, index) => (
+                <View key={item} style={styles.numberRow}>
+                  <View style={[styles.numberBadge, { backgroundColor: colors.soft }]}>
+                    <Text style={[styles.numberText, { color: colors.sec }]}>{index + 1}</Text>
+                  </View>
+                  <Text style={[styles.numberLabel, { color: colors.ink, fontSize, lineHeight: fontSize * 1.68 }]}>
+                    {item}
+                  </Text>
+                </View>
+              ))}
+            </View>
+          ) : (
+            <Text style={[styles.text, { color: message.role === 'user' ? colors.on : colors.ink, fontSize, lineHeight: fontSize * 1.68 }]}>
+              {message.text}
+            </Text>
+          )}
+        </View>
+      )}
+      {message.tool && (
+        <View style={styles.toolWrap}>
+          <Pressable
+            testID={`chat:tool-badge:${message.tool.id}`}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: toolOpen }}
+            onPress={onToolToggle}
+            style={[styles.toolTag, { backgroundColor: colors.surface, borderColor: colors.line }]}
+          >
+            <V9Icon name="github" size={12} strokeWidth={1.8} color={colors.ink} />
+            <Text style={[styles.toolText, { color: colors.ink }]}>{message.tool.label}</Text>
+          </Pressable>
+        </View>
+      )}
+    </Pressable>
+  );
+}
+
+const styles = StyleSheet.create({
+  message: {
+    width: '86%',
+    gap: 4,
+    borderRadius: V9_RADII.message,
+  },
+  user: {
+    alignSelf: 'flex-end',
+    alignItems: 'flex-end',
+  },
+  assistant: {
+    alignSelf: 'flex-start',
+    alignItems: 'flex-start',
+  },
+  meta: {
+    fontSize: 10,
+  },
+  bubble: {
+    maxWidth: '100%',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+  },
+  userBubble: {
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 4,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    shadowOpacity: 0.18,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 10,
+  },
+  assistantBubble: {
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 16,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    shadowOpacity: 0.07,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 7 },
+    elevation: 6,
+  },
+  text: {},
+  sentImage: {
+    width: 188,
+    aspectRatio: 9 / 16,
+    overflow: 'hidden' as const,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 4,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    shadowOpacity: 0.18,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 10,
+  },
+  sentImageInner: {
+    width: '100%',
+    height: '100%',
+  },
+  numbered: {
+    gap: 7,
+  },
+  numberRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  numberBadge: {
+    width: 20,
+    height: 20,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 6,
+  },
+  numberText: {
+    fontSize: 10,
+  },
+  numberLabel: {
+    flex: 1,
+    transform: [{ translateY: -1 }],
+  },
+  toolWrap: {
+    width: '100%',
+    marginTop: 2,
+  },
+  toolTag: {
+    height: 24,
+    maxWidth: '72%',
+    // HTML 模板 .tool-tag 是 inline-flex，按内容收缩宽度；
+    // RN Pressable 默认 stretch，在 width:100% 的 toolWrap 里会被拉伸到 209px。
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 7,
+    borderWidth: 1,
+    borderRadius: V9_RADII.pill,
+    shadowOpacity: 0.07,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 7 },
+    elevation: 6,
+  },
+  toolText: {
+    fontSize: 9,
+    fontWeight: '800',
+    lineHeight: 11.7,
+  },
+});

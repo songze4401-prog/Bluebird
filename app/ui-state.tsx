@@ -35,6 +35,7 @@ import {
   type DoneTask,
   type FontPref,
   type Mem,
+  type PageTransition,
   type Persona,
   type RunningTask,
   type Stage,
@@ -83,6 +84,7 @@ export type UiStore = {
   customModels: string[];
   mems: Mem[];
   busy: boolean;
+  pageTransition: PageTransition;
   // ---- 派生 ----
   tokens: V7Tokens;
   isDark: boolean;
@@ -110,6 +112,7 @@ export type UiStore = {
   setFont: (f: FontPref) => void;
   setLanguage: (l: string) => void;
   setNotify: (on: boolean) => void;
+  setPageTransition: (value: PageTransition) => void;
   switchAccount: (a: string) => void;
   setUserAvatar: (a: UserAvatar) => void;
   cancelTask: (t: RunningTask) => void;
@@ -338,6 +341,9 @@ export function UiStateProvider({ children }: { children: React.ReactNode }) {
   const setNotify = (on: boolean) =>
     setS(prev => ({ ...prev, ui: { ...prev.ui, notify: on } }));
 
+  const setPageTransition = (value: PageTransition) =>
+    setS(prev => ({ ...prev, ui: { ...prev.ui, pageTransition: value } }));
+
   const switchAccount = (a: string) =>
     setS(prev => ({ ...prev, user: { ...prev.user, account: a } }));
 
@@ -408,6 +414,7 @@ export function UiStateProvider({ children }: { children: React.ReactNode }) {
     customModels: s.customModels,
     mems,
     busy,
+    pageTransition: s.ui.pageTransition,
     tokens,
     isDark,
     fontDelta,
@@ -433,6 +440,7 @@ export function UiStateProvider({ children }: { children: React.ReactNode }) {
     setFont,
     setLanguage,
     setNotify,
+    setPageTransition,
     switchAccount,
     setUserAvatar,
     cancelTask,

@@ -1,0 +1,157 @@
+{
+  "frozen_at_utc": "2026-11-29T17:58:09.367097+00:00",
+  "purpose": "v9 UI rebuild frozen reference and pre-change workspace snapshot",
+  "git": {
+    "repository": "C:\\Users\\Administrator\\Documents\\Qoder\\2026-10-27\\975cfd2c\\Bluebird",
+    "branch": "feature/v9-ui-parity",
+    "head": "e09a95a5ae824e0176ae23d78252c964e05c81e3",
+    "dirty": true,
+    "modified_or_untracked_count": 23,
+    "status_file": "git-status.txt",
+    "tracked_diff_file": "worktree.patch"
+  },
+  "reference": {
+    "bluebird-main-v9-polish.html": {
+      "source": "C:\\Users\\Administrator\\WorkBuddy AI\\1820v8模板\\bluebird-main-v9-polish.html",
+      "frozen_copy": "artifacts\\v9-freeze\\reference\\bluebird-main-v9-polish.html",
+      "bytes": 209810,
+      "sha256": "301a1a0f111ef348cb26cc432b1ae64724909fd061a2c443f54c599e549977f8"
+    },
+    "bluebird-chat-demo-9x16.jpg": {
+      "source": "C:\\Users\\Administrator\\WorkBuddy AI\\1820v8模板\\bluebird-chat-demo-9x16.jpg",
+      "frozen_copy": "artifacts\\v9-freeze\\reference\\bluebird-chat-demo-9x16.jpg",
+      "bytes": 1307988,
+      "sha256": "4a4d33e341de52d57e21175f3127a75a39c1f09a08df98c418af633f2a4c332d"
+    }
+  },
+  "workspace_snapshot": {
+    "root": "workspace-snapshot",
+    "file_count": 23,
+    "files": {
+      "app/BluebirdApp.tsx": {
+        "bytes": 16706,
+        "sha256": "d0c0dd433101b78ec0f590c7d0ca8786e4ea32cb77bf9d942216492831febc96"
+      },
+      "app/ChatScreen.tsx": {
+        "bytes": 62747,
+        "sha256": "a9b686a12175b13a9b6fd5189a96a538736f21bb79ebb0324c6a58bf77840311"
+      },
+      "app/SettingsScreen.tsx": {
+        "bytes": 27983,
+        "sha256": "8aff40d97747445b6fdb84347a6cf8a65276ba4d21702c36f47fa681dddd208e"
+      },
+      "app/TasksScreen.tsx": {
+        "bytes": 16539,
+        "sha256": "f54d1d458fd54f951ccce8c59d3a7727301f97ed9e5f1609c2d1712db113a0dd"
+      },
+      "app/ui-state.tsx": {
+        "bytes": 18216,
+        "sha256": "4f228bd1d58be388a8e4d8adef9e12f9b375fc4006397b3f4634c0a2f17d9474"
+      },
+      "app/V9SettingsScreen.tsx": {
+        "bytes": 65848,
+        "sha256": "5973ec5821c2e8571f2da6ad92e91af51d93b9cc7465765a36f89cdbbdc117ad"
+      },
+      "app/WorkspaceFilesScreen.tsx": {
+        "bytes": 26532,
+        "sha256": "20c3e51fdfbeb372e649c4e31d84fb61e9b5e3e2f33574241ee9963e184e4337"
+      },
+      "components/HistoryDrawer.tsx": {
+        "bytes": 10530,
+        "sha256": "2474156ba8b3039601621a600fec22c87ba9215534cccd6b7a16583a1d89b5ef"
+      },
+      "components/IdentityHeader.tsx": {
+        "bytes": 3272,
+        "sha256": "6570979af194dd1d550e5af64a4591514c1f0d440aaaa70743547bb2d2918371"
+      },
+      "components/SheetScaffold.tsx": {
+        "bytes": 10039,
+        "sha256": "62161520ae405b1bcf7010bb2dfb43f14f8afefe8b70d3adcc3ad1f66375ff93"
+      },
+      "components/V7Icons.tsx": {
+        "bytes": 5134,
+        "sha256": "d231a8b73081a361f304759eefe31359705ba568767e1ede95f533c1866ae376"
+      },
+      "data/ui-contract.ts": {
+        "bytes": 7395,
+        "sha256": "0f69ea0cc70f9aa750037814392f79b55019d35dd5ae03b8913b2ca02b274382"
+      },
+      "package-lock.json": {
+        "bytes": 734523,
+        "sha256": "9131f17643795cf68a295c3fbc8a10b07f293d9b4ee4b04383b53f544f93ce1a"
+      },
+      "package.json": {
+        "bytes": 2174,
+        "sha256": "bd4b98d1e496af9f3d154bceb8f5bc34524320df6df7678976977d9d1b45658b"
+      },
+      "tests/unit/ui-v7-attachments.test.tsx": {
+        "bytes": 4732,
+        "sha256": "c2d69aa22c3021ab62a21ac378b2c8f7dd3ce072cf3d3843a476d27aad91e91c"
+      },
+      "tests/unit/ui-v7-chat-render.test.tsx": {
+        "bytes": 11001,
+        "sha256": "0a8f095b4c2c8216351501719bdfbc1f04bcfef9c7d6d9cd7ea9e183ea669709"
+      },
+      "tests/unit/ui-v7-smoke.test.tsx": {
+        "bytes": 7788,
+        "sha256": "c370e80cfafe50e2fba6bafaec697bb020edbf7ca363bea73eca2ff221b0df39"
+      },
+      "tests/unit/ui-v8-chat-history.test.tsx": {
+        "bytes": 2984,
+        "sha256": "b965c83d85c475cb0ad568d41322d010329ed3b5f6d5b80aff6d9eed40ad6757"
+      },
+      "tests/unit/ui-v8-history-drawer.test.tsx": {
+        "bytes": 4233,
+        "sha256": "5f1843ce57984117e5a1426f136c5a32b47a45bb11c60466cdde95429dd4c7a6"
+      },
+      "tests/unit/ui-v8-settings.test.tsx": {
+        "bytes": 1735,
+        "sha256": "05e0b4692ce3daa587d36ca9b046146a6636ae23ed355eb4ad3f871f0875f370"
+      },
+      "tests/unit/ui-v9-settings.test.tsx": {
+        "bytes": 19352,
+        "sha256": "164a486c2f7d5ab56882db057f11bc82c4b3703d89fccaa4527d99668295a3bc"
+      },
+      "tests/unit/ui-v9-tasks.test.tsx": {
+        "bytes": 12277,
+        "sha256": "f233547b5ba53adccc00dc75f43d762bf04ad3fcf44fc778a86fa462fa6136a4"
+      },
+      "tests/unit/workspace-files-screen.test.tsx": {
+        "bytes": 8930,
+        "sha256": "96339b223d105b4298df223a26ab2cc7973f3e3714010f9dc6d3203b31e03df5"
+      }
+    }
+  },
+  "acceptance_coordinate": {
+    "device_viewport": {
+      "width": 390,
+      "height": 844,
+      "unit": "dp"
+    },
+    "template_phone": {
+      "width": 390,
+      "height": 824,
+      "border": 8,
+      "border_radius": 44,
+      "content_width": 374,
+      "content_height": 808,
+      "unit": "css px"
+    },
+    "mapping": {
+      "exclude_from_app_ui": [
+        "browser background",
+        "phone bezel",
+        "phone shadow"
+      ],
+      "content_area": {
+        "width": 374,
+        "height": 808
+      },
+      "safe_area": {
+        "top": 18,
+        "bottom": 18
+      },
+      "rule": "Use one fixed 390x844 logical viewport; do not scale each screen independently."
+    }
+  }
+}

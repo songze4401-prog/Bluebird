@@ -1,0 +1,472 @@
+import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react';
+import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ImageSourcePropType, type ScrollViewInstance } from 'react-native';
+
+import { V9Icon } from '../assets/icons';
+
+import { ChatAttachmentSheet } from '../components/chat/ChatAttachmentSheet';
+import { ChatComposer } from '../components/chat/ChatComposer';
+import { ChatHistoryDrawer } from '../components/chat/ChatHistoryDrawer';
+import { ChatIdentity } from '../components/chat/ChatIdentity';
+import { ChatImagePreview } from '../components/chat/ChatImagePreview';
+import { ChatMessageActionsSheet } from '../components/chat/ChatMessageActionsSheet';
+import { ChatMessageBubble } from '../components/chat/ChatMessageBubble';
+import { ChatMockKeyboard } from '../components/chat/ChatMockKeyboard';
+import { ChatRecallConfirmSheet } from '../components/chat/ChatRecallConfirmSheet';
+import {
+  V9_DEMO_ATTACHMENT,
+  V9_INITIAL_MESSAGES,
+  v9AnswerFor,
+  v9Timestamp,
+  type V9ChatAttachment,
+  type V9ChatMessage,
+} from '../data/chat-mock';
+import { V9_SIZES } from '../theme';
+import { useV9 } from '../V9Provider';
+
+type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-preview' | null;
+
+const TEMPLATE_KEYBOARD_SCROLL_OFFSET = 272;
+const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
+
+export function ChatScreen() {
+  const { colors, keyboardOpen, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast } = useV9();
+  const [messages, setMessages] = useState<V9ChatMessage[]>(V9_INITIAL_MESSAGES);
+  const [input, setInput] = useState('');
+  const [attachments, setAttachments] = useState<V9ChatAttachment[]>([]);
+  const [sending, setSending] = useState(false);
+  const [typing, setTyping] = useState(false);
+  const [overlay, setOverlay] = useState<ChatOverlay>(null);
+  const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ source: ImageSourcePropType; name: string } | null>(null);
+  const [toolOpen, setToolOpen] = useState(false);
+  const [showScrollBottom, setShowScrollBottom] = useState(false);
+  const scrollRef = useRef<ScrollViewInstance>(null);
+  const threadContentHeightRef = useRef(0);
+  const threadViewportHeightRef = useRef(0);
+  const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const streamTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  const activeAssistantId = useRef<string | null>(null);
+  const idCounter = useRef(0);
+
+  function nextId(prefix: string) {
+    idCounter.current += 1;
+    return `${prefix}-${Date.now()}-${idCounter.current}`;
+  }
+
+  useEffect(() => {
+    setOverlayOpen(overlay !== null);
+    if (overlay) setKeyboardOpen(false);
+  }, [overlay, setKeyboardOpen, setOverlayOpen]);
+
+  useEffect(() => () => {
+    timers.current.forEach(clearTimeout);
+    if (streamTimer.current) clearInterval(streamTimer.current);
+  }, []);
+
+  const selectedMessage = messages.find((message) => message.id === selectedMessageId) ?? null;
+
+  function schedule(callback: () => void, delay: number) {
+    const timer = setTimeout(callback, delay);
+    timers.current.push(timer);
+    return timer;
+  }
+
+  function clearGeneration() {
+    timers.current.forEach(clearTimeout);
+    timers.current = [];
+    if (streamTimer.current) clearInterval(streamTimer.current);
+    streamTimer.current = null;
+    activeAssistantId.current = null;
+  }
+
+  const scrollToBottom = useCallback(() => {
+    scrollRef.current?.scrollToEnd({ animated: true });
+  }, []);
+
+  const scrollToBottomWithOffset = useCallback((offset: number) => {
+    if (Platform.OS === 'web') {
+      const scrollable = (scrollRef.current as unknown as { getScrollableNode?: () => HTMLElement | null } | null)?.getScrollableNode?.();
+      if (scrollable) {
+        scrollRef.current?.scrollTo({ y: Math.max(0, scrollable.scrollHeight - scrollable.clientHeight - offset), animated: false });
+        return;
+      }
+    }
+    const y = Math.max(0, threadContentHeightRef.current - threadViewportHeightRef.current - offset);
+    scrollRef.current?.scrollTo({ y, animated: false });
+  }, []);
+
+  useEffect(() => {
+    if (!keyboardOpen) return;
+    requestAnimationFrame(() => scrollToBottomWithOffset(Platform.OS === 'web' ? TEMPLATE_KEYBOARD_SCROLL_OFFSET : 0));
+  }, [keyboardOpen, scrollToBottomWithOffset]);
+
+  function stopGeneration() {
+    const assistantId = activeAssistantId.current;
+    clearGeneration();
+    setTyping(false);
+    setSending(false);
+    if (assistantId) {
+      setMessages((previous) => previous.filter((message) => message.id !== assistantId));
+    }
+    showToast('已停止');
+  }
+
+  function sendMessage() {
+    if (sending) {
+      stopGeneration();
+      return;
+    }
+
+    const text = overlay === 'attach' ? '' : input.trim();
+    const imageAttachments = attachments.filter(
+      (attachment): attachment is V9ChatAttachment & { source: ImageSourcePropType } =>
+        attachment.type === 'image' && !!attachment.source
+    );
+
+    if (!text && attachments.length === 0) {
+      showToast('请输入消息');
+      return;
+    }
+
+    const userId = nextId('m-user');
+    const assistantId = nextId('m-assistant');
+    const userMessage: V9ChatMessage = {
+      id: userId,
+      role: 'user',
+      text,
+      time: v9Timestamp(),
+      images: imageAttachments.map((attachment) => ({
+        source: attachment.source,
+        name: attachment.name,
+      })),
+    };
+    const response = v9AnswerFor(text, imageAttachments.length > 0);
+
+    setMessages((previous) => [...previous, userMessage]);
+    setInput('');
+    setAttachments([]);
+    setOverlay(null);
+    setSending(true);
+    setTyping(true);
+    scrollToBottom();
+
+    schedule(() => {
+      setTyping(false);
+      setMessages((previous) => [
+        ...previous,
+        { id: assistantId, role: 'assistant', text: '', time: v9Timestamp() },
+      ]);
+      activeAssistantId.current = assistantId;
+      let cursor = 0;
+      streamTimer.current = setInterval(() => {
+        cursor += 2;
+        const partial = response.slice(0, cursor);
+        setMessages((previous) =>
+          previous.map((message) => message.id === assistantId ? { ...message, text: partial } : message)
+        );
+        scrollToBottom();
+        if (cursor >= response.length) {
+          if (streamTimer.current) clearInterval(streamTimer.current);
+          streamTimer.current = null;
+          activeAssistantId.current = null;
+          setSending(false);
+        }
+      }, 24);
+    }, 1000);
+  }
+
+  function addAttachment(value: '拍照' | '图片' | '文件') {
+    if (attachments.length >= 4) {
+      showToast('最多 4 个');
+      return;
+    }
+    if (value === '图片') {
+      setAttachments((previous) => [...previous, { ...V9_DEMO_ATTACHMENT, id: nextId('image') }]);
+    } else {
+      setAttachments((previous) => [
+        ...previous,
+        { id: nextId(value), type: 'file', name: value },
+      ]);
+      showToast('已添加');
+    }
+    setOverlay(null);
+  }
+
+  function newChat() {
+    if (sending) {
+      showToast('请先停止当前回复');
+      return;
+    }
+    setMessages([
+      { id: nextId('m-new'), role: 'assistant', text: '有什么可以帮你？', time: v9Timestamp() },
+    ]);
+    setToolOpen(false);
+    setOverlay(null);
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }
+
+  function openHistory() {
+    setOverlay('history');
+    setHistoryDrawerOpen(true);
+  }
+
+  function closeHistory() {
+    setOverlay(null);
+    setHistoryDrawerOpen(false);
+  }
+
+  function openMessageActions(message: V9ChatMessage) {
+    setSelectedMessageId(message.id);
+    setOverlay('message-actions');
+  }
+
+  function toggleFavorite() {
+    if (!selectedMessage) return;
+    const willFavorite = !selectedMessage.favorite;
+    setMessages((previous) =>
+      previous.map((message) => message.id === selectedMessage.id
+        ? { ...message, favorite: willFavorite }
+        : message)
+    );
+    setOverlay(null);
+    showToast(willFavorite ? '已收藏' : '已取消收藏');
+  }
+
+  function recallMessage() {
+    if (!selectedMessage) return;
+    setOverlay('recall');
+  }
+
+  function confirmRecall() {
+    if (!selectedMessage) return;
+    setMessages((previous) => previous.filter((message) => message.id !== selectedMessage.id));
+    setOverlay(null);
+    setSelectedMessageId(null);
+    showToast('消息已撤回');
+  }
+
+  function hideMessage() {
+    if (!selectedMessage) return;
+    setMessages((previous) => previous.filter((message) => message.id !== selectedMessage.id));
+    setOverlay(null);
+    setSelectedMessageId(null);
+    showToast('回复已隐藏');
+  }
+
+  function openImagePreview(source: ImageSourcePropType, name: string) {
+    setPreview({ source, name });
+    setOverlay('image-preview');
+  }
+
+  const threadPaddingBottom = overlay === 'attach'
+    ? V9_SIZES.attachmentSheet + 92
+    : keyboardOpen
+      ? 366
+      : 124;
+
+  const mainTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [0, V9_SIZES.drawerWidth] });
+
+  return (
+    <View testID="chat:screen" style={styles.screen}>
+      <Animated.View testID="chat:main" style={[styles.main, { transform: [{ translateX: mainTranslateX }] }]}>
+      <ChatIdentity
+        onHistory={openHistory}
+        onNewChat={newChat}
+        onProfile={() => {
+          // 冻结模板：点头像进设置 > 编辑页，返回时回聊天。
+          setProfileFromChat(true);
+          setView('settings');
+        }}
+      />
+      <ScrollView
+        ref={scrollRef}
+        testID="chat:thread"
+        style={styles.thread}
+        contentContainerStyle={[styles.threadContent, { paddingBottom: threadPaddingBottom }]}
+        showsVerticalScrollIndicator={false}
+        onScroll={(event) => {
+          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          setShowScrollBottom(contentSize.height - contentOffset.y - layoutMeasurement.height > 80);
+        }}
+        scrollEventThrottle={16}
+        onLayout={(event) => { threadViewportHeightRef.current = event.nativeEvent.layout.height; }}
+        onContentSizeChange={(_width, height) => { threadContentHeightRef.current = height; }}
+      >
+        {messages.map((message) => {
+          const isGreeting = message.id.startsWith('m-new-');
+          const content = (
+            <ChatMessageBubble
+              message={message}
+              onLongPress={() => openMessageActions(message)}
+              onImagePress={() => {
+                const image = message.images?.[0];
+                if (image) openImagePreview(image.source, image.name);
+              }}
+              toolOpen={toolOpen}
+              onToolToggle={() => setToolOpen((open) => !open)}
+            />
+          );
+          return (
+            <Fragment key={message.id}>
+              {isGreeting ? <View testID="chat:greeting">{content}</View> : content}
+              {message.id === 'm-assistant-1' && toolOpen && (
+                <Text testID="chat:tool-detail:toolDetail" style={[styles.toolDetail, { color: colors.mut }]}>
+                  {message.tool?.detail}
+                </Text>
+              )}
+            </Fragment>
+          );
+        })}
+        {typing && (
+          <View testID="chat:typing" style={styles.typing}>
+            <Text style={[styles.typingText, { color: colors.mut }]}>正在回复</Text>
+            <View style={[styles.dot, { backgroundColor: colors.mut }]} />
+            <View style={[styles.dot, styles.dotDelay, { backgroundColor: colors.mut }]} />
+            <View style={[styles.dot, styles.dotDelay2, { backgroundColor: colors.mut }]} />
+          </View>
+        )}
+      </ScrollView>
+      {showScrollBottom && (
+        <View style={styles.scrollBottomWrap}>
+          <Pressable
+            testID="chat:scroll-bottom"
+            accessibilityRole="button"
+            accessibilityLabel="回到最新消息"
+            onPress={scrollToBottom}
+            style={styles.scrollBottom}
+          >
+            <V9Icon name="arrow-down" size={20} color="#151715" />
+          </Pressable>
+        </View>
+      )}
+      <ChatComposer
+        value={input}
+        onChangeText={setInput}
+        sending={sending}
+        attachOpen={overlay === 'attach'}
+        attachments={attachments}
+        onSend={sendMessage}
+        onStop={stopGeneration}
+        onAttach={() => {
+          setOverlay('attach');
+          requestAnimationFrame(() => scrollToBottomWithOffset(Platform.OS === 'web' ? TEMPLATE_ATTACH_SCROLL_OFFSET : 0));
+        }}
+        onRemoveAttachment={(index) => setAttachments((previous) => previous.filter((_, itemIndex) => itemIndex !== index))}
+        onImagePress={(index) => {
+          const attachment = attachments[index];
+          if (attachment?.source) openImagePreview(attachment.source, attachment.name);
+        }}
+      />
+      </Animated.View>
+      {keyboardOpen && overlay === null && Platform.OS === 'web' && (
+        <ChatMockKeyboard onDismiss={() => setKeyboardOpen(false)} />
+      )}
+      {overlay === 'attach' && (
+        <ChatAttachmentSheet
+          onClose={() => setOverlay(null)}
+          onAttach={addAttachment}
+          onRecent={(label) => showToast(`已选择 ${label}`)}
+        />
+      )}
+      {historyDrawerOpen && (
+        <ChatHistoryDrawer
+          onClose={closeHistory}
+          onSelect={(title) => {
+            closeHistory();
+            showToast(`打开：${title}`);
+          }}
+          onDelete={(title) => showToast(`已删除对话：${title}`)}
+        />
+      )}
+      {overlay === 'message-actions' && selectedMessage && (
+        <ChatMessageActionsSheet
+          message={selectedMessage}
+          onClose={() => setOverlay(null)}
+          onCopy={() => {
+            setOverlay(null);
+            showToast('已复制');
+          }}
+          onFavorite={toggleFavorite}
+          onRecall={recallMessage}
+          onShare={() => {
+            setOverlay(null);
+            showToast('已复制回复，可粘贴分享');
+          }}
+          onHide={hideMessage}
+        />
+      )}
+      {overlay === 'recall' && (
+        <ChatRecallConfirmSheet onCancel={() => setOverlay(null)} onConfirm={confirmRecall} />
+      )}
+      {overlay === 'image-preview' && preview && (
+        <ChatImagePreview source={preview.source} name={preview.name} onClose={() => setOverlay(null)} />
+      )}
+    </View>
+  );
+}
+
+const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
+
+const styles = StyleSheet.create({
+  screen: {
+    ...FILL,
+    overflow: 'hidden',
+  },
+  main: {
+    flex: 1,
+    overflow: 'hidden',
+  },
+  thread: {
+    ...FILL,
+  },
+  threadContent: {
+    paddingTop: 128,
+    paddingHorizontal: 18,
+  },
+  toolDetail: {
+    width: '86%',
+    alignSelf: 'flex-start',
+    marginTop: 3,
+    marginLeft: 2,
+    fontSize: 10,
+    lineHeight: 16.5,
+  },
+  typing: {
+    width: '86%',
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginTop: 8,
+  },
+  typingText: {
+    fontSize: 11,
+  },
+  dot: {
+    width: 5,
+    height: 5,
+    borderRadius: 2.5,
+  },
+  dotDelay: {
+    opacity: 0.7,
+  },
+  dotDelay2: {
+    opacity: 0.4,
+  },
+  scrollBottomWrap: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 142,
+    zIndex: 8,
+    alignItems: 'center',
+  },
+  scrollBottom: {
+    width: 36,
+    height: 36,
+    borderRadius: 18,
+    alignItems: 'center',
+    justifyContent: 'center',
+    backgroundColor: '#ffffff',
+  },
+});

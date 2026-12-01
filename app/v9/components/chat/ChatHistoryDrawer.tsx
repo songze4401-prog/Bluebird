@@ -1,0 +1,205 @@
+import React, { useState } from 'react';
+import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { V9Icon } from '../../assets/icons';
+import { V9_HISTORY_GROUPS } from '../../data/chat-mock';
+import { V9_SIZES } from '../../theme';
+import { useV9 } from '../../V9Provider';
+
+export function ChatHistoryDrawer({
+  onClose,
+  onSelect,
+  onDelete,
+}: {
+  onClose: () => void;
+  onSelect: (title: string) => void;
+  onDelete: (title: string) => void;
+}) {
+  const [menuId, setMenuId] = useState<string | null>(null);
+  const { historyDrawerProgress } = useV9();
+  const drawerTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [-V9_SIZES.drawerWidth, 0] });
+
+  return (
+    <View testID="chat:history-layer" style={styles.layer}>
+      <Pressable testID="chat:history-scrim" accessibilityRole="button" accessibilityLabel="关闭历史对话" onPress={onClose} style={styles.scrim} />
+      <Animated.View testID="chat:history-drawer" accessibilityRole="navigation" accessibilityLabel="对话历史" style={[styles.drawer, { transform: [{ translateX: drawerTranslateX }] }]}>
+        <View testID="chat:history-search" style={styles.search}>
+          <V9Icon name="search" size={18} color="#151715" />
+          <Text style={styles.searchText}>搜索对话内容...</Text>
+        </View>
+        <View style={styles.scroll}>
+          {V9_HISTORY_GROUPS.map((group) => (
+            <View key={group.id} style={styles.group}>
+              <Text style={styles.groupLabel}>{group.label}</Text>
+              <View testID={`chat:history-group-card:${group.id}`} style={styles.groupCard}>
+                {group.items.map((item) => (
+                  <View key={item.id} style={[styles.historyRow, menuId === item.id && styles.historyRowActive]}>
+                    <Pressable
+                      testID={`chat:history-item:${item.id}`}
+                      accessibilityRole="button"
+                      onPress={() => onSelect(item.title)}
+                      style={styles.historyMain}
+                    >
+                      <Text style={styles.historyTitle}>{item.title}</Text>
+                    </Pressable>
+                    <View style={styles.menuWrap}>
+                      <Pressable
+                        testID={`chat:history-menu:${item.id}`}
+                        accessibilityRole="button"
+                        accessibilityLabel="对话操作"
+                        onPress={() => setMenuId((current) => current === item.id ? null : item.id)}
+                        style={styles.more}
+                      >
+                        <V9Icon name="menu-lines" size={20} strokeWidth={1.9} color="#151715" />
+                      </Pressable>
+                      {menuId === item.id && (
+                        <Pressable
+                          testID={`chat:history-delete:${item.id}`}
+                          accessibilityRole="button"
+                          onPress={() => {
+                            setMenuId(null);
+                            onDelete(item.title);
+                          }}
+                          style={styles.popover}
+                        >
+                          <Text style={styles.warn}>!</Text>
+                          <Text style={styles.deleteText}>删除对话</Text>
+                        </Pressable>
+                      )}
+                    </View>
+                  </View>
+                ))}
+              </View>
+            </View>
+          ))}
+        </View>
+      </Animated.View>
+    </View>
+  );
+}
+
+const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
+
+const styles = StyleSheet.create({
+  layer: FILL,
+  scrim: {
+    ...FILL,
+    zIndex: 21,
+  },
+  drawer: {
+    position: 'absolute',
+    left: 0,
+    top: 0,
+    bottom: 0,
+    width: V9_SIZES.drawerWidth,
+    zIndex: 22,
+    // 搜索胶囊顶部与对话页顶部导航胶囊严格同 y（实测均为 180）。
+    // 原 44px 会落在 210，比导航胶囊低 30px。
+    paddingTop: 14,
+    paddingHorizontal: 16,
+    paddingBottom: 18,
+  },
+  search: {
+    height: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    marginBottom: 20,
+    borderWidth: 1,
+    borderColor: 'rgba(21,23,21,.09)',
+    borderRadius: 999,
+    backgroundColor: '#ffffff',
+  },
+  searchText: {
+    fontSize: 13,
+    color: '#151715',
+  },
+  scroll: {
+    flex: 1,
+  },
+  group: {
+    marginBottom: 18,
+  },
+  groupLabel: {
+    paddingHorizontal: 6,
+    paddingBottom: 8,
+    fontSize: 11,
+    fontWeight: '600',
+    color: '#151715',
+  },
+  groupCard: {
+    borderRadius: 16,
+    backgroundColor: '#ffffff',
+    overflow: 'visible',
+  },
+  historyRow: {
+    position: 'relative',
+    minHeight: 64,
+    // 菜单打开时提升整行层级，否则 DOM 靠后的行会盖住前一行的 popover。
+  },
+  historyRowActive: {
+    zIndex: 10,
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(21,23,21,.09)',
+  },
+  historyMain: {
+    flex: 1,
+  },
+  historyTitle: {
+    fontSize: 14,
+    fontWeight: '600',
+    color: '#151715',
+  },
+  menuWrap: {
+    position: 'relative',
+    marginLeft: 'auto',
+  },
+  more: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(21,23,21,.09)',
+    borderRadius: 12,
+    backgroundColor: '#ffffff',
+  },
+  popover: {
+    position: 'absolute',
+    top: 46,
+    right: 0,
+    minWidth: 154,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    borderWidth: 1,
+    borderColor: 'rgba(21,23,21,.09)',
+    borderRadius: 14,
+    backgroundColor: '#ffffff',
+    zIndex: 9,
+  },
+  warn: {
+    width: 26,
+    height: 26,
+    borderRadius: 13,
+    backgroundColor: '#fdecec',
+    color: '#d64545',
+    fontSize: 14,
+    fontWeight: '800',
+    textAlign: 'center',
+    lineHeight: 26,
+  },
+  deleteText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#d64545',
+  },
+});

@@ -1,0 +1,1087 @@
+{
+  "schemaVersion": 1,
+  "title": "Bluebird v9 任务页与文件页冻结实现规格",
+  "source": {
+    "html": "C:/Users/Administrator/Documents/Qoder/2026-10-27/975cfd2c/Bluebird/artifacts/v9-freeze/reference/bluebird-main-v9-polish.html",
+    "htmlSha256": "301a1a0f111ef348cb26cc432b1ae64724909fd061a2c443f54c599e549977f8",
+    "manifest": "C:/Users/Administrator/Documents/Qoder/2026-10-27/975cfd2c/Bluebird/app/v9/ui-manifest.ts",
+    "manifestSha256": "8af162c0da5406166b2a9e1feeee555806d290f88057bca5f41fd8f47d908e3b",
+    "analysisMode": "只读；仅新建 artifacts/v9-freeze/extracted/tasks-files-spec.json；未修改 app/、components/ 或 tests/",
+    "lineNumbering": "sourceLines 均为 HTML 的 1-based 行号",
+    "cssDeclarationPolicy": "declarations 保留原属性顺序与逐字值，仅压缩规则内空白；数值、颜色、函数、单位与大小写不归一化"
+  },
+  "parseStatus": {
+    "html": "成功；按 HTML 文本与内联 CSS/JavaScript 提取",
+    "manifest": "成功；按 TypeScript 对象字面量提取，未执行或修改",
+    "json": "成功；JSON.parse 通过",
+    "syntaxExceptions": [],
+    "semanticAnomalyRecordCount": 24,
+    "note": "无 HTML/TypeScript/JSON 语法解析异常；manifest 与模板存在 9 条语义差异，另有 15 条需原样保留的模板缺陷，详见 manifestDiscrepancies 与 templateDefectsToPreserve。"
+  },
+  "conventions": {
+    "units": "CSS 数值默认单位为 px；manifest 视图单位为 dp",
+    "copyPolicy": "所有用户可见文案、aria-label、Toast 与模板字符串均逐字保留",
+    "testIDConvention": "沿用 manifest 的 ${ownerId}:${elementId}；重复元素建议追加稳定 itemId：${ownerId}:${elementId}:${itemId}",
+    "defaultTheme": "light",
+    "defaultFont": "标准，--font-scale: 1",
+    "defaultPageTransition": "default",
+    "defaultWallpaperAfterInitialization": "light",
+    "initialActiveView": "chat"
+  },
+  "viewportAndShell": {
+    "manifestViewport": {
+      "width": 390,
+      "height": 844,
+      "unit": "dp"
+    },
+    "htmlPhone": {
+      "selector": ".phone",
+      "width": "min(390px, calc(100vw - 40px))",
+      "height": "min(824px, calc(100vh - 68px)); 随后被 min(824px, calc(100dvh - 68px)) 覆盖",
+      "border": "8px solid #111311",
+      "borderRadius": "44px",
+      "boxSizing": "border-box",
+      "maxOuterSizeAtDesktop": {
+        "width": 390,
+        "height": 824
+      },
+      "maxInnerSizeAtDesktop": {
+        "width": 374,
+        "height": 808,
+        "derivation": "390-8-8=374；824-8-8=808"
+      },
+      "note": "模板实际手机外框高度为 824px，8px border 包含在高度内；与 manifest 的 844px 视图高度不同，按模板保留。"
+    },
+    "statusBar": {
+      "selector": ".statusbar",
+      "height": 30,
+      "padding": "0 24px",
+      "fontSize": 11,
+      "fontWeight": 750,
+      "visibleCopy": "9:41",
+      "statusIconsCopy": "● ● ●   5G   ▰"
+    },
+    "app": {
+      "selector": ".app",
+      "position": "relative",
+      "zIndex": 1,
+      "flex": 1,
+      "minHeight": 0,
+      "display": "flex",
+      "flexDirection": "column",
+      "heightAtMaxInnerViewport": 778
+    },
+    "bottomNav": {
+      "selector": ".bottom-nav",
+      "position": "absolute",
+      "zIndex": 6,
+      "left": 18,
+      "right": 18,
+      "bottom": 14,
+      "height": 49,
+      "padding": 6,
+      "gap": 2,
+      "borderRadius": 999,
+      "background": "#ffffff",
+      "color": "#151715",
+      "boxShadow": "var(--sh-lg)",
+      "itemHeight": 37,
+      "itemIcon": {
+        "width": 23,
+        "height": 23,
+        "strokeWidth": 1.9
+      },
+      "order": [
+        { "view": "chat", "ariaLabel": "对话", "icon": "nav-chat" },
+        { "view": "tasks", "ariaLabel": "任务", "icon": "nav-tasks" },
+        { "view": "files", "ariaLabel": "文件", "icon": "nav-files" },
+        { "view": "settings", "ariaLabel": "设置", "icon": "nav-settings" }
+      ],
+      "geometryAtMaxInnerViewport": {
+        "width": 338,
+        "itemWidth": 80,
+        "topClearanceFromAppBottom": 63,
+        "derivation": "width=374-18-18=338；itemWidth=(338-6-6-2-2-2)/4=80；topClearance=14+49=63"
+      },
+      "activeDefault": "chat",
+      "sheetOpenBehavior": "opacity: 0; transform: translateY(24px); pointer-events: none; 同时 inert=true 且 aria-hidden=true"
+    },
+    "scrollContainers": {
+      "tasks": {
+        "selector": "[data-view=\"tasks\"] .files-scroll",
+        "classNames": ["files-scroll"],
+        "flex": 1,
+        "minHeight": 0,
+        "overflowY": "auto",
+        "overscrollBehavior": "contain",
+        "paddingTop": 26,
+        "paddingRight": 18,
+        "paddingBottom": 92,
+        "paddingLeft": 18,
+        "scrollbar": "隐藏",
+        "contentWidthAtMaxInnerViewport": 338,
+        "bottomNavAvoidance": "底部 padding 92px；导航顶部在 app 底部上方 63px；内容边界与导航顶部之间剩余 29px"
+      },
+      "files": {
+        "selector": "[data-view=\"files\"] .files-scroll",
+        "classNames": ["files-scroll"],
+        "flex": 1,
+        "minHeight": 0,
+        "overflowY": "auto",
+        "overscrollBehavior": "contain",
+        "paddingTop": 26,
+        "paddingRight": 18,
+        "paddingBottom": 92,
+        "paddingLeft": 18,
+        "scrollbar": "隐藏",
+        "contentWidthAtMaxInnerViewport": 338,
+        "bottomNavAvoidance": "底部 padding 92px；导航顶部在 app 底部上方 63px；内容边界与导航顶部之间剩余 29px"
+      }
+    },
+    "titleBars": {
+      "sharedSelector": ".files-head",
+      "display": "flex",
+      "alignItems": "center",
+      "gap": 10,
+      "marginTop": 2,
+      "marginRight": 2,
+      "marginBottom": 18,
+      "marginLeft": 2,
+      "contentWidthAtMaxInnerViewport": 334,
+      "heading": {
+        "tag": "h1",
+        "margin": 0,
+        "fontSize": 24,
+        "letterSpacing": "-.04em",
+        "lineHeight": "normal（未显式声明）",
+        "fontWeight": "浏览器 h1 默认值（未显式声明）"
+      },
+      "tasks": {
+        "title": "任务",
+        "trailingControl": {
+          "tag": "button",
+          "class": "icon-button",
+          "width": 38,
+          "height": 38,
+          "borderRadius": 12,
+          "ariaLabel": "新建任务",
+          "icon": "#i-plus"
+        },
+        "declaredHeaderHeight": 38,
+        "heightBasis": "38px 固定高度按钮决定"
+      },
+      "files": {
+        "title": "文件",
+        "trailingControl": {
+          "tag": "button",
+          "class": "upload",
+          "visibleText": "上传",
+          "minHeight": 36,
+          "height": "未显式声明；由 min-height:36px 与内容行高决定",
+          "padding": "0 11px",
+          "border": "1px solid var(--line)",
+          "borderRadius": 10,
+          "gap": 6,
+          "fontSize": 11,
+          "fontWeight": 750,
+          "icon": "#i-upload",
+          "iconSize": 16
+        },
+        "declaredHeaderHeight": null,
+        "minimumHeaderHeightFromControl": 36
+      }
+    }
+  },
+  "customProperties": {
+    ":root": {
+      "--bg": "#f7f7f5",
+      "--surface": "#ffffff",
+      "--card": "#151715",
+      "--on": "#ffffff",
+      "--ink": "#151715",
+      "--sec": "var(--ink)",
+      "--mut": "var(--ink)",
+      "--soft": "#efefec",
+      "--line": "rgba(21, 23, 21, 0.09)",
+      "--up": "#2f7d50",
+      "--down": "#b23a2f",
+      "--warn": "#8a5d18",
+      "--sh-lg": "0 14px 34px rgba(21, 23, 21, 0.08), 0 2px 8px rgba(21, 23, 21, 0.04)",
+      "--sh-md": "0 7px 18px rgba(21, 23, 21, 0.07), 0 1px 4px rgba(21, 23, 21, 0.04)",
+      "--sh-card": "0 12px 28px rgba(21, 23, 21, 0.18), 0 2px 8px rgba(21, 23, 21, 0.1)",
+      "--font": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif",
+      "--font-scale": "1"
+    },
+    "[data-theme=\"dark\"]": {
+      "--bg": "#17181a",
+      "--surface": "#222427",
+      "--card": "#ecece7",
+      "--on": "#17181a",
+      "--ink": "#f1f1ec",
+      "--sec": "var(--ink)",
+      "--mut": "var(--ink)",
+      "--soft": "#2b2d30",
+      "--line": "rgba(241, 241, 236, 0.1)",
+      "--up": "#74c795",
+      "--down": "#ff8c7c",
+      "--warn": "#e4bd78",
+      "--sh-lg": "0 16px 38px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.2)",
+      "--sh-md": "0 8px 20px rgba(0, 0, 0, 0.24), 0 1px 4px rgba(0, 0, 0, 0.18)",
+      "--sh-card": "0 14px 32px rgba(0, 0, 0, 0.34), 0 2px 8px rgba(0, 0, 0, 0.22)"
+    }
+  },
+  "css": {
+    "coverage": {
+      "tasks": "共享基础、视图/滚动、标题栏、底部导航、section/surface-card、running/recent/task-row/toggle、Toast、任务详情弹层及其复用样式",
+      "files": "共享基础、视图/滚动、标题栏、底部导航、upload、file-grid/file-card 及子元素、Toast",
+      "taskDetail": "scrim/sheet/sheet-head/sheet-body、memory-item 复用样式、setting-list/setting-row、small-btn、焦点与 Escape/Tab 行为",
+      "unusedRelatedRules": "为便于审计，保留同族但冻结 DOM 未匹配的规则，并标记 matchedInFrozenDom=false"
+    },
+    "rules": [
+      { "id": "universal-box", "sourceLines": "39", "selector": "*", "declarations": "box-sizing: border-box;", "appliesTo": ["shell", "tasks", "files", "task-detail", "toast"] },
+      { "id": "hidden", "sourceLines": "40", "selector": "[hidden]", "declarations": "display: none !important;", "appliesTo": ["shell"] },
+      { "id": "html-body", "sourceLines": "41", "selector": "html, body", "declarations": "margin: 0; min-height: 100%; overflow: hidden; scrollbar-width: none !important; -ms-overflow-style: none !important;", "appliesTo": ["shell"] },
+      { "id": "html-body-scrollbar", "sourceLines": "42", "selector": "html::-webkit-scrollbar, body::-webkit-scrollbar", "declarations": "display: none !important; width: 0 !important; height: 0 !important;", "appliesTo": ["shell"] },
+      { "id": "body", "sourceLines": "43", "selector": "body", "declarations": "font-family: var(--font); background: #e7e7e2;", "appliesTo": ["shell", "tasks", "files"] },
+      { "id": "form-controls", "sourceLines": "44", "selector": "button, input, textarea", "declarations": "font: inherit; color: inherit;", "appliesTo": ["tasks", "files", "task-detail"] },
+      { "id": "button-cursor", "sourceLines": "45", "selector": "button", "declarations": "cursor: pointer;", "appliesTo": ["tasks", "files", "task-detail"] },
+      { "id": "button-disabled", "sourceLines": "46", "selector": "button:disabled", "declarations": "cursor: default; opacity: .45;", "appliesTo": ["task-detail"], "matchedInFrozenDom": false },
+      { "id": "focus-visible", "sourceLines": "47", "selector": "button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible, .message:focus-visible", "declarations": "outline: 3px solid var(--up); outline-offset: 3px;", "appliesTo": ["tasks", "files", "task-detail"] },
+      { "id": "selection", "sourceLines": "48", "selector": "::selection", "declarations": "background: var(--card); color: var(--on);", "appliesTo": ["tasks", "files", "task-detail"] },
+      { "id": "universal-scrollbar", "sourceLines": "51", "selector": "*", "declarations": "scrollbar-width: none; -ms-overflow-style: none;", "appliesTo": ["shell", "tasks", "files", "task-detail"] },
+      { "id": "universal-webkit-scrollbar", "sourceLines": "52", "selector": "*::-webkit-scrollbar, .thread::-webkit-scrollbar, .files-scroll::-webkit-scrollbar, .sheet-body::-webkit-scrollbar, .drawer-scroll::-webkit-scrollbar", "declarations": "display: none !important; width: 0 !important; height: 0 !important;", "appliesTo": ["tasks", "files", "task-detail"] },
+      { "id": "phone", "sourceLines": "57", "selector": ".phone", "declarations": "position: relative; isolation: isolate; width: min(390px, calc(100vw - 40px)); height: min(824px, calc(100vh - 68px)); height: min(824px, calc(100dvh - 68px)); min-height: 0; overflow: hidden; overflow: clip; display: flex; flex-direction: column; border: 8px solid #111311; border-radius: 44px; background: var(--bg); box-shadow: 0 30px 70px rgba(21,23,21,.24), 0 0 0 1px rgba(255,255,255,.16) inset; color: var(--ink);", "appliesTo": ["shell"] },
+      { "id": "wallpaper-base", "sourceLines": "58", "selector": ".wallpaper-layer", "declarations": "position: absolute; z-index: 0; inset: 0; background: var(--bg); background-position: center; background-size: cover; pointer-events: none;", "appliesTo": ["shell", "tasks", "files"] },
+      { "id": "wallpaper-deep", "sourceLines": "59", "selector": ".wallpaper-layer[data-wallpaper=\"deep\"]", "declarations": "background-image: radial-gradient(ellipse at 30% 30%, rgba(130,185,255,.45), transparent 26%), radial-gradient(ellipse at 22% 18%, rgba(47,107,255,.85), transparent 62%), radial-gradient(ellipse at 86% 42%, rgba(55,182,255,.5), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(56,70,178,.55), transparent 62%), linear-gradient(180deg, #060913, #0b1226);", "appliesTo": ["shell", "tasks", "files"] },
+      { "id": "wallpaper-light", "sourceLines": "60", "selector": ".wallpaper-layer[data-wallpaper=\"light\"]", "declarations": "background-image: radial-gradient(ellipse at 30% 30%, rgba(255,255,255,.55), transparent 26%), radial-gradient(ellipse at 24% 20%, rgba(70,120,250,.38), transparent 60%), radial-gradient(ellipse at 85% 45%, rgba(90,175,255,.3), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(130,150,248,.3), transparent 60%), linear-gradient(180deg, #e1e9f7, #ccdcef);", "appliesTo": ["shell", "tasks", "files"] },
+      { "id": "wallpaper-custom", "sourceLines": "61", "selector": ".wallpaper-layer[data-wallpaper=\"custom\"]", "declarations": "background-size: cover;", "appliesTo": ["shell", "tasks", "files"] },
+      { "id": "statusbar", "sourceLines": "62", "selector": ".statusbar", "declarations": "position: relative; z-index: 2; height: 30px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; font-size: 11px; font-weight: 750;", "appliesTo": ["shell"] },
+      { "id": "status-icons", "sourceLines": "63", "selector": ".status-icons", "declarations": "display: flex; align-items: center; gap: 5px; font-size: 9px; letter-spacing: 1px;", "appliesTo": ["shell"] },
+      { "id": "app", "sourceLines": "64", "selector": ".app", "declarations": "position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; flex-direction: column;", "appliesTo": ["shell", "tasks", "files", "task-detail", "toast"] },
+      { "id": "view", "sourceLines": "88", "selector": ".view", "declarations": "position: absolute; inset: 0; display: none; min-height: 0;", "appliesTo": ["tasks", "files"] },
+      { "id": "view-active", "sourceLines": "89", "selector": ".view.active", "declarations": "display: flex; z-index: 3;", "appliesTo": ["tasks", "files"] },
+      { "id": "view-leaving", "sourceLines": "90", "selector": ".view.leaving", "declarations": "display: flex; z-index: 2; pointer-events: none;", "appliesTo": ["tasks", "files"] },
+      { "id": "slide-in-next", "sourceLines": "91", "selector": ".app.transition-slide.animating .view.active", "declarations": "animation: viewInNext 260ms cubic-bezier(.2,.8,.2,1);", "appliesTo": ["tasks", "files"] },
+      { "id": "slide-out-next", "sourceLines": "92", "selector": ".app.transition-slide.animating .view.leave-next", "declarations": "animation: viewOutNext 260ms cubic-bezier(.2,.8,.2,1) forwards;", "appliesTo": ["tasks", "files"] },
+      { "id": "slide-out-prev", "sourceLines": "93", "selector": ".app.transition-slide.animating .view.leave-prev", "declarations": "animation: viewOutPrev 260ms cubic-bezier(.2,.8,.2,1) forwards;", "appliesTo": ["tasks", "files"] },
+      { "id": "slide-in-prev", "sourceLines": "94", "selector": ".app.transition-slide.animating.slide-prev .view.active", "declarations": "animation-name: viewInPrev;", "appliesTo": ["tasks", "files"] },
+      { "id": "icon", "sourceLines": "95", "selector": ".i", "declarations": "width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;", "appliesTo": ["tasks", "files", "task-detail"] },
+      { "id": "icon-sm", "sourceLines": "96", "selector": ".i.sm", "declarations": "width: 16px; height: 16px;", "appliesTo": ["files", "task-detail"] },
+      { "id": "scroller-scrollbar", "sourceLines": "97", "selector": ".thread, .home-scroll, .files-scroll, .sheet-body, .attach-recent", "declarations": "scrollbar-width: none;", "appliesTo": ["tasks", "files", "task-detail"] },
+      { "id": "scroller-webkit-scrollbar", "sourceLines": "98", "selector": ".thread::-webkit-scrollbar, .home-scroll::-webkit-scrollbar, .files-scroll::-webkit-scrollbar, .sheet-body::-webkit-scrollbar, .attach-recent::-webkit-scrollbar", "declarations": "width: 0; height: 0; display: none;", "appliesTo": ["tasks", "files", "task-detail"] },
+      { "id": "bottom-nav", "sourceLines": "213", "selector": ".bottom-nav", "declarations": "position: absolute; z-index: 6; left: 18px; right: 18px; bottom: 14px; height: 49px; display: flex; align-items: center; gap: 2px; padding: 6px; border-radius: 999px; background: #ffffff; color: #151715; box-shadow: var(--sh-lg); transition: opacity 200ms ease, transform 260ms cubic-bezier(.2,.8,.2,1);", "appliesTo": ["shell", "tasks", "files"] },
+      { "id": "bottom-nav-hidden", "sourceLines": "214", "selector": ".keyboard-open .bottom-nav, .sheet-open .bottom-nav, .attach-open .bottom-nav", "declarations": "opacity: 0; transform: translateY(24px); pointer-events: none;", "appliesTo": ["shell", "task-detail"] },
+      { "id": "nav-btn", "sourceLines": "220", "selector": ".nav-btn", "declarations": "position: relative; flex: 1; height: 37px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: transparent; color: #151715;", "appliesTo": ["shell"] },
+      { "id": "nav-btn-active", "sourceLines": "221", "selector": ".nav-btn.active", "declarations": "background: #ececeb; color: #000000;", "appliesTo": ["shell"] },
+      { "id": "nav-btn-icon-only", "sourceLines": "222", "selector": ".nav-btn.icon-only", "declarations": "width: 40px; padding: 0;", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "nav-btn-svg", "sourceLines": "223", "selector": ".nav-btn svg", "declarations": "width: 23px; height: 23px; stroke-width: 1.9;", "appliesTo": ["shell"] },
+      { "id": "files-view-direction", "sourceLines": "225", "selector": ".home-view, .files-view", "declarations": "flex-direction: column;", "appliesTo": ["tasks", "files"] },
+      { "id": "files-scroll", "sourceLines": "226", "selector": ".home-scroll, .files-scroll", "declarations": "flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 26px 18px 92px;", "appliesTo": ["tasks", "files"] },
+      { "id": "section", "sourceLines": "233", "selector": ".section", "declarations": "margin-top: 22px;", "appliesTo": ["tasks"] },
+      { "id": "section-head", "sourceLines": "234", "selector": ".section-head", "declarations": "display: flex; align-items: center; gap: 8px; margin: 0 2px 10px;", "appliesTo": ["tasks"] },
+      { "id": "section-head-h2", "sourceLines": "235", "selector": ".section-head h2", "declarations": "margin: 0; font-size: 12px; font-weight: 750;", "appliesTo": ["tasks"] },
+      { "id": "section-count", "sourceLines": "236", "selector": ".section-head .count", "declarations": "color: var(--mut); font-size: 10px;", "appliesTo": ["tasks"] },
+      { "id": "section-spacer", "sourceLines": "237", "selector": ".section-head .spacer", "declarations": "flex: 1;", "appliesTo": ["tasks"] },
+      { "id": "section-head-button", "sourceLines": "238", "selector": ".section-head button", "declarations": "width: 28px; height: 28px; display: grid; place-items: center; border: 0; border-radius: 9px; background: var(--surface); box-shadow: var(--sh-md);", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "surface-card", "sourceLines": "239", "selector": ".surface-card", "declarations": "border-radius: 18px; background: var(--surface); box-shadow: var(--sh-md); overflow: hidden;", "appliesTo": ["tasks"] },
+      { "id": "running-row", "sourceLines": "258", "selector": ".running-row", "declarations": "min-height: 62px; display: flex; align-items: center; gap: 11px; padding: 0 13px;", "appliesTo": ["tasks"] },
+      { "id": "agent-badge", "sourceLines": "259", "selector": ".agent-badge", "declarations": "width: 34px; height: 34px; display: grid; place-items: center; border-radius: 11px; background: var(--soft); font-size: 10px; font-weight: 800;", "appliesTo": ["tasks"] },
+      { "id": "agent-badge-icon", "sourceLines": "260", "selector": ".agent-badge .i", "declarations": "width: 18px; height: 18px; stroke-width: 2;", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "agent-badge-deepseek", "sourceLines": "261", "selector": ".agent-badge.deepseek", "declarations": "background: #eef3ff; color: #5786fe;", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "agent-badge-supplier", "sourceLines": "262", "selector": ".agent-badge .supplier-brand-icon", "declarations": "width: 20px; height: 20px;", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "running-main", "sourceLines": "263", "selector": ".running-main", "declarations": "flex: 1; min-width: 0;", "appliesTo": ["tasks"] },
+      { "id": "running-title", "sourceLines": "264", "selector": ".running-main strong", "declarations": "display: block; font-size: 12px;", "appliesTo": ["tasks"] },
+      { "id": "running-subtitle", "sourceLines": "265", "selector": ".running-main span", "declarations": "display: block; margin-top: 4px; color: var(--mut); font-size: 10px;", "appliesTo": ["tasks"] },
+      { "id": "recent-row", "sourceLines": "251", "selector": ".recent-row", "declarations": "width: 100%; min-height: 60px; display: flex; align-items: center; gap: 11px; padding: 0 13px; border: 0; border-bottom: 1px solid var(--line); background: transparent; text-align: left;", "appliesTo": ["tasks"] },
+      { "id": "recent-row-last", "sourceLines": "252", "selector": ".recent-row:last-child", "declarations": "border-bottom: 0;", "appliesTo": ["tasks"] },
+      { "id": "recent-main", "sourceLines": "254", "selector": ".recent-main", "declarations": "flex: 1; min-width: 0;", "appliesTo": ["tasks"] },
+      { "id": "recent-title", "sourceLines": "255", "selector": ".recent-title", "declarations": "display: block; font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;", "appliesTo": ["tasks"] },
+      { "id": "recent-sub", "sourceLines": "256", "selector": ".recent-sub", "declarations": "display: block; margin-top: 4px; color: var(--mut); font-size: 10px;", "appliesTo": ["tasks"] },
+      { "id": "status-pill", "sourceLines": "266", "selector": ".status", "declarations": "padding: 4px 7px; border-radius: 999px; background: var(--soft); color: var(--sec); font-size: 9px; font-weight: 700;", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "files-head", "sourceLines": "268", "selector": ".files-head", "declarations": "display: flex; align-items: center; gap: 10px; margin: 2px 2px 18px;", "appliesTo": ["tasks", "files"] },
+      { "id": "files-head-h1", "sourceLines": "269", "selector": ".files-head h1", "declarations": "margin: 0; font-size: 24px; letter-spacing: -.04em;", "appliesTo": ["tasks", "files"] },
+      { "id": "files-head-spacer", "sourceLines": "270", "selector": ".files-head .spacer", "declarations": "flex: 1;", "appliesTo": ["tasks", "files"] },
+      { "id": "icon-button", "sourceLines": "271", "selector": ".icon-button", "declarations": "width: 38px; height: 38px; display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--sh-md);", "appliesTo": ["tasks"] },
+      { "id": "icon-button-icon", "sourceLines": "272", "selector": ".icon-button .i", "declarations": "width: 20px; height: 20px; stroke-width: 1.9;", "appliesTo": ["tasks"] },
+      { "id": "settings-files-head", "sourceLines": "273", "selector": "[data-view=\"settings\"] .files-head", "declarations": "width: 100%; max-width: 338px; margin: 2px auto 18px;", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "upload", "sourceLines": "274", "selector": ".upload", "declarations": "min-height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; background: #ffffff; color: #151715; font-size: 11px; font-weight: 750;", "appliesTo": ["files"] },
+      { "id": "file-row", "sourceLines": "275", "selector": ".file-row", "declarations": "width: 100%; min-height: 64px; display: flex; align-items: center; gap: 11px; padding: 0 13px; border: 0; border-bottom: 1px solid var(--line); background: transparent; text-align: left;", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "file-row-last", "sourceLines": "276", "selector": ".file-row:last-child", "declarations": "border-bottom: 0;", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "file-icon", "sourceLines": "277", "selector": ".file-icon", "declarations": "width: 34px; height: 34px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: 9px; font-weight: 800;", "appliesTo": ["files"] },
+      { "id": "file-main", "sourceLines": "278", "selector": ".file-main", "declarations": "flex: 1; min-width: 0;", "appliesTo": ["files"] },
+      { "id": "file-title", "sourceLines": "279", "selector": ".file-main strong", "declarations": "display: block; font-size: calc(12px * var(--font-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;", "appliesTo": ["files"] },
+      { "id": "file-date", "sourceLines": "280", "selector": ".file-main span", "declarations": "display: block; margin-top: 4px; color: var(--mut); font-size: 10px;", "appliesTo": ["files"] },
+      { "id": "file-size", "sourceLines": "281", "selector": ".file-size", "declarations": "color: var(--mut); font-size: 9px;", "appliesTo": ["files"] },
+      { "id": "file-grid", "sourceLines": "282", "selector": ".file-grid", "declarations": "display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px;", "appliesTo": ["files"] },
+      { "id": "file-card", "sourceLines": "283", "selector": ".file-card", "declarations": "position: relative; aspect-ratio: 1 / 1; min-width: 0; display: flex; flex-direction: column; align-items: flex-start; padding: 14px; border: 0; border-radius: 20px; background: var(--surface); box-shadow: var(--sh-md); text-align: left; transition: transform 120ms ease;", "appliesTo": ["files"] },
+      { "id": "file-card-active", "sourceLines": "284", "selector": ".file-card:active", "declarations": "transform: scale(.98);", "appliesTo": ["files"] },
+      { "id": "file-card-icon", "sourceLines": "285", "selector": ".file-card .file-icon", "declarations": "width: 38px; height: 38px;", "appliesTo": ["files"] },
+      { "id": "file-card-main", "sourceLines": "286", "selector": ".file-card .file-main", "declarations": "margin-top: auto;", "appliesTo": ["files"] },
+      { "id": "file-card-title", "sourceLines": "287", "selector": ".file-card .file-main strong", "declarations": "display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; white-space: normal; line-height: 1.4;", "appliesTo": ["files"] },
+      { "id": "file-card-size", "sourceLines": "288", "selector": ".file-card .file-size", "declarations": "position: absolute; top: 16px; right: 14px;", "appliesTo": ["files"] },
+      { "id": "task-row", "sourceLines": "240", "selector": ".task-row", "declarations": "min-height: 56px; display: flex; align-items: center; gap: 10px; padding: 0 13px; border-bottom: 1px solid var(--line);", "appliesTo": ["tasks"] },
+      { "id": "task-row-last", "sourceLines": "241", "selector": ".task-row:last-child", "declarations": "border-bottom: 0;", "appliesTo": ["tasks"] },
+      { "id": "task-time", "sourceLines": "242", "selector": ".task-time", "declarations": "width: 38px; color: var(--mut); font-size: 10px;", "appliesTo": ["tasks"] },
+      { "id": "task-name", "sourceLines": "243", "selector": ".task-name", "declarations": "flex: 1; min-width: 0; font-size: calc(12px * var(--font-scale)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;", "appliesTo": ["tasks"] },
+      { "id": "toggle", "sourceLines": "244", "selector": ".toggle", "declarations": "width: 34px; height: 20px; padding: 0; border: 0; border-radius: 999px; background: var(--soft); position: relative;", "appliesTo": ["tasks"] },
+      { "id": "toggle-knob", "sourceLines": "245", "selector": ".toggle::after", "declarations": "content: \"\"; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.18); transition: transform 160ms ease;", "appliesTo": ["tasks"] },
+      { "id": "toggle-on", "sourceLines": "246", "selector": ".toggle.on", "declarations": "background: var(--ink);", "appliesTo": ["tasks"] },
+      { "id": "toggle-on-knob", "sourceLines": "247", "selector": ".toggle.on::after", "declarations": "transform: translateX(14px); background: var(--bg);", "appliesTo": ["tasks"] },
+      { "id": "small-btn", "sourceLines": "152", "selector": ".small-btn", "declarations": "min-height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 11px; font-weight: 700;", "appliesTo": ["task-detail"] },
+      { "id": "small-btn-primary", "sourceLines": "153", "selector": ".small-btn.primary", "declarations": "border-color: var(--card); background: var(--card); color: var(--on);", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "small-btn-danger", "sourceLines": "154", "selector": ".small-btn.danger", "declarations": "color: var(--down);", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "scrim", "sourceLines": "311", "selector": ".scrim", "declarations": "position: absolute; z-index: 20; inset: 0; border: 0; background: rgba(21,23,21,.36); opacity: 0; pointer-events: none; transition: opacity 180ms ease;", "appliesTo": ["task-detail"] },
+      { "id": "scrim-open", "sourceLines": "312", "selector": ".scrim.open", "declarations": "opacity: 1; pointer-events: auto;", "appliesTo": ["task-detail"] },
+      { "id": "sheet", "sourceLines": "313", "selector": ".sheet", "declarations": "position: absolute; z-index: 21; left: 0; right: 0; bottom: 0; height: 86%; max-height: 86%; display: flex; flex-direction: column; overflow: hidden; border-radius: 28px 28px 0 0; background: var(--surface); box-shadow: 0 -18px 44px rgba(21,23,21,.18); transform: translateY(102%); transition: transform 240ms cubic-bezier(.2,.8,.2,1); visibility: hidden; pointer-events: none;", "appliesTo": ["task-detail"] },
+      { "id": "sheet-open", "sourceLines": "314", "selector": ".sheet.open", "declarations": "transform: translateY(0); visibility: visible; pointer-events: auto;", "appliesTo": ["task-detail"] },
+      { "id": "grab", "sourceLines": "315", "selector": ".grab", "declarations": "width: 36px; height: 4px; flex: none; margin: 10px auto 4px; border-radius: 2px; background: var(--line);", "appliesTo": ["task-detail"] },
+      { "id": "sheet-head", "sourceLines": "316", "selector": ".sheet-head", "declarations": "display: flex; align-items: center; gap: 10px; padding: 8px 20px 14px; border-bottom: 1px solid var(--line);", "appliesTo": ["task-detail"] },
+      { "id": "sheet-title", "sourceLines": "317", "selector": ".sheet-head h2", "declarations": "flex: 1; margin: 0; font-size: 17px; letter-spacing: -.02em;", "appliesTo": ["task-detail"] },
+      { "id": "sheet-close", "sourceLines": "318", "selector": ".sheet-head button", "declarations": "width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--sh-md);", "appliesTo": ["task-detail"] },
+      { "id": "sheet-body", "sourceLines": "319", "selector": ".sheet-body", "declarations": "flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 20px calc(26px + env(safe-area-inset-bottom));", "appliesTo": ["task-detail"] },
+      { "id": "setting-list", "sourceLines": "330", "selector": ".setting-list", "declarations": "border-radius: 14px; background: #ffffff; box-shadow: var(--sh-md); overflow: hidden;", "appliesTo": ["task-detail"] },
+      { "id": "setting-row", "sourceLines": "331", "selector": ".setting-row", "declarations": "width: 100%; min-height: 50px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 0; border-bottom: 1px solid var(--line); background: #ffffff; color: #151715; text-align: left; font-size: calc(12px * var(--font-scale));", "appliesTo": ["task-detail"] },
+      { "id": "setting-row-danger", "sourceLines": "332", "selector": ".setting-row.danger", "declarations": "color: var(--down);", "appliesTo": [], "matchedInFrozenDom": false },
+      { "id": "setting-row-last", "sourceLines": "333", "selector": ".setting-row:last-child", "declarations": "border-bottom: 0;", "appliesTo": ["task-detail"] },
+      { "id": "setting-value", "sourceLines": "334", "selector": ".setting-row .value", "declarations": "margin-left: auto; color: #151715; font-size: 10px;", "appliesTo": ["task-detail"] },
+      { "id": "memory-item", "sourceLines": "390", "selector": ".memory-item", "declarations": "padding: 14px; border-bottom: 1px solid var(--line);", "appliesTo": ["task-detail"] },
+      { "id": "memory-item-last", "sourceLines": "391", "selector": ".memory-item:last-child", "declarations": "border-bottom: 0;", "appliesTo": ["task-detail"] },
+      { "id": "memory-type", "sourceLines": "392", "selector": ".memory-type", "declarations": "color: var(--mut); font-size: 9px; font-weight: 700;", "appliesTo": ["task-detail"] },
+      { "id": "memory-heading", "sourceLines": "393", "selector": ".memory-item h3", "declarations": "margin: 7px 0 6px; font-size: 13px;", "appliesTo": ["task-detail"] },
+      { "id": "memory-paragraph", "sourceLines": "394", "selector": ".memory-item p", "declarations": "margin: 0; color: var(--sec); font-size: calc(11px * var(--font-scale)); line-height: 1.6;", "appliesTo": ["task-detail"] },
+      { "id": "memory-source", "sourceLines": "395", "selector": ".memory-source", "declarations": "margin-top: 8px; color: var(--mut); font-size: 9px;", "appliesTo": ["task-detail"] },
+      { "id": "toast", "sourceLines": "653", "selector": ".toast", "declarations": "position: absolute; z-index: 40; left: 50%; bottom: 74px; max-width: calc(100% - 30px); transform: translate(-50%, 10px); padding: 10px 13px; border-radius: 10px; background: var(--card); color: var(--on); box-shadow: var(--sh-card); font-size: 11px; opacity: 0; pointer-events: none; transition: opacity 160ms ease, transform 160ms ease;", "appliesTo": ["tasks", "files", "task-detail", "toast"] },
+      { "id": "toast-show", "sourceLines": "654", "selector": ".toast.show", "declarations": "opacity: 1; transform: translate(-50%, 0);", "appliesTo": ["toast"] },
+      { "id": "keyboard-toast", "sourceLines": "655", "selector": ".keyboard-open .toast", "declarations": "bottom: 306px;", "appliesTo": ["toast"], "matchedInFrozenDom": false },
+      { "id": "hover-surface", "sourceLines": "658", "selector": ".tool:hover, .panel-option:hover, .recent-row:hover, .file-row:hover, .file-card:hover", "declarations": "background: var(--soft);", "appliesTo": ["tasks", "files"], "media": "@media (hover: hover)" },
+      { "id": "hover-setting", "sourceLines": "659", "selector": ".setting-row:hover, .model-option:hover, .model-option.active:hover", "declarations": "background: #ffffff;", "appliesTo": ["task-detail"], "media": "@media (hover: hover)" },
+      { "id": "hover-nav", "sourceLines": "663", "selector": ".nav-btn:hover", "declarations": "background: #f2f2f0;", "appliesTo": ["shell"], "media": "@media (hover: hover)" },
+      { "id": "hover-nav-active", "sourceLines": "664", "selector": ".nav-btn.active:hover", "declarations": "background: #e7e7e5;", "appliesTo": ["shell"], "media": "@media (hover: hover)" },
+      { "id": "hover-small-btn", "sourceLines": "665", "selector": ".small-btn:hover, .kb-tool:hover", "declarations": "filter: brightness(.97);", "appliesTo": ["task-detail"], "media": "@media (hover: hover)" },
+      { "id": "keyframes-view-in-next", "sourceLines": "670", "selector": "@keyframes viewInNext", "declarations": "from { transform:translateX(100%); } to { transform:translateX(0); }", "appliesTo": ["tasks", "files"] },
+      { "id": "keyframes-view-in-prev", "sourceLines": "671", "selector": "@keyframes viewInPrev", "declarations": "from { transform:translateX(-100%); } to { transform:translateX(0); }", "appliesTo": ["tasks", "files"] },
+      { "id": "keyframes-view-out-next", "sourceLines": "672", "selector": "@keyframes viewOutNext", "declarations": "from { transform:translateX(0); } to { transform:translateX(-100%); }", "appliesTo": ["tasks", "files"] },
+      { "id": "keyframes-view-out-prev", "sourceLines": "673", "selector": "@keyframes viewOutPrev", "declarations": "from { transform:translateX(0); } to { transform:translateX(100%); }", "appliesTo": ["tasks", "files"] },
+      { "id": "reduced-motion", "sourceLines": "674", "selector": "*, *::before, *::after", "declarations": "animation-duration:.01ms !important; transition-duration:.01ms !important;", "appliesTo": ["shell", "tasks", "files", "task-detail", "toast"], "media": "@media (prefers-reduced-motion: reduce)" }
+    ],
+    "inlineStylesInFrozenDom": [
+      { "sourceLines": "796", "element": "running task button", "style": "width:100%;border:0;text-align:left" },
+      { "sourceLines": "1213", "element": "task detail .memory-item", "style": "padding:4px 0 16px" },
+      { "sourceLines": "1213", "element": "task detail stop button", "style": "width:100%;margin-top:14px" }
+    ]
+  },
+  "tasksPage": {
+    "sourceLines": "793-800",
+    "sectionAttributes": {
+      "tag": "section",
+      "class": "view files-view",
+      "dataView": "tasks",
+      "ariaLabel": "任务",
+      "initialClasses": "view files-view",
+      "initialActive": false
+    },
+    "defaultState": {
+      "title": "任务",
+      "createButton": {
+        "visibleText": null,
+        "ariaLabel": "新建任务",
+        "icon": "plus",
+        "demoOnly": true
+      },
+      "sections": [
+        { "heading": "进行中", "count": "1" },
+        { "heading": "已完成", "count": "1" },
+        { "heading": "定时任务", "count": null }
+      ],
+      "surfaceCardCount": 3,
+      "dataRowCount": 4,
+      "dataRowComposition": {
+        "running": 1,
+        "completed": 1,
+        "scheduled": 2
+      },
+      "runningStatus": "进行中",
+      "completedStatus": "已完成",
+      "scheduledToggles": {
+        "morning-brief": true,
+        "daily-choices": false
+      },
+      "bottomNavActive": false
+    },
+    "domOrder": [
+      { "order": 1, "tag": "div", "class": "files-scroll", "children": [
+        { "order": 2, "tag": "div", "class": "files-head", "children": [
+          { "order": 3, "tag": "h1", "text": "任务" },
+          { "order": 4, "tag": "span", "class": "spacer" },
+          { "order": 5, "tag": "button", "class": "icon-button", "attrs": { "type": "button", "data-command": "add-task", "aria-label": "新建任务" }, "children": [
+            { "order": 6, "tag": "svg", "class": "i", "child": { "tag": "use", "href": "#i-plus" } }
+          ] }
+        ] },
+        { "order": 7, "tag": "div", "class": "section", "children": [
+          { "order": 8, "tag": "div", "class": "section-head", "children": [
+            { "order": 9, "tag": "h2", "text": "进行中" },
+            { "order": 10, "tag": "span", "class": "count", "text": "1" }
+          ] },
+          { "order": 11, "tag": "button", "class": "surface-card running-row", "attrs": { "type": "button", "data-sheet": "task", "style": "width:100%;border:0;text-align:left" }, "children": [
+            { "order": 12, "tag": "span", "class": "agent-badge", "text": "RV" },
+            { "order": 13, "tag": "span", "class": "running-main", "children": [
+              { "order": 14, "tag": "strong", "text": "审阅界面层级" },
+              { "order": 15, "tag": "span", "text": "Reviewer · 已运行 6 分钟" }
+            ] }
+          ] }
+        ] },
+        { "order": 16, "tag": "div", "class": "section", "children": [
+          { "order": 17, "tag": "div", "class": "section-head", "children": [
+            { "order": 18, "tag": "h2", "text": "已完成" },
+            { "order": 19, "tag": "span", "class": "count", "text": "1" }
+          ] },
+          { "order": 20, "tag": "div", "class": "surface-card", "children": [
+            { "order": 21, "tag": "div", "class": "recent-row", "children": [
+              { "order": 22, "tag": "span", "class": "agent-badge", "text": "RS" },
+              { "order": 23, "tag": "span", "class": "recent-main", "children": [
+                { "order": 24, "tag": "span", "class": "recent-title", "text": "整理既有设计方向" },
+                { "order": 25, "tag": "span", "class": "recent-sub", "text": "Researcher · 结果已回传" }
+              ] }
+            ] }
+          ] }
+        ] },
+        { "order": 26, "tag": "div", "class": "section", "children": [
+          { "order": 27, "tag": "div", "class": "section-head", "children": [
+            { "order": 28, "tag": "h2", "text": "定时任务" },
+            { "order": 29, "tag": "span", "class": "spacer" }
+          ] },
+          { "order": 30, "tag": "div", "class": "surface-card", "children": [
+            { "order": 31, "tag": "div", "class": "task-row", "children": [
+              { "order": 32, "tag": "span", "class": "task-time", "text": "08:00" },
+              { "order": 33, "tag": "span", "class": "task-name", "text": "早报摘要" },
+              { "order": 34, "tag": "button", "class": "toggle on", "attrs": { "type": "button", "data-task-toggle": "", "aria-label": "切换早报摘要" }, "defaultOn": true }
+            ] },
+            { "order": 35, "tag": "div", "class": "task-row", "children": [
+              { "order": 36, "tag": "span", "class": "task-time", "text": "21:30" },
+              { "order": 37, "tag": "span", "class": "task-name", "text": "整理今天的选择" },
+              { "order": 38, "tag": "button", "class": "toggle", "attrs": { "type": "button", "data-task-toggle": "", "aria-label": "切换整理今天的选择" }, "defaultOn": false }
+            ] }
+          ] }
+        ] }
+      ] }
+    ],
+    "surfaceCards": [
+      {
+        "index": 1,
+        "section": "进行中",
+        "tag": "button",
+        "classes": ["surface-card", "running-row"],
+        "inlineStyle": "width:100%;border:0;text-align:left",
+        "interactive": true,
+        "trigger": "data-sheet=task",
+        "badge": "RV",
+        "title": "审阅界面层级",
+        "subtitle": "Reviewer · 已运行 6 分钟",
+        "statusPill": null
+      },
+      {
+        "index": 2,
+        "section": "已完成",
+        "tag": "div",
+        "classes": ["surface-card"],
+        "interactive": false,
+        "rowClasses": ["recent-row"],
+        "badge": "RS",
+        "title": "整理既有设计方向",
+        "subtitle": "Researcher · 结果已回传"
+      },
+      {
+        "index": 3,
+        "section": "定时任务",
+        "tag": "div",
+        "classes": ["surface-card"],
+        "interactive": false,
+        "rowCount": 2,
+        "rows": [
+          { "itemId": "morning-brief", "time": "08:00", "name": "早报摘要", "toggleDefault": true, "toggleAriaLabel": "切换早报摘要" },
+          { "itemId": "daily-choices", "time": "21:30", "name": "整理今天的选择", "toggleDefault": false, "toggleAriaLabel": "切换整理今天的选择" }
+        ]
+      }
+    ],
+    "copyInventory": [
+      "任务", "新建任务", "进行中", "1", "RV", "审阅界面层级", "Reviewer · 已运行 6 分钟", "已完成", "RS", "整理既有设计方向", "Researcher · 结果已回传", "定时任务", "08:00", "早报摘要", "切换早报摘要", "21:30", "整理今天的选择", "切换整理今天的选择"
+    ],
+    "sourceHtml": "<section class=\"view files-view\" data-view=\"tasks\" aria-label=\"任务\">\n        <div class=\"files-scroll\">\n          <div class=\"files-head\"><h1>任务</h1><span class=\"spacer\"></span><button class=\"icon-button\" type=\"button\" data-command=\"add-task\" aria-label=\"新建任务\"><svg class=\"i\"><use href=\"#i-plus\"/></svg></button></div>\n          <div class=\"section\"><div class=\"section-head\"><h2>进行中</h2><span class=\"count\">1</span></div><button class=\"surface-card running-row\" type=\"button\" data-sheet=\"task\" style=\"width:100%;border:0;text-align:left\"><span class=\"agent-badge\">RV</span><span class=\"running-main\"><strong>审阅界面层级</strong><span>Reviewer · 已运行 6 分钟</span></span></button></div>\n          <div class=\"section\"><div class=\"section-head\"><h2>已完成</h2><span class=\"count\">1</span></div><div class=\"surface-card\"><div class=\"recent-row\"><span class=\"agent-badge\">RS</span><span class=\"recent-main\"><span class=\"recent-title\">整理既有设计方向</span><span class=\"recent-sub\">Researcher · 结果已回传</span></span></div></div></div>\n          <div class=\"section\"><div class=\"section-head\"><h2>定时任务</h2><span class=\"spacer\"></span></div><div class=\"surface-card\"><div class=\"task-row\"><span class=\"task-time\">08:00</span><span class=\"task-name\">早报摘要</span><button class=\"toggle on\" type=\"button\" data-task-toggle aria-label=\"切换早报摘要\"></button></div><div class=\"task-row\"><span class=\"task-time\">21:30</span><span class=\"task-name\">整理今天的选择</span><button class=\"toggle\" type=\"button\" data-task-toggle aria-label=\"切换整理今天的选择\"></button></div></div></div>\n        </div>\n      </section>"
+  },
+  "filesPage": {
+    "sourceLines": "802-804",
+    "sectionAttributes": {
+      "tag": "section",
+      "class": "view files-view",
+      "dataView": "files",
+      "ariaLabel": "文件",
+      "initialClasses": "view files-view",
+      "initialActive": false
+    },
+    "defaultState": {
+      "title": "文件",
+      "uploadButton": {
+        "visibleText": "上传",
+        "icon": "upload",
+        "demoOnly": true
+      },
+      "grid": {
+        "columns": 2,
+        "rows": 2,
+        "gap": 12,
+        "cardCount": 4,
+        "cardAspectRatio": "1 / 1",
+        "cardWidthAtMaxInnerViewport": 163,
+        "cardHeightAtMaxInnerViewport": 163,
+        "derivation": "contentWidth=374-18-18=338；columnWidth=(338-12)/2=163；aspect-ratio 1/1 所以高度 163"
+      },
+      "bottomNavActive": false
+    },
+    "domOrder": [
+      { "order": 1, "tag": "section", "attrs": { "class": "view files-view", "data-view": "files", "aria-label": "文件" }, "children": [
+        { "order": 2, "tag": "div", "class": "files-scroll", "children": [
+          { "order": 3, "tag": "div", "class": "files-head", "children": [
+            { "order": 4, "tag": "h1", "text": "文件" },
+            { "order": 5, "tag": "span", "class": "spacer" },
+            { "order": 6, "tag": "button", "class": "upload", "attrs": { "type": "button", "data-command": "upload" }, "children": [
+              { "order": 7, "tag": "svg", "class": "i sm", "child": { "tag": "use", "href": "#i-upload" } },
+              { "order": 8, "tag": "textNode", "text": "上传" }
+            ] }
+          ] },
+          { "order": 9, "tag": "div", "class": "file-grid", "children": [
+            { "order": 10, "tag": "button", "class": "file-card", "attrs": { "type": "button", "data-file": "UI 打磨清单" }, "itemId": "ui-polish-checklist", "children": [
+              { "order": 11, "tag": "span", "class": "file-icon", "text": "MD" },
+              { "order": 12, "tag": "span", "class": "file-size", "text": "8.4 KB" },
+              { "order": 13, "tag": "span", "class": "file-main", "children": [
+                { "order": 14, "tag": "strong", "text": "UI 打磨清单" },
+                { "order": 15, "tag": "span", "text": "11 月 27 日 14:32" }
+              ] }
+            ] },
+            { "order": 16, "tag": "button", "class": "file-card", "attrs": { "type": "button", "data-file": "设计方向" }, "itemId": "design-direction", "children": [
+              { "order": 17, "tag": "span", "class": "file-icon", "text": "MD" },
+              { "order": 18, "tag": "span", "class": "file-size", "text": "4.1 KB" },
+              { "order": 19, "tag": "span", "class": "file-main", "children": [
+                { "order": 20, "tag": "strong", "text": "设计方向" },
+                { "order": 21, "tag": "span", "text": "11 月 26 日 18:40" }
+              ] }
+            ] },
+            { "order": 22, "tag": "button", "class": "file-card", "attrs": { "type": "button", "data-file": "界面截图" }, "itemId": "ui-screenshot", "children": [
+              { "order": 23, "tag": "span", "class": "file-icon", "text": "PNG" },
+              { "order": 24, "tag": "span", "class": "file-size", "text": "248 KB" },
+              { "order": 25, "tag": "span", "class": "file-main", "children": [
+                { "order": 26, "tag": "strong", "text": "界面截图" },
+                { "order": 27, "tag": "span", "text": "11 月 24 日 21:05" }
+              ] }
+            ] },
+            { "order": 28, "tag": "button", "class": "file-card", "attrs": { "type": "button", "data-file": "发布记录" }, "itemId": "release-record", "children": [
+              { "order": 29, "tag": "span", "class": "file-icon", "text": "JSON" },
+              { "order": 30, "tag": "span", "class": "file-size", "text": "1.7 KB" },
+              { "order": 31, "tag": "span", "class": "file-main", "children": [
+                { "order": 32, "tag": "strong", "text": "发布记录" },
+                { "order": 33, "tag": "span", "text": "11 月 23 日 09:18" }
+              ] }
+            ] }
+          ] }
+        ] }
+      ] }
+    ],
+    "fileCards": [
+      {
+        "index": 1,
+        "itemId": "ui-polish-checklist",
+        "title": "UI 打磨清单",
+        "type": "MD",
+        "iconText": "MD",
+        "iconKind": "text badge",
+        "size": "8.4 KB",
+        "date": "11 月 27 日 14:32",
+        "dataFile": "UI 打磨清单",
+        "toast": "已选择 UI 打磨清单"
+      },
+      {
+        "index": 2,
+        "itemId": "design-direction",
+        "title": "设计方向",
+        "type": "MD",
+        "iconText": "MD",
+        "iconKind": "text badge",
+        "size": "4.1 KB",
+        "date": "11 月 26 日 18:40",
+        "dataFile": "设计方向",
+        "toast": "已选择 设计方向"
+      },
+      {
+        "index": 3,
+        "itemId": "ui-screenshot",
+        "title": "界面截图",
+        "type": "PNG",
+        "iconText": "PNG",
+        "iconKind": "text badge",
+        "size": "248 KB",
+        "date": "11 月 24 日 21:05",
+        "dataFile": "界面截图",
+        "toast": "已选择 界面截图"
+      },
+      {
+        "index": 4,
+        "itemId": "release-record",
+        "title": "发布记录",
+        "type": "JSON",
+        "iconText": "JSON",
+        "iconKind": "text badge",
+        "size": "1.7 KB",
+        "date": "11 月 23 日 09:18",
+        "dataFile": "发布记录",
+        "toast": "已选择 发布记录"
+      }
+    ],
+    "copyInventory": [
+      "文件", "上传", "UI 打磨清单", "MD", "8.4 KB", "11 月 27 日 14:32", "设计方向", "4.1 KB", "11 月 26 日 18:40", "界面截图", "PNG", "248 KB", "11 月 24 日 21:05", "发布记录", "JSON", "1.7 KB", "11 月 23 日 09:18"
+    ],
+    "sourceHtml": "<section class=\"view files-view\" data-view=\"files\" aria-label=\"文件\">\n        <div class=\"files-scroll\"><div class=\"files-head\"><h1>文件</h1><span class=\"spacer\"></span><button class=\"upload\" type=\"button\" data-command=\"upload\"><svg class=\"i sm\"><use href=\"#i-upload\"/></svg>上传</button></div><div class=\"file-grid\"><button class=\"file-card\" type=\"button\" data-file=\"UI 打磨清单\"><span class=\"file-icon\">MD</span><span class=\"file-size\">8.4 KB</span><span class=\"file-main\"><strong>UI 打磨清单</strong><span>11 月 27 日 14:32</span></span></button><button class=\"file-card\" type=\"button\" data-file=\"设计方向\"><span class=\"file-icon\">MD</span><span class=\"file-size\">4.1 KB</span><span class=\"file-main\"><strong>设计方向</strong><span>11 月 26 日 18:40</span></span></button><button class=\"file-card\" type=\"button\" data-file=\"界面截图\"><span class=\"file-icon\">PNG</span><span class=\"file-size\">248 KB</span><span class=\"file-main\"><strong>界面截图</strong><span>11 月 24 日 21:05</span></span></button><button class=\"file-card\" type=\"button\" data-file=\"发布记录\"><span class=\"file-icon\">JSON</span><span class=\"file-size\">1.7 KB</span><span class=\"file-main\"><strong>发布记录</strong><span>11 月 23 日 09:18</span></span></button></div></div>\n      </section>"
+  },
+  "taskDetailOverlay": {
+    "sourceLines": {
+      "domShell": "822-823",
+      "contentFunction": "1213",
+      "openFunction": "1293",
+      "closeFunction": "1294",
+      "stopCommand": "1351",
+      "escapeAndFocusTrap": "1452-1463"
+    },
+    "trigger": {
+      "selector": "[data-sheet=\"task\"]",
+      "action": "点击进行中任务卡",
+      "result": "打开任务详情底部弹层"
+    },
+    "title": "任务详情",
+    "domOrder": [
+      { "order": 1, "tag": "button", "id": "scrim", "class": "scrim", "attrs": { "type": "button", "data-close-sheet": "", "aria-label": "关闭弹层", "aria-hidden": "true", "tabindex": "-1" }, "stateWhenOpen": "class=scrim open; aria-hidden=false; tabIndex=0" },
+      { "order": 2, "tag": "section", "id": "sheet", "class": "sheet", "attrs": { "role": "dialog", "aria-modal": "true", "aria-labelledby": "sheetTitle", "aria-hidden": "true", "inert": "" }, "stateWhenOpen": "class=sheet open; aria-hidden=false; inert=false", "children": [
+        { "order": 3, "tag": "div", "class": "grab" },
+        { "order": 4, "tag": "div", "class": "sheet-head", "children": [
+          { "order": 5, "tag": "h2", "id": "sheetTitle", "text": "任务详情" },
+          { "order": 6, "tag": "button", "attrs": { "type": "button", "data-close-sheet": "", "aria-label": "关闭" }, "children": [
+            { "order": 7, "tag": "svg", "class": "i sm", "child": { "tag": "use", "href": "#i-close" } }
+          ] }
+        ] },
+        { "order": 8, "tag": "div", "id": "sheetBody", "class": "sheet-body", "children": [
+          { "order": 9, "tag": "div", "class": "memory-item", "style": "padding:4px 0 16px", "children": [
+            { "order": 10, "tag": "div", "class": "memory-type", "text": "Reviewer · 运行中" },
+            { "order": 11, "tag": "h3", "text": "审阅界面层级" },
+            { "order": 12, "tag": "p", "text": "检查文案、功能入口、键盘避让和弹层尺寸。" },
+            { "order": 13, "tag": "div", "class": "memory-source", "text": "已运行 6 分钟 · 3 条风险" }
+          ] },
+          { "order": 14, "tag": "div", "class": "setting-list", "children": [
+            { "order": 15, "tag": "div", "class": "setting-row", "children": [
+              { "order": 16, "tag": "textNode", "text": "执行者" },
+              { "order": 17, "tag": "span", "class": "value", "text": "Reviewer" }
+            ] },
+            { "order": 18, "tag": "div", "class": "setting-row", "children": [
+              { "order": 19, "tag": "textNode", "text": "当前步骤" },
+              { "order": 20, "tag": "span", "class": "value", "text": "检查输入区" }
+            ] },
+            { "order": 21, "tag": "div", "class": "setting-row", "children": [
+              { "order": 22, "tag": "textNode", "text": "结果回传" },
+              { "order": 23, "tag": "span", "class": "value", "text": "等待完成" }
+            ] }
+          ] },
+          { "order": 24, "tag": "button", "class": "small-btn", "style": "width:100%;margin-top:14px", "attrs": { "type": "button", "data-command": "cancel-task" }, "text": "停止任务", "icon": null }
+        ] }
+      ] }
+    ],
+    "contentTemplateLiteral": "<div class=\"memory-item\" style=\"padding:4px 0 16px\"><div class=\"memory-type\">Reviewer · 运行中</div><h3>审阅界面层级</h3><p>检查文案、功能入口、键盘避让和弹层尺寸。</p><div class=\"memory-source\">已运行 6 分钟 · 3 条风险</div></div><div class=\"setting-list\"><div class=\"setting-row\">执行者<span class=\"value\">Reviewer</span></div><div class=\"setting-row\">当前步骤<span class=\"value\">检查输入区</span></div><div class=\"setting-row\">结果回传<span class=\"value\">等待完成</span></div></div><button class=\"small-btn\" type=\"button\" style=\"width:100%;margin-top:14px\" data-command=\"cancel-task\">停止任务</button>",
+    "copyInventory": [
+      "任务详情", "关闭", "Reviewer · 运行中", "审阅界面层级", "检查文案、功能入口、键盘避让和弹层尺寸。", "已运行 6 分钟 · 3 条风险", "执行者", "Reviewer", "当前步骤", "检查输入区", "结果回传", "等待完成", "停止任务"
+    ],
+    "openBehavior": [
+      "记录当前 document.activeElement 到 state.sheetTrigger",
+      "setKeyboard(false); closeAttachSheet()",
+      "移除 image-preview 相关 class",
+      "title 设为 任务详情，sheetBody.innerHTML 设为 taskContent()",
+      "sheet 添加 open；aria-hidden=false；inert=false",
+      "scrim 添加 open；aria-hidden=false；tabIndex=0",
+      "phone 添加 sheet-open",
+      "聚焦 sheet 内 data-close-sheet 按钮，preventScroll=true",
+      "setNavHidden(true)：底部导航 inert=true 且 aria-hidden=true",
+      "setBackgroundInert(true)：所有 .view、底部导航、identity、composer-dock 设置 inert=true",
+      "双 requestAnimationFrame 后将 phone.scrollTop=0，并恢复 window 滚动位置"
+    ],
+    "closeBehavior": [
+      "移除 sheet open；aria-hidden=true；inert=true",
+      "移除 scrim open；aria-hidden=true；tabIndex=-1",
+      "phone 移除 sheet-open",
+      "setBackgroundInert(false)",
+      "setNavHidden(state.keyboard)",
+      "焦点回到 state.sheetTrigger，preventScroll=true",
+      "关闭入口：关闭按钮、scrim、Escape",
+      "Tab/Shift+Tab 在 sheet 内可聚焦元素之间循环"
+    ],
+    "stopBehavior": {
+      "command": "cancel-task",
+      "toast": "任务已停止",
+      "then": "closeSheet()",
+      "doesNotChange": ["进行中计数", "运行中任务卡", "任务详情数据", "定时任务开关"]
+    }
+  },
+  "toast": {
+    "sourceLines": {
+      "dom": "864",
+      "css": "653-655",
+      "function": "935"
+    },
+    "element": {
+      "tag": "div",
+      "id": "toast",
+      "class": "toast",
+      "role": "status",
+      "ariaLive": "polite"
+    },
+    "behavior": {
+      "show": "textContent=message；添加 show class",
+      "durationMs": 2200,
+      "repeat": "clearTimeout(state.toastTimer) 后重新计时",
+      "afterTimeout": "仅移除 show class；不清空 textContent",
+      "clickToDismiss": false,
+      "pointerEvents": "none",
+      "position": "absolute; left:50%; bottom:74px; transform:translate(-50%,10px)",
+      "shownTransform": "translate(-50%,0)",
+      "zIndex": 40
+    },
+    "messages": [
+      { "id": "create-task", "page": "tasks", "trigger": "点击新建任务", "text": "已打开添加定时任务入口" },
+      { "id": "task-toggle-on", "page": "tasks", "trigger": "定时任务开关切换到开", "text": "定时任务已开启" },
+      { "id": "task-toggle-off", "page": "tasks", "trigger": "定时任务开关切换到关", "text": "定时任务已关闭" },
+      { "id": "stop-task", "page": "task-detail", "trigger": "点击停止任务", "text": "任务已停止" },
+      { "id": "upload", "page": "files", "trigger": "点击上传", "text": "已模拟上传入口" },
+      { "id": "select-ui-polish-checklist", "page": "files", "trigger": "点击 UI 打磨清单", "text": "已选择 UI 打磨清单" },
+      { "id": "select-design-direction", "page": "files", "trigger": "点击 设计方向", "text": "已选择 设计方向" },
+      { "id": "select-ui-screenshot", "page": "files", "trigger": "点击 界面截图", "text": "已选择 界面截图" },
+      { "id": "select-release-record", "page": "files", "trigger": "点击 发布记录", "text": "已选择 发布记录" }
+    ]
+  },
+  "demonstrationInteractions": [
+    {
+      "id": "nav-to-tasks",
+      "page": "shell/tasks",
+      "trigger": "点击底部导航任务按钮",
+      "handler": "switchView('tasks')",
+      "toast": null,
+      "effects": ["tasks view 添加 active", "其他 view 移除 active", "任务导航添加 active 与 aria-current=page", "showSettingsMain()", "closeSheet()", "closeAttachSheet()"]
+    },
+    {
+      "id": "nav-to-files",
+      "page": "shell/files",
+      "trigger": "点击底部导航文件按钮",
+      "handler": "switchView('files')",
+      "toast": null,
+      "effects": ["files view 添加 active", "其他 view 移除 active", "文件导航添加 active 与 aria-current=page", "showSettingsMain()", "closeSheet()", "closeAttachSheet()"]
+    },
+    {
+      "id": "create-task",
+      "page": "tasks",
+      "trigger": "点击 aria-label=新建任务",
+      "handler": "runCommand('add-task')",
+      "toast": "已打开添加定时任务入口",
+      "effects": ["closeSheet()", "仅显示 Toast；不打开表单或新增任务"]
+    },
+    {
+      "id": "open-task-detail",
+      "page": "tasks",
+      "trigger": "点击进行中任务卡",
+      "handler": "openSheet('task')",
+      "toast": null,
+      "effects": ["打开任务详情弹层", "底部导航隐藏并 inert", "背景 inert", "焦点移到关闭按钮"]
+    },
+    {
+      "id": "close-task-detail",
+      "page": "task-detail",
+      "trigger": "点击关闭按钮、scrim 或按 Escape",
+      "handler": "closeSheet()",
+      "toast": null,
+      "effects": ["关闭弹层", "恢复背景与底部导航", "焦点返回运行中任务卡"]
+    },
+    {
+      "id": "stop-task",
+      "page": "task-detail",
+      "trigger": "点击停止任务",
+      "handler": "runCommand('cancel-task')",
+      "toast": "任务已停止",
+      "effects": ["closeSheet()", "不修改任务卡或计数"]
+    },
+    {
+      "id": "toggle-morning",
+      "page": "tasks",
+      "trigger": "点击切换早报摘要",
+      "handler": "切换 button.classList.toggle('on')",
+      "defaultOn": true,
+      "firstClick": { "on": false, "toast": "定时任务已关闭" },
+      "secondClick": { "on": true, "toast": "定时任务已开启" },
+      "doesNotUpdate": ["role", "aria-checked", "state 对象"]
+    },
+    {
+      "id": "toggle-daily",
+      "page": "tasks",
+      "trigger": "点击切换整理今天的选择",
+      "handler": "切换 button.classList.toggle('on')",
+      "defaultOn": false,
+      "firstClick": { "on": true, "toast": "定时任务已开启" },
+      "secondClick": { "on": false, "toast": "定时任务已关闭" },
+      "doesNotUpdate": ["role", "aria-checked", "state 对象"]
+    },
+    {
+      "id": "select-file-ui-polish-checklist",
+      "page": "files",
+      "trigger": "点击 UI 打磨清单 文件卡",
+      "handler": "toast(`已选择 ${file.dataset.file}`)",
+      "toast": "已选择 UI 打磨清单",
+      "effects": ["仅显示 Toast；不打开文件、不增加选中态"]
+    },
+    {
+      "id": "select-file-design-direction",
+      "page": "files",
+      "trigger": "点击 设计方向 文件卡",
+      "handler": "toast(`已选择 ${file.dataset.file}`)",
+      "toast": "已选择 设计方向",
+      "effects": ["仅显示 Toast；不打开文件、不增加选中态"]
+    },
+    {
+      "id": "select-file-ui-screenshot",
+      "page": "files",
+      "trigger": "点击 界面截图 文件卡",
+      "handler": "toast(`已选择 ${file.dataset.file}`)",
+      "toast": "已选择 界面截图",
+      "effects": ["仅显示 Toast；不打开文件、不增加选中态"]
+    },
+    {
+      "id": "select-file-release-record",
+      "page": "files",
+      "trigger": "点击 发布记录 文件卡",
+      "handler": "toast(`已选择 ${file.dataset.file}`)",
+      "toast": "已选择 发布记录",
+      "effects": ["仅显示 Toast；不打开文件、不增加选中态"]
+    },
+    {
+      "id": "upload",
+      "page": "files",
+      "trigger": "点击上传",
+      "handler": "runCommand('upload')",
+      "toast": "已模拟上传入口",
+      "effects": ["closeSheet()", "仅显示 Toast；不出现文件选择器"]
+    },
+    {
+      "id": "page-transition-slide",
+      "page": "shell/tasks/files",
+      "trigger": "已在设置中启用平移动效时切换任务/文件页",
+      "handler": "switchView(view)",
+      "toast": null,
+      "effects": ["260ms viewInNext/viewInPrev/viewOutNext/viewOutPrev 动画", "280ms 后清理 animating/leaving class"]
+    },
+    {
+      "id": "hover-and-active",
+      "page": "tasks/files",
+      "trigger": "hover 或按下文件卡/已完成行",
+      "handler": "CSS",
+      "toast": null,
+      "effects": ["hover 背景变为 var(--soft)", "文件卡按下 scale(.98)"]
+    }
+  ],
+  "stableTestIDs": {
+    "convention": "沿用 manifest：ownerId:elementId；重复元素追加 itemId",
+    "alreadyDefinedByManifest": [
+      "shell:bottom-nav", "shell:nav-tasks", "shell:nav-files",
+      "tasks:header", "tasks:create", "tasks:running-task", "tasks:completed-task", "tasks:scheduled-task", "tasks:schedule-row", "tasks:schedule-toggle",
+      "files:header", "files:upload", "files:file-grid", "files:file-card",
+      "task-detail:status", "task-detail:goal", "task-detail:result", "task-detail:stop",
+      "toast:message"
+    ],
+    "recommendedAdditional": {
+      "shell": [
+        "shell:nav-chat", "shell:nav-settings"
+      ],
+      "tasks": [
+        "tasks:title", "tasks:section-running", "tasks:running-count", "tasks:running-task:agent-badge", "tasks:running-task:title", "tasks:running-task:subtitle",
+        "tasks:section-completed", "tasks:completed-count", "tasks:completed-task:agent-badge", "tasks:completed-task:title", "tasks:completed-task:subtitle",
+        "tasks:section-scheduled", "tasks:schedule-list",
+        "tasks:schedule-row:morning-brief", "tasks:schedule-time:morning-brief", "tasks:schedule-name:morning-brief", "tasks:schedule-toggle:morning-brief",
+        "tasks:schedule-row:daily-choices", "tasks:schedule-time:daily-choices", "tasks:schedule-name:daily-choices", "tasks:schedule-toggle:daily-choices"
+      ],
+      "files": [
+        "files:title",
+        "files:file-card:ui-polish-checklist", "files:file-card:ui-polish-checklist:icon", "files:file-card:ui-polish-checklist:title", "files:file-card:ui-polish-checklist:size", "files:file-card:ui-polish-checklist:date",
+        "files:file-card:design-direction", "files:file-card:design-direction:icon", "files:file-card:design-direction:title", "files:file-card:design-direction:size", "files:file-card:design-direction:date",
+        "files:file-card:ui-screenshot", "files:file-card:ui-screenshot:icon", "files:file-card:ui-screenshot:title", "files:file-card:ui-screenshot:size", "files:file-card:ui-screenshot:date",
+        "files:file-card:release-record", "files:file-card:release-record:icon", "files:file-card:release-record:title", "files:file-card:release-record:size", "files:file-card:release-record:date"
+      ],
+      "task-detail": [
+        "task-detail:sheet", "task-detail:title", "task-detail:close", "task-detail:scrim", "task-detail:status", "task-detail:goal", "task-detail:description", "task-detail:runtime-risk",
+        "task-detail:executor-row", "task-detail:executor-value", "task-detail:step-row", "task-detail:step-value", "task-detail:result-row", "task-detail:result-value", "task-detail:stop"
+      ],
+      "toast": [
+        "toast", "toast:message"
+      ]
+    },
+    "rules": [
+      "不要用可见文案或数组下标作为主 testID",
+      "重复行/卡使用 manifest itemIds：morning-brief、daily-choices、ui-polish-checklist、design-direction、ui-screenshot、release-record",
+      "父容器与子元素分别保留 testID，便于断言顺序、数量和文案",
+      "Toast 使用 toast:message 断言精确文本"
+    ]
+  },
+  "manifestDiscrepancies": [
+    {
+      "id": "viewport-height",
+      "manifest": "viewport.height=844",
+      "template": "手机外框 height 最大 824px，含 8px border；内容高度最大 808px",
+      "resolution": "按冻结模板保留 824/808；manifest 数值作为产品视图声明另存"
+    },
+    {
+      "id": "chat-nav-label",
+      "manifest": "shell nav-chat label=聊天",
+      "template": "底部导航 aria-label=对话",
+      "resolution": "任务/文件页底部导航第 1 项逐字采用 对话"
+    },
+    {
+      "id": "toast-close",
+      "manifest": "toast close=2.2 秒自动消失或点击",
+      "template": "仅 2200ms 自动消失；.toast pointer-events:none 且无点击关闭处理",
+      "resolution": "保留不可点击关闭的实际行为"
+    },
+    {
+      "id": "daily-scenario-label",
+      "manifest": "tasks scenario toggle-daily label=切换每日整理",
+      "template": "定时任务名称为 整理今天的选择，aria-label 为 切换整理今天的选择",
+      "resolution": "逐字采用模板文案"
+    },
+    {
+      "id": "task-detail-status",
+      "manifest": "task-detail:status label=运行中",
+      "template": "实际文本为 Reviewer · 运行中",
+      "resolution": "逐字采用 Reviewer · 运行中"
+    },
+    {
+      "id": "task-detail-result",
+      "manifest": "task-detail:result label=任务结果",
+      "template": "实际行名为 结果回传，值为 等待完成",
+      "resolution": "逐字采用 结果回传 / 等待完成"
+    },
+    {
+      "id": "task-detail-stop-icon",
+      "manifest": "task-detail:stop icon=stop",
+      "template": "停止任务按钮只有文字，无 SVG 图标",
+      "resolution": "保留无图标按钮"
+    },
+    {
+      "id": "task-detail-escape",
+      "manifest": "task-detail close=点击遮罩或关闭",
+      "template": "还支持 Escape 关闭，并带 Tab 焦点循环",
+      "resolution": "补充 Escape 与焦点行为"
+    },
+    {
+      "id": "wallpaper-initial-attribute",
+      "manifest": "shell 默认壁纸未在该页摘要中逐字说明",
+      "template": "HTML 初始 data-wallpaper=default，但初始化脚本立即 setWallpaper('light')",
+      "resolution": "运行时默认按 light 壁纸记录"
+    }
+  ],
+  "templateDefectsToPreserve": [
+    {
+      "id": "phone-viewport-mismatch",
+      "evidence": "HTML .phone height:min(824px,...)；manifest viewport.height=844",
+      "preserve": "外框 824px、border 8px、内容 808px，不改为 844px"
+    },
+    {
+      "id": "muted-equals-ink",
+      "evidence": ":root 与 dark 均定义 --mut: var(--ink)",
+      "preserve": "次要文字与主文字同色，不自行增强对比"
+    },
+    {
+      "id": "hardcoded-light-colors",
+      "evidence": ".upload、.setting-list、.setting-row、.setting-row .value、.bottom-nav 使用 #ffffff/#151715",
+      "preserve": "深色主题下这些区域仍按模板保持浅色/黑字"
+    },
+    {
+      "id": "toggle-a11y-state-missing",
+      "evidence": "定时任务 toggle 无 role=switch、无 aria-checked；脚本只切换 on class",
+      "preserve": "不自动补 aria-checked 或角色，测试应以 class 与 Toast 验证"
+    },
+    {
+      "id": "create-task-placeholder",
+      "evidence": "新建任务只调用 toast('已打开添加定时任务入口')",
+      "preserve": "不打开表单、不新增任务"
+    },
+    {
+      "id": "upload-placeholder",
+      "evidence": "上传只调用 toast('已模拟上传入口')",
+      "preserve": "不出现文件选择器、不上传文件"
+    },
+    {
+      "id": "file-select-placeholder",
+      "evidence": "文件卡只调用 toast(`已选择 ${file.dataset.file}`)",
+      "preserve": "不打开文件、不显示持久选中态"
+    },
+    {
+      "id": "stop-task-no-state-change",
+      "evidence": "cancel-task 只 Toast 后 closeSheet()",
+      "preserve": "进行中计数、任务卡与详情数据不变"
+    },
+    {
+      "id": "tasks-reuse-files-classes",
+      "evidence": "任务 section 使用 files-view/files-scroll/files-head",
+      "preserve": "类名与结构原样复用，不改名为 task-*"
+    },
+    {
+      "id": "task-detail-reuses-memory-styles",
+      "evidence": "taskContent() 使用 memory-item/memory-type/memory-source",
+      "preserve": "任务详情视觉继续复用记忆条目样式"
+    },
+    {
+      "id": "file-icons-are-text",
+      "evidence": "file-icon 子节点为 MD/PNG/JSON 文本",
+      "preserve": "不替换为 SVG 或图片图标"
+    },
+    {
+      "id": "heading-line-height-unspecified",
+      "evidence": ".files-head h1 未声明 line-height/height；.upload 仅 min-height:36px",
+      "preserve": "保留浏览器 normal 行高与内容驱动尺寸，不补固定值"
+    },
+    {
+      "id": "toast-not-click-dismissible",
+      "evidence": ".toast pointer-events:none；无 toast 点击监听",
+      "preserve": "只能等待 2200ms 自动消失"
+    },
+    {
+      "id": "completed-row-not-interactive",
+      "evidence": "已完成任务使用 div.recent-row，无 button/role/tabindex/data 属性",
+      "preserve": "已完成任务不可点击、无指针样式"
+    },
+    {
+      "id": "font-scale-partial",
+      "evidence": "--font-scale 仅用于 task-name、file-main strong、部分详情正文等；标题与多数辅助文案不缩放",
+      "preserve": "不扩大字号缩放覆盖范围"
+    }
+  ],
+  "verification": {
+    "htmlSha256MatchesManifest": true,
+    "manifestSha256": "8af162c0da5406166b2a9e1feeee555806d290f88057bca5f41fd8f47d908e3b",
+    "expectedCounts": {
+      "tasksSurfaceCards": 3,
+      "tasksDataRows": 4,
+      "tasksScheduledRows": 2,
+      "filesCards": 4,
+      "filesGridColumns": 2,
+      "filesGridRows": 2,
+      "toastMessagesForTasksAndFiles": 9
+    },
+    "postWriteResults": [
+      "JSON.parse: PASS",
+      "tasksPage.surfaceCards.length === 3: PASS",
+      "tasksPage.defaultState.dataRowCount === 4: PASS",
+      "filesPage.fileCards.length === 4: PASS",
+      "toast.messages.length === 9: PASS",
+      "all fileCards contain title/type/size/date/iconText/toast: PASS",
+      "125 CSS rules and all custom properties match frozen HTML: PASS",
+      "tasks/files sourceHtml and taskContent template literal match frozen HTML: PASS"
+    ]
+  }
+}

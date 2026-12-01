@@ -121,43 +121,46 @@ const completedAnimation = {
 jest.spyOn(Animated, 'timing').mockImplementation(() => completedAnimation);
 
 describe('蓝鸟 v7 新壳', () => {
-  it('聊天首屏 + 底部导航 + 主页区块 + 设置弹层 + 进度推进（mock 数据）', async () => {
+  it('聊天首屏 + 四 Tab + 独立任务页 + 内联设置页', async () => {
     const utils = await render(<BluebirdApp />);
 
     // 默认落在聊天页：身份胶囊 + 占位输入条
     await waitFor(() => {
       expect(utils.getByPlaceholderText('与 Bluebird 对话…')).toBeTruthy();
     });
-    expect(utils.getAllByText('Bluebird').length).toBeGreaterThan(0);
+    expect(utils.getByLabelText('打开 Bluebird 资料')).toBeTruthy();
 
-    // 底部导航三键
-    expect(utils.getByText('主页')).toBeTruthy();
-    expect(utils.getByText('聊天')).toBeTruthy();
-    expect(utils.getByText('设置')).toBeTruthy();
+    // 底部导航为无文字图标，顺序固定为对话/任务/文件/设置
+    expect(utils.getByTestId('nav-tab-chat')).toBeTruthy();
+    expect(utils.getByTestId('nav-tab-tasks')).toBeTruthy();
+    expect(utils.getByTestId('nav-tab-settings')).toBeTruthy();
     expect(utils.getByTestId('nav-tab-files')).toBeTruthy();
 
-    // 切主页：入口卡 / 双卡 / 对话记录都在；任务两段在无任务时整段隐藏（不展示假数据）
-    fireEvent.press(utils.getByText('主页'));
+    // 切任务页：真实任务分组与新建入口可见，空态不伪造任务
+    fireEvent.press(utils.getByTestId('nav-tab-tasks'));
     await waitFor(() => {
-      expect(utils.getByText('创建面板')).toBeTruthy();
-      expect(utils.getByText('任务 · 定时')).toBeTruthy();
-      expect(utils.getByText('对话记录')).toBeTruthy();
+      expect(utils.getByText('任务')).toBeTruthy();
+      expect(utils.getByLabelText('新建任务')).toBeTruthy();
+      expect(utils.getByText('进行中')).toBeTruthy();
+      expect(utils.getByText('已完成')).toBeTruthy();
+      expect(utils.getByText('定时任务')).toBeTruthy();
     });
-    expect(utils.queryByText('进行中的任务')).toBeNull();
-    expect(utils.queryByText('已完成任务')).toBeNull();
 
-    // 设置弹层：主要行可见（命名纪律：无「主控」、无「Bot」后缀）
-    fireEvent.press(utils.getByText('设置'));
+    // 设置页：主要入口可见（命名纪律：无「主控」、无「Bot」后缀）
+    fireEvent.press(utils.getByTestId('nav-tab-settings'));
     await waitFor(() => {
-      expect(utils.getByText('切换账号')).toBeTruthy();
-      expect(utils.getByText('系统监控')).toBeTruthy();
-      expect(utils.getByText('退出登录')).toBeTruthy();
+      expect(utils.getByLabelText('打开账号')).toBeTruthy();
+      expect(utils.getByLabelText('打开系统')).toBeTruthy();
+      expect(utils.getByLabelText('退出登录')).toBeTruthy();
     });
 
     // 假数据守卫：mock 任务已清空（真实任务由 R3 的 /agent-tasks 驱动），
     // 验证「进行中的任务」分区不复活、历史假百分比不可见
     expect(utils.queryByText('进行中的任务')).toBeNull();
     expect(utils.queryByText('62%')).toBeNull();
+
+    fireEvent.press(utils.getByLabelText('关闭设置'));
+    await waitFor(() => expect(utils.getByLabelText('新建任务')).toBeTruthy());
   });
 
   it('文件页位于最右侧，切换后保留聊天并要求二次确认删除', async () => {

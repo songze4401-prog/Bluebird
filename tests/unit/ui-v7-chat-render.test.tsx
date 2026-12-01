@@ -56,7 +56,10 @@ function scriptChat(overrides: {
   };
 }
 
-async function renderChat(chat: ChatSessionApi) {
+async function renderChat(
+  chat: ChatSessionApi,
+  attachmentOverrides: Partial<React.ComponentProps<typeof ChatScreen>['attachments']> = {}
+) {
   return render(
     <UiStateProvider>
       <ChatScreen
@@ -71,6 +74,7 @@ async function renderChat(chat: ChatSessionApi) {
           pickImage: async () => undefined,
           pickSticker: async () => null,
           removeAttachment: () => undefined,
+          ...attachmentOverrides,
         }}
         sessionId="test-session"
       />
@@ -149,8 +153,8 @@ describe('v7 聊天屏渲染契约', () => {
     ];
     const utils = await renderChat(scriptChat({ messages }));
 
-    // 兜底路径必须走完整解析：标记 → 真图，原文绝不透出（BUG-03 硬红线）
-    expect(utils.getAllByLabelText('表情包').length).toBeGreaterThan(0);
+    // 兜底路径必须走完整解析：无仓库元数据时给出失效占位，原文绝不透出（BUG-03 硬红线）
+    expect(utils.getByText('表情包已失效')).toBeTruthy();
     expect(utils.queryByText(/sticker:xyz-789/)).toBeNull();
     expect(utils.queryByText(/\[sticker:/)).toBeNull();
   });
@@ -189,6 +193,40 @@ describe('v7 聊天屏渲染契约', () => {
 
     expect(utils.getByText('✓')).toBeTruthy();
     expect(utils.getByText('memory_search · 命中 2 条')).toBeTruthy();
+  });
+
+  it('加号打开底部附件面板，拍照接入相机、图片接入相册、语音入口可见', async () => {
+    const pickImage = jest.fn(async () => undefined);
+    const utils = await renderChat(scriptChat({ messages: [] }), { pickImage });
+
+    fireEvent.press(utils.getByLabelText('更多选项'));
+    await waitFor(() => expect(utils.getByText('拍照')).toBeTruthy());
+    expect(utils.getByLabelText('图片')).toBeTruthy();
+    expect(utils.getByText('文件')).toBeTruthy();
+    expect(utils.getByLabelText('语音输入')).toBeTruthy();
+
+    fireEvent.press(utils.getByLabelText('拍照'));
+    expect(pickImage).toHaveBeenCalledWith('camera');
+  });
+
+  it('真实工具回执推导来源标签，未知工具不伪造来源', async () => {
+    const messages: Message[] = [
+      {
+        id: 'a1',
+        role: 'assistant',
+        content: '已结合记忆和工作区内容回答。',
+        toolSteps: [
+          { name: 'memory_search', ok: true, summary: '命中 1 条', running: false },
+          { name: 'workspace_read', ok: true, summary: '读取 note.md', running: false },
+          { name: 'unknown_tool', ok: true, summary: '未知', running: false },
+        ],
+      },
+    ];
+    const utils = await renderChat(scriptChat({ messages }));
+
+    expect(utils.getByLabelText('来源：记忆')).toBeTruthy();
+    expect(utils.getByLabelText('来源：工作区')).toBeTruthy();
+    expect(utils.queryByLabelText('来源：未知')).toBeNull();
   });
 
   it('任务书接法 a：待确认写入行渲染，确认按钮调 confirmWorkspaceWrite', async () => {

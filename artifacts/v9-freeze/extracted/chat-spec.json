@@ -1,0 +1,793 @@
+{
+  "schemaVersion": 1,
+  "title": "Bluebird v9 聊天页冻结实现规格",
+  "source": {
+    "html": "C:/Users/Administrator/Documents/Qoder/2026-10-27/975cfd2c/Bluebird/artifacts/v9-freeze/reference/bluebird-main-v9-polish.html",
+    "htmlSha256": "301a1a0f111ef348cb26cc432b1ae64724909fd061a2c443f54c599e549977f8",
+    "manifest": "C:/Users/Administrator/Documents/Qoder/2026-10-27/975cfd2c/Bluebird/app/v9/ui-manifest.ts",
+    "manifestSha256": "8af162c0da5406166b2a9e1feeee555806d290f88057bca5f41fd8f47d908e3b",
+    "analysisMode": "只读；未修改 app/、components/ 或 tests/"
+  },
+  "viewportAndShell": {
+    "manifestViewport": { "width": 390, "height": 844, "unit": "dp" },
+    "htmlPhone": {
+      "selector": ".phone",
+      "width": "min(390px, calc(100vw - 40px))",
+      "height": "min(824px, calc(100vh - 68px)); fallback uses 100dvh",
+      "border": "8px solid #111311",
+      "borderRadius": "44px",
+      "boxSizing": "border-box",
+      "note": "模板实际手机外框高度为 824px，且 8px border 包含在高度内；与 manifest 的 844px 视图高度不同，按模板保留。"
+    },
+    "statusBar": { "height": 30, "padding": "0 24px", "fontSize": 11, "fontWeight": 750 },
+    "app": { "position": "relative", "zIndex": 1, "flex": 1, "minHeight": 0, "display": "flex", "flexDirection": "column" },
+    "bottomNav": {
+      "position": "absolute",
+      "zIndex": 6,
+      "left": 18,
+      "right": 18,
+      "bottom": 14,
+      "height": 49,
+      "padding": 6,
+      "gap": 2,
+      "borderRadius": 999,
+      "background": "#ffffff",
+      "color": "#151715",
+      "itemHeight": 37,
+      "itemIcon": { "width": 23, "height": 23, "strokeWidth": 1.9 },
+      "order": ["对话", "任务", "文件", "设置"]
+    }
+  },
+  "css": {
+    "customProperties": {
+      ":root": {
+        "--bg": "#f7f7f5",
+        "--surface": "#ffffff",
+        "--card": "#151715",
+        "--on": "#ffffff",
+        "--ink": "#151715",
+        "--sec": "var(--ink)",
+        "--mut": "var(--ink)",
+        "--soft": "#efefec",
+        "--line": "rgba(21, 23, 21, 0.09)",
+        "--up": "#2f7d50",
+        "--down": "#b23a2f",
+        "--warn": "#8a5d18",
+        "--sh-lg": "0 14px 34px rgba(21, 23, 21, 0.08), 0 2px 8px rgba(21, 23, 21, 0.04)",
+        "--sh-md": "0 7px 18px rgba(21, 23, 21, 0.07), 0 1px 4px rgba(21, 23, 21, 0.04)",
+        "--sh-card": "0 12px 28px rgba(21, 23, 21, 0.18), 0 2px 8px rgba(21, 23, 21, 0.1)",
+        "--font": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif",
+        "--font-scale": "1"
+      },
+      "[data-theme=\"dark\"]": {
+        "--bg": "#17181a",
+        "--surface": "#222427",
+        "--card": "#ecece7",
+        "--on": "#17181a",
+        "--ink": "#f1f1ec",
+        "--sec": "var(--ink)",
+        "--mut": "var(--ink)",
+        "--soft": "#2b2d30",
+        "--line": "rgba(241, 241, 236, 0.1)",
+        "--up": "#74c795",
+        "--down": "#ff8c7c",
+        "--warn": "#e4bd78",
+        "--sh-lg": "0 16px 38px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.2)",
+        "--sh-md": "0 8px 20px rgba(0, 0, 0, 0.24), 0 1px 4px rgba(0, 0, 0, 0.18)",
+        "--sh-card": "0 14px 32px rgba(0, 0, 0, 0.34), 0 2px 8px rgba(0, 0, 0, 0.22)"
+      }
+    },
+    "rules": [
+      { "sourceLines": "39-48", "selector": "*", "declarations": "box-sizing: border-box;" },
+      { "sourceLines": "40", "selector": "[hidden]", "declarations": "display: none !important;" },
+      { "sourceLines": "41-42", "selector": "html, body", "declarations": "margin: 0; min-height: 100%; overflow: hidden; scrollbar-width: none !important; -ms-overflow-style: none !important;" },
+      { "sourceLines": "42", "selector": "html::-webkit-scrollbar, body::-webkit-scrollbar", "declarations": "display: none !important; width: 0 !important; height: 0 !important;" },
+      { "sourceLines": "43-47", "selector": "body", "declarations": "font-family: var(--font); background: #e7e7e2;" },
+      { "sourceLines": "44", "selector": "button, input, textarea", "declarations": "font: inherit; color: inherit;" },
+      { "sourceLines": "45-46", "selector": "button", "declarations": "cursor: pointer;" },
+      { "sourceLines": "46", "selector": "button:disabled", "declarations": "cursor: default; opacity: .45;" },
+      { "sourceLines": "47", "selector": "button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible, .message:focus-visible", "declarations": "outline: 3px solid var(--up); outline-offset: 3px;" },
+      { "sourceLines": "48", "selector": "::selection", "declarations": "background: var(--card); color: var(--on);" },
+      { "sourceLines": "51-52", "selector": "*", "declarations": "scrollbar-width: none; -ms-overflow-style: none;" },
+      { "sourceLines": "52", "selector": "*::-webkit-scrollbar, .thread::-webkit-scrollbar, .files-scroll::-webkit-scrollbar, .sheet-body::-webkit-scrollbar, .drawer-scroll::-webkit-scrollbar", "declarations": "display: none !important; width: 0 !important; height: 0 !important;" },
+      { "sourceLines": "57", "selector": ".phone", "declarations": "position: relative; isolation: isolate; width: min(390px, calc(100vw - 40px)); height: min(824px, calc(100vh - 68px)); height: min(824px, calc(100dvh - 68px)); min-height: 0; overflow: hidden; overflow: clip; display: flex; flex-direction: column; border: 8px solid #111311; border-radius: 44px; background: var(--bg); box-shadow: 0 30px 70px rgba(21,23,21,.24), 0 0 0 1px rgba(255,255,255,.16) inset; color: var(--ink);" },
+      { "sourceLines": "58", "selector": ".wallpaper-layer", "declarations": "position: absolute; z-index: 0; inset: 0; background: var(--bg); background-position: center; background-size: cover; pointer-events: none;" },
+      { "sourceLines": "62", "selector": ".statusbar", "declarations": "position: relative; z-index: 2; height: 30px; flex: none; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; font-size: 11px; font-weight: 750;" },
+      { "sourceLines": "63", "selector": ".status-icons", "declarations": "display: flex; align-items: center; gap: 5px; font-size: 9px; letter-spacing: 1px;" },
+      { "sourceLines": "64", "selector": ".app", "declarations": "position: relative; z-index: 1; flex: 1; min-height: 0; display: flex; flex-direction: column;" },
+      { "sourceLines": "88-90", "selector": ".view", "declarations": "position: absolute; inset: 0; display: none; min-height: 0;" },
+      { "sourceLines": "89", "selector": ".view.active", "declarations": "display: flex; z-index: 3;" },
+      { "sourceLines": "95-96", "selector": ".i", "declarations": "width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round;" },
+      { "sourceLines": "96", "selector": ".i.sm", "declarations": "width: 16px; height: 16px;" },
+      { "sourceLines": "97", "selector": ".thread, .home-scroll, .files-scroll, .sheet-body, .attach-recent", "declarations": "scrollbar-width: none;" },
+      { "sourceLines": "98", "selector": ".thread::-webkit-scrollbar, .home-scroll::-webkit-scrollbar, .files-scroll::-webkit-scrollbar, .sheet-body::-webkit-scrollbar, .attach-recent::-webkit-scrollbar", "declarations": "width: 0; height: 0; display: none;" },
+
+      { "sourceLines": "100", "selector": ".identity", "declarations": "--nav-h: 48px; --bubble: 68px; --avatar: 56px; --dot: 14px; position: relative; z-index: 8; flex: none; height: 72px; margin: 14px 18px 0; pointer-events: auto; filter: drop-shadow(0 6px 14px rgba(20,20,15,.12));" },
+      { "sourceLines": "101", "selector": ".header-panel", "declarations": "position: absolute; z-index: 1; left: 22px; right: auto; width: 152px; top: 0; height: var(--nav-h); display: flex; align-items: center; padding: 0 8px 0 calc(var(--bubble) - 22px); border-radius: calc(var(--nav-h) / 2); background: var(--surface); box-shadow: none;" },
+      { "sourceLines": "102", "selector": ".header-action", "declarations": "width: 37px; height: 37px; display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 50%; background: transparent; color: var(--ink); cursor: pointer;" },
+      { "sourceLines": "103", "selector": ".header-action .i", "declarations": "width: 23px; height: 23px; stroke-width: 1.9;" },
+      { "sourceLines": "104", "selector": ".header-divider", "declarations": "width: 1.5px; height: 20px; flex: none; margin: 0 6px; border-radius: 1px; background: var(--muted);" },
+      { "sourceLines": "105", "selector": ".header-grow", "declarations": "flex: 1;" },
+      { "sourceLines": "106", "selector": ".header-new", "declarations": "margin-right: 10px;" },
+      { "sourceLines": "107", "selector": ".avatar-bubble", "declarations": "position: absolute; z-index: 3; left: 0; top: calc((var(--nav-h) - var(--bubble)) / 2); width: var(--bubble); height: var(--bubble); display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--surface); box-shadow: none; cursor: pointer;" },
+      { "sourceLines": "108", "selector": ".brand", "declarations": "width: var(--avatar); height: var(--avatar); display: grid; place-items: center; border-radius: 50%; background: #ffffff; color: #151715; box-shadow: var(--sh-card);" },
+      { "sourceLines": "109", "selector": ".brand img", "declarations": "width: 100%; height: 100%; object-fit: cover; border-radius: 50%;" },
+      { "sourceLines": "110", "selector": "[data-theme=\"light\"] .brand", "declarations": "box-shadow: 0 0 0 1px rgba(255,255,255,.55), var(--sh-card);" },
+      { "sourceLines": "111", "selector": ".brand svg", "declarations": "width: 28px; height: 28px;" },
+      { "sourceLines": "112", "selector": ".status-dot", "declarations": "position: absolute; z-index: 4; width: var(--dot); height: var(--dot); border: 2.5px solid var(--surface); border-radius: 50%; background: var(--up); left: calc(var(--bubble) / 2 + var(--bubble) * 0.3536 - var(--dot) / 2 + 2px); top: calc(var(--bubble) / 2 - var(--bubble) * 0.3536 - var(--dot) / 2 - 2px);" },
+      { "sourceLines": "113", "selector": ".identity-name", "declarations": "position: absolute; z-index: 2; left: 0; top: calc((var(--nav-h) + var(--bubble)) / 2 - var(--overlap)); width: calc(var(--bubble) + 12px); min-width: max-content; height: var(--plate-h); display: flex; align-items: flex-end; justify-content: center; padding: 0 10px 5px; border-radius: var(--plate-h); background: var(--surface); box-shadow: var(--sh-lg); color: var(--ink); font-size: 12px; font-weight: 600; white-space: nowrap;" },
+
+      { "sourceLines": "115", "selector": ".chat-view", "declarations": "--chat-gutter: 18px; flex-direction: column;" },
+      { "sourceLines": "116", "selector": ".thread", "declarations": "position: absolute; z-index: 1; top: -30px; left: 0; right: 0; bottom: 0; overflow-y: auto; overflow-anchor: none; overscroll-behavior: contain; padding: 128px var(--chat-gutter) 124px; transition: padding-bottom 260ms cubic-bezier(.2,.8,.2,1);" },
+      { "sourceLines": "117", "selector": ".keyboard-open .thread", "declarations": "padding-bottom: 366px;" },
+      { "sourceLines": "118", "selector": ".conversation", "declarations": "display: flex; flex-direction: column; gap: 0;" },
+      { "sourceLines": "119", "selector": ".message", "declarations": "display: flex; flex-direction: column; gap: 4px; border-radius: 18px; animation: reveal 220ms ease-out; -webkit-touch-callout: none;" },
+      { "sourceLines": "120", "selector": ".message.favorite .meta::after", "declarations": "content: \" ★\";" },
+      { "sourceLines": "121", "selector": ".message.user", "declarations": "width: 86%; align-self: flex-end; align-items: flex-end;" },
+      { "sourceLines": "122", "selector": ".message.assistant", "declarations": "width: 86%; align-self: flex-start; align-items: flex-start;" },
+      { "sourceLines": "123", "selector": ".meta", "declarations": "font-size: 10px; color: var(--mut);" },
+      { "sourceLines": "124", "selector": ".bubble", "declarations": "max-width: 100%; padding: 12px 14px; font-size: calc(14px * var(--font-scale)); line-height: 1.68; white-space: pre-wrap;" },
+      { "sourceLines": "125", "selector": ".user .bubble", "declarations": "border-radius: 16px 4px 16px 16px; background: var(--card); color: var(--on); box-shadow: var(--sh-card);" },
+      { "sourceLines": "126", "selector": ".user .sent-image", "declarations": "width: min(62%, 188px); aspect-ratio: 9 / 16; overflow: hidden; padding: 0; border: 0; border-radius: 16px 4px 16px 16px; background: var(--soft); box-shadow: var(--sh-card); cursor: pointer;" },
+      { "sourceLines": "127", "selector": ".user .sent-image img", "declarations": "display: block; width: 100%; height: 100%; object-fit: cover;" },
+      { "sourceLines": "128", "selector": ".image-preview-open .scrim", "declarations": "background: rgba(0,0,0,.58);" },
+      { "sourceLines": "129", "selector": ".image-preview-open .statusbar", "declarations": "background: rgba(0,0,0,.58); color: #fff;" },
+      { "sourceLines": "130", "selector": ".sheet.image-preview-sheet", "declarations": "left: 50%; right: auto; top: 50%; bottom: auto; width: auto; height: 76%; max-height: 76%; aspect-ratio: 9 / 16; border-radius: 18px; background: transparent; box-shadow: none; opacity: 0; transform: translate(-50%,-50%) scale(.96); transition: transform 220ms cubic-bezier(.2,.8,.2,1), opacity 180ms ease;" },
+      { "sourceLines": "131", "selector": ".sheet.image-preview-sheet.open", "declarations": "opacity: 1; transform: translate(-50%,-50%) scale(1);" },
+      { "sourceLines": "132", "selector": ".image-preview-sheet .grab, .image-preview-sheet .sheet-head", "declarations": "display: none;" },
+      { "sourceLines": "133", "selector": ".image-preview-body", "declarations": "display: grid; place-items: center; min-height: 0; flex: 1; padding: 0; overflow: hidden; border-radius: inherit; background: transparent;" },
+      { "sourceLines": "134", "selector": ".image-preview-body img", "declarations": "display: block; width: 100%; height: 100%; border-radius: 18px; clip-path: inset(0 round 18px); object-fit: cover; box-shadow: none;" },
+      { "sourceLines": "135", "selector": ".assistant .bubble", "declarations": "border-radius: 4px 16px 16px 16px; background: var(--surface); box-shadow: var(--sh-md);" },
+      { "sourceLines": "136-137", "selector": ".assistant .bubble p", "declarations": "margin: 0 0 8px;" },
+      { "sourceLines": "137", "selector": ".assistant .bubble p:last-child", "declarations": "margin-bottom: 0;" },
+      { "sourceLines": "138", "selector": ".assistant .bubble ol", "declarations": "margin: 6px 0 0; padding-left: 20px;" },
+      { "sourceLines": "139", "selector": ".assistant .bubble li", "declarations": "margin: 4px 0; padding-left: 2px;" },
+      { "sourceLines": "140", "selector": ".numbered", "declarations": "display: flex; flex-direction: column; gap: 7px; margin-top: 0;" },
+      { "sourceLines": "141", "selector": ".numbered .n", "declarations": "display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 6px; align-items: center;" },
+      { "sourceLines": "142", "selector": ".numbered .n b", "declarations": "width: 20px; height: 20px; display: grid; place-items: center; border-radius: 6px; background: var(--soft); color: var(--sec); font-size: 10px;" },
+      { "sourceLines": "143", "selector": ".numbered .n span", "declarations": "padding-top: 0; transform: translateY(-1px);" },
+      { "sourceLines": "144", "selector": ".tool", "declarations": "display: flex; align-items: center; gap: 7px; min-height: 30px; padding: 0 7px; border: 0; border-radius: 8px; background: transparent; color: var(--sec); font-size: 11px;" },
+      { "sourceLines": "145", "selector": ".tool .check", "declarations": "width: 16px; height: 16px; display: grid; place-items: center; border: 1px solid var(--line); border-radius: 50%; color: var(--ink);" },
+      { "sourceLines": "146", "selector": ".tool-detail", "declarations": "margin: 3px 0 0 2px; color: var(--mut); font-size: 10px; line-height: 1.65;" },
+      { "sourceLines": "156", "selector": ".typing", "declarations": "display: flex; align-items: center; gap: 8px; color: var(--mut); font-size: 11px;" },
+      { "sourceLines": "157-159", "selector": ".typing i", "declarations": "width: 5px; height: 5px; border-radius: 50%; background: var(--mut); animation: pulse 1s ease-in-out infinite;" },
+      { "sourceLines": "158", "selector": ".typing i:nth-child(2)", "declarations": "animation-delay: 150ms;" },
+      { "sourceLines": "159", "selector": ".typing i:nth-child(3)", "declarations": "animation-delay: 300ms;" },
+
+      { "sourceLines": "161", "selector": ".composer-dock", "declarations": "position: absolute; z-index: 7; left: 0; right: 0; bottom: 70px; padding: 0 18px; transition: bottom 260ms cubic-bezier(.2,.8,.2,1);" },
+      { "sourceLines": "162", "selector": ".keyboard-open .composer-dock", "declarations": "bottom: 300px;" },
+      { "sourceLines": "163", "selector": ".scroll-bottom-btn", "declarations": "position: absolute; z-index: 8; left: 50%; bottom: 142px; opacity: 0; transform: translate(-50%, 10px); pointer-events: none; transition: opacity 180ms ease, transform 180ms ease, bottom 180ms ease;" },
+      { "sourceLines": "164", "selector": ".scroll-bottom-btn.visible", "declarations": "opacity: 1; transform: translate(-50%, 0); pointer-events: auto;" },
+      { "sourceLines": "165", "selector": ".keyboard-open .scroll-bottom-btn", "declarations": "bottom: 372px;" },
+      { "sourceLines": "166", "selector": ".pending", "declarations": "display: flex; gap: 8px; padding: 0 2px 8px;" },
+      { "sourceLines": "167", "selector": ".pending-item", "declarations": "position: relative; width: 48px; height: 48px; border-radius: 12px; background: var(--surface); box-shadow: var(--sh-md); display: grid; place-items: center; color: var(--mut);" },
+      { "sourceLines": "168", "selector": ".pending-item.image", "declarations": "width: 45px; height: 80px; overflow: visible;" },
+      { "sourceLines": "169", "selector": ".pending-item.image img", "declarations": "width: 100%; height: 100%; border-radius: inherit; object-fit: cover;" },
+      { "sourceLines": "170", "selector": ".pending-item button", "declarations": "position: absolute; top: -6px; right: -6px; width: 20px; height: 20px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: var(--card); color: var(--on); font-size: 12px;" },
+      { "sourceLines": "171", "selector": ".composer", "declarations": "display: flex; align-items: flex-end; gap: 7px; padding: 6px; border-radius: 999px; background: var(--surface); box-shadow: var(--sh-lg);" },
+      { "sourceLines": "172", "selector": ".composer textarea", "declarations": "flex: 1; min-width: 0; min-height: 36px; max-height: 104px; resize: none; padding: 8px 5px; border: 0; outline: 0; background: transparent; font-size: 14px; line-height: 1.5;" },
+      { "sourceLines": "173", "selector": ".composer textarea::placeholder", "declarations": "color: var(--mut);" },
+      { "sourceLines": "174", "selector": ".round-btn", "declarations": "width: 36px; height: 36px; display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 50%; background: var(--surface); box-shadow: var(--sh-md);" },
+      { "sourceLines": "175", "selector": ".send", "declarations": "background: #ffffff; color: #151715; box-shadow: var(--sh-lg); border: 1px solid var(--line);" },
+      { "sourceLines": "176", "selector": ".composer .round-btn:not(.send)", "declarations": "box-shadow: var(--sh-lg); border: 1px solid var(--line);" },
+      { "sourceLines": "177", "selector": ".send.stop", "declarations": "background: var(--down); color: #fff;" },
+
+      { "sourceLines": "178-179", "selector": ".scrim.attach-scrim", "declarations": "z-index: 18; background: transparent;" },
+      { "sourceLines": "179", "selector": ".scrim.attach-scrim.open", "declarations": "pointer-events: auto;" },
+      { "sourceLines": "180", "selector": ".attach-sheet", "declarations": "position: absolute; z-index: 19; left: 18px; right: 18px; bottom: 0; height: 232px; max-height: calc(100% - 20px); display: flex; flex-direction: column; overflow: hidden; border-radius: 24px 24px 0 0; background: var(--surface); box-shadow: 0 -14px 36px rgba(21,23,21,.12); transform: translateY(102%); transition: transform 260ms cubic-bezier(.2,.8,.2,1); visibility: hidden; pointer-events: none;" },
+      { "sourceLines": "181", "selector": ".attach-sheet.open", "declarations": "transform: translateY(0); visibility: visible; pointer-events: auto;" },
+      { "sourceLines": "182", "selector": ".attach-input-row", "declarations": "display: flex; align-items: center; gap: 6px; margin: 10px 16px 2px; padding: 5px; border: 1px solid var(--line); border-radius: 999px; background: var(--bg);" },
+      { "sourceLines": "183", "selector": ".attach-input-row textarea", "declarations": "flex: 1; min-width: 0; min-height: 34px; max-height: 76px; resize: none; padding: 7px 4px; border: 0; outline: 0; background: transparent; color: var(--ink); font-size: 13px; line-height: 1.45;" },
+      { "sourceLines": "184", "selector": ".attach-input-row textarea::placeholder", "declarations": "color: var(--sec);" },
+      { "sourceLines": "185", "selector": ".attach-input-row .round-btn", "declarations": "width: 34px; height: 34px; background: var(--surface); box-shadow: var(--sh-md);" },
+      { "sourceLines": "186", "selector": ".attach-quick", "declarations": "display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; padding: 8px 16px;" },
+      { "sourceLines": "187", "selector": ".attach-card", "declarations": "width: 100%; aspect-ratio: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 18px; background: var(--soft); color: var(--ink); font-size: 13px; font-weight: 750;" },
+      { "sourceLines": "188", "selector": ".attach-card .i", "declarations": "width: 26px; height: 26px; stroke-width: 1.7;" },
+      { "sourceLines": "189", "selector": ".attach-recent", "declarations": "flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 2px 16px calc(12px + env(safe-area-inset-bottom));" },
+      { "sourceLines": "190", "selector": ".attach-recent h3", "declarations": "margin: 4px 2px 8px; color: var(--sec); font-size: 12px; font-weight: 700;" },
+      { "sourceLines": "191", "selector": ".attach-grid", "declarations": "display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px;" },
+      { "sourceLines": "192", "selector": ".attach-thumb", "declarations": "position: relative; aspect-ratio: 1; border: 0; border-radius: 12px; box-shadow: inset 0 0 0 1px var(--line); overflow: hidden;" },
+      { "sourceLines": "193", "selector": ".attach-thumb::before, .attach-thumb::after", "declarations": "content: \"\"; position: absolute;" },
+      { "sourceLines": "194", "selector": ".attach-thumb::before", "declarations": "inset: 8px 8px auto; height: 42%; border-radius: 5px; background: rgba(255,255,255,.28);" },
+      { "sourceLines": "195", "selector": ".attach-thumb::after", "declarations": "inset: auto 8px 8px; height: 12px; border-radius: 3px; background: rgba(255,255,255,.55);" },
+      { "sourceLines": "196", "selector": ".tone-1", "declarations": "background: linear-gradient(145deg, #b8d2f2, #88aee0);" },
+      { "sourceLines": "197", "selector": ".tone-2", "declarations": "background: linear-gradient(145deg, #3a3e46, #15171b);" },
+      { "sourceLines": "198", "selector": ".tone-2::before", "declarations": "background: rgba(21,23,21,.45);" },
+      { "sourceLines": "199", "selector": ".tone-2::after", "declarations": "background: rgba(255,255,255,.22);" },
+      { "sourceLines": "200", "selector": ".tone-3", "declarations": "background: linear-gradient(145deg, #f4d9b8, #d8a978);" },
+      { "sourceLines": "201", "selector": ".tone-3::before", "declarations": "height: 26%; background: rgba(255,255,255,.4);" },
+      { "sourceLines": "202", "selector": ".tone-4", "declarations": "background: linear-gradient(145deg, #d4e5d8, #9cbfae);" },
+      { "sourceLines": "203", "selector": ".tone-4::before", "declarations": "height: 52%; background: rgba(255,255,255,.2);" },
+
+      { "sourceLines": "213", "selector": ".bottom-nav", "declarations": "position: absolute; z-index: 6; left: 18px; right: 18px; bottom: 14px; height: 49px; display: flex; align-items: center; gap: 2px; padding: 6px; border-radius: 999px; background: #ffffff; color: #151715; box-shadow: var(--sh-lg); transition: opacity 200ms ease, transform 260ms cubic-bezier(.2,.8,.2,1);" },
+      { "sourceLines": "214", "selector": ".keyboard-open .bottom-nav, .sheet-open .bottom-nav, .attach-open .bottom-nav", "declarations": "opacity: 0; transform: translateY(24px); pointer-events: none;" },
+      { "sourceLines": "215", "selector": ".sheet-open .keyboard, .attach-open .keyboard", "declarations": "transform: translateY(102%); visibility: hidden; pointer-events: none;" },
+      { "sourceLines": "216", "selector": ".attach-open .toast", "declarations": "bottom: calc(var(--attach-h, 232px) + 16px);" },
+      { "sourceLines": "217", "selector": ".attach-open .attach-input-row", "declarations": "display: none;" },
+      { "sourceLines": "218", "selector": ".attach-open .composer-dock", "declarations": "bottom: calc(var(--attach-h, 232px) + 8px);" },
+      { "sourceLines": "219", "selector": ".attach-open .thread", "declarations": "padding-bottom: calc(var(--attach-h, 232px) + 92px);" },
+      { "sourceLines": "220", "selector": ".nav-btn", "declarations": "position: relative; flex: 1; height: 37px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: transparent; color: #151715;" },
+      { "sourceLines": "221", "selector": ".nav-btn.active", "declarations": "background: #ececeb; color: #000000;" },
+      { "sourceLines": "222", "selector": ".nav-btn.icon-only", "declarations": "width: 40px; padding: 0;" },
+      { "sourceLines": "223", "selector": ".nav-btn svg", "declarations": "width: 23px; height: 23px; stroke-width: 1.9;" },
+
+      { "sourceLines": "311", "selector": ".scrim", "declarations": "position: absolute; z-index: 20; inset: 0; border: 0; background: rgba(21,23,21,.36); opacity: 0; pointer-events: none; transition: opacity 180ms ease;" },
+      { "sourceLines": "312", "selector": ".scrim.open", "declarations": "opacity: 1; pointer-events: auto;" },
+      { "sourceLines": "313", "selector": ".sheet", "declarations": "position: absolute; z-index: 21; left: 0; right: 0; bottom: 0; height: 86%; max-height: 86%; display: flex; flex-direction: column; overflow: hidden; border-radius: 28px 28px 0 0; background: var(--surface); box-shadow: 0 -18px 44px rgba(21,23,21,.18); transform: translateY(102%); transition: transform 240ms cubic-bezier(.2,.8,.2,1); visibility: hidden; pointer-events: none;" },
+      { "sourceLines": "314", "selector": ".sheet.open", "declarations": "transform: translateY(0); visibility: visible; pointer-events: auto;" },
+      { "sourceLines": "315", "selector": ".grab", "declarations": "width: 36px; height: 4px; flex: none; margin: 10px auto 4px; border-radius: 2px; background: var(--line);" },
+      { "sourceLines": "316", "selector": ".sheet-head", "declarations": "display: flex; align-items: center; gap: 10px; padding: 8px 20px 14px; border-bottom: 1px solid var(--line);" },
+      { "sourceLines": "317", "selector": ".sheet-head h2", "declarations": "flex: 1; margin: 0; font-size: 17px; letter-spacing: -.02em;" },
+      { "sourceLines": "318", "selector": ".sheet-head button", "declarations": "width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--sh-md);" },
+      { "sourceLines": "319", "selector": ".sheet-body", "declarations": "flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 20px calc(26px + env(safe-area-inset-bottom));" },
+      { "sourceLines": "320", "selector": ".action-list", "declarations": "border-radius: 14px; background: #ffffff; box-shadow: var(--sh-md); overflow: hidden;" },
+      { "sourceLines": "321", "selector": ".action-row", "declarations": "width: 100%; min-height: 50px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--line); background: #ffffff; color: #151715; text-align: left; font-size: 13px;" },
+      { "sourceLines": "322", "selector": ".action-row:last-child", "declarations": "border-bottom: 0;" },
+      { "sourceLines": "323", "selector": ".action-row.danger", "declarations": "color: var(--down);" },
+      { "sourceLines": "324", "selector": ".action-row svg", "declarations": "width: 18px; height: 18px;" },
+      { "sourceLines": "325", "selector": ".action-note", "declarations": "margin: 12px 2px 0; color: var(--mut); font-size: 10px; line-height: 1.6;" },
+      { "sourceLines": "152-153", "selector": ".small-btn", "declarations": "min-height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 11px; font-weight: 700;" },
+      { "sourceLines": "153", "selector": ".small-btn.primary", "declarations": "border-color: var(--card); background: var(--card); color: var(--on);" },
+      { "sourceLines": "154", "selector": ".small-btn.danger", "declarations": "color: var(--down);" },
+
+      { "sourceLines": "626", "selector": ".app-tag", "declarations": "display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; margin-top: 2px; padding: 3px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); box-shadow: var(--sh-md); color: var(--ink); font-size: 9px; font-weight: 750; line-height: 1.3;" },
+      { "sourceLines": "627", "selector": ".message-tags", "declarations": "display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; margin-top: 2px;" },
+      { "sourceLines": "628", "selector": ".message-tags .app-tag", "declarations": "align-self: center; margin: 0 0 0 auto; flex: none; height: 24px;" },
+      { "sourceLines": "629", "selector": ".tool-tag", "declarations": "display: inline-flex; align-items: center; gap: 4px; height: 24px; max-width: 72%; padding: 3px 7px; border: 1px solid var(--line); border-radius: 999px; background: var(--surface); box-shadow: var(--sh-md); color: var(--ink); font-size: 9px; font-weight: 750; line-height: 1.3; white-space: nowrap;" },
+      { "sourceLines": "630", "selector": ".tool-tag .i.sm", "declarations": "width: 12px; height: 12px;" },
+      { "sourceLines": "631", "selector": ".app-tag svg", "declarations": "width: 12px; height: 12px;" },
+      { "sourceLines": "632", "selector": ".connect-inline", "declarations": "align-self: flex-start; min-height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: #151715; color: #ffffff; font-size: 10px; font-weight: 750;" },
+
+      { "sourceLines": "634", "selector": ".keyboard", "declarations": "position: absolute; z-index: 5; left: 0; right: 0; bottom: 0; height: 288px; padding: 0 6px 6px; background: #d6dae2; transform: translateY(102%); visibility: hidden; pointer-events: none; transition: transform 260ms cubic-bezier(.2,.8,.2,1), visibility 260ms;" },
+      { "sourceLines": "635", "selector": ".keyboard-open .keyboard", "declarations": "transform: translateY(0); visibility: visible; pointer-events: auto;" },
+      { "sourceLines": "636", "selector": ".kb-toolbar", "declarations": "height: 38px; display: flex; align-items: center; gap: 2px; padding: 0 4px;" },
+      { "sourceLines": "637", "selector": ".kb-tool", "declarations": "min-width: 32px; height: 30px; display: grid; place-items: center; padding: 0 5px; border: 0; border-radius: 7px; background: transparent; color: #2b2f36; font-size: 11px; font-weight: 750;" },
+      { "sourceLines": "638", "selector": ".kb-tool.kb-logo", "declarations": "color: #16a34a; font-size: 15px;" },
+      { "sourceLines": "639", "selector": ".kb-tool.kb-collapse", "declarations": "margin-left: auto; font-size: 16px;" },
+      { "sourceLines": "640", "selector": ".keys", "declarations": "display: flex; flex-direction: column; gap: 6px;" },
+      { "sourceLines": "641", "selector": ".key-row", "declarations": "display: flex; justify-content: center; gap: 5px;" },
+      { "sourceLines": "642", "selector": ".key-row.kb-indent", "declarations": "padding: 0 17px;" },
+      { "sourceLines": "643", "selector": ".key", "declarations": "height: 42px; min-width: 0; flex: 1; display: grid; place-items: center; border: 0; border-radius: 6px; background: #ffffff; color: #151515; box-shadow: 0 1px 0 rgba(0,0,0,.18); font-size: 14px; font-weight: 650;" },
+      { "sourceLines": "644", "selector": ".key.fn", "declarations": "background: #b9bfca; color: #20242b; font-size: 12px;" },
+      { "sourceLines": "645", "selector": ".key.wide", "declarations": "flex: 1.55;" },
+      { "sourceLines": "646", "selector": ".key.space", "declarations": "flex: 4.5; font-size: 11px; color: #5b6069; font-weight: 500;" },
+      { "sourceLines": "647", "selector": ".key.lang", "declarations": "flex: 1.1; font-size: 10px; line-height: 1.05;" },
+      { "sourceLines": "648", "selector": ".key.enter", "declarations": "flex: 1.5;" },
+      { "sourceLines": "649", "selector": ".key-row.kb-bottom", "declarations": "margin-top: 2px; padding: 0 2px; justify-content: space-between;" },
+      { "sourceLines": "650", "selector": ".key-row.kb-bottom .key", "declarations": "flex: none; width: 38px; height: 30px; font-size: 15px;" },
+      { "sourceLines": "651", "selector": ".kb-spacer", "declarations": "flex: 1;" },
+
+      { "sourceLines": "653", "selector": ".toast", "declarations": "position: absolute; z-index: 40; left: 50%; bottom: 74px; max-width: calc(100% - 30px); transform: translate(-50%, 10px); padding: 10px 13px; border-radius: 10px; background: var(--card); color: var(--on); box-shadow: var(--sh-card); font-size: 11px; opacity: 0; pointer-events: none; transition: opacity 160ms ease, transform 160ms ease;" },
+      { "sourceLines": "654", "selector": ".toast.show", "declarations": "opacity: 1; transform: translate(-50%, 0);" },
+      { "sourceLines": "655", "selector": ".keyboard-open .toast", "declarations": "bottom: 306px;" },
+      { "sourceLines": "658", "selector": ".tool:hover, .panel-option:hover, .recent-row:hover, .file-row:hover, .file-card:hover", "declarations": "background: var(--soft);" },
+      { "sourceLines": "660", "selector": ".action-row:hover", "declarations": "background: #f7f7f5;" },
+      { "sourceLines": "663", "selector": ".nav-btn:hover", "declarations": "background: #f2f2f0;" },
+      { "sourceLines": "664", "selector": ".nav-btn.active:hover", "declarations": "background: #e7e7e5;" },
+      { "sourceLines": "665", "selector": ".small-btn:hover, .kb-tool:hover", "declarations": "filter: brightness(.97);" }
+    ],
+    "keyframes": [
+      { "sourceLines": "668", "name": "pulse", "value": "0%,100% { opacity:.3; } 50% { opacity:1; }" },
+      { "sourceLines": "669", "name": "reveal", "value": "from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); }" }
+    ],
+    "reducedMotion": { "sourceLines": "674", "selector": "@media (prefers-reduced-motion: reduce)", "declarations": "*, *::before, *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; }" }
+  },
+  "defaultMessages": [
+    {
+      "order": 1,
+      "id": "m-user-1",
+      "role": "user",
+      "time": "14:32",
+      "content": { "kind": "text", "text": "把这次 UI 打磨的改动整理一下。" }
+    },
+    {
+      "order": 2,
+      "id": "m-assistant-1",
+      "role": "assistant",
+      "time": "14:32",
+      "content": {
+        "kind": "numbered",
+        "items": [
+          { "number": 1, "text": "统一间距、圆角和卡片层级" },
+          { "number": 2, "text": "修正输入区与弹层避让" },
+          { "number": 3, "text": "保留现有功能和主题体系" }
+        ]
+      },
+      "toolTag": {
+        "id": "regions",
+        "label": "已核对 8 个界面区域",
+        "icon": "github",
+        "trailingIcon": "chevron",
+        "ariaExpandedInitially": false,
+        "ariaControls": "toolDetail",
+        "detailId": "toolDetail",
+        "detailText": "聊天、主页、文件、设置、记忆、模型、监控与任务详情。",
+        "detailInitiallyHidden": true,
+        "domPlacement": "tool-tag 位于 assistant message 内；tool-detail 是该 message 的下一个同级节点"
+      }
+    },
+    {
+      "order": 3,
+      "id": "m-user-2",
+      "role": "user",
+      "time": "14:36",
+      "content": { "kind": "text", "text": "那历史对话的抽屉也一起整理一下？" }
+    },
+    {
+      "order": 4,
+      "id": "m-assistant-2",
+      "role": "assistant",
+      "time": "14:36",
+      "content": {
+        "kind": "numbered",
+        "items": [
+          { "number": 1, "text": "点击三条横线从左侧滑出历史列表" },
+          { "number": 2, "text": "按今天、昨天、7 天内分组" },
+          { "number": 3, "text": "列表项只保留标题与时间" }
+        ]
+      },
+      "toolTag": {
+        "id": "history-groups",
+        "label": "已整理 3 个分组",
+        "icon": "github",
+        "trailingIcon": "chevron",
+        "ariaExpandedInitially": false,
+        "ariaControls": "toolDetail2",
+        "detailId": "toolDetail2",
+        "detailText": "分组按最近使用时间倒序排列，点击任意一条可回到对应对话。",
+        "detailInitiallyHidden": true,
+        "domPlacement": "tool-tag 位于 assistant message 内；tool-detail 是该 message 的下一个同级节点"
+      }
+    },
+    {
+      "order": 5,
+      "id": "m-user-3",
+      "role": "user",
+      "time": "14:39",
+      "content": { "kind": "text", "text": "设置页的卡片样式要不要再统一一遍？" }
+    },
+    {
+      "order": 6,
+      "id": "m-assistant-3",
+      "role": "assistant",
+      "time": "14:39",
+      "content": { "kind": "text", "text": "已经统一了。模型、记忆、系统、技能、连接这些子页面，卡片圆角、白底、阴影和行高都和连接页一致；主设置页保持原来更紧凑的排布。" }
+    },
+    {
+      "order": 7,
+      "id": "m-user-4",
+      "role": "user",
+      "time": "14:42",
+      "content": { "kind": "text", "text": "顶部头像那个小绿点现在在哪儿？" }
+    },
+    {
+      "order": 8,
+      "id": "m-assistant-4",
+      "role": "assistant",
+      "time": "14:42",
+      "content": { "kind": "text", "text": "在头像气泡的右上方，带一圈白色描边。绿色状态点不压住头像，和新对话图标、三条横线一起组成顶部导航区。" }
+    },
+    {
+      "order": 9,
+      "id": "m-user-5",
+      "role": "user",
+      "time": "14:45",
+      "content": { "kind": "text", "text": "再补两条长一点的，我想看看滚动效果。" }
+    },
+    {
+      "order": 10,
+      "id": "m-assistant-5",
+      "role": "assistant",
+      "time": "14:45",
+      "content": { "kind": "text", "text": "当前版本主要保留了四类能力：聊天、主页、文件与任务，以及设置里的模型、记忆、系统、技能、连接等子页面。历史抽屉负责快速回到过往对话，附件与工具标签继续挂在消息下方，整体保持克制的白底卡片风格。" }
+    }
+  ],
+  "domAndDimensions": {
+    "chatSectionOrder": [
+      { "order": 1, "selector": ".identity", "ariaLabel": "对话头部" },
+      { "order": 2, "selector": "#thread > .conversation", "description": "10 条默认消息；助手工具详情作为对应助手消息的同级后续节点" },
+      { "order": 3, "selector": "#scrollBottomBtn.round-btn.send.scroll-bottom-btn", "ariaLabel": "回到最新消息" },
+      { "order": 4, "selector": ".composer-dock", "children": ["#pending", ".composer"] }
+    ],
+    "header": {
+      "identity": { "height": 72, "margin": "14px 18px 0", "zIndex": 8 },
+      "headerPanel": {
+        "domOrder": ["history button", "divider", "grow spacer", "new-chat button"],
+        "position": "absolute",
+        "left": 22,
+        "top": 0,
+        "width": 152,
+        "height": 48,
+        "padding": "0 8px 0 46px",
+        "borderRadius": 24,
+        "background": "var(--surface)",
+        "boxShadow": "none",
+        "historyButton": { "size": "37x37", "icon": "23x23", "ariaLabel": "历史对话" },
+        "divider": { "width": 1.5, "height": 20, "margin": "0 6px", "background": "var(--muted)（未定义）" },
+        "newChatButton": { "size": "37x37", "marginRight": 10, "icon": "i-nav-chat", "ariaLabel": "新对话" }
+      },
+      "avatar": {
+        "domOrder": ["button.avatar-bubble", "span.brand > svg.i > use#i-plus", "span.status-dot"],
+        "position": "absolute",
+        "left": 0,
+        "top": -10,
+        "size": "68x68",
+        "borderRadius": "50%",
+        "background": "var(--surface)",
+        "ariaLabel": "打开 Bluebird 资料",
+        "brand": { "size": "56x56", "borderRadius": "50%", "background": "#ffffff", "icon": "28x28 plus" },
+        "statusDot": {
+          "size": "14x14",
+          "border": "2.5px solid var(--surface)",
+          "background": "var(--up)",
+          "computedLeftWithinAvatar": 53.0448,
+          "computedTopWithinAvatar": 0.9552,
+          "ariaHidden": true
+        }
+      }
+    },
+    "thread": {
+      "position": "absolute",
+      "top": -30,
+      "left": 0,
+      "right": 0,
+      "bottom": 0,
+      "padding": "128px 18px 124px",
+      "overflowY": "auto",
+      "messageWidth": "86%",
+      "userAlign": "flex-end",
+      "assistantAlign": "flex-start",
+      "initialScroll": "模板初始化强制 scrollTop=0，不滚到最新"
+    },
+    "composer": {
+      "dock": { "position": "absolute", "zIndex": 7, "left": 0, "right": 0, "bottom": 70, "padding": "0 18px" },
+      "container": { "display": "flex", "alignItems": "flex-end", "gap": 7, "padding": 6, "borderRadius": 999, "minHeight": 48, "background": "var(--surface)" },
+      "domOrder": ["attach button.round-btn", "textarea#composerInput", "send button.round-btn.send#sendButton"],
+      "attachButton": { "size": "36x36", "icon": "plus", "ariaLabel": "更多", "ariaControls": "attachSheet", "ariaExpandedInitially": false },
+      "textarea": { "rows": 1, "minHeight": 36, "maxHeight": 104, "padding": "8px 5px", "fontSize": 14, "lineHeight": 1.5, "ariaLabel": "消息", "placeholder": "与 Bluebird 对话…" },
+      "sendButton": { "size": "36x36", "ariaLabel": "发送", "icon": "send", "sendingAriaLabel": "停止", "sendingIcon": "stop", "sendingBackground": "var(--down)" }
+    },
+    "pendingAttachments": {
+      "container": { "display": "flex", "gap": 8, "padding": "0 2px 8px", "hiddenWhenEmpty": true },
+      "genericItem": { "size": "48x48", "borderRadius": 12, "content": "file icon" },
+      "imageItem": { "size": "45x80", "borderRadius": 12, "overflow": "visible", "imageObjectFit": "cover" },
+      "removeButton": { "size": "20x20", "top": -6, "right": -6, "borderRadius": "50%", "text": "×", "ariaLabel": "移除" }
+    },
+    "scrollBottomButton": { "size": "36x36", "left": "50%", "bottom": 142, "transformHidden": "translate(-50%, 10px)", "transformVisible": "translate(-50%, 0)", "visibleThresholdPx": 80 },
+    "keyboardAvoidance": {
+      "keyboard": { "height": 288, "bottom": 0, "zIndex": 5 },
+      "threadPaddingBottom": 366,
+      "composerDockBottom": 300,
+      "scrollBottomButtonBottom": 372,
+      "toastBottom": 306,
+      "bottomNav": "opacity 0; translateY(24px); pointer-events none; inert; aria-hidden true"
+    },
+    "attachmentAvoidance": {
+      "sheetHeight": 232,
+      "composerDockBottom": "calc(var(--attach-h, 232px) + 8px)",
+      "threadPaddingBottom": "calc(var(--attach-h, 232px) + 92px)",
+      "toastBottom": "calc(var(--attach-h, 232px) + 16px)",
+      "bottomNav": "隐藏并 inert",
+      "attachInputRow": "display:none"
+    },
+    "sheetAvoidance": {
+      "bottomNav": "隐藏并 inert",
+      "keyboard": "translateY(102%); visibility hidden; pointer-events none",
+      "background": "setBackgroundInert(true) 使 .view、.bottom-nav、.identity、.composer-dock inert"
+    }
+  },
+  "behaviors": {
+    "messageInteraction": {
+      "openActions": [
+        "鼠标左键按住消息 550ms；移动距离超过 12px 取消",
+        "右键点击消息并阻止默认上下文菜单",
+        "消息聚焦后按 Enter 或 Space"
+      ],
+      "userActionsInOrder": ["复制文字", "收藏消息 / 取消收藏", "撤回这条消息"],
+      "assistantActionsInOrder": ["复制文字", "收藏消息 / 取消收藏", "分享这条回复", "隐藏这条回复"],
+      "actionNoteUser": "用户消息 · 长按、右键或聚焦后按回车打开",
+      "actionNoteAssistant": "模型回复 · 长按、右键或聚焦后按回车打开"
+    },
+    "sendText": {
+      "trigger": ["点击发送按钮", "主输入框 Enter 且未按 Shift", "附件面板输入框 Enter 且未按 Shift"],
+      "steps": [
+        "若附件面板打开，先把 attachInput.value 复制到主 input.value，再关闭附件面板",
+        "text = input.value.trim()",
+        "若正在发送，则转为停止生成",
+        "若 text 为空且 attachments 为空，Toast「请输入消息」并聚焦输入框",
+        "创建 user message：当前本地时间、role=user、data-message-text=text、aria-label=用户消息，长按或按回车打开操作",
+        "清空输入框和 attachments，渲染空 pending，state.sending=true",
+        "发送按钮变为 stop 图标、aria-label=停止；setIdentityLabel('正在思考')",
+        "追加 .typing：文字「正在回复」和 3 个脉冲点；thread 滚到底",
+        "1000ms 后移除 typing，setIdentityLabel('输入中')，创建 assistant message，bubble 初始为空",
+        "每 24ms 将 response.text 增加 2 个字符写入 bubble，并每次滚到底",
+        "完成后清除 interval、移除 data-partial、state.sending=false、发送按钮恢复、setIdentityLabel('Bluebird')；若有连接按钮则显示并滚到底"
+      ],
+      "emptyToast": "请输入消息",
+      "typingText": "正在回复",
+      "typingDelayMs": 1000,
+      "streamIntervalMs": 24,
+      "streamCharsPerTick": 2
+    },
+    "answerRules": [
+      { "match": "包含 gmail（忽略大小写）", "connected": "Gmail 已连接。我可以帮你搜索邮件、整理摘要或起草回复。", "disconnected": "Gmail 尚未连接。连接后我可以帮你搜索邮件、整理摘要或起草回复。" },
+      { "match": "包含 github、仓库、issue、pull request 或独立 pr（忽略大小写）", "connectedTemplate": "已通过 GitHub 连接读取 {account} 的仓库上下文。需要查看 Issue 或 Pull Request 时，我会先列出结果。", "disconnected": "GitHub 尚未连接。连接后我可以读取仓库、Issue 和 Pull Request。" },
+      { "match": "包含 qq、邮箱或邮件", "connectedTemplate": "已通过 QQ 邮箱连接读取 {account}。我可以帮你搜索邮件、整理摘要或起草回复。", "disconnected": "QQ 邮箱尚未连接。连接后我可以帮你搜索邮件、整理摘要或起草回复。" },
+      { "match": "包含 记忆、UI、界面 或 打磨", "text": "已记录。后续会统一间距、圆角和卡片层级，并保留现有功能。" },
+      { "match": "包含 任务、审阅 或 委派", "text": "已创建任务。可以在主页查看状态和回执。" },
+      { "match": "包含 文件 或 工作区", "text": "已定位工作区文件。需要写入时会先请求确认。" },
+      { "match": "其他", "text": "收到。我会先核对上下文，再给出下一步。" }
+    ],
+    "sendImageOnly": {
+      "condition": "state.attachments 中至少 1 个 image，且 trim 后的 text 为空",
+      "userMessage": {
+        "ariaLabel": "图片消息，长按或按回车打开操作",
+        "dataMessageText": "[图片]",
+        "domOrder": ["meta 时间", "按 attachments 顺序生成 sent-image 按钮"],
+        "bubbleRendered": false,
+        "sentImage": { "width": "min(62%, 188px)", "aspectRatio": "9 / 16", "borderRadius": "16px 4px 16px 16px", "ariaLabel": "打开图片预览" }
+      },
+      "responseText": "收到，这是一张 9:16 竖图。需要我描述画面，还是基于它继续处理？",
+      "note": "即使有多个图片附件，也只返回上述单数文案；按模板保留。"
+    },
+    "sendImageAndText": {
+      "condition": "至少 1 个 image，且 text 非空",
+      "userMessageDomOrder": ["meta 时间", "所有 sent-image 按钮", "bubble 文本"],
+      "response": "使用 text 作为 payload 走 answerRules；图片不参与回答规则"
+    },
+    "attachments": {
+      "maximum": 4,
+      "limitToast": "最多 4 个",
+      "limitBehavior": "已达 4 个时再次点击任意 data-attach 入口，Toast 后 return，附件面板保持打开",
+      "entries": [
+        { "value": "拍照", "storedAs": "字符串「拍照」", "pendingIcon": "file", "toastAfterAdd": "已添加" },
+        { "value": "图片", "storedAs": { "type": "image", "name": "天空.jpg", "src": "bluebird-chat-demo-9x16.jpg" }, "toastAfterAdd": null, "silent": true },
+        { "value": "文件", "storedAs": "字符串「文件」", "pendingIcon": "file", "toastAfterAdd": "已添加" }
+      ],
+      "recentThumbnailBehavior": "点击仅 Toast「已选择 图片 N」，不会加入 attachments",
+      "removeBehavior": "按索引 splice 后重新渲染，无 Toast",
+      "clearAfterSend": true
+    },
+    "stopGeneration": {
+      "trigger": "state.sending=true 时点击发送/停止按钮，或再次调用 sendMessage",
+      "steps": [
+        "clearTimers() 清除全部 timeout 与 typing interval",
+        "移除 .typing",
+        "若存在 activeAssistant，则整个移除尚未完成/已部分输出的 assistant message",
+        "state.sending=false，发送按钮恢复 send 与 aria-label=发送",
+        "setIdentityLabel('Bluebird')",
+        "Toast「已停止」"
+      ],
+      "toast": "已停止",
+      "partialTextRetained": false
+    },
+    "newChat": {
+      "trigger": "点击头部新对话按钮",
+      "ifSending": { "blocked": true, "toast": "请先停止当前回复" },
+      "ifIdle": {
+        "threadReplacement": "仅保留 1 条 assistant 消息，id=m-new-${Date.now()}，时间为当前本地时间，文案「有什么可以帮你？」",
+        "switchView": "chat",
+        "scrollTop": 0,
+        "focus": "主输入框",
+        "clearsAttachments": false,
+        "clearsFavorites": false
+      }
+    },
+    "favorite": {
+      "appliesTo": ["user", "assistant"],
+      "toggleLabel": ["收藏消息", "取消收藏"],
+      "effect": "切换 favoriteMessages Set，并切换 message.favorite class；.meta::after 显示「 ★」",
+      "toast": ["已收藏", "已取消收藏"],
+      "persistent": false
+    },
+    "hide": {
+      "appliesTo": "assistant",
+      "label": "隐藏这条回复",
+      "effect": "直接从 DOM 移除该 assistant message，关闭操作 sheet",
+      "toast": "回复已隐藏",
+      "undo": false,
+      "persistent": false
+    },
+    "recall": {
+      "appliesTo": "user",
+      "label": "撤回这条消息",
+      "confirmation": {
+        "sheetTitle": "撤回消息",
+        "heading": "确认撤回这条消息？",
+        "description": "撤回后将从当前对话中移除。",
+        "confirmLabel": "确认撤回",
+        "cancelLabel": "取消",
+        "domOrder": ["memory-item 标题与说明", "确认撤回按钮", "取消按钮"]
+      },
+      "confirmEffect": "仅移除被选中的 user message，关闭 sheet；不级联移除相邻 assistant 回复",
+      "toast": "消息已撤回",
+      "persistent": false
+    },
+    "copy": {
+      "label": "复制文字",
+      "effect": "优先 navigator.clipboard.writeText；失败时创建临时 textarea 使用 execCommand('copy')",
+      "toast": ["已复制", "复制失败"]
+    },
+    "share": {
+      "label": "分享这条回复",
+      "effect": "优先 navigator.share({text})；用户取消则静默；不支持或失败后复制文本",
+      "toast": ["已分享", "已复制回复，可粘贴分享", "分享失败"]
+    },
+    "toolTagToggle": {
+      "expectedByAria": "点击后切换其 aria-controls 指向的 tool detail，并同步 aria-expanded",
+      "actualFrozenBehavior": "两个 tool tag 都始终切换 #toolDetail；第二个标签不会切换 #toolDetail2，按模板保留"
+    },
+    "scrollBottom": {
+      "showWhen": "thread.scrollHeight - thread.scrollTop - thread.clientHeight > 80",
+      "click": "thread.scrollTo({top: thread.scrollHeight, behavior: 'smooth'})"
+    }
+  },
+  "attachmentSheet": {
+    "id": "attachSheet",
+    "role": "dialog",
+    "ariaModal": true,
+    "ariaLabel": "添加内容",
+    "geometry": { "left": 18, "right": 18, "bottom": 0, "height": 232, "maxHeight": "calc(100% - 20px)", "borderRadius": "24px 24px 0 0", "zIndex": 19 },
+    "runtimeHeight": "Math.min(232, appRect.height - 20)，并写入 --attach-h",
+    "scrim": { "id": "attachScrim", "zIndex": 18, "background": "transparent", "ariaLabel": "关闭更多面板" },
+    "domOrder": [
+      { "order": 1, "selector": ".attach-input-row", "visibleWhenOpen": false, "children": ["拍照 round-btn", "textarea#attachInput", "语音输入 round-btn", "关闭面板 round-btn"] },
+      { "order": 2, "selector": ".attach-quick", "children": ["拍照", "图片", "文件"] },
+      { "order": 3, "selector": ".attach-recent", "children": ["h3 图片", ".attach-grid"] }
+    ],
+    "quickEntries": [
+      { "label": "拍照", "icon": "camera", "dataAttach": "拍照" },
+      { "label": "图片", "icon": "image", "dataAttach": "图片" },
+      { "label": "文件", "icon": "file", "dataAttach": "文件" }
+    ],
+    "recentThumbnails": [
+      { "label": "图片 1", "className": "attach-thumb tone-1", "background": "linear-gradient(145deg, #b8d2f2, #88aee0)" },
+      { "label": "图片 2", "className": "attach-thumb tone-2", "background": "linear-gradient(145deg, #3a3e46, #15171b)" },
+      { "label": "图片 3", "className": "attach-thumb tone-3", "background": "linear-gradient(145deg, #f4d9b8, #d8a978)" },
+      { "label": "图片 4", "className": "attach-thumb tone-4", "background": "linear-gradient(145deg, #d4e5d8, #9cbfae)" }
+    ],
+    "openBehavior": [
+      "若键盘打开先收起键盘；关闭通用 sheet",
+      "记录触发元素，设置面板高度与 --attach-h",
+      "添加 .open、aria-hidden=false、inert=false；phone 添加 .attach-open",
+      "隐藏底部导航；将非聊天 view、底部导航、identity 设为 inert",
+      "加号按钮 aria-expanded=true",
+      "thread 平滑滚到底；聚焦主输入框 #composerInput（不是 #attachInput）"
+    ],
+    "closeBehavior": [
+      "移除 .open、aria-hidden=true、inert=true、phone .attach-open",
+      "恢复背景 inert 与导航状态；加号 aria-expanded=false",
+      "焦点回到触发元素"
+    ]
+  },
+  "imagePreview": {
+    "trigger": "点击 pending 图片或已发送 .sent-image；键盘聚焦图片后 Enter/Space 同样触发",
+    "sheet": {
+      "className": "sheet image-preview-sheet",
+      "position": "居中",
+      "width": "auto",
+      "height": "76%",
+      "maxHeight": "76%",
+      "aspectRatio": "9 / 16",
+      "borderRadius": 18,
+      "background": "transparent",
+      "boxShadow": "none",
+      "imageObjectFit": "cover",
+      "imageClipPath": "inset(0 round 18px)"
+    },
+    "scrim": { "background": "rgba(0,0,0,.58)", "statusBarBackground": "rgba(0,0,0,.58)", "statusBarColor": "#ffffff" },
+    "hiddenElements": [".grab", ".sheet-head（含关闭按钮）"],
+    "closeButton": false,
+    "close": [
+      "点击空白 scrim（data-close-sheet）",
+      "按 Escape"
+    ],
+    "clickImageCloses": false,
+    "keyboardShown": false,
+    "imageAlt": "优先 data-image-name；默认「图片预览」",
+    "note": "通用 openSheet 仍尝试聚焦被 CSS 隐藏的 sheet-head 关闭按钮，属于需原样保留的焦点缺陷。"
+  },
+  "accessibility": {
+    "templateLabels": [
+      { "element": "chat section", "attribute": "aria-label", "value": "聊天" },
+      { "element": "identity", "attribute": "aria-label", "value": "对话头部" },
+      { "element": "history button", "attribute": "aria-label", "value": "历史对话" },
+      { "element": "new chat button", "attribute": "aria-label", "value": "新对话" },
+      { "element": "avatar button", "attribute": "aria-label", "value": "打开 Bluebird 资料" },
+      { "element": "status dot", "attribute": "aria-hidden", "value": "true" },
+      { "element": "default/dynamic user message", "attribute": "aria-label", "value": "用户消息，长按或按回车打开操作" },
+      { "element": "image-only user message", "attribute": "aria-label", "value": "图片消息，长按或按回车打开操作" },
+      { "element": "assistant message", "attribute": "aria-label", "value": "模型回复，长按或按回车打开操作" },
+      { "element": "message", "attribute": "role/tabindex/aria-haspopup", "value": "button / 0 / dialog" },
+      { "element": "scroll bottom button", "attribute": "aria-label", "value": "回到最新消息" },
+      { "element": "attach toggle", "attribute": "aria-label", "value": "更多" },
+      { "element": "attach toggle", "attribute": "aria-controls", "value": "attachSheet" },
+      { "element": "composer textarea", "attribute": "aria-label", "value": "消息" },
+      { "element": "composer textarea", "attribute": "placeholder", "value": "与 Bluebird 对话…" },
+      { "element": "send button idle", "attribute": "aria-label", "value": "发送" },
+      { "element": "send button sending", "attribute": "aria-label", "value": "停止" },
+      { "element": "pending remove", "attribute": "aria-label", "value": "移除" },
+      { "element": "sent image", "attribute": "aria-label", "value": "打开图片预览" },
+      { "element": "attach sheet", "attribute": "role/aria-modal/aria-label", "value": "dialog / true / 添加内容" },
+      { "element": "attach camera", "attribute": "aria-label", "value": "拍照" },
+      { "element": "attach textarea", "attribute": "aria-label", "value": "消息" },
+      { "element": "attach textarea", "attribute": "placeholder", "value": "发消息或按住说话" },
+      { "element": "voice", "attribute": "aria-label", "value": "语音输入" },
+      { "element": "close attach", "attribute": "aria-label", "value": "关闭面板" },
+      { "element": "attach scrim", "attribute": "aria-label", "value": "关闭更多面板" },
+      { "element": "recent thumbnails", "attribute": "aria-label", "value": "图片 1 / 图片 2 / 图片 3 / 图片 4" },
+      { "element": "generic scrim", "attribute": "aria-label", "value": "关闭弹层" },
+      { "element": "generic sheet", "attribute": "role/aria-modal/aria-labelledby", "value": "dialog / true / sheetTitle" },
+      { "element": "generic sheet close", "attribute": "aria-label", "value": "关闭" },
+      { "element": "keyboard", "attribute": "aria-label", "value": "模拟键盘" },
+      { "element": "keyboard collapse", "attribute": "aria-label", "value": "收起键盘" },
+      { "element": "bottom nav", "attribute": "aria-label", "value": "主导航" },
+      { "element": "bottom nav buttons", "attribute": "aria-label", "value": "对话 / 任务 / 文件 / 设置" },
+      { "element": "active nav button", "attribute": "aria-current", "value": "page" },
+      { "element": "toast", "attribute": "role/aria-live", "value": "status / polite" }
+    ],
+    "suggestedTestIDs": {
+      "note": "建议值，模板 HTML 本身没有 testID；沿用 ui-manifest.ts 的 ownerId:elementId 风格。",
+      "chat": [
+        "chat:header", "chat:avatar", "chat:status-dot", "chat:history-button", "chat:header-divider", "chat:new-chat-button",
+        "chat:thread", "chat:message:m-user-1", "chat:message:m-assistant-1", "chat:message:m-user-2", "chat:message:m-assistant-2",
+        "chat:message:m-user-3", "chat:message:m-assistant-3", "chat:message:m-user-4", "chat:message:m-assistant-4",
+        "chat:message:m-user-5", "chat:message:m-assistant-5", "chat:tool-tag:regions", "chat:tool-tag:history-groups",
+        "chat:tool-detail:toolDetail", "chat:tool-detail:toolDetail2", "chat:scroll-bottom", "chat:composer", "chat:attach-button",
+        "chat:input", "chat:send-button", "chat:pending-attachments", "chat:pending-attachment:{index}", "chat:remove-attachment:{index}",
+        "chat:sent-image:{index}", "chat:typing", "chat:partial-assistant"
+      ],
+      "overlays": [
+        "message-actions:sheet", "message-actions:user-copy", "message-actions:user-favorite", "message-actions:user-recall",
+        "message-actions:assistant-copy", "message-actions:assistant-favorite", "message-actions:assistant-share", "message-actions:assistant-hide",
+        "recall-confirm:message", "recall-confirm:cancel", "recall-confirm:confirm",
+        "attachment-sheet:sheet", "attachment-sheet:scrim", "attachment-sheet:camera", "attachment-sheet:image", "attachment-sheet:file",
+        "attachment-sheet:recent-image-1", "attachment-sheet:recent-image-2", "attachment-sheet:recent-image-3", "attachment-sheet:recent-image-4",
+        "image-preview:sheet", "image-preview:scrim", "image-preview:image", "keyboard:keyboard", "keyboard:dismiss", "toast:message"
+      ],
+      "shell": ["shell:bottom-nav", "shell:nav-chat", "shell:nav-tasks", "shell:nav-files", "shell:nav-settings"]
+    },
+    "suggestedA11yAssertions": [
+      "发送中发送按钮可访问名称应从「发送」变为「停止」",
+      "图片消息与文本消息使用不同 aria-label",
+      "工具标签 aria-expanded 与可见 detail 同步（但冻结实现第二个标签有已知缺陷）",
+      "弹层打开时背景 inert，底部导航 aria-hidden=true",
+      "图片预览无关闭按钮，但 scrim 可键盘聚焦并承担关闭",
+      "Toast 使用 role=status 与 aria-live=polite"
+    ]
+  },
+  "templateDefectsToPreserve": [
+    { "id": "undefined-muted-var", "severity": "visual", "description": ".header-divider 使用未定义的 var(--muted)，实际背景声明无效；保留透明/继承效果。", "sourceLines": "104" },
+    { "id": "unused-identity-name", "severity": "dead-code", "description": ".identity-name 引用未定义的 --overlap 与 --plate-h，且 DOM 中不存在该元素；保留规则但不渲染。", "sourceLines": "113" },
+    { "id": "new-chat-icon-mismatch", "severity": "icon", "description": "新对话按钮实际使用 #i-nav-chat，不是 #i-new-chat；manifest 图标含义与模板不一致，按模板保留。", "sourceLines": "771" },
+    { "id": "manifest-viewport-mismatch", "severity": "geometry", "description": "manifest 视图为 390x844，HTML 手机外框为 390x824 且含 8px border；按 HTML 冻结尺寸保留。", "sourceLines": "57" },
+    { "id": "manifest-attach-label-mismatch", "severity": "a11y", "description": "manifest 将加号称为「添加附件」，模板实际 aria-label 为「更多」；按模板保留。", "sourceLines": "790" },
+    { "id": "tool-toggle-hardcoded", "severity": "functional", "description": "两个 data-tool-toggle 都切换 #toolDetail；第二个标签的 aria-controls=toolDetail2 名不副实。", "sourceLines": "1420" },
+    { "id": "identity-label-missing", "severity": "functional", "description": "setIdentityLabel 查找 #identityLabel，但模板无此元素，因此「正在思考」「输入中」等状态不会可见。", "sourceLines": "1322" },
+    { "id": "recent-images-do-not-attach", "severity": "functional", "description": "4 张最近图片仅 Toast「已选择 图片 N」，不会加入 attachments。", "sourceLines": "1408" },
+    { "id": "attach-input-row-hidden", "severity": "functional", "description": "附件面板打开时 .attach-open .attach-input-row 被 display:none；面板内 textarea 不可见，但 sendMessage 仍会读取它。", "sourceLines": "217, 1326" },
+    { "id": "attach-open-overwrites-draft", "severity": "data-loss", "description": "主输入框有草稿时打开附件面板不会转入 attachInput；此时发送会先用空 attachInput 覆盖主输入框，按模板保留。", "sourceLines": "1326" },
+    { "id": "attach-focuses-main-input", "severity": "focus", "description": "打开附件面板后聚焦 #composerInput，而不是面板内 #attachInput。", "sourceLines": "997" },
+    { "id": "no-real-attachment-pickers", "severity": "demo", "description": "拍照和文件仅作为字符串附件；图片固定为天空.jpg/静态 9:16 图，不打开系统相机、相册或文件选择器。", "sourceLines": "1414" },
+    { "id": "image-only-singular-copy", "severity": "copy", "description": "多张图片的 image-only 回复仍写「这是一张 9:16 竖图」。", "sourceLines": "1348" },
+    { "id": "new-chat-keeps-attachments", "severity": "state", "description": "新对话不清空 pending attachments、favoriteMessages 或其他会话状态。", "sourceLines": "1298" },
+    { "id": "recall-does-not-remove-reply", "severity": "functional", "description": "撤回用户消息只移除该 user message，不移除相邻 assistant 回复。", "sourceLines": "1270-1274" },
+    { "id": "hide-recall-no-persistence", "severity": "state", "description": "隐藏、撤回、收藏均只操作当前 DOM/内存，不持久化。", "sourceLines": "1256-1288" },
+    { "id": "stop-discards-partial", "severity": "functional", "description": "停止生成会删除整个 activeAssistant，包括已经逐字显示的部分内容。", "sourceLines": "1324" },
+    { "id": "preview-focus-hidden-close", "severity": "a11y", "description": "图片预览隐藏 sheet-head，但 openSheet 仍尝试聚焦隐藏的关闭按钮；保留该焦点行为。", "sourceLines": "1293, 132" },
+    { "id": "default-thread-starts-at-top", "severity": "scroll", "description": "初始化多次强制 scrollTop=0，默认 10 条消息不会自动定位到最新。", "sourceLines": "1467" },
+    { "id": "tool-detail-outside-message", "severity": "dom", "description": "tool-detail 是 assistant message 的同级节点，不是其子节点；复制/布局/测试选择器需保留该结构。", "sourceLines": "777-781" },
+    { "id": "placeholder-recent-thumbnails", "severity": "visual", "description": "最近图片是 CSS 渐变占位块，不是真实图片资源。", "sourceLines": "838-843" },
+    { "id": "hardcoded-light-colors", "severity": "theming", "description": "header、bottom-nav、action-list、keyboard 等部分颜色硬编码浅色，深色主题下仍保留原色。", "sourceLines": "101-112, 213-223, 320-325, 634-650" }
+  ],
+  "parseNotes": {
+    "jsonValidation": "通过：JSON.parse 成功；defaultMessages=10；cssRules=178；templateDefectsToPreserve=22；全部默认消息、numbered 文案与 tool detail 已逐字回查 HTML 匹配",
+    "fatalParseErrors": [],
+    "sourceAnomalies": [
+      "CSS 自定义属性 --muted、--overlap、--plate-h 被引用但未定义",
+      "manifest 与 HTML 在 viewport、新对话图标、加号可访问名称上存在差异",
+      "静态默认消息为 10 条；脚本中另有 newChat 模板字符串，不应计入默认 10 条",
+      "HTML 中 2 个 tool tag、3 个附件入口、4 张最近图片缩略图，与 manifest 数量一致"
+    ]
+  }
+}

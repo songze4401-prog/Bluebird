@@ -56,7 +56,8 @@
     "eval:context": "node scripts/context-capability-eval.js",
     "eval:retrieval": "node tests/retrieval-eval.js --assert",
     "eval:embedding": "node tests/embedding-open-domain-eval.js",
-    "audit:ui": "node scripts/audit-ui-e2e.js"
+    "audit:ui": "node scripts/audit-ui-e2e.js",
+    "verify:v9": "node scripts/verify-v9-ui.js"
   },
   "private": true,
   "jest": {

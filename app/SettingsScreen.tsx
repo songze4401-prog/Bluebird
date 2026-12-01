@@ -11,6 +11,7 @@ import {
   Animated,
   Image,
   PanResponder,
+  Platform,
   Pressable,
   StyleSheet,
   Text,
@@ -25,7 +26,7 @@ import { MonitoringSheet } from '../components/MonitoringSheet';
 import { SheetScaffold } from '../components/SheetScaffold';
 import { SkillsSheet } from '../components/SkillsSheet';
 import { WallpaperPicker } from '../components/WallpaperPicker';
-import { ACCENT_LIST, APP_VERSION, type FontPref, type ThemePref } from '../data/ui-contract';
+import { ACCENT_LIST, APP_VERSION, type FontPref, type PageTransition, type ThemePref } from '../data/ui-contract';
 
 import { useUi } from './ui-state';
 import { V7_SHADOWS, type V7Tokens } from './ui-theme';
@@ -49,13 +50,19 @@ const FONT_OPTIONS: FontPref[] = ['小', '标准', '大'];
 
 // 二级面板种类（原型 #dSheet 的 openSub 分支；kind 记最后一次打开的种类，关闭动画期间内容不闪空）。
 // 系统监控/模型与 API/记忆中心改为独立真数据弹层（R6），不再走 mock 二级面板。
-type SubKind = 'accounts' | 'language' | 'font' | 'about';
+type SubKind = 'accounts' | 'language' | 'font' | 'about' | 'devices';
 const SUB_TITLES: Record<SubKind, string> = {
   accounts: '切换账号',
   language: '语言',
   font: '字号',
   about: '关于',
+  devices: '设备',
 };
+
+const PAGE_TRANSITIONS: { value: PageTransition; label: string }[] = [
+  { value: 'default', label: '默认' },
+  { value: 'slide', label: '平移' },
+];
 
 // ---- 3D 倾斜用户卡（原型 .ucard/.tcard + pointermove 脚本的 RN 移植）----
 // 外容器接管拖动手势，内白卡 rotateX/Y 跟手（±9°，perspective 620），松手弹簧回正。
@@ -221,6 +228,26 @@ function ThemeSeg(props: { value: ThemePref; onPick: (v: ThemePref) => void }) {
   );
 }
 
+function PageTransitionSeg(props: {
+  value: PageTransition;
+  onPick: (value: PageTransition) => void;
+}) {
+  const { tokens: t } = useUi();
+  const styles = createStyles(t);
+  return (
+    <View style={styles.seg}>
+      {PAGE_TRANSITIONS.map(option => (
+        <SegOption
+          key={option.value}
+          on={option.value === props.value}
+          label={option.label}
+          onPress={() => props.onPick(option.value)}
+        />
+      ))}
+    </View>
+  );
+}
+
 // 分段选项（主题直接切换，不再按选项中心做圆形扩散）
 function SegOption(props: { on: boolean; label: string; onPress: () => void }) {
   const { tokens: t } = useUi();
@@ -231,6 +258,7 @@ function SegOption(props: { on: boolean; label: string; onPress: () => void }) {
       onPress={props.onPress}
       accessibilityRole="button"
       accessibilityLabel={props.label}
+      accessibilityState={{ selected: props.on }}
     >
       <Text style={props.on ? styles.segOnTxt : styles.segOffTxt}>{props.label}</Text>
     </Pressable>
@@ -239,6 +267,7 @@ function SegOption(props: { on: boolean; label: string; onPress: () => void }) {
 
 export function SettingsScreen(props: {
   visible: boolean;
+  inline?: boolean;
   onClose: () => void;
   // 模型/服务商变动后由壳刷新 useModelSelection 镜像（聊天抽屉与 pill 才能拿到新数据）
   onDefaultsChanged?: () => void;
@@ -252,6 +281,7 @@ export function SettingsScreen(props: {
     setFont,
     setLanguage,
     setNotify,
+    setPageTransition,
     switchAccount,
     toast,
   } = useUi();
@@ -286,7 +316,12 @@ export function SettingsScreen(props: {
   return (
     <>
       {/* 主面板（原型 #aSheet） */}
-      <SheetScaffold visible={props.visible} onClose={props.onClose} title="设置">
+      <SheetScaffold
+        visible={props.visible && !(props.inline && subOpen)}
+        onClose={props.onClose}
+        title="设置"
+        fullScreen={props.inline}
+      >
         {/* 滚动由 SheetScaffold 统一提供（原型 .sh-body overflow-y:auto）；这里只做布局 */}
         <View style={styles.body}>
           {/* 1. 3D 倾斜用户卡（原型 .ucard/.tcard） */}
@@ -308,6 +343,12 @@ export function SettingsScreen(props: {
           <View style={styles.setgroup}>
             <Text style={styles.setlabel}>系统外观</Text>
             <ThemeSeg value={ui.theme} onPick={v => requestTheme(v)} />
+          </View>
+
+          {/* 切页动效：默认即时切换；平移沿用主页/聊天轨道滑动 */}
+          <View style={styles.setgroup}>
+            <Text style={styles.setlabel}>切页动效</Text>
+            <PageTransitionSeg value={ui.pageTransition} onPick={setPageTransition} />
           </View>
 
           {/* 4. 壁纸横滑行（公共组件，自读 store） */}
@@ -335,6 +376,12 @@ export function SettingsScreen(props: {
                 );
               })}
             </View>
+          </View>
+
+          {/* 个人设备：只展示真实本机信息，不伪造服务端设备编号 */}
+          <View style={styles.setgroup}>
+            <Text style={styles.setlabel}>个人</Text>
+            <SetRow label="设备" value="当前设备" onPress={() => openSub('devices')} />
           </View>
 
           {/* 6. 语言 / 字号（原型 setgroup 第四组） */}
@@ -387,6 +434,7 @@ export function SettingsScreen(props: {
         onClose={() => setSubOpen(false)}
         title={SUB_TITLES[sub]}
         onBack={() => setSubOpen(false)}
+        fullScreen={props.inline}
       >
         {/* 滚动由 SheetScaffold 统一提供；这里只做布局 */}
         <View style={styles.subBody}>
@@ -449,6 +497,29 @@ export function SettingsScreen(props: {
               </Pressable>
             ))}
 
+          {/* 设备：当前只展示本机真实信息；服务端设备注册/退出尚未接入 */}
+          {sub === 'devices' && (
+            <View style={styles.deviceCard}>
+              <View style={styles.deviceHead}>
+                <View style={styles.deviceDot} />
+                <Text style={styles.deviceName}>当前设备</Text>
+              </View>
+              <Text style={styles.deviceMeta}>
+                {Platform.OS === 'ios'
+                  ? 'iPhone / iPad'
+                  : Platform.OS === 'android'
+                    ? 'Android 设备'
+                    : Platform.OS === 'web'
+                      ? '当前浏览器'
+                      : '当前设备'}
+                {' · '}v{APP_VERSION}
+              </Text>
+              <Text style={styles.deviceNote}>
+                设备管理服务尚未接入，当前仅显示本机信息。
+              </Text>
+            </View>
+          )}
+
           {/* 关于（原型 aboutmark：品牌方块 + 名字 + 版本） */}
           {sub === 'about' && (
             <View style={styles.aboutmark}>
@@ -474,6 +545,17 @@ const createStyles = (t: V7Tokens) =>
     body: { paddingHorizontal: 20, paddingBottom: 24 },
     // 二级面板滚动区（原型 .sh-body：padding 4px 20px 24px）
     subBody: { paddingTop: 4, paddingHorizontal: 20, paddingBottom: 24 },
+    deviceCard: {
+      backgroundColor: '#ffffff',
+      borderRadius: 18,
+      padding: 18,
+      ...V7_SHADOWS.md,
+    },
+    deviceHead: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    deviceDot: { width: 8, height: 8, borderRadius: 4, backgroundColor: t.up },
+    deviceName: { color: '#151715', fontSize: 15, fontWeight: '700' },
+    deviceMeta: { color: '#151715', fontSize: 12, marginTop: 8 },
+    deviceNote: { color: '#151715', fontSize: 12, lineHeight: 18, marginTop: 14 },
 
     // 3D 倾斜用户卡：外容器（原型 .ucard）+ 内白卡（原型 .tcard，固定浅暖卡面不随主题）
     // 外层不加 overflow hidden：让内卡阴影在 iOS/Android 都能画出来（与 WallpaperPicker 同款取舍）
@@ -515,17 +597,20 @@ const createStyles = (t: V7Tokens) =>
     setgroup: { paddingTop: 12, paddingBottom: 6 },
     // 原型 .setrow{min-height:44px;padding:8px 2px;gap:12px;border-radius:10px}
     setrow: {
-      minHeight: 44,
-      paddingVertical: 8,
-      paddingHorizontal: 2,
+      minHeight: 48,
+      paddingVertical: 10,
+      paddingHorizontal: 12,
       flexDirection: 'row',
       alignItems: 'center',
       gap: 12,
-      borderRadius: 10,
+      borderRadius: 14,
+      backgroundColor: '#ffffff',
+      marginBottom: 8,
+      ...V7_SHADOWS.md,
     },
-    sl: { flex: 1, fontSize: 13, fontWeight: '500', color: t.ink },
-    sv: { fontSize: 12, color: t.mut },
-    chev: { fontSize: 16, color: t.mut },
+    sl: { flex: 1, fontSize: 13, fontWeight: '500', color: '#151715' },
+    sv: { fontSize: 12, color: '#151715' },
+    chev: { fontSize: 16, color: '#151715' },
     // 原型 .setlabel{font-size:12px;color:var(--mut);font-weight:600;padding:10px 2px 8px}
     setlabel: {
       fontSize: 12,
@@ -539,14 +624,14 @@ const createStyles = (t: V7Tokens) =>
     // 系统外观三分段（原型 .seg{background:var(--surface);r999;p3;sh-md}）
     seg: {
       flexDirection: 'row',
-      backgroundColor: t.surface,
+      backgroundColor: '#ffffff',
       borderRadius: 999,
       padding: 3,
       ...V7_SHADOWS.md,
     },
     segOpt: { flex: 1, alignItems: 'center', paddingVertical: 7, borderRadius: 999 },
     segOnTxt: { fontSize: 12, color: t.on, fontWeight: '600' },
-    segOffTxt: { fontSize: 12, color: t.sec },
+    segOffTxt: { fontSize: 12, color: '#151715' },
 
     // 强调色六圆（原型 .accents{gap:12px;padding:4px 2px 10px}；
     // outline 2 ink offset 3 用外圈 34 描边 2 + padding 3 近似）

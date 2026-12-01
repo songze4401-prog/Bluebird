@@ -1,0 +1,154 @@
+import type { ImageSourcePropType } from 'react-native';
+
+import { V9_DEMO_IMAGE } from '../assets';
+
+export type V9ChatRole = 'user' | 'assistant';
+
+export interface V9ChatTool {
+  id: 'regions' | 'history-groups';
+  label: string;
+  detail: string;
+}
+
+export interface V9ChatMessage {
+  id: string;
+  role: V9ChatRole;
+  text: string;
+  time: string;
+  numbered?: string[];
+  tool?: V9ChatTool;
+  image?: ImageSourcePropType;
+  images?: { source: ImageSourcePropType; name: string }[];
+  imageName?: string;
+  favorite?: boolean;
+  hidden?: boolean;
+}
+
+export interface V9ChatAttachment {
+  id: string;
+  type: 'image' | 'file';
+  name: string;
+  source?: ImageSourcePropType;
+}
+
+export const V9_INITIAL_MESSAGES: V9ChatMessage[] = [
+  {
+    id: 'm-user-1',
+    role: 'user',
+    text: '把这次 UI 打磨的改动整理一下。',
+    time: '14:32',
+  },
+  {
+    id: 'm-assistant-1',
+    role: 'assistant',
+    text: '',
+    time: '14:32',
+    numbered: ['统一间距、圆角和卡片层级', '修正输入区与弹层避让', '保留现有功能和主题体系'],
+    tool: {
+      id: 'regions',
+      label: '已核对 8 个界面区域',
+      detail: '聊天、主页、文件、设置、记忆、模型、监控与任务详情。',
+    },
+  },
+  {
+    id: 'm-user-2',
+    role: 'user',
+    text: '那历史对话的抽屉也一起整理一下？',
+    time: '14:36',
+  },
+  {
+    id: 'm-assistant-2',
+    role: 'assistant',
+    text: '',
+    time: '14:36',
+    numbered: ['点击三条横线从左侧滑出历史列表', '按今天、昨天、7 天内分组', '列表项只保留标题与时间'],
+    tool: {
+      id: 'history-groups',
+      label: '已整理 3 个分组',
+      detail: '分组按最近使用时间倒序排列，点击任意一条可回到对应对话。',
+    },
+  },
+  {
+    id: 'm-user-3',
+    role: 'user',
+    text: '设置页的卡片样式要不要再统一一遍？',
+    time: '14:39',
+  },
+  {
+    id: 'm-assistant-3',
+    role: 'assistant',
+    text: '已经统一了。模型、记忆、系统、技能、连接这些子页面，卡片圆角、白底、阴影和行高都和连接页一致；主设置页保持原来更紧凑的排布。',
+    time: '14:39',
+  },
+  {
+    id: 'm-user-4',
+    role: 'user',
+    text: '顶部头像那个小绿点现在在哪儿？',
+    time: '14:42',
+  },
+  {
+    id: 'm-assistant-4',
+    role: 'assistant',
+    text: '在头像气泡的右上方，带一圈白色描边。绿色状态点不压住头像，和新对话图标、三条横线一起组成顶部导航区。',
+    time: '14:42',
+  },
+  {
+    id: 'm-user-5',
+    role: 'user',
+    text: '再补两条长一点的，我想看看滚动效果。',
+    time: '14:45',
+  },
+  {
+    id: 'm-assistant-5',
+    role: 'assistant',
+    text: '当前版本主要保留了四类能力：聊天、主页、文件与任务，以及设置里的模型、记忆、系统、技能、连接等子页面。历史抽屉负责快速回到过往对话，附件与工具标签继续挂在消息下方，整体保持克制的白底卡片风格。',
+    time: '14:45',
+  },
+];
+
+export const V9_HISTORY_GROUPS = [
+  {
+    id: '2026-11-29',
+    label: '11月29日',
+    items: [
+      { id: 'recruitment-risk', title: '招聘套路风险分析' },
+      { id: 'return-books-meals', title: '整理还书就餐日程' },
+    ],
+  },
+  {
+    id: '2026-11-28',
+    label: '11月28日',
+    items: [
+      { id: 'auth-login-api', title: '托管登录接口解析' },
+      { id: 'personal-agent', title: 'Personal Agent 解释' },
+    ],
+  },
+  {
+    id: '2026-11-24',
+    label: '11月24日',
+    items: [{ id: 'nav-bubble-size', title: '导航栏与聊天气泡同大' }],
+  },
+] as const;
+
+export const V9_DEMO_ATTACHMENT: V9ChatAttachment = {
+  id: 'demo-image',
+  type: 'image',
+  name: '天空.jpg',
+  source: V9_DEMO_IMAGE,
+};
+
+export function v9Timestamp(date = new Date()): string {
+  return date.toLocaleTimeString('zh-CN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+  });
+}
+
+export function v9AnswerFor(text: string, hasImage: boolean): string {
+  if (hasImage && !text.trim()) return '收到，这是一张 9:16 竖图。需要我描述画面，还是基于它继续处理？';
+  if (/你好|您好|hi|hello|在吗|嗨/i.test(text)) return '我在。有什么要我处理的？';
+  if (/任务|进度|状态|完成/.test(text)) return '当前 1 个进行中、1 个已完成。';
+  if (/记忆|记住|忘了/.test(text)) return '记忆面板里还有 1 条候选等你确认。';
+  return '收到。先结论后依据，我会按当前人设处理。';
+}

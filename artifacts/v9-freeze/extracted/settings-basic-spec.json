@@ -1,0 +1,2913 @@
+{
+  "schemaVersion": 1,
+  "purpose": "冻结模板设置域逐字规格；仅提取，不修改模板。",
+  "sources": {
+    "html": {
+      "path": "C:/Users/Administrator/Documents/Qoder/2026-10-27/975cfd2c/Bluebird/artifacts/v9-freeze/reference/bluebird-main-v9-polish.html",
+      "sha256": "301a1a0f111ef348cb26cc432b1ae64724909fd061a2c443f54c599e549977f8",
+      "lineCount": 1469,
+      "byteLength": 209810,
+      "manifestSha256Matches": true
+    },
+    "manifest": {
+      "path": "C:/Users/Administrator/Documents/Qoder/2026-10-27/975cfd2c/Bluebird/app/v9/ui-manifest.ts",
+      "lineCount": 1164,
+      "byteLength": 37262,
+      "sha256": "8af162c0da5406166b2a9e1feeee555806d290f88057bca5f41fd8f47d908e3b"
+    }
+  },
+  "fidelity": {
+    "textPolicy": "所有文案、数值、标点、空格均逐字保留；source/sourceFunction 保留原始文本。",
+    "countPolicy": "以冻结 HTML 实际 DOM 为准；manifest 仅作对照。",
+    "testIDPolicy": "testID 均为建议值，模板没有这些 React Native testID。",
+    "knownRequestMismatch": {
+      "requestedSettingRows": 17,
+      "actualSettingRows": 16,
+      "explanation": "主设置页 16 个 .setting-row；若将独立 .swatches 色板算作第 17 个设置项，则总数才是 17，但它不是 .setting-row。"
+    }
+  },
+  "global": {
+    "initialPrototype": {
+      "dataTheme": "light",
+      "phoneWallpaperDataAttribute": "default",
+      "stateWallpaper": "light",
+      "stateView": "chat",
+      "stateSettingsSection": "main"
+    },
+    "initialization": {
+      "sourceLineRange": [
+        1464,
+        1467
+      ],
+      "behavior": "setTheme('light'); setWallpaper('light'); switchView('chat'); 即最终浅色主题 + 冰蓝壁纸。"
+    },
+    "viewport": {
+      "manifest": {
+        "width": 390,
+        "height": 844,
+        "unit": "dp"
+      },
+      "template": {
+        "phoneWidth": "min(390px, calc(100vw - 40px))",
+        "phoneHeight": "min(824px, calc(100vh - 68px)); min(824px, calc(100dvh - 68px))",
+        "border": "8px solid #111311",
+        "borderRadius": "44px",
+        "statusbarHeight": "30px"
+      }
+    },
+    "settingsShell": {
+      "staticDomLineRange": [
+        806,
+        818
+      ],
+      "headLine": 808,
+      "bottomNavLine": 820,
+      "toastLine": 864,
+      "subpageContainer": "<div class=\"settings-page\" id=\"settingsSubpage\" hidden><div id=\"settingsSubpageBody\"></div></div>",
+      "openSettingsSectionFunction": "openSettingsSection",
+      "showSettingsMainFunction": "showSettingsMain",
+      "backBehaviorSourceLine": 1387,
+      "staticDom": "      <section class=\"view files-view\" data-view=\"settings\" aria-label=\"设置\">\n        <div class=\"files-scroll\">\n          <div class=\"files-head\"><button class=\"icon-button\" id=\"settingsBack\" type=\"button\" data-settings-back aria-label=\"返回设置\" hidden><svg class=\"i\" style=\"transform:rotate(180deg)\"><use href=\"#i-chevron\"/></svg></button><h1 id=\"settingsPageTitle\">设置</h1><span class=\"spacer\"></span><button class=\"icon-button\" id=\"connectionsAdd\" type=\"button\" data-connections-add aria-label=\"添加连接\" hidden><svg class=\"i\"><use href=\"#i-plus\"/></svg></button></div>\n          <div class=\"settings-page\" id=\"settingsMain\">\n            <button class=\"profile-row\" type=\"button\" data-settings-section=\"avatar\" aria-label=\"更换头像\"><span class=\"profile-avatar\" id=\"userAvatar\">用</span><span><strong>用户</strong></span></button>\n            <div class=\"setting-group\"><div class=\"setting-label\">账号与设备</div><div class=\"setting-list\"><button class=\"setting-row\" type=\"button\" data-settings-section=\"accounts\"><svg class=\"i\"><use href=\"#i-user\"/></svg>账号</button><div class=\"setting-row\"><svg class=\"i\"><use href=\"#i-bell\"/></svg>通知<button class=\"toggle on\" id=\"notifyToggle\" type=\"button\" data-notify-toggle role=\"switch\" aria-checked=\"true\" aria-label=\"通知\"></button></div><button class=\"setting-row\" type=\"button\" data-settings-section=\"devices\"><svg class=\"i\"><use href=\"#i-desktop\"/></svg>设备</button></div></div>\n            <div class=\"setting-group\"><div class=\"setting-label\">模型与能力</div><div class=\"setting-list\"><button class=\"setting-row\" type=\"button\" data-settings-section=\"model\"><svg class=\"i\"><use href=\"#i-system\"/></svg>模型</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"memory\"><svg class=\"i\"><use href=\"#i-memory\"/></svg>记忆</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"monitoring\"><svg class=\"i\"><use href=\"#i-system\"/></svg>系统</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"skills\"><svg class=\"i\"><use href=\"#i-grid\"/></svg>技能</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"connections\"><svg class=\"i\"><use href=\"#i-connect\"/></svg>连接</button></div></div>\n            <div class=\"setting-group\"><div class=\"setting-label\">外观</div><div class=\"setting-list\"><div class=\"setting-row\"><svg class=\"i\"><use href=\"#i-moon\"/></svg>主题<span class=\"segment\" style=\"margin-left:auto\"><button type=\"button\" data-theme-choice=\"light\" class=\"active\">浅色</button><button type=\"button\" data-theme-choice=\"dark\">深色</button><button type=\"button\" data-theme-choice=\"system\">系统</button></span></div><div class=\"setting-row\"><svg class=\"i\"><use href=\"#i-transition\"/></svg>切页动效<span class=\"segment\" style=\"margin-left:auto\"><button type=\"button\" data-page-transition=\"default\" class=\"active\" aria-pressed=\"true\">默认</button><button type=\"button\" data-page-transition=\"slide\" aria-pressed=\"false\">平移</button></span></div><div class=\"swatches\"><button class=\"swatch active\" type=\"button\" data-accent=\"#151715\" style=\"background:#151715\" aria-label=\"黑色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#3566a8\" style=\"background:#3566a8\" aria-label=\"蓝色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#5a3f96\" style=\"background:#5a3f96\" aria-label=\"紫色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#276a46\" style=\"background:#276a46\" aria-label=\"绿色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#9d3b60\" style=\"background:#9d3b60\" aria-label=\"粉色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#9f5f25\" style=\"background:#9f5f25\" aria-label=\"橙色强调\"></button></div><button class=\"setting-row\" type=\"button\" data-settings-section=\"wallpaper\"><svg class=\"i\"><use href=\"#i-image\"/></svg>壁纸</button></div></div>\n            <div class=\"setting-group\"><div class=\"setting-label\">个人</div><div class=\"setting-list\"><button class=\"setting-row\" type=\"button\" data-settings-section=\"profile\"><svg class=\"i\"><use href=\"#i-persona\"/></svg>编辑</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"language\"><svg class=\"i\"><use href=\"#i-globe\"/></svg>语言</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"font\"><svg class=\"i\"><use href=\"#i-type\"/></svg>字号</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"about\"><svg class=\"i\"><use href=\"#i-info\"/></svg>关于</button><button class=\"setting-row danger\" type=\"button\" data-command=\"logout\"><svg class=\"i\"><use href=\"#i-logout\"/></svg>退出登录</button></div></div>\n          </div>\n          <div class=\"settings-page\" id=\"settingsSubpage\" hidden><div id=\"settingsSubpageBody\"></div></div>\n        </div>\n      </section>"
+    },
+    "initialState": {
+      "sourceLine": 887,
+      "settingsRelevant": {
+        "view": "chat",
+        "settingsSection": "main",
+        "profileFromChat": false,
+        "connectionDetail": null,
+        "connections": {
+          "github": {
+            "connected": true,
+            "account": "songze4401"
+          },
+          "qqmail": {
+            "connected": true,
+            "account": "songze@qq.com"
+          },
+          "gmail": {
+            "connected": false,
+            "account": ""
+          },
+          "system-calendar": {
+            "connected": false,
+            "account": ""
+          },
+          "system-messages": {
+            "connected": false,
+            "account": ""
+          },
+          "system-location": {
+            "connected": false,
+            "account": ""
+          },
+          "system-contacts": {
+            "connected": false,
+            "account": ""
+          },
+          "system-files": {
+            "connected": false,
+            "account": ""
+          }
+        },
+        "theme": "light",
+        "themeMode": "light",
+        "pageTransition": "default",
+        "language": "简体中文",
+        "font": "标准",
+        "account": "用户账号",
+        "notify": true,
+        "userAvatar": "用",
+        "userAvatarImage": null,
+        "userAvatarUrl": null,
+        "profileName": "bluebrid",
+        "customPrompt": "",
+        "customModel": {
+          "provider": "",
+          "apiKey": "",
+          "model": "",
+          "baseUrl": "",
+          "testStatus": "尚未测试"
+        },
+        "model": "DeepSeek Flash",
+        "myModels": [
+          [
+            "DeepSeek Flash",
+            "工具 · 视觉 · 1M 窗口声明"
+          ],
+          [
+            "DeepSeek Chat",
+            "工具 · 文本 · 窗口未声明"
+          ]
+        ],
+        "wallpaper": "light",
+        "customWallpaperName": "",
+        "customWallpaperUrl": null
+      },
+      "source": "  const state = { view:'chat', settingsSection:'main', profileFromChat:false, connectionDetail:null, connections:{github:{connected:true,account:'songze4401'},qqmail:{connected:true,account:'songze@qq.com'},gmail:{connected:false,account:''},'system-calendar':{connected:false,account:''},'system-messages':{connected:false,account:''},'system-location':{connected:false,account:''},'system-contacts':{connected:false,account:''},'system-files':{connected:false,account:''}}, theme:'light', themeMode:'light', pageTransition:'default', language:'简体中文', font:'标准', account:'用户账号', notify:true, userAvatar:'用', userAvatarImage:null, userAvatarUrl:null, profileName:'bluebrid', customPrompt:'', customModel:{provider:'',apiKey:'',model:'',baseUrl:'',testStatus:'尚未测试'}, favoriteMessages:new Set(), actionMessage:null, keyboard:false, keyboardTrigger:null, model:'DeepSeek Flash', monitoringRange:'1小时', monitoringUpdated:'14:32:08', myModels:[['DeepSeek Flash','工具 · 视觉 · 1M 窗口声明'],['DeepSeek Chat','工具 · 文本 · 窗口未声明']], sending:false, attachments:[], timers:[], typingTimer:null, activeAssistant:null, sheetTrigger:null, wallpaper:'light', customWallpaperName:'', customWallpaperUrl:null, attachTrigger:null };"
+    },
+    "iconSystem": {
+      "sourceLineRange": [
+        677,
+        736
+      ],
+      "iconHelperSourceLine": 874,
+      "notes": "符号定义包含 58 个图标；品牌 DeepSeek/Qwen 使用 fill=currentColor 的 .supplier-brand-icon。",
+      "source": "<svg aria-hidden=\"true\" style=\"position:absolute;width:0;height:0;overflow:hidden\">\n  <symbol id=\"i-menu-lines\" viewBox=\"0 0 24 24\"><path d=\"M3 5h18M3 12h18M3 19h18\"/></symbol>\n  <symbol id=\"i-new-chat\" viewBox=\"0 0 24 24\"><path d=\"M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z\"/><path d=\"M12 8.5v7M8.5 12h7\"/></symbol>\n  <symbol id=\"i-nav-chat\" viewBox=\"0 0 24 24\"><path d=\"M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5Z\"/></symbol>\n  <symbol id=\"i-nav-tasks\" viewBox=\"0 0 24 24\"><rect x=\"4.5\" y=\"3\" width=\"15\" height=\"18\" rx=\"3\"/><path d=\"M8.5 10h7M8.5 14h7\"/></symbol>\n  <symbol id=\"i-nav-files\" viewBox=\"0 0 24 24\"><path d=\"M3.5 7V6a2 2 0 0 1 2-2h4l2 3h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2Z\"/><path d=\"M3.5 9h17\"/></symbol>\n  <symbol id=\"i-nav-settings\" viewBox=\"0 0 24 24\"><path d=\"M4 7h5M15 7h5M4 17h9M19 17h1\"/><circle cx=\"12\" cy=\"7\" r=\"3\"/><circle cx=\"16\" cy=\"17\" r=\"3\"/></symbol>\n  <symbol id=\"i-bird\" viewBox=\"0 0 24 24\"><path d=\"M3 15c3-1 5-4 6-8 3 2 5 2 8 1-1 3-3 5-6 6l-2 5-2-5-4 1z\"/><path d=\"M9 12c2 0 4 1 5 3\"/></symbol>\n  <symbol id=\"i-home\" viewBox=\"0 0 24 24\"><path d=\"M3 11l9-8 9 8M5 10v10h5v-6h4v6h5V10\"/></symbol>\n  <symbol id=\"i-chat\" viewBox=\"0 0 24 24\"><path d=\"M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5z\"/></symbol>\n  <symbol id=\"i-settings\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"3\"/><path d=\"M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2\"/></symbol>\n  <symbol id=\"i-file\" viewBox=\"0 0 24 24\"><path d=\"M4 3h12l5 5v13H4z\"/><path d=\"M16 3v5h5M8 13h8M8 17h8\"/></symbol>\n  <symbol id=\"i-grid\" viewBox=\"0 0 24 24\"><rect x=\"3.5\" y=\"3.5\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"13.5\" y=\"3.5\" width=\"7\" height=\"7\" rx=\"2\"/><rect x=\"3.5\" y=\"13.5\" width=\"7\" height=\"7\" rx=\"2\"/><path d=\"M17 14v7M14 17.5h7\"/></symbol>\n  <symbol id=\"i-plus\" viewBox=\"0 0 24 24\"><path d=\"M12 5v14M5 12h14\"/></symbol>\n  <symbol id=\"i-deepseek\" viewBox=\"0 0 24 24\"><path d=\"M23.748 4.651c-.254-.124-.364.113-.512.233-.051.04-.094.09-.137.137-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.155-.708-.311-.955-.65-.172-.24-.219-.509-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.094.172.187.129.323-.082.28-.18.553-.266.833-.055.179-.137.218-.328.14a5.5 5.5 0 0 1-1.737-1.179c-.857-.828-1.631-1.743-2.597-2.46a12 12 0 0 0-.689-.47c-.985-.957.13-1.743.387-1.836.27-.098.094-.433-.778-.428-.872.003-1.67.295-2.687.685a3 3 0 0 1-.465.136 9.6 9.6 0 0 0-2.883-.101c-1.885.21-3.39 1.1-4.497 2.622C.082 8.776-.231 10.854.152 13.02c.403 2.284 1.568 4.175 3.36 5.653 1.857 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.132-.284 4.994-1.86.47.234.962.328 1.78.398.629.058 1.235-.031 1.705-.129.735-.155.684-.836.418-.961-2.155-1.004-1.682-.595-2.112-.926 1.095-1.295 2.768-3.598 3.284-6.733.05-.346.115-.834.108-1.114-.004-.171.035-.238.23-.257a4.2 4.2 0 0 0 1.545-.475c1.397-.763 1.96-2.016 2.093-3.517.02-.23-.004-.467-.247-.588M11.58 18.168c-2.088-1.642-3.101-2.183-3.52-2.16-.39.024-.32.472-.234.763.09.288.207.487.371.74.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.168-1.361-.801-2.5-1.86-3.301-3.306-.775-1.393-1.225-2.888-1.299-4.482-.02-.385.094-.522.477-.592a4.7 4.7 0 0 1 1.53-.038c2.131.311 3.946 1.264 5.467 2.774.868.86 1.525 1.887 2.202 2.89.72 1.066 1.494 2.082 2.48 2.915.348.291.626.513.892.677-.802.09-2.14.109-3.055-.615zm1.001-6.44a.306.306 0 0 1 .415-.287.3.3 0 0 1 .113.074.3.3 0 0 1 .086.214c0 .17-.136.307-.308.307a.303.303 0 0 1-.306-.307m3.11 1.596c-.2.081-.4.151-.591.16a1.25 1.25 0 0 1-.798-.254c-.274-.23-.47-.358-.551-.758a1.7 1.7 0 0 1 .015-.588c.07-.327-.007-.537-.238-.727-.188-.156-.426-.199-.689-.199a.6.6 0 0 1-.254-.078.253.253 0 0 1-.114-.358 1 1 0 0 1 .192-.21c.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.392.451.462.576.685.915.176.264.336.536.446.848.066.194-.02.353-.25.45\"/></symbol>\n  <symbol id=\"i-qwen\" viewBox=\"0 0 24 24\"><path d=\"M23.919 14.545 20.817 9.17l1.47-2.544a.56.56 0 0 0 0-.566l-1.633-2.83a.57.57 0 0 0-.49-.283h-6.207L12.487.402a.57.57 0 0 0-.49-.284H8.732a.56.56 0 0 0-.49.284L5.139 5.775h-2.94a.56.56 0 0 0-.49.284L.077 8.887a.56.56 0 0 0 0 .567L3.18 14.83l-1.47 2.545a.56.56 0 0 0 0 .566l1.634 2.83a.57.57 0 0 0 .49.283h6.205l1.47 2.545a.57.57 0 0 0 .49.284h3.266a.57.57 0 0 0 .49-.284l3.104-5.375h2.94a.57.57 0 0 0 .49-.283l1.634-2.828a.55.55 0 0 0-.004-.568M8.733.686l1.634 2.828-1.634 2.828H21.8L20.164 9.17H7.425L5.63 6.06Zm1.306 19.801-6.205-.002 1.634-2.83h3.265L2.201 6.344h3.267q3.182 5.517 6.367 11.032zm10.124-5.66L18.53 12l-6.532 11.315-1.634-2.83c2.129-3.673 4.25-7.351 6.373-11.028h3.592l3.102 5.374z\"/></symbol>\n  <symbol id=\"i-send\" viewBox=\"0 0 24 24\"><path d=\"M12 19V5M6 11l6-6 6 6\"/></symbol>\n  <symbol id=\"i-stop\" viewBox=\"0 0 24 24\"><rect x=\"6\" y=\"6\" width=\"12\" height=\"12\" rx=\"1\"/></symbol>\n  <symbol id=\"i-close\" viewBox=\"0 0 24 24\"><path d=\"M6 6l12 12M18 6L6 18\"/></symbol>\n  <symbol id=\"i-check\" viewBox=\"0 0 24 24\"><path d=\"M5 12l4 4L19 6\"/></symbol>\n  <symbol id=\"i-desktop\" viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"12\" rx=\"2\"/><path d=\"M8 20h8M12 16v4\"/></symbol>\n  <symbol id=\"i-transition\" viewBox=\"0 0 24 24\"><path d=\"M4 12h16M8 8l-4 4 4 4M16 8l4 4-4 4\"/></symbol>\n  <symbol id=\"i-arrow-down\" viewBox=\"0 0 24 24\"><path d=\"M12 5v14M6 13l6 6 6-6\"/></symbol>\n  <symbol id=\"i-search\" viewBox=\"0 0 24 24\"><circle cx=\"11\" cy=\"11\" r=\"6.5\"/><path d=\"M16 16l4 4\"/></symbol>\n  <symbol id=\"i-more\" viewBox=\"0 0 24 24\"><circle cx=\"5\" cy=\"12\" r=\"1.4\"/><circle cx=\"12\" cy=\"12\" r=\"1.4\"/><circle cx=\"19\" cy=\"12\" r=\"1.4\"/></symbol>\n  <symbol id=\"i-chevron\" viewBox=\"0 0 24 24\"><path d=\"M9 6l6 6-6 6\"/></symbol>\n  <symbol id=\"i-image\" viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><circle cx=\"8\" cy=\"9\" r=\"2\"/><path d=\"M4 17l5-5 4 4 3-3 4 4\"/></symbol>\n  <symbol id=\"i-camera\" viewBox=\"0 0 24 24\"><path d=\"M4 8h3l1.5-2h7L17 8h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2v-8a2 2 0 0 1 2-2Z\"/><circle cx=\"12\" cy=\"14\" r=\"3.5\"/></symbol>\n  <symbol id=\"i-wave\" viewBox=\"0 0 24 24\"><path d=\"M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4\"/></symbol>\n  <symbol id=\"i-sticker\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M8 14c1 2 7 2 8 0M9 9h.01M15 9h.01\"/></symbol>\n  <symbol id=\"i-memory\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><circle cx=\"12\" cy=\"12\" r=\"5.5\"/><circle cx=\"12\" cy=\"12\" r=\"2\"/></symbol>\n  <symbol id=\"i-connect\" viewBox=\"0 0 24 24\"><path d=\"M9 15l6-6M8 16l-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0M16 8l1-1a3.5 3.5 0 0 1 5 5l-4 4a3.5 3.5 0 0 1-5 0\"/></symbol>\n  <symbol id=\"i-project\" viewBox=\"0 0 24 24\"><path d=\"M12 3l9 5-9 5-9-5zM3 12l9 5 9-5M3 16l9 5 9-5\"/></symbol>\n  <symbol id=\"i-build\" viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"3\" width=\"8\" height=\"8\" rx=\"2\"/><rect x=\"13\" y=\"3\" width=\"8\" height=\"8\" rx=\"2\" opacity=\".55\"/><rect x=\"3\" y=\"13\" width=\"8\" height=\"8\" rx=\"2\" opacity=\".55\"/><path d=\"M14 17h6M17 14v6\"/></symbol>\n  <symbol id=\"i-upload\" viewBox=\"0 0 24 24\"><path d=\"M12 16V4M7 9l5-5 5 5M4 15v5h16v-5\"/></symbol>\n  <symbol id=\"i-moon\" viewBox=\"0 0 24 24\"><path d=\"M20 15a8 8 0 0 1-11-11 8 8 0 1 0 11 11z\"/></symbol>\n  <symbol id=\"i-system\" viewBox=\"0 0 24 24\"><path d=\"M4 18V9M10 18V5M16 18v-6M22 18V3M2 21h22\"/></symbol>\n  <symbol id=\"i-refresh\" viewBox=\"0 0 24 24\"><path d=\"M20 11a8 8 0 1 0-2 6M20 4v7h-7\"/></symbol>\n  <symbol id=\"i-activity\" viewBox=\"0 0 24 24\"><path d=\"M3 12h4l3-8 4 16 3-8h4\"/></symbol>\n  <symbol id=\"i-alert\" viewBox=\"0 0 24 24\"><path d=\"M12 3 2 21h20L12 3Z\"/><path d=\"M12 9v5M12 18h.01\"/></symbol>\n  <symbol id=\"i-persona\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21c0-4 3-7 8-7s8 3 8 7\"/></symbol>\n  <symbol id=\"i-user\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"8\" r=\"4\"/><path d=\"M4 21c0-4 3-7 8-7s8 3 8 7\"/></symbol>\n  <symbol id=\"i-bell\" viewBox=\"0 0 24 24\"><path d=\"M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4\"/></symbol>\n  <symbol id=\"i-globe\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18\"/></symbol>\n  <symbol id=\"i-type\" viewBox=\"0 0 24 24\"><path d=\"M4 7V4h16v3M12 4v16M8 20h8\"/></symbol>\n  <symbol id=\"i-info\" viewBox=\"0 0 24 24\"><circle cx=\"12\" cy=\"12\" r=\"9\"/><path d=\"M12 11v6M12 7h.01\"/></symbol>\n  <symbol id=\"i-logout\" viewBox=\"0 0 24 24\"><path d=\"M10 4H5v16h5M14 8l4 4-4 4M8 12h10\"/></symbol>\n  <symbol id=\"i-copy\" viewBox=\"0 0 24 24\"><rect x=\"8\" y=\"8\" width=\"12\" height=\"12\" rx=\"2\"/><path d=\"M16 8V4H4v12h4\"/></symbol>\n  <symbol id=\"i-star\" viewBox=\"0 0 24 24\"><path d=\"m12 3 2.8 5.7 6.2.9-4.5 4.4 1.1 6.2-5.6-2.9-5.6 2.9 1.1-6.2L3 9.6l6.2-.9Z\"/></symbol>\n  <symbol id=\"i-share\" viewBox=\"0 0 24 24\"><circle cx=\"18\" cy=\"5\" r=\"3\"/><circle cx=\"6\" cy=\"12\" r=\"3\"/><circle cx=\"18\" cy=\"19\" r=\"3\"/><path d=\"m8.6 10.5 6.8-4M8.6 13.5l6.8 4\"/></symbol>\n  <symbol id=\"i-hide\" viewBox=\"0 0 24 24\"><path d=\"M3 3l18 18M10.6 10.6a2 2 0 0 0 2.8 2.8M9.9 5.2A10.8 10.8 0 0 1 12 5c6 0 10 7 10 7a17 17 0 0 1-3 3.8M6.2 6.2A17 17 0 0 0 2 12s4 7 10 7a10.8 10.8 0 0 0 5.8-1.6\"/></symbol>\n  <symbol id=\"i-recall\" viewBox=\"0 0 24 24\"><path d=\"M4 4v6h6M4.8 10A8 8 0 1 1 4 15\"/></symbol>\n  <symbol id=\"i-github\" viewBox=\"0 0 24 24\"><path fill=\"currentColor\" stroke=\"none\" d=\"M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23a11.5 11.5 0 0 1 3-.405c1.02.005 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12\"/></symbol>\n  <symbol id=\"i-qqmail\" viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"3\"/><path d=\"m4 7 8 6 8-6\"/></symbol>\n  <symbol id=\"i-gmail\" viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"14\" rx=\"3\"/><path d=\"m4 7 8 6 8-6M4 17l5-4M20 17l-5-4\"/></symbol>\n  <symbol id=\"i-phone\" viewBox=\"0 0 24 24\"><rect x=\"6\" y=\"2\" width=\"12\" height=\"20\" rx=\"3\"/><path d=\"M10 5h4M11 19h2\"/></symbol>\n  <symbol id=\"i-calendar\" viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"5\" width=\"18\" height=\"16\" rx=\"3\"/><path d=\"M7 3v4M17 3v4M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01\"/></symbol>\n  <symbol id=\"i-location\" viewBox=\"0 0 24 24\"><path d=\"M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z\"/><circle cx=\"12\" cy=\"10\" r=\"2.5\"/></symbol>\n  <symbol id=\"i-contacts\" viewBox=\"0 0 24 24\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"3\"/><circle cx=\"9\" cy=\"10\" r=\"2\"/><path d=\"M5.5 16c.7-2 2-3 3.5-3s2.8 1 3.5 3M15 9h4M15 13h4\"/></symbol>\n</svg>",
+      "helper": "  const icon = (name) => `<svg class=\"i\" aria-hidden=\"true\"><use href=\"#i-${name}\"/></svg>`;"
+    },
+    "cssBundles": {
+      "tokens_and_reset": {
+        "lineRanges": [
+          [
+            3,
+            48
+          ]
+        ],
+        "source": "  :root {\n    --bg: #f7f7f5;\n    --surface: #ffffff;\n    --card: #151715;\n    --on: #ffffff;\n    --ink: #151715;\n    --sec: var(--ink);\n    --mut: var(--ink);\n    --soft: #efefec;\n    --line: rgba(21, 23, 21, 0.09);\n    --up: #2f7d50;\n    --down: #b23a2f;\n    --warn: #8a5d18;\n    --sh-lg: 0 14px 34px rgba(21, 23, 21, 0.08), 0 2px 8px rgba(21, 23, 21, 0.04);\n    --sh-md: 0 7px 18px rgba(21, 23, 21, 0.07), 0 1px 4px rgba(21, 23, 21, 0.04);\n    --sh-card: 0 12px 28px rgba(21, 23, 21, 0.18), 0 2px 8px rgba(21, 23, 21, 0.1);\n    --font: -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif;\n    --font-scale: 1;\n  }\n  [data-theme=\"dark\"] {\n    --bg: #17181a;\n    --surface: #222427;\n    --card: #ecece7;\n    --on: #17181a;\n    --ink: #f1f1ec;\n    --sec: var(--ink);\n    --mut: var(--ink);\n    --soft: #2b2d30;\n    --line: rgba(241, 241, 236, 0.1);\n    --up: #74c795;\n    --down: #ff8c7c;\n    --warn: #e4bd78;\n    --sh-lg: 0 16px 38px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.2);\n    --sh-md: 0 8px 20px rgba(0, 0, 0, 0.24), 0 1px 4px rgba(0, 0, 0, 0.18);\n    --sh-card: 0 14px 32px rgba(0, 0, 0, 0.34), 0 2px 8px rgba(0, 0, 0, 0.22);\n  }\n  * { box-sizing: border-box; }\n  [hidden] { display: none !important; }\n  html, body { margin: 0; min-height: 100%; overflow: hidden; scrollbar-width: none !important; -ms-overflow-style: none !important; }\n  html::-webkit-scrollbar, body::-webkit-scrollbar { display: none !important; width: 0 !important; height: 0 !important; }\n  body { font-family: var(--font); background: #e7e7e2; }\n  button, input, textarea { font: inherit; color: inherit; }\n  button { cursor: pointer; }\n  button:disabled { cursor: default; opacity: .45; }\n  button:focus-visible, input:focus-visible, textarea:focus-visible, summary:focus-visible, .message:focus-visible { outline: 3px solid var(--up); outline-offset: 3px; }\n  ::selection { background: var(--card); color: var(--on); }"
+      },
+      "view_transition_icon_scroll": {
+        "lineRanges": [
+          [
+            88,
+            98
+          ]
+        ],
+        "source": "  .view { position: absolute; inset: 0; display: none; min-height: 0; }\n  .view.active { display: flex; z-index: 3; }\n  .view.leaving { display: flex; z-index: 2; pointer-events: none; }\n  .app.transition-slide.animating .view.active { animation: viewInNext 260ms cubic-bezier(.2,.8,.2,1); }\n  .app.transition-slide.animating .view.leave-next { animation: viewOutNext 260ms cubic-bezier(.2,.8,.2,1) forwards; }\n  .app.transition-slide.animating .view.leave-prev { animation: viewOutPrev 260ms cubic-bezier(.2,.8,.2,1) forwards; }\n  .app.transition-slide.animating.slide-prev .view.active { animation-name: viewInPrev; }\n  .i { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }\n  .i.sm { width: 16px; height: 16px; }\n  .thread, .home-scroll, .files-scroll, .sheet-body, .attach-recent { scrollbar-width: none; }\n  .thread::-webkit-scrollbar, .home-scroll::-webkit-scrollbar, .files-scroll::-webkit-scrollbar, .sheet-body::-webkit-scrollbar, .attach-recent::-webkit-scrollbar { width: 0; height: 0; display: none; }"
+      },
+      "settings_scroll_and_header": {
+        "lineRanges": [
+          [
+            225,
+            226
+          ],
+          [
+            268,
+            274
+          ]
+        ],
+        "source": "  .home-view, .files-view { flex-direction: column; }\n  .home-scroll, .files-scroll { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 26px 18px 92px; }\n  .files-head { display: flex; align-items: center; gap: 10px; margin: 2px 2px 18px; }\n  .files-head h1 { margin: 0; font-size: 24px; letter-spacing: -.04em; }\n  .files-head .spacer { flex: 1; }\n  .icon-button { width: 38px; height: 38px; display: grid; place-items: center; flex: none; padding: 0; border: 0; border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--sh-md); }\n  .icon-button .i { width: 20px; height: 20px; stroke-width: 1.9; }\n  [data-view=\"settings\"] .files-head { width: 100%; max-width: 338px; margin: 2px auto 18px; }\n  .upload { min-height: 36px; display: flex; align-items: center; gap: 6px; padding: 0 11px; border: 1px solid var(--line); border-radius: 10px; background: #ffffff; color: #151715; font-size: 11px; font-weight: 750; }"
+      },
+      "toggle": {
+        "lineRanges": [
+          [
+            244,
+            247
+          ]
+        ],
+        "source": "  .toggle { width: 34px; height: 20px; padding: 0; border: 0; border-radius: 999px; background: var(--soft); position: relative; }\n  .toggle::after { content: \"\"; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: var(--surface); box-shadow: 0 1px 3px rgba(0,0,0,.18); transition: transform 160ms ease; }\n  .toggle.on { background: var(--ink); }\n  .toggle.on::after { transform: translateX(14px); background: var(--bg); }"
+      },
+      "settings_main_wallpaper": {
+        "lineRanges": [
+          [
+            289,
+            309
+          ]
+        ],
+        "source": "  .settings-page { width: 100%; max-width: 338px; margin: 0 auto; }\n  .settings-page .profile-row { padding-bottom: 18px; border-bottom: 0; }\n  .wallpaper-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }\n  .wallpaper-option { min-width: 0; padding: 0; border: 0; border-radius: 16px; background: transparent; text-align: left; }\n  .wallpaper-preview { position: relative; display: block; aspect-ratio: 1.45 / 1; overflow: hidden; border-radius: 14px; background-color: #f4f6fa; box-shadow: var(--sh-md); }\n  .wallpaper-option[aria-pressed=\"true\"] .wallpaper-preview { outline: 2px solid var(--ink); outline-offset: 2px; }\n  .wallpaper-preview.default { background-image: linear-gradient(135deg, #f4f6fa 0 49%, #17171a 51% 100%); }\n  .wallpaper-preview.deep { background-image: radial-gradient(ellipse at 30% 30%, rgba(130,185,255,.45), transparent 26%), radial-gradient(ellipse at 22% 18%, rgba(47,107,255,.85), transparent 62%), radial-gradient(ellipse at 86% 42%, rgba(55,182,255,.5), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(56,70,178,.55), transparent 62%), linear-gradient(180deg, #060913, #0b1226); }\n  .wallpaper-preview.light { background-image: radial-gradient(ellipse at 30% 30%, rgba(255,255,255,.55), transparent 26%), radial-gradient(ellipse at 24% 20%, rgba(70,120,250,.38), transparent 60%), radial-gradient(ellipse at 85% 45%, rgba(90,175,255,.3), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(130,150,248,.3), transparent 60%), linear-gradient(180deg, #e1e9f7, #ccdcef); }\n  .wallpaper-preview.custom { background-size: cover; background-position: center; }\n  .wallpaper-check { position: absolute; top: 7px; right: 7px; width: 22px; height: 22px; display: none; place-items: center; border-radius: 50%; background: var(--card); color: var(--on); box-shadow: var(--sh-md); }\n  .wallpaper-check svg { width: 13px; height: 13px; }\n  .wallpaper-option[aria-pressed=\"true\"] .wallpaper-check { display: grid; }\n  .wallpaper-name { display: block; margin: 8px 2px 0; color: var(--sec); font-size: 11px; font-weight: 650; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .wallpaper-option[aria-pressed=\"true\"] .wallpaper-name { color: var(--ink); font-weight: 750; }\n  .wallpaper-upload { width: 100%; min-height: 58px; display: flex; align-items: center; gap: 11px; margin-top: 18px; padding: 0 14px; border: 1.5px dashed #c7c7c7; border-radius: 14px; background: #ffffff; color: #151715; text-align: left; }\n  .wallpaper-upload[aria-pressed=\"true\"] { border-style: solid; border-color: #151715; }\n  .wallpaper-upload-icon { width: 32px; height: 32px; display: grid; place-items: center; flex: none; border-radius: 10px; background: var(--soft); color: var(--sec); }\n  .wallpaper-upload strong { display: block; font-size: 12px; }\n  .wallpaper-upload small { display: block; max-width: 230px; margin-top: 4px; color: #151715; font-size: 10px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }\n  .wallpaper-upload .i:last-child { margin-left: auto; color: #151715; }"
+      },
+      "sheet_and_setting_primitives": {
+        "lineRanges": [
+          [
+            311,
+            389
+          ]
+        ],
+        "source": "  .scrim { position: absolute; z-index: 20; inset: 0; border: 0; background: rgba(21,23,21,.36); opacity: 0; pointer-events: none; transition: opacity 180ms ease; }\n  .scrim.open { opacity: 1; pointer-events: auto; }\n  .sheet { position: absolute; z-index: 21; left: 0; right: 0; bottom: 0; height: 86%; max-height: 86%; display: flex; flex-direction: column; overflow: hidden; border-radius: 28px 28px 0 0; background: var(--surface); box-shadow: 0 -18px 44px rgba(21,23,21,.18); transform: translateY(102%); transition: transform 240ms cubic-bezier(.2,.8,.2,1); visibility: hidden; pointer-events: none; }\n  .sheet.open { transform: translateY(0); visibility: visible; pointer-events: auto; }\n  .grab { width: 36px; height: 4px; flex: none; margin: 10px auto 4px; border-radius: 2px; background: var(--line); }\n  .sheet-head { display: flex; align-items: center; gap: 10px; padding: 8px 20px 14px; border-bottom: 1px solid var(--line); }\n  .sheet-head h2 { flex: 1; margin: 0; font-size: 17px; letter-spacing: -.02em; }\n  .sheet-head button { width: 38px; height: 38px; display: grid; place-items: center; border: 0; border-radius: 12px; background: var(--surface); color: var(--ink); box-shadow: var(--sh-md); }\n  .sheet-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 14px 20px calc(26px + env(safe-area-inset-bottom)); }\n  .action-list { border-radius: 14px; background: #ffffff; box-shadow: var(--sh-md); overflow: hidden; }\n  .action-row { width: 100%; min-height: 50px; display: flex; align-items: center; gap: 10px; padding: 0 14px; border: 0; border-bottom: 1px solid var(--line); background: #ffffff; color: #151715; text-align: left; font-size: 13px; }\n  .action-row:last-child { border-bottom: 0; }\n  .action-row.danger { color: var(--down); }\n  .action-row svg { width: 18px; height: 18px; }\n  .action-note { margin: 12px 2px 0; color: var(--mut); font-size: 10px; line-height: 1.6; }\n  .setting-group { margin-bottom: 20px; }\n  .setting-label { margin: 0 0 7px 2px; color: var(--mut); font-size: 10px; font-weight: 700; }\n  #settingsMain .setting-label { display: none; }\n  #settingsMain .setting-group { margin-bottom: 12px; }\n  .setting-list { border-radius: 14px; background: #ffffff; box-shadow: var(--sh-md); overflow: hidden; }\n  .setting-row { width: 100%; min-height: 50px; display: flex; align-items: center; gap: 10px; padding: 0 12px; border: 0; border-bottom: 1px solid var(--line); background: #ffffff; color: #151715; text-align: left; font-size: calc(12px * var(--font-scale)); }\n  .setting-row.danger { color: var(--down); }\n  .setting-row:last-child { border-bottom: 0; }\n  .setting-row .value { margin-left: auto; color: #151715; font-size: 10px; }\n  .device-row { min-height: 72px; }\n  .device-main { display: flex; flex-direction: column; gap: 5px; }\n  .device-main strong { font-size: 14px; font-weight: 650; }\n  .device-state { display: flex; align-items: center; gap: 6px; color: var(--mut); font-size: 10px; }\n  .device-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--up); }\n  .device-list { overflow: visible !important; }\n  #settingsSubpage .device-list .setting-row:first-child { border-radius: 16px 16px 0 0; }\n  #settingsSubpage .device-list .setting-row:last-child { border-radius: 0 0 16px 16px; }\n  #settingsSubpage .device-list .setting-row:only-child { border-radius: 16px; }\n  .device-menu-wrap { position: relative; margin-left: auto; flex: none; }\n  .device-more { width: 38px; height: 38px; display: grid; place-items: center; padding: 0; border: 1px solid var(--line); border-radius: 12px; background: #ffffff; color: #151715; box-shadow: var(--sh-md); }\n  .device-more .i { width: 20px; height: 20px; stroke-width: 1.9; }\n  .device-popover { position: absolute; z-index: 9; top: calc(100% + 8px); right: 0; min-width: 154px; display: flex; align-items: center; justify-content: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: #ffffff; box-shadow: var(--sh-lg); color: #d64545; font-size: 12px; font-weight: 650; transform-origin: top right; animation: devicePop 180ms cubic-bezier(.2,.8,.2,1); }\n  .device-popover[hidden] { display: none; }\n  .device-warn { width: 26px; height: 26px; display: grid; place-items: center; flex: none; border-radius: 50%; background: #fdecec; color: #d64545; font-size: 14px; font-weight: 800; }\n  @keyframes devicePop { from { opacity: 0; transform: scaleY(.2) translateY(-6px); } to { opacity: 1; transform: scaleY(1) translateY(0); } }\n  .profile-row { width: 100%; display: flex; align-items: center; gap: 12px; padding: 4px 2px 18px; border: 0; background: transparent; color: inherit; text-align: left; appearance: none; }\n  .profile-avatar { width: 48px; height: 48px; display: grid; place-items: center; flex: none; border-radius: 15px; border: 1px solid var(--line); background: #ffffff; color: #151715; box-shadow: var(--sh-md); font-size: 18px; font-weight: 800; overflow: hidden; }\n  .profile-avatar img { width: 100%; height: 100%; object-fit: cover; }\n  .profile-hero { display: flex; justify-content: center; padding: 10px 0 26px; }\n  .profile-hero .profile-avatar { position: relative; width: 96px; height: 96px; padding: 0; overflow: visible; border: 1px solid var(--line); border-radius: 50%; background: #ffffff; color: #151715; font-size: 36px; cursor: pointer; }\n  .profile-hero .profile-avatar > span:first-child { width: 100%; height: 100%; display: grid; place-items: center; overflow: hidden; border-radius: 50%; }\n  .profile-hero .profile-avatar img { width: 100%; height: 100%; object-fit: cover; }\n  .profile-hero .profile-avatar .i { width: 56px; height: 56px; stroke-width: 1.5; }\n  .avatar-edit-badge { position: absolute; right: 2px; bottom: 2px; width: 28px; height: 28px; display: grid; place-items: center; border: 2px solid #ffffff; border-radius: 50%; background: #ffffff; color: #151715; box-shadow: var(--sh-md); }\n  .profile-hero .profile-avatar .avatar-edit-badge .i { width: 14px; height: 14px; stroke-width: 2; }\n  .profile-row strong { display: block; font-size: 15px; }\n  .profile-row > span:not(.profile-avatar) { display: block; margin-top: 4px; color: var(--mut); font-size: 10px; }\n  .custom-prompt-card { margin-bottom: 20px; padding: 16px; border-radius: 20px; background: #ffffff; box-shadow: var(--sh-md); }\n  .custom-prompt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 8px; }\n  .custom-prompt-head h2 { margin: 0; font-size: 16px; letter-spacing: -.02em; }\n  .custom-prompt-card p { margin: 0 0 12px; color: var(--mut); font-size: 11px; line-height: 1.6; }\n  .custom-prompt-field { display: block; margin-bottom: 14px; }\n  .custom-prompt-field > span { display: block; margin-bottom: 7px; color: var(--sec); font-size: 11px; font-weight: 700; }\n  .custom-prompt-field input { width: 100%; padding: 11px 12px; border: 1px solid var(--line); border-radius: 12px; outline: none; background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; }\n  .custom-prompt-field input:focus { border-color: var(--ink); }\n  .custom-prompt-card textarea { width: 100%; min-height: 180px; resize: none; padding: 12px; border: 1px solid var(--line); border-radius: 14px; outline: none; background: var(--bg); color: var(--ink); font: inherit; font-size: 13px; line-height: 1.6; }\n  .custom-prompt-card textarea:focus { border-color: var(--ink); }\n  .custom-prompt-foot { display: flex; align-items: center; justify-content: flex-end; gap: 12px; margin-top: 10px; color: var(--mut); font-size: 10px; }\n  .avatar-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }\n  .avatar-choice { position: relative; aspect-ratio: 1; display: grid; place-items: center; padding: 0; border: 0; border-radius: 16px; background: #ffffff; color: #151715; box-shadow: var(--sh-md); font-size: 24px; }\n  .avatar-choice[aria-pressed=\"true\"] { outline: 2px solid #151715; outline-offset: 2px; }\n  .avatar-choice img { width: 100%; height: 100%; border-radius: inherit; object-fit: cover; }\n  .avatar-upload { margin-top: 16px; }\n  .about-card { display: flex; flex-direction: column; align-items: center; padding: 28px 20px; border-radius: 18px; background: #ffffff; color: #151715; box-shadow: var(--sh-md); text-align: center; }\n  .about-mark { width: 58px; height: 58px; display: grid; place-items: center; border-radius: 18px; background: #151715; color: #ffffff; box-shadow: var(--sh-card); }\n  .about-mark svg { width: 30px; height: 30px; }\n  .about-card h2 { margin: 16px 0 5px; font-size: 20px; }\n  .about-card p { margin: 0; color: #5f635d; font-size: 11px; line-height: 1.7; }\n  .swatches { display: flex; gap: 9px; padding: 10px 12px 14px; }\n  .swatch { width: 27px; height: 27px; padding: 0; border: 3px solid var(--bg); border-radius: 50%; box-shadow: 0 0 0 1px var(--line); }\n  .swatch.active { box-shadow: 0 0 0 2px var(--ink); }\n  .segment { display: flex; gap: 4px; padding: 4px; border-radius: 10px; background: var(--soft); }\n  .segment button { flex: 1; min-height: 32px; border: 0; border-radius: 8px; background: transparent; color: var(--sec); font-size: 11px; }\n  .segment button.active { background: var(--surface); color: var(--ink); box-shadow: var(--sh-md); font-weight: 750; }"
+      },
+      "model_and_supplier": {
+        "lineRanges": [
+          [
+            481,
+            524
+          ]
+        ],
+        "source": "  .model-option { width: 100%; min-height: 54px; display: flex; align-items: center; gap: 11px; padding: 0 12px; border: 0; border-radius: 12px; background: transparent; color: #151715; text-align: left; }\n  .model-option.active { background: #ffffff; }\n  .model-option strong { display: block; font-size: 12px; }\n  .model-option small { display: block; margin-top: 4px; color: #151715; font-size: 9px; }\n  .model-option .check { margin-left: auto; }\n  .model-card { gap: 0; padding: 0; }\n  .model-select { flex: 1; min-width: 0; min-height: 72px; display: flex; align-items: center; gap: 11px; padding: 12px 14px; border: 0; background: transparent; color: inherit; text-align: left; }\n  .model-card .device-menu-wrap { margin-right: 10px; }\n  .model-field { width: 100%; min-height: 72px; display: flex; align-items: center; gap: 14px; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--line); background: #ffffff; color: #151715; }\n  .model-field:last-child { border-bottom: 0; }\n  .model-field > span { width: 56px; flex: none; font-size: 12px; font-weight: 650; }\n  .model-field input, .model-field select { flex: 1; min-width: 0; padding: 0; border: 0; outline: 0; background: transparent; color: #151715; font: inherit; font-size: 13px; text-align: right; }\n  .model-field input::placeholder { color: #9a9d97; }\n  .model-field select { appearance: none; -webkit-appearance: none; background-image: none; }\n  .model-choice { width: 100%; min-height: 72px; display: flex; align-items: center; gap: 11px; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--line); background: #ffffff; color: #151715; text-align: left; }\n  .model-choice:last-child { border-bottom: 0; }\n  .model-choice.active { background: #f7f7f5; }\n  .model-choice.is-disabled { opacity: .55; cursor: default; }\n  .model-choice-icon { width: 34px; height: 34px; display: grid; place-items: center; flex: none; border-radius: 11px; background: var(--soft); }\n  .model-choice-icon .supplier-brand-icon { width: 22px; height: 22px; }\n  .model-choice-icon .i { width: 20px; height: 20px; }\n  .model-choice-copy { flex: 1; min-width: 0; }\n  .model-choice-copy strong { display: block; font-size: 13px; }\n  .model-choice-copy small { display: block; margin-top: 4px; color: var(--mut); font-size: 10px; line-height: 1.4; }\n  .model-choice-check { width: 20px; height: 20px; display: grid; place-items: center; flex: none; color: var(--ink); }\n  .supplier-trigger { width: 100%; min-height: 72px; display: flex; align-items: center; gap: 11px; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--line); background: #ffffff; color: #151715; text-align: left; }\n  #settingsSubpage .setting-list .supplier-trigger { border-bottom: 0; }\n  .supplier-icon { width: 34px; height: 34px; display: grid; place-items: center; flex: none; border-radius: 11px; background: var(--soft); color: var(--ink); font-size: 11px; font-weight: 800; }\n  .supplier-icon .i { display: block; width: 18px; height: 18px; stroke-width: 2; }\n  .supplier-icon.deepseek { background: #eef3ff; color: #5786fe; }\n  .supplier-icon.qwen { background: #f1edff; color: #6950ef; }\n  .supplier-icon.custom { background: var(--soft); color: var(--ink); }\n  .supplier-brand-icon { width: 20px; height: 20px; display: block; fill: currentColor; stroke: none; }\n  .supplier-name { min-width: 0; flex: 1; overflow: hidden; font-size: 13px; font-weight: 650; text-overflow: ellipsis; white-space: nowrap; }\n  .supplier-list { border-top: 1px solid var(--line); background: #ffffff; }\n  .supplier-option { width: 100%; min-height: 60px; display: flex; align-items: center; gap: 11px; padding: 10px 14px; border: 0; border-bottom: 1px solid var(--line); background: #ffffff; color: #151715; text-align: left; }\n  .supplier-option:last-child { border-bottom: 0; }\n  .model-test-row { display: flex; align-items: center; gap: 12px; }\n  .model-test-copy { flex: 1; min-width: 0; }\n  .model-test-copy strong { display: block; font-size: 13px; }\n  .model-test-copy small { display: block; margin-top: 4px; color: var(--mut); font-size: 10px; }\n  .model-test-row .small-btn { min-height: 34px; padding: 0 14px; }\n  .model-test-status.testing { color: var(--warn); }\n  .model-test-status.success { color: var(--up); }"
+      },
+      "connections": {
+        "lineRanges": [
+          [
+            591,
+            624
+          ]
+        ],
+        "source": "  .connections-list { border-radius: 16px; background: #ffffff; box-shadow: var(--sh-md); overflow: hidden; }\n  .system-connections-card { margin-top: 16px; border-radius: 16px; background: #ffffff; box-shadow: var(--sh-md); overflow: hidden; }\n  .system-connections-head { display: flex; align-items: center; gap: 12px; padding: 0 2px 12px; border-bottom: 1px solid var(--line); }\n  .system-connections-head .connection-icon { width: 38px; height: 38px; border-radius: 12px; }\n  .system-connections-head strong { display: block; font-size: 14px; }\n  .system-connections-head small { display: block; margin-top: 4px; color: #151715; font-size: 10px; }\n  .connection-row { position: relative; display: flex; align-items: center; gap: 12px; min-height: 72px; padding: 12px 14px; border: 0; border-bottom: 1px solid var(--line); background: #ffffff; color: #151715; text-align: left; }\n  .connection-row:last-child { border-bottom: 0; }\n  #settingsSubpage .setting-list, #settingsSubpage .surface-card, #settingsSubpage .memory-summary-card, #settingsSubpage .about-card { border-radius: 16px; background: #ffffff; box-shadow: var(--sh-md); overflow: hidden; }\n  #settingsSubpage .setting-row, #settingsSubpage .model-option { min-height: 72px; padding: 12px 14px; border-radius: 0; border-bottom: 1px solid var(--line); }\n  #settingsSubpage .setting-row:last-child, #settingsSubpage .model-option:last-child { border-bottom: 0; }\n  .connection-hit { position: absolute; inset: 0; width: 100%; border: 0; border-radius: inherit; background: transparent; }\n  .connection-hit:focus-visible { outline: 3px solid var(--up); outline-offset: -3px; }\n  .connection-icon { width: 40px; height: 40px; display: grid; place-items: center; flex: none; border-radius: 12px; background: var(--soft); color: #151715; }\n  .connection-icon svg { width: 22px; height: 22px; }\n  .connection-icon.github { background: #ececeb; color: #151715; }\n  .connection-icon.qqmail { background: #e8f1ff; color: #1677ff; }\n  .connection-icon.gmail { background: #fdecea; color: #ea4335; }\n  .connection-icon.system { background: #eef0f4; color: #151715; }\n  .connection-main { flex: 1; min-width: 0; }\n  .connection-main strong { display: block; font-size: 13px; }\n  .connection-main small { display: block; margin-top: 4px; color: #151715; font-size: 10px; line-height: 1.45; }\n  .connection-state { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex: none; max-width: 46%; font-size: 10px; }\n  .connection-account { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }\n  .connection-dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: #24a148; box-shadow: 0 0 0 3px rgba(36,161,72,.12); }\n  .connection-connect { position: relative; z-index: 1; min-height: 30px; padding: 0 12px; border: 0; border-radius: 999px; background: #151715; color: #ffffff; font-size: 10px; font-weight: 750; }\n  .connection-detail { padding: 22px 18px; border-radius: 18px; background: #ffffff; color: #151715; box-shadow: var(--sh-md); text-align: center; }\n  .connection-detail .connection-icon { width: 62px; height: 62px; margin: 0 auto; border-radius: 19px; }\n  .connection-detail .connection-icon svg { width: 32px; height: 32px; }\n  .connection-detail h2 { margin: 15px 0 6px; font-size: 19px; }\n  .connection-detail-status { display: inline-flex; align-items: center; gap: 6px; color: #151715; font-size: 10px; }\n  .connection-detail p { margin: 16px 0 0; color: #151715; font-size: 12px; line-height: 1.75; text-align: left; }\n  .connection-detail-actions { display: grid; gap: 8px; margin-top: 18px; }\n  .connection-detail-actions .small-btn { width: 100%; }"
+      },
+      "toast": {
+        "lineRanges": [
+          [
+            653,
+            655
+          ],
+          [
+            216
+          ]
+        ],
+        "source": "  .toast { position: absolute; z-index: 40; left: 50%; bottom: 74px; max-width: calc(100% - 30px); transform: translate(-50%, 10px); padding: 10px 13px; border-radius: 10px; background: var(--card); color: var(--on); box-shadow: var(--sh-card); font-size: 11px; opacity: 0; pointer-events: none; transition: opacity 160ms ease, transform 160ms ease; }\n  .toast.show { opacity: 1; transform: translate(-50%, 0); }\n  .keyboard-open .toast { bottom: 306px; }\n  .attach-open .toast { bottom: calc(var(--attach-h, 232px) + 16px); }"
+      },
+      "hover_and_animation": {
+        "lineRanges": [
+          [
+            657,
+            674
+          ]
+        ],
+        "source": "  @media (hover: hover) {\n    .tool:hover, .panel-option:hover, .recent-row:hover, .file-row:hover, .file-card:hover { background: var(--soft); }\n    .setting-row:hover, .model-option:hover, .model-option.active:hover { background: #ffffff; }\n    .action-row:hover { background: #f7f7f5; }\n    .connection-row:hover { background: #f7f7f5; }\n    .wallpaper-upload:hover { border-color: #151715; background: #ffffff; }\n    .nav-btn:hover { background: #f2f2f0; }\n    .nav-btn.active:hover { background: #e7e7e5; }\n    .small-btn:hover, .kb-tool:hover { filter: brightness(.97); }\n  }\n\n  @keyframes pulse { 0%,100% { opacity:.3; } 50% { opacity:1; } }\n  @keyframes reveal { from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); } }\n  @keyframes viewInNext { from { transform:translateX(100%); } to { transform:translateX(0); } }\n  @keyframes viewInPrev { from { transform:translateX(-100%); } to { transform:translateX(0); } }\n  @keyframes viewOutNext { from { transform:translateX(0); } to { transform:translateX(-100%); } }\n  @keyframes viewOutPrev { from { transform:translateX(0); } to { transform:translateX(100%); } }\n  @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration:.01ms !important; transition-duration:.01ms !important; } }"
+      },
+      "shared_buttons": {
+        "lineRanges": [
+          [
+            152,
+            154
+          ]
+        ],
+        "source": "  .small-btn { min-height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); font-size: 11px; font-weight: 700; }\n  .small-btn.primary { border-color: var(--card); background: var(--card); color: var(--on); }\n  .small-btn.danger { color: var(--down); }"
+      },
+      "wallpaper_layer": {
+        "lineRanges": [
+          [
+            58,
+            61
+          ]
+        ],
+        "source": "  .wallpaper-layer { position: absolute; z-index: 0; inset: 0; background: var(--bg); background-position: center; background-size: cover; pointer-events: none; }\n  .wallpaper-layer[data-wallpaper=\"deep\"] { background-image: radial-gradient(ellipse at 30% 30%, rgba(130,185,255,.45), transparent 26%), radial-gradient(ellipse at 22% 18%, rgba(47,107,255,.85), transparent 62%), radial-gradient(ellipse at 86% 42%, rgba(55,182,255,.5), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(56,70,178,.55), transparent 62%), linear-gradient(180deg, #060913, #0b1226); }\n  .wallpaper-layer[data-wallpaper=\"light\"] { background-image: radial-gradient(ellipse at 30% 30%, rgba(255,255,255,.55), transparent 26%), radial-gradient(ellipse at 24% 20%, rgba(70,120,250,.38), transparent 60%), radial-gradient(ellipse at 85% 45%, rgba(90,175,255,.3), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(130,150,248,.3), transparent 60%), linear-gradient(180deg, #e1e9f7, #ccdcef); }\n  .wallpaper-layer[data-wallpaper=\"custom\"] { background-size: cover; }"
+      },
+      "bottom_nav": {
+        "lineRanges": [
+          [
+            213,
+            223
+          ]
+        ],
+        "source": "  .bottom-nav { position: absolute; z-index: 6; left: 18px; right: 18px; bottom: 14px; height: 49px; display: flex; align-items: center; gap: 2px; padding: 6px; border-radius: 999px; background: #ffffff; color: #151715; box-shadow: var(--sh-lg); transition: opacity 200ms ease, transform 260ms cubic-bezier(.2,.8,.2,1); }\n  .keyboard-open .bottom-nav, .sheet-open .bottom-nav, .attach-open .bottom-nav { opacity: 0; transform: translateY(24px); pointer-events: none; }\n  .sheet-open .keyboard, .attach-open .keyboard { transform: translateY(102%); visibility: hidden; pointer-events: none; }\n  .attach-open .toast { bottom: calc(var(--attach-h, 232px) + 16px); }\n  .attach-open .attach-input-row { display: none; }\n  .attach-open .composer-dock { bottom: calc(var(--attach-h, 232px) + 8px); }\n  .attach-open .thread { padding-bottom: calc(var(--attach-h, 232px) + 92px); }\n  .nav-btn { position: relative; flex: 1; height: 37px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 999px; background: transparent; color: #151715; }\n  .nav-btn.active { background: #ececeb; color: #000000; }\n  .nav-btn.icon-only { width: 40px; padding: 0; }\n  .nav-btn svg { width: 23px; height: 23px; stroke-width: 1.9; }"
+      }
+    }
+  },
+  "settingsMain": {
+    "title": "设置",
+    "kind": "main",
+    "entry": "底部导航第 4 项",
+    "staticDomLineRange": [
+      806,
+      818
+    ],
+    "profileRow": {
+      "ordinal": 0,
+      "tag": "button",
+      "className": "profile-row",
+      "dataSettingsSection": "avatar",
+      "ariaLabel": "更换头像",
+      "avatarText": "用",
+      "name": "用户",
+      "isSettingRow": false
+    },
+    "groupCount": 5,
+    "settingRowCount": 16,
+    "groups": [
+      {
+        "id": "accounts",
+        "ordinal": 1,
+        "label": "账号与设备",
+        "labelVisible": false,
+        "rowIndexes": [
+          0,
+          1,
+          2
+        ]
+      },
+      {
+        "id": "model",
+        "ordinal": 2,
+        "label": "模型与能力",
+        "labelVisible": false,
+        "rowIndexes": [
+          3,
+          4,
+          5,
+          6,
+          7
+        ]
+      },
+      {
+        "id": "appearance",
+        "ordinal": 3,
+        "label": "外观",
+        "labelVisible": false,
+        "rowIndexes": [
+          8,
+          9,
+          10
+        ],
+        "accentOrdinalAfterRow": 10
+      },
+      {
+        "id": "personal",
+        "ordinal": 4,
+        "label": "个人",
+        "labelVisible": false,
+        "rowIndexes": [
+          11,
+          12,
+          13,
+          14,
+          15
+        ]
+      }
+    ],
+    "rows": [
+      {
+        "ordinal": 1,
+        "id": "account",
+        "label": "账号",
+        "icon": "i-user",
+        "defaultState": null,
+        "tag": "button",
+        "section": "accounts",
+        "testID": "v9:settings:account"
+      },
+      {
+        "ordinal": 2,
+        "id": "notify",
+        "label": "通知",
+        "icon": "i-bell",
+        "defaultState": "on；role=switch；aria-checked=true",
+        "tag": "div + button",
+        "testID": "v9:settings:notify"
+      },
+      {
+        "ordinal": 3,
+        "id": "devices",
+        "label": "设备",
+        "icon": "i-desktop",
+        "defaultState": null,
+        "tag": "button",
+        "section": "devices",
+        "testID": "v9:settings:devices"
+      },
+      {
+        "ordinal": 4,
+        "id": "model",
+        "label": "模型",
+        "icon": "i-system",
+        "defaultState": null,
+        "tag": "button",
+        "section": "model",
+        "testID": "v9:settings:model"
+      },
+      {
+        "ordinal": 5,
+        "id": "memory",
+        "label": "记忆",
+        "icon": "i-memory",
+        "defaultState": null,
+        "tag": "button",
+        "section": "memory",
+        "testID": "v9:settings:memory"
+      },
+      {
+        "ordinal": 6,
+        "id": "monitoring",
+        "label": "系统",
+        "icon": "i-system",
+        "defaultState": null,
+        "tag": "button",
+        "section": "monitoring",
+        "testID": "v9:settings:monitoring"
+      },
+      {
+        "ordinal": 7,
+        "id": "skills",
+        "label": "技能",
+        "icon": "i-grid",
+        "defaultState": null,
+        "tag": "button",
+        "section": "skills",
+        "testID": "v9:settings:skills"
+      },
+      {
+        "ordinal": 8,
+        "id": "connections",
+        "label": "连接",
+        "icon": "i-connect",
+        "defaultState": null,
+        "tag": "button",
+        "section": "connections",
+        "testID": "v9:settings:connections"
+      },
+      {
+        "ordinal": 9,
+        "id": "theme",
+        "label": "主题",
+        "icon": "i-moon",
+        "defaultState": "浅色 active / 深色 / 系统",
+        "tag": "div + 3 buttons",
+        "testID": "v9:settings:theme"
+      },
+      {
+        "ordinal": 10,
+        "id": "page-transition",
+        "label": "切页动效",
+        "icon": "i-transition",
+        "defaultState": "默认 active / 平移",
+        "tag": "div + 2 buttons",
+        "testID": "v9:settings:page-transition"
+      },
+      {
+        "ordinal": 11,
+        "id": "wallpaper",
+        "label": "壁纸",
+        "icon": "i-image",
+        "defaultState": null,
+        "tag": "button",
+        "section": "wallpaper",
+        "testID": "v9:settings:wallpaper"
+      },
+      {
+        "ordinal": 12,
+        "id": "profile",
+        "label": "编辑",
+        "icon": "i-persona",
+        "defaultState": null,
+        "tag": "button",
+        "section": "profile",
+        "testID": "v9:settings:profile"
+      },
+      {
+        "ordinal": 13,
+        "id": "language",
+        "label": "语言",
+        "icon": "i-globe",
+        "defaultState": null,
+        "tag": "button",
+        "section": "language",
+        "testID": "v9:settings:language"
+      },
+      {
+        "ordinal": 14,
+        "id": "font",
+        "label": "字号",
+        "icon": "i-type",
+        "defaultState": null,
+        "tag": "button",
+        "section": "font",
+        "testID": "v9:settings:font"
+      },
+      {
+        "ordinal": 15,
+        "id": "about",
+        "label": "关于",
+        "icon": "i-info",
+        "defaultState": null,
+        "tag": "button",
+        "section": "about",
+        "testID": "v9:settings:about"
+      },
+      {
+        "ordinal": 16,
+        "id": "logout",
+        "label": "退出登录",
+        "icon": "i-logout",
+        "defaultState": null,
+        "tag": "button.setting-row.danger",
+        "command": "logout",
+        "testID": "v9:settings:logout"
+      }
+    ],
+    "accentSwatches": {
+      "container": "div.swatches",
+      "insideGroup": "外观",
+      "position": "切页动效之后、壁纸之前",
+      "isSettingRow": false,
+      "items": [
+        {
+          "id": "black",
+          "label": "黑色强调",
+          "color": "#151715",
+          "active": true,
+          "ariaLabel": "黑色强调",
+          "style": "background:#151715",
+          "testID": "v9:settings:accent:black"
+        },
+        {
+          "id": "blue",
+          "label": "蓝色强调",
+          "color": "#3566a8",
+          "active": false,
+          "ariaLabel": "蓝色强调",
+          "style": "background:#3566a8",
+          "testID": "v9:settings:accent:blue"
+        },
+        {
+          "id": "purple",
+          "label": "紫色强调",
+          "color": "#5a3f96",
+          "active": false,
+          "ariaLabel": "紫色强调",
+          "style": "background:#5a3f96",
+          "testID": "v9:settings:accent:purple"
+        },
+        {
+          "id": "green",
+          "label": "绿色强调",
+          "color": "#276a46",
+          "active": false,
+          "ariaLabel": "绿色强调",
+          "style": "background:#276a46",
+          "testID": "v9:settings:accent:green"
+        },
+        {
+          "id": "pink",
+          "label": "粉色强调",
+          "color": "#9d3b60",
+          "active": false,
+          "ariaLabel": "粉色强调",
+          "style": "background:#9d3b60",
+          "testID": "v9:settings:accent:pink"
+        },
+        {
+          "id": "orange",
+          "label": "橙色强调",
+          "color": "#9f5f25",
+          "active": false,
+          "ariaLabel": "橙色强调",
+          "style": "background:#9f5f25",
+          "testID": "v9:settings:accent:orange"
+        }
+      ]
+    },
+    "groupLabelsNote": "5 个 .setting-label 文案均存在，但 #settingsMain .setting-label { display:none; }，主页面不可见。",
+    "themeChoices": [
+      [
+        "light",
+        "浅色",
+        true
+      ],
+      [
+        "dark",
+        "深色",
+        false
+      ],
+      [
+        "system",
+        "系统",
+        false
+      ]
+    ],
+    "pageTransitionChoices": [
+      [
+        "default",
+        "默认",
+        true
+      ],
+      [
+        "slide",
+        "平移",
+        false
+      ]
+    ],
+    "interactions": [
+      {
+        "action": "切换底部导航",
+        "sourceLine": 1367,
+        "behavior": "switchView(view)；离开设置时 showSettingsMain()。"
+      },
+      {
+        "action": "点击资料行",
+        "sourceLine": 1369,
+        "behavior": "openSettingsSection(\"avatar\")。"
+      },
+      {
+        "action": "点击设置行",
+        "sourceLine": 1369,
+        "behavior": "按 data-settings-section 打开对应页；账号入口值为 accounts。"
+      },
+      {
+        "action": "主题",
+        "sourceLines": [
+          939,
+          950,
+          1412
+        ],
+        "behavior": "light/dark/system；system 跟随 prefers-color-scheme，并监听变化。"
+      },
+      {
+        "action": "切页动效",
+        "sourceLines": [
+          938,
+          1400
+        ],
+        "behavior": "default/slide；slide 按 chat→tasks→files→settings 顺序决定 260ms 平移方向。"
+      },
+      {
+        "action": "强调色",
+        "sourceLine": 1413,
+        "behavior": "只改 document.documentElement.style --card；不改 --ink/--up 等；显示 Toast。"
+      },
+      {
+        "action": "通知",
+        "sourceLine": 1417,
+        "behavior": "切换 .on 与 aria-checked；显示 Toast。"
+      },
+      {
+        "action": "退出登录",
+        "sourceLines": [
+          1351,
+          1414
+        ],
+        "behavior": "只显示“已退出登录（演示）”，不改变账号或导航。"
+      }
+    ],
+    "testIDs": [
+      "v9:settings:profile-row",
+      "v9:settings:group:accounts",
+      "v9:settings:group:model",
+      "v9:settings:group:appearance",
+      "v9:settings:group:personal",
+      "v9:settings:account",
+      "v9:settings:notify",
+      "v9:settings:devices",
+      "v9:settings:model",
+      "v9:settings:memory",
+      "v9:settings:monitoring",
+      "v9:settings:skills",
+      "v9:settings:connections",
+      "v9:settings:theme",
+      "v9:settings:page-transition",
+      "v9:settings:wallpaper",
+      "v9:settings:profile",
+      "v9:settings:language",
+      "v9:settings:font",
+      "v9:settings:about",
+      "v9:settings:logout",
+      "v9:settings:theme-choice:light",
+      "v9:settings:theme-choice:dark",
+      "v9:settings:theme-choice:system",
+      "v9:settings:page-transition-choice:default",
+      "v9:settings:page-transition-choice:slide"
+    ],
+    "cssBundles": [
+      "settings_scroll_and_header",
+      "toggle",
+      "settings_main_wallpaper",
+      "sheet_and_setting_primitives",
+      "toast",
+      "hover_and_animation"
+    ],
+    "staticDom": "      <section class=\"view files-view\" data-view=\"settings\" aria-label=\"设置\">\n        <div class=\"files-scroll\">\n          <div class=\"files-head\"><button class=\"icon-button\" id=\"settingsBack\" type=\"button\" data-settings-back aria-label=\"返回设置\" hidden><svg class=\"i\" style=\"transform:rotate(180deg)\"><use href=\"#i-chevron\"/></svg></button><h1 id=\"settingsPageTitle\">设置</h1><span class=\"spacer\"></span><button class=\"icon-button\" id=\"connectionsAdd\" type=\"button\" data-connections-add aria-label=\"添加连接\" hidden><svg class=\"i\"><use href=\"#i-plus\"/></svg></button></div>\n          <div class=\"settings-page\" id=\"settingsMain\">\n            <button class=\"profile-row\" type=\"button\" data-settings-section=\"avatar\" aria-label=\"更换头像\"><span class=\"profile-avatar\" id=\"userAvatar\">用</span><span><strong>用户</strong></span></button>\n            <div class=\"setting-group\"><div class=\"setting-label\">账号与设备</div><div class=\"setting-list\"><button class=\"setting-row\" type=\"button\" data-settings-section=\"accounts\"><svg class=\"i\"><use href=\"#i-user\"/></svg>账号</button><div class=\"setting-row\"><svg class=\"i\"><use href=\"#i-bell\"/></svg>通知<button class=\"toggle on\" id=\"notifyToggle\" type=\"button\" data-notify-toggle role=\"switch\" aria-checked=\"true\" aria-label=\"通知\"></button></div><button class=\"setting-row\" type=\"button\" data-settings-section=\"devices\"><svg class=\"i\"><use href=\"#i-desktop\"/></svg>设备</button></div></div>\n            <div class=\"setting-group\"><div class=\"setting-label\">模型与能力</div><div class=\"setting-list\"><button class=\"setting-row\" type=\"button\" data-settings-section=\"model\"><svg class=\"i\"><use href=\"#i-system\"/></svg>模型</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"memory\"><svg class=\"i\"><use href=\"#i-memory\"/></svg>记忆</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"monitoring\"><svg class=\"i\"><use href=\"#i-system\"/></svg>系统</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"skills\"><svg class=\"i\"><use href=\"#i-grid\"/></svg>技能</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"connections\"><svg class=\"i\"><use href=\"#i-connect\"/></svg>连接</button></div></div>\n            <div class=\"setting-group\"><div class=\"setting-label\">外观</div><div class=\"setting-list\"><div class=\"setting-row\"><svg class=\"i\"><use href=\"#i-moon\"/></svg>主题<span class=\"segment\" style=\"margin-left:auto\"><button type=\"button\" data-theme-choice=\"light\" class=\"active\">浅色</button><button type=\"button\" data-theme-choice=\"dark\">深色</button><button type=\"button\" data-theme-choice=\"system\">系统</button></span></div><div class=\"setting-row\"><svg class=\"i\"><use href=\"#i-transition\"/></svg>切页动效<span class=\"segment\" style=\"margin-left:auto\"><button type=\"button\" data-page-transition=\"default\" class=\"active\" aria-pressed=\"true\">默认</button><button type=\"button\" data-page-transition=\"slide\" aria-pressed=\"false\">平移</button></span></div><div class=\"swatches\"><button class=\"swatch active\" type=\"button\" data-accent=\"#151715\" style=\"background:#151715\" aria-label=\"黑色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#3566a8\" style=\"background:#3566a8\" aria-label=\"蓝色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#5a3f96\" style=\"background:#5a3f96\" aria-label=\"紫色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#276a46\" style=\"background:#276a46\" aria-label=\"绿色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#9d3b60\" style=\"background:#9d3b60\" aria-label=\"粉色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#9f5f25\" style=\"background:#9f5f25\" aria-label=\"橙色强调\"></button></div><button class=\"setting-row\" type=\"button\" data-settings-section=\"wallpaper\"><svg class=\"i\"><use href=\"#i-image\"/></svg>壁纸</button></div></div>\n            <div class=\"setting-group\"><div class=\"setting-label\">个人</div><div class=\"setting-list\"><button class=\"setting-row\" type=\"button\" data-settings-section=\"profile\"><svg class=\"i\"><use href=\"#i-persona\"/></svg>编辑</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"language\"><svg class=\"i\"><use href=\"#i-globe\"/></svg>语言</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"font\"><svg class=\"i\"><use href=\"#i-type\"/></svg>字号</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"about\"><svg class=\"i\"><use href=\"#i-info\"/></svg>关于</button><button class=\"setting-row danger\" type=\"button\" data-command=\"logout\"><svg class=\"i\"><use href=\"#i-logout\"/></svg>退出登录</button></div></div>\n          </div>\n          <div class=\"settings-page\" id=\"settingsSubpage\" hidden><div id=\"settingsSubpageBody\"></div></div>\n        </div>\n      </section>"
+  },
+  "pages": [
+    {
+      "id": "model",
+      "title": "模型",
+      "entry": "设置 > 模型",
+      "renderFunctions": [
+        "modelContent",
+        "setModel"
+      ],
+      "cssBundles": [
+        "model_and_supplier",
+        "sheet_and_setting_primitives",
+        "hover_and_animation",
+        "shared_buttons"
+      ],
+      "initialData": {
+        "selected": "DeepSeek Flash",
+        "cards": [
+          {
+            "name": "DeepSeek Flash",
+            "sub": "工具 · 视觉 · 1M 窗口声明",
+            "icon": "deepseek",
+            "selected": true
+          },
+          {
+            "name": "DeepSeek Chat",
+            "sub": "工具 · 文本 · 窗口未声明",
+            "icon": "deepseek",
+            "selected": false
+          }
+        ],
+        "customOption": {
+          "name": "自定义模型",
+          "sub": "OpenAI 兼容",
+          "icon": "plus"
+        }
+      },
+      "labels": {
+        "groupCustom": "自定义模型",
+        "groupMine": "我的模型",
+        "empty": "暂无模型",
+        "menuAria": "模型操作",
+        "delete": "删除模型"
+      },
+      "interactions": [
+        {
+          "action": "进入",
+          "sourceLine": 1369,
+          "behavior": "openSettingsSection(\"model\")。"
+        },
+        {
+          "action": "选择 DeepSeek Flash / DeepSeek Chat",
+          "sourceLines": [
+            1295,
+            1411
+          ],
+          "behavior": "setModel(name)；更新 state.model，重绘并 Toast“已切换为 ${name}”。"
+        },
+        {
+          "action": "自定义模型",
+          "sourceLine": 1411,
+          "behavior": "进入 custom-model，不直接选中。"
+        },
+        {
+          "action": "更多菜单",
+          "sourceLines": [
+            1397,
+            1399
+          ],
+          "behavior": "按钮 aria-expanded；显示 .device-popover；点外部关闭。"
+        },
+        {
+          "action": "删除模型",
+          "sourceLine": 1398,
+          "behavior": "从 state.myModels 删除；若删的是当前模型则选第一项或“自定义模型”；Toast“模型已删除”。"
+        },
+        {
+          "action": "全部删除后",
+          "sourceLine": 1147,
+          "behavior": "显示“暂无模型”。"
+        }
+      ],
+      "testIDs": [
+        "v9:model:back",
+        "v9:model:custom-model",
+        "v9:model:group:my-models",
+        "v9:model:model-card:DeepSeek Flash",
+        "v9:model:model-card:DeepSeek Chat",
+        "v9:model:model-menu:DeepSeek Flash",
+        "v9:model:model-menu:DeepSeek Chat",
+        "v9:model:delete-model:DeepSeek Flash",
+        "v9:model:delete-model:DeepSeek Chat",
+        "v9:model:empty-state"
+      ],
+      "defects": [
+        "保存自定义模型不会把卡片加入 myModels。",
+        "更多按钮实际使用 menu-lines 图标，manifest 写的是 more。"
+      ]
+    },
+    {
+      "id": "custom-model",
+      "title": "自定义模型",
+      "entry": "设置 > 模型 > 自定义模型",
+      "renderFunctions": [
+        "supplierMeta",
+        "isCustomSupplier",
+        "modelOptionsFor",
+        "setSupplier",
+        "customModelContent",
+        "resetCustomModelTest"
+      ],
+      "cssBundles": [
+        "model_and_supplier",
+        "sheet_and_setting_primitives",
+        "hover_and_animation",
+        "shared_buttons"
+      ],
+      "supplierOrder": [
+        "DeepSeek",
+        "Qwen",
+        "自定义供应商"
+      ],
+      "providerDefault": "",
+      "modelBranches": {
+        "none": {
+          "title": "请选择模型",
+          "sub": "选择供应商后可选择模型",
+          "disabled": true
+        },
+        "DeepSeek": [
+          {
+            "name": "DeepSeek Chat",
+            "desc": "通用对话 · 工具调用"
+          },
+          {
+            "name": "DeepSeek Reasoner",
+            "desc": "深度推理 · 复杂任务"
+          }
+        ],
+        "Qwen": [
+          {
+            "name": "Qwen Max",
+            "desc": "旗舰模型 · 复杂推理"
+          },
+          {
+            "name": "Qwen Plus",
+            "desc": "均衡模型 · 日常任务"
+          },
+          {
+            "name": "Qwen Turbo",
+            "desc": "快速模型 · 低延迟"
+          }
+        ],
+        "custom": {
+          "title": "模型 ID",
+          "placeholder": "请输入模型 ID"
+        }
+      },
+      "fields": [
+        {
+          "id": "customModelBaseUrl",
+          "label": "接口地址",
+          "rowLabel": "地址",
+          "type": "url",
+          "placeholder": "https://api.example.com/v1",
+          "autocomplete": "off",
+          "visibleWhen": "自定义供应商"
+        },
+        {
+          "id": "customModelId",
+          "label": "模型选择",
+          "rowLabel": "模型 ID",
+          "type": "text",
+          "placeholder": "请输入模型 ID",
+          "visibleWhen": "自定义供应商"
+        },
+        {
+          "id": "customModelKey",
+          "label": "API Key",
+          "rowLabel": "Key",
+          "type": "password",
+          "placeholder": "请输入 API Key",
+          "autocomplete": "off"
+        }
+      ],
+      "testStates": {
+        "initial": {
+          "status": "尚未测试",
+          "className": "model-test-status",
+          "button": "测试",
+          "disabled": false
+        },
+        "testing": {
+          "status": "测试中…",
+          "className": "model-test-status testing",
+          "button": "测试中…",
+          "disabled": true
+        },
+        "success": {
+          "status": "连接成功",
+          "className": "model-test-status success",
+          "button": "重新测试",
+          "disabled": false
+        }
+      },
+      "saveButton": "保存自定义模型",
+      "labels": {
+        "supplier": "供应商",
+        "modelSelection": "模型选择",
+        "apiKey": "API Key",
+        "connectionTest": "连接测试",
+        "testConnection": "测试连接"
+      },
+      "interactions": [
+        {
+          "action": "展开供应商",
+          "sourceLine": 1384,
+          "behavior": "#supplierList.hidden 取反；#supplierTrigger aria-expanded 同步。"
+        },
+        {
+          "action": "选择供应商",
+          "sourceLines": [
+            1151,
+            1385
+          ],
+          "behavior": "同供应商仅收起；不同供应商写入 provider、清空 model、testStatus=尚未测试并重绘。"
+        },
+        {
+          "action": "选择 DeepSeek/Qwen 模型",
+          "sourceLine": 1410,
+          "behavior": "更新 model、active、aria-pressed、check；resetCustomModelTest()。"
+        },
+        {
+          "action": "自定义供应商模型 ID",
+          "sourceLine": 1426,
+          "behavior": "输入即写 state.customModel.model 并重置测试。"
+        },
+        {
+          "action": "接口地址/API Key",
+          "sourceLine": 1426,
+          "behavior": "输入即写 state 并重置测试；不 Trim，保存时也不 Trim。"
+        },
+        {
+          "action": "测试连接",
+          "sourceLine": 1351,
+          "behavior": "provider/apiKey/model 必填，自定义供应商还要求 baseUrl；不满足 Toast“请先完整填写模型配置”；满足后立即“测试中…”且按钮禁用，800ms 后无条件“连接成功”、按钮“重新测试”。"
+        },
+        {
+          "action": "保存",
+          "sourceLine": 1351,
+          "behavior": "保存 key/baseUrl/model；setModel(\"自定义模型\")；Toast“自定义模型已保存”；返回模型页。无必填校验，不执行真实请求，不加入 myModels。"
+        },
+        {
+          "action": "返回",
+          "sourceLine": 1387,
+          "behavior": "custom-model → model。"
+        }
+      ],
+      "testIDs": [
+        "v9:custom-model:back",
+        "v9:custom-model:supplier-trigger",
+        "v9:custom-model:supplier-option:DeepSeek",
+        "v9:custom-model:supplier-option:Qwen",
+        "v9:custom-model:supplier-option:自定义供应商",
+        "v9:custom-model:model-choice:DeepSeek Chat",
+        "v9:custom-model:model-choice:DeepSeek Reasoner",
+        "v9:custom-model:model-choice:Qwen Max",
+        "v9:custom-model:model-choice:Qwen Plus",
+        "v9:custom-model:model-choice:Qwen Turbo",
+        "v9:custom-model:model-placeholder",
+        "v9:custom-model:base-url",
+        "v9:custom-model:model-id",
+        "v9:custom-model:api-key",
+        "v9:custom-model:test-status",
+        "v9:custom-model:test-button",
+        "v9:custom-model:save"
+      ],
+      "defects": [
+        "“自定义供应商”只是 provider 字符串，没有供应商名称输入。",
+        "测试成功是固定 800ms 模拟，与 API Key、URL、网络无关。",
+        "保存不校验，也不持久化到模型列表。"
+      ]
+    },
+    {
+      "id": "skills",
+      "title": "技能",
+      "entry": "设置 > 技能",
+      "renderFunctions": [
+        "skillsContent"
+      ],
+      "cssBundles": [
+        "sheet_and_setting_primitives",
+        "toggle",
+        "hover_and_animation"
+      ],
+      "skills": [
+        {
+          "id": "memory-retrieval",
+          "label": "记忆检索",
+          "icon": "memory",
+          "defaultOn": true,
+          "ariaLabel": "切换记忆检索"
+        },
+        {
+          "id": "workspace-read",
+          "label": "工作区读取",
+          "icon": "file",
+          "defaultOn": true,
+          "ariaLabel": "切换工作区读取"
+        },
+        {
+          "id": "skill-loading",
+          "label": "技能加载",
+          "icon": "grid",
+          "defaultOn": true,
+          "ariaLabel": "切换技能加载"
+        }
+      ],
+      "interactions": [
+        {
+          "action": "切换技能",
+          "sourceLine": 1419,
+          "behavior": "只切 .on；无 state 字段、无 aria-checked；Toast“技能已启用”或“技能已停用”。"
+        }
+      ],
+      "testIDs": [
+        "v9:skills:back",
+        "v9:skills:skill-row:memory-retrieval",
+        "v9:skills:skill-row:workspace-read",
+        "v9:skills:skill-row:skill-loading",
+        "v9:skills:skill-toggle:memory-retrieval",
+        "v9:skills:skill-toggle:workspace-read",
+        "v9:skills:skill-toggle:skill-loading"
+      ],
+      "defects": [
+        "技能开关没有 role=\"switch\"、aria-checked 或持久状态。"
+      ]
+    },
+    {
+      "id": "connections",
+      "title": "连接",
+      "entry": "设置 > 连接",
+      "renderFunctions": [
+        "connectionsContent",
+        "updateConnectionsLabel",
+        "refreshConnectionsView",
+        "setConnection"
+      ],
+      "cssBundles": [
+        "connections",
+        "sheet_and_setting_primitives",
+        "hover_and_animation",
+        "shared_buttons"
+      ],
+      "interactions": [
+        {
+          "action": "进入/刷新",
+          "sourceLines": [
+            1012,
+            1015,
+            1049,
+            1052
+          ],
+          "behavior": "第三方应用与系统连接各自按 connected 降序稳定排序；主设置“连接”value 若存在则显示“2 个已连接”。"
+        },
+        {
+          "action": "点击连接行透明 hit",
+          "sourceLine": 1390,
+          "behavior": "openConnectionDetail(id)，整行可进入详情。"
+        },
+        {
+          "action": "直接连接按钮",
+          "sourceLine": 1388,
+          "behavior": "data-connect-direct=true 时立即 setConnection(id,true)，不打开详情；连接后按钮替换为账号和绿点。"
+        },
+        {
+          "action": "添加连接",
+          "sourceLine": 1386,
+          "behavior": "仅 Toast“添加连接（演示）”。"
+        }
+      ],
+      "testIDs": [
+        "v9:connections:back",
+        "v9:connections:add",
+        "v9:connections:app-group",
+        "v9:connections:system-group",
+        "v9:connections:connection-row:github",
+        "v9:connections:connection-row:qqmail",
+        "v9:connections:connection-row:gmail",
+        "v9:connections:connection-row:system-calendar",
+        "v9:connections:connection-row:system-messages",
+        "v9:connections:connection-row:system-location",
+        "v9:connections:connection-row:system-contacts",
+        "v9:connections:connection-row:system-files",
+        "v9:connections:connect-button:github",
+        "v9:connections:connect-button:qqmail",
+        "v9:connections:connect-button:gmail",
+        "v9:connections:connect-button:system-calendar",
+        "v9:connections:connect-button:system-messages",
+        "v9:connections:connect-button:system-location",
+        "v9:connections:connect-button:system-contacts",
+        "v9:connections:connect-button:system-files"
+      ],
+      "grouping": {
+        "thirdParty": "第三方应用",
+        "system": "系统连接",
+        "renderedGroupHeadings": null,
+        "note": "CSS 有 .system-connections-head，但 connectionsContent() 不渲染任何分组标题。"
+      },
+      "connectors": [
+        {
+          "id": "github",
+          "name": "GitHub",
+          "listDesc": "读取仓库、Issue 与 Pull Request",
+          "icon": "github",
+          "colorClass": "github",
+          "defaultConnected": true,
+          "defaultAccount": "songze4401"
+        },
+        {
+          "id": "qqmail",
+          "name": "QQ 邮箱",
+          "listDesc": "搜索、阅读和起草邮件",
+          "icon": "qqmail",
+          "colorClass": "qqmail",
+          "defaultConnected": true,
+          "defaultAccount": "songze@qq.com"
+        },
+        {
+          "id": "gmail",
+          "name": "Gmail",
+          "listDesc": "搜索、阅读和起草邮件",
+          "icon": "gmail",
+          "colorClass": "gmail",
+          "defaultConnected": false,
+          "defaultAccount": ""
+        },
+        {
+          "id": "system-calendar",
+          "name": "日历",
+          "listDesc": "读取日程与提醒",
+          "icon": "calendar",
+          "colorClass": "system",
+          "defaultConnected": false,
+          "defaultAccount": ""
+        },
+        {
+          "id": "system-messages",
+          "name": "信息",
+          "listDesc": "读取和发送短信",
+          "icon": "chat",
+          "colorClass": "system",
+          "defaultConnected": false,
+          "defaultAccount": ""
+        },
+        {
+          "id": "system-location",
+          "name": "位置",
+          "listDesc": "获取当前位置与轨迹",
+          "icon": "location",
+          "colorClass": "system",
+          "defaultConnected": false,
+          "defaultAccount": ""
+        },
+        {
+          "id": "system-contacts",
+          "name": "通讯录",
+          "listDesc": "读取联系人",
+          "icon": "contacts",
+          "colorClass": "system",
+          "defaultConnected": false,
+          "defaultAccount": ""
+        },
+        {
+          "id": "system-files",
+          "name": "系统文件",
+          "listDesc": "访问授权的系统文件",
+          "icon": "file",
+          "colorClass": "system",
+          "defaultConnected": false,
+          "defaultAccount": ""
+        }
+      ],
+      "addButton": {
+        "label": "添加连接",
+        "ariaLabel": "添加连接",
+        "demoOnly": true
+      }
+    },
+    {
+      "id": "devices",
+      "title": "设备",
+      "entry": "设置 > 设备",
+      "renderFunctions": [
+        "devicesContent"
+      ],
+      "cssBundles": [
+        "sheet_and_setting_primitives",
+        "hover_and_animation"
+      ],
+      "interactions": [
+        {
+          "action": "更多按钮",
+          "sourceLines": [
+            1397,
+            1399
+          ],
+          "behavior": "切换 .device-popover.hidden 与 aria-expanded；外部点击关闭。"
+        },
+        {
+          "action": "退出设备",
+          "sourceLine": 1211,
+          "behavior": "菜单内“退出设备”只是 span，没有事件处理，点击不产生 Toast 或状态变化。"
+        }
+      ],
+      "testIDs": [
+        "v9:devices:back",
+        "v9:devices:device-row:SK-20260226TTFJ",
+        "v9:devices:device-menu-button:SK-20260226TTFJ",
+        "v9:devices:logout-device:SK-20260226TTFJ"
+      ],
+      "device": {
+        "id": "SK-20260226TTFJ",
+        "icon": "desktop",
+        "status": "在线",
+        "dotColor": "var(--up)",
+        "menuAria": "设备操作",
+        "menuText": "退出设备",
+        "menuIcon": "!",
+        "menuColor": "#d64545"
+      },
+      "menu": {
+        "tag": "div.device-popover",
+        "warningTag": "span.device-warn",
+        "actionTag": "span",
+        "interactive": false
+      }
+    },
+    {
+      "id": "wallpaper",
+      "title": "壁纸",
+      "entry": "设置 > 壁纸",
+      "renderFunctions": [
+        "setWallpaper",
+        "wallpaperContent",
+        "applyCustomWallpaper"
+      ],
+      "cssBundles": [
+        "settings_main_wallpaper",
+        "sheet_and_setting_primitives",
+        "toast",
+        "hover_and_animation",
+        "wallpaper_layer"
+      ],
+      "interactions": [
+        {
+          "action": "选择预设",
+          "sourceLine": 1401,
+          "behavior": "setWallpaper(id)；写 state.wallpaper、wallpaperLayer.dataset.wallpaper、移除 inline background-image、同步 aria-pressed；无 Toast。"
+        },
+        {
+          "action": "上传自定义壁纸",
+          "sourceLines": [
+            1402,
+            1425
+          ],
+          "behavior": "触发隐藏 #wallpaperFile，accept=\"image/*\"；文件选择不计模板覆盖层。"
+        },
+        {
+          "action": "应用文件",
+          "sourceLines": [
+            975,
+            981
+          ],
+          "behavior": "非图片 Toast“请选择图片文件”；图片 revoke 旧 URL、createObjectURL、保存文件名、setWallpaper(\"custom\")、Toast“自定义壁纸已应用”。"
+        }
+      ],
+      "testIDs": [
+        "v9:wallpaper:back",
+        "v9:wallpaper:wallpaper-option:default",
+        "v9:wallpaper:wallpaper-option:deep",
+        "v9:wallpaper:wallpaper-option:light",
+        "v9:wallpaper:upload-card",
+        "v9:wallpaper:file-input"
+      ],
+      "options": [
+        {
+          "id": "default",
+          "label": "默认",
+          "ariaLabel": "壁纸：默认",
+          "pressed": false
+        },
+        {
+          "id": "deep",
+          "label": "蓝色光晕",
+          "ariaLabel": "壁纸：蓝色光晕",
+          "pressed": false
+        },
+        {
+          "id": "light",
+          "label": "冰蓝",
+          "ariaLabel": "壁纸：冰蓝",
+          "pressed": true
+        }
+      ],
+      "upload": {
+        "label": "上传自定义壁纸",
+        "ariaPressed": false,
+        "icon": "upload",
+        "trailingIcon": "chevron",
+        "fileInput": {
+          "id": "wallpaperFile",
+          "type": "file",
+          "accept": "image/*",
+          "hidden": true
+        },
+        "customNameSelector": "[data-wallpaper-name]"
+      },
+      "wallpaperLayer": {
+        "id": "wallpaperLayer",
+        "dataWallpaper": "light"
+      },
+      "labelsMap": {
+        "default": "默认",
+        "deep": "蓝色光晕",
+        "light": "冰蓝",
+        "custom": "自定义"
+      }
+    },
+    {
+      "id": "profile",
+      "title": "编辑",
+      "entry": "设置 > 编辑；或聊天页顶部头像",
+      "renderFunctions": [
+        "profileContent"
+      ],
+      "cssBundles": [
+        "sheet_and_setting_primitives",
+        "toast",
+        "hover_and_animation",
+        "shared_buttons"
+      ],
+      "interactions": [
+        {
+          "action": "头像/角标",
+          "sourceLines": [
+            1212,
+            1392
+          ],
+          "behavior": "data-avatar-upload 触发 #avatarFile，accept=\"image/*\"；角标 aria-hidden。"
+        },
+        {
+          "action": "名字输入",
+          "sourceLine": 1426,
+          "behavior": "maxlength=40；即时 state.profileName；placeholder“给 TA 起个名字”。"
+        },
+        {
+          "action": "人格说明输入",
+          "sourceLine": 1426,
+          "behavior": "maxlength=4000；即时 state.customPrompt；计数使用 JS string length，显示“0/4000”。"
+        },
+        {
+          "action": "保存编辑",
+          "sourceLine": 1351,
+          "behavior": "保存 name/prompt；Toast“自定义人格已保存”；showSettingsMain()；无真实持久化。"
+        },
+        {
+          "action": "返回",
+          "sourceLine": 1387,
+          "behavior": "若从聊天头像进入，返回聊天；否则返回设置主页。"
+        }
+      ],
+      "testIDs": [
+        "v9:profile:back",
+        "v9:profile:avatar",
+        "v9:profile:avatar-badge",
+        "v9:profile:custom-card",
+        "v9:profile:name",
+        "v9:profile:prompt",
+        "v9:profile:prompt-count",
+        "v9:profile:save"
+      ],
+      "initial": {
+        "name": "bluebrid",
+        "prompt": "",
+        "count": "0/4000"
+      },
+      "fields": {
+        "name": {
+          "id": "profileNameInput",
+          "type": "text",
+          "maxLength": 40,
+          "placeholder": "给 TA 起个名字"
+        },
+        "prompt": {
+          "id": "customPromptInput",
+          "type": "textarea",
+          "maxLength": 4000,
+          "placeholder": "例如：你是一个克制、温暖、先给结论的助手……"
+        }
+      },
+      "copy": {
+        "title": "自定义",
+        "description": "写下 TA 的性格、说话方式、互动偏好和边界。留空时使用默认人格。",
+        "save": "保存编辑"
+      },
+      "avatar": {
+        "ariaLabel": "从相册选择头像",
+        "defaultRendering": "svg #i-plus",
+        "fileInput": {
+          "id": "avatarFile",
+          "type": "file",
+          "accept": "image/*",
+          "hidden": true
+        }
+      }
+    },
+    {
+      "id": "avatar",
+      "title": "更换头像",
+      "entry": "设置 > 用户资料行",
+      "renderFunctions": [
+        "avatarContent",
+        "setAvatar",
+        "applyCustomAvatar"
+      ],
+      "cssBundles": [
+        "settings_main_wallpaper",
+        "sheet_and_setting_primitives",
+        "toast",
+        "hover_and_animation"
+      ],
+      "interactions": [
+        {
+          "action": "选择预设",
+          "sourceLine": 1391,
+          "behavior": "setAvatar(value)；立即更新头像页、编辑页与聊天页品牌头像；无 Toast。"
+        },
+        {
+          "action": "自定义上传",
+          "sourceLines": [
+            1392,
+            1425
+          ],
+          "behavior": "触发 #avatarFile；非图片 Toast“请选择图片文件”；图片立即应用并 Toast“头像已更换”。"
+        },
+        {
+          "action": "自定义头像显示",
+          "sourceLine": 1067,
+          "behavior": "custom 卡片排在最前，aria-pressed=true；8 个预设全部变为 false。"
+        }
+      ],
+      "testIDs": [
+        "v9:avatar:back",
+        "v9:avatar:avatar-preset:yong",
+        "v9:avatar:avatar-preset:lan",
+        "v9:avatar:avatar-preset:niao",
+        "v9:avatar:avatar-preset:ai",
+        "v9:avatar:avatar-preset:moon",
+        "v9:avatar:avatar-preset:sun",
+        "v9:avatar:avatar-preset:sprout",
+        "v9:avatar:avatar-preset:robot",
+        "v9:avatar:avatar-preset:custom",
+        "v9:avatar:custom-avatar-card",
+        "v9:avatar:upload"
+      ],
+      "presets": [
+        "用",
+        "蓝",
+        "鸟",
+        "AI",
+        "🌙",
+        "☀️",
+        "🌿",
+        "🪶"
+      ],
+      "defaultSelected": "用",
+      "ariaLabelPattern": "头像：${value}",
+      "customAriaLabel": "当前自定义头像",
+      "upload": {
+        "label": "从本机选择图片",
+        "icon": "upload",
+        "trailingIcon": "chevron",
+        "fileInput": {
+          "id": "avatarFile",
+          "type": "file",
+          "accept": "image/*",
+          "hidden": true
+        }
+      },
+      "testIDSemanticIds": [
+        "yong",
+        "lan",
+        "niao",
+        "ai",
+        "moon",
+        "sun",
+        "sprout",
+        "robot",
+        "custom"
+      ]
+    },
+    {
+      "id": "account",
+      "title": "账号",
+      "entry": "设置 > 账号",
+      "renderFunctions": [
+        "accountsContent",
+        "setAccount"
+      ],
+      "cssBundles": [
+        "model_and_supplier",
+        "sheet_and_setting_primitives",
+        "toast",
+        "shared_buttons"
+      ],
+      "interactions": [
+        {
+          "action": "切换账号",
+          "sourceLines": [
+            1102,
+            1111,
+            1393
+          ],
+          "behavior": "写 state.account、更新 active/aria-pressed、若存在 #settingsAccountLabel 则更新；Toast“已切换到${name}”。"
+        }
+      ],
+      "testIDs": [
+        "v9:account:back",
+        "v9:account:account-row:local",
+        "v9:account:account-row:workspace"
+      ],
+      "accounts": [
+        {
+          "id": "local",
+          "name": "用户账号",
+          "sub": "当前设备",
+          "badge": "本",
+          "active": true
+        },
+        {
+          "id": "workspace",
+          "name": "工作区账号",
+          "sub": "团队协作",
+          "badge": "工",
+          "active": false
+        }
+      ],
+      "toastTemplate": "已切换到${name}",
+      "defects": [
+        "账号选择只改演示状态，不改变资料行“用户”或权限。"
+      ]
+    },
+    {
+      "id": "language",
+      "title": "语言",
+      "entry": "设置 > 语言",
+      "renderFunctions": [
+        "languageContent",
+        "setLanguage"
+      ],
+      "cssBundles": [
+        "model_and_supplier",
+        "sheet_and_setting_primitives",
+        "toast",
+        "shared_buttons"
+      ],
+      "interactions": [
+        {
+          "action": "切换语言",
+          "sourceLines": [
+            1117,
+            1126,
+            1394
+          ],
+          "behavior": "只更新 state.language、选项 active/aria-pressed 与可选 label；Toast“语言偏好已更新”；页面文案不翻译。"
+        }
+      ],
+      "testIDs": [
+        "v9:language:back",
+        "v9:language:language-row:zh-cn",
+        "v9:language:language-row:en",
+        "v9:language:language-row:ja"
+      ],
+      "languages": [
+        "简体中文",
+        "English",
+        "日本語"
+      ],
+      "defaultSelected": "简体中文",
+      "badge": "文",
+      "testIDSemanticIds": [
+        "zh-cn",
+        "en",
+        "ja"
+      ],
+      "defects": [
+        "语言选择不触发国际化，所有文案仍是中文。"
+      ]
+    },
+    {
+      "id": "font-size",
+      "title": "字号",
+      "entry": "设置 > 字号",
+      "renderFunctions": [
+        "fontContent",
+        "setFont"
+      ],
+      "cssBundles": [
+        "model_and_supplier",
+        "sheet_and_setting_primitives",
+        "toast",
+        "shared_buttons"
+      ],
+      "interactions": [
+        {
+          "action": "切换字号",
+          "sourceLines": [
+            1132,
+            1142,
+            1395
+          ],
+          "behavior": "写 state.font；document.documentElement.style --font-scale=String(scale)；更新选项与可选 label；Toast“字号已更新”。"
+        }
+      ],
+      "testIDs": [
+        "v9:font-size:back",
+        "v9:font-size:font-row:small",
+        "v9:font-size:font-row:standard",
+        "v9:font-size:font-row:large"
+      ],
+      "fonts": [
+        {
+          "id": "small",
+          "label": "小",
+          "scale": 0.9,
+          "active": false
+        },
+        {
+          "id": "standard",
+          "label": "标准",
+          "scale": 1,
+          "active": true
+        },
+        {
+          "id": "large",
+          "label": "大",
+          "scale": 1.12,
+          "active": false
+        }
+      ],
+      "badge": "字",
+      "affectedCss": [
+        ".bubble font-size: calc(14px * var(--font-scale))",
+        ".task-name font-size: calc(12px * var(--font-scale))",
+        ".file-main strong font-size: calc(12px * var(--font-scale))",
+        ".setting-row font-size: calc(12px * var(--font-scale))",
+        ".memory-item p font-size: calc(11px * var(--font-scale))"
+      ]
+    },
+    {
+      "id": "about",
+      "title": "关于",
+      "entry": "设置 > 关于",
+      "renderFunctions": [
+        "aboutContent"
+      ],
+      "cssBundles": [
+        "sheet_and_setting_primitives"
+      ],
+      "interactions": [],
+      "testIDs": [
+        "v9:about:back",
+        "v9:about:about-card",
+        "v9:about:about-mark",
+        "v9:about:about-title",
+        "v9:about:about-copy"
+      ],
+      "card": {
+        "markIcon": "bird",
+        "title": "Bluebird v9",
+        "paragraphLines": [
+          "个人 AI 助手",
+          "V9 界面概念",
+          "数据保存在本机"
+        ],
+        "renderedBreaks": 2
+      }
+    }
+  ],
+  "connectionDetails": {
+    "entry": "设置 > 连接 > 点击对应连接行",
+    "renderFunctions": [
+      "connectorById",
+      "connectionDetailContent",
+      "openConnectionDetail",
+      "refreshConnectionsView",
+      "setConnection"
+    ],
+    "connectorDataSourceLineRange": [
+      921,
+      932
+    ],
+    "cssBundles": [
+      "connections",
+      "sheet_and_setting_primitives",
+      "toast"
+    ],
+    "behavior": "详情页标题为连接名；返回按钮回到连接列表；连接/断开即时更新 state、详情和列表并 Toast。",
+    "pages": [
+      {
+        "id": "connection-github",
+        "title": "GitHub",
+        "icon": "github",
+        "colorClass": "github",
+        "initialStatus": "已连接：songze4401",
+        "renderedStatus": "songze4401",
+        "permissionDescription": "连接后，Bluebird 可以读取你授权的仓库信息、Issue 和 Pull Request，并在聊天中直接引用。",
+        "button": {
+          "text": "断开连接",
+          "className": "small-btn danger",
+          "dataConnectionToggle": "github"
+        },
+        "afterConnect": {
+          "status": "songze4401",
+          "button": "断开连接",
+          "toast": "GitHub 已连接"
+        },
+        "afterDisconnect": {
+          "status": "未连接",
+          "button": "连接 GitHub",
+          "toast": "GitHub 已断开"
+        },
+        "testIDs": {
+          "back": "v9:connection-github:back",
+          "title": "v9:connection-github:title",
+          "status": "v9:connection-github:status",
+          "description": "v9:connection-github:description",
+          "toggle": "v9:connection-github:toggle"
+        }
+      },
+      {
+        "id": "connection-qqmail",
+        "title": "QQ 邮箱",
+        "icon": "qqmail",
+        "colorClass": "qqmail",
+        "initialStatus": "已连接：songze@qq.com",
+        "renderedStatus": "songze@qq.com",
+        "permissionDescription": "连接后，Bluebird 可以搜索、阅读和起草邮件。发送前仍会请求你的确认。",
+        "button": {
+          "text": "断开连接",
+          "className": "small-btn danger",
+          "dataConnectionToggle": "qqmail"
+        },
+        "afterConnect": {
+          "status": "songze@qq.com",
+          "button": "断开连接",
+          "toast": "QQ 邮箱 已连接"
+        },
+        "afterDisconnect": {
+          "status": "未连接",
+          "button": "连接 QQ 邮箱",
+          "toast": "QQ 邮箱 已断开"
+        },
+        "testIDs": {
+          "back": "v9:connection-qqmail:back",
+          "title": "v9:connection-qqmail:title",
+          "status": "v9:connection-qqmail:status",
+          "description": "v9:connection-qqmail:description",
+          "toggle": "v9:connection-qqmail:toggle"
+        }
+      },
+      {
+        "id": "connection-gmail",
+        "title": "Gmail",
+        "icon": "gmail",
+        "colorClass": "gmail",
+        "initialStatus": "未连接",
+        "renderedStatus": "未连接",
+        "permissionDescription": "连接后，Bluebird 可以搜索、阅读和起草 Gmail 邮件。发送前仍会请求你的确认。",
+        "button": {
+          "text": "连接 Gmail",
+          "className": "small-btn primary",
+          "dataConnectionToggle": "gmail"
+        },
+        "afterConnect": {
+          "status": "songze@gmail.com",
+          "button": "断开连接",
+          "toast": "Gmail 已连接"
+        },
+        "afterDisconnect": {
+          "status": "未连接",
+          "button": "连接 Gmail",
+          "toast": "Gmail 已断开"
+        },
+        "testIDs": {
+          "back": "v9:connection-gmail:back",
+          "title": "v9:connection-gmail:title",
+          "status": "v9:connection-gmail:status",
+          "description": "v9:connection-gmail:description",
+          "toggle": "v9:connection-gmail:toggle"
+        }
+      },
+      {
+        "id": "connection-system-calendar",
+        "title": "日历",
+        "icon": "calendar",
+        "colorClass": "system",
+        "initialStatus": "未连接",
+        "renderedStatus": "未连接",
+        "permissionDescription": "允许 Bluebird 读取本机日历中的日程和提醒，用于查询时间、安排任务和生成摘要。",
+        "button": {
+          "text": "连接 日历",
+          "className": "small-btn primary",
+          "dataConnectionToggle": "system-calendar"
+        },
+        "afterConnect": {
+          "status": "已允许",
+          "button": "断开连接",
+          "toast": "日历 已连接"
+        },
+        "afterDisconnect": {
+          "status": "未连接",
+          "button": "连接 日历",
+          "toast": "日历 已断开"
+        },
+        "testIDs": {
+          "back": "v9:connection-system-calendar:back",
+          "title": "v9:connection-system-calendar:title",
+          "status": "v9:connection-system-calendar:status",
+          "description": "v9:connection-system-calendar:description",
+          "toggle": "v9:connection-system-calendar:toggle"
+        }
+      },
+      {
+        "id": "connection-system-messages",
+        "title": "信息",
+        "icon": "chat",
+        "colorClass": "system",
+        "initialStatus": "未连接",
+        "renderedStatus": "未连接",
+        "permissionDescription": "允许 Bluebird 读取和发送短信。发送前会展示内容并请求你的确认。",
+        "button": {
+          "text": "连接 信息",
+          "className": "small-btn primary",
+          "dataConnectionToggle": "system-messages"
+        },
+        "afterConnect": {
+          "status": "已允许",
+          "button": "断开连接",
+          "toast": "信息 已连接"
+        },
+        "afterDisconnect": {
+          "status": "未连接",
+          "button": "连接 信息",
+          "toast": "信息 已断开"
+        },
+        "testIDs": {
+          "back": "v9:connection-system-messages:back",
+          "title": "v9:connection-system-messages:title",
+          "status": "v9:connection-system-messages:status",
+          "description": "v9:connection-system-messages:description",
+          "toggle": "v9:connection-system-messages:toggle"
+        }
+      },
+      {
+        "id": "connection-system-location",
+        "title": "位置",
+        "icon": "location",
+        "colorClass": "system",
+        "initialStatus": "未连接",
+        "renderedStatus": "未连接",
+        "permissionDescription": "允许 Bluebird 在需要时获取当前位置或近期轨迹，用于出行、提醒和本地信息查询。",
+        "button": {
+          "text": "连接 位置",
+          "className": "small-btn primary",
+          "dataConnectionToggle": "system-location"
+        },
+        "afterConnect": {
+          "status": "已允许",
+          "button": "断开连接",
+          "toast": "位置 已连接"
+        },
+        "afterDisconnect": {
+          "status": "未连接",
+          "button": "连接 位置",
+          "toast": "位置 已断开"
+        },
+        "testIDs": {
+          "back": "v9:connection-system-location:back",
+          "title": "v9:connection-system-location:title",
+          "status": "v9:connection-system-location:status",
+          "description": "v9:connection-system-location:description",
+          "toggle": "v9:connection-system-location:toggle"
+        }
+      },
+      {
+        "id": "connection-system-contacts",
+        "title": "通讯录",
+        "icon": "contacts",
+        "colorClass": "system",
+        "initialStatus": "未连接",
+        "renderedStatus": "未连接",
+        "permissionDescription": "允许 Bluebird 读取通讯录联系人，用于查找姓名、电话号码和整理通信记录。",
+        "button": {
+          "text": "连接 通讯录",
+          "className": "small-btn primary",
+          "dataConnectionToggle": "system-contacts"
+        },
+        "afterConnect": {
+          "status": "已允许",
+          "button": "断开连接",
+          "toast": "通讯录 已连接"
+        },
+        "afterDisconnect": {
+          "status": "未连接",
+          "button": "连接 通讯录",
+          "toast": "通讯录 已断开"
+        },
+        "testIDs": {
+          "back": "v9:connection-system-contacts:back",
+          "title": "v9:connection-system-contacts:title",
+          "status": "v9:connection-system-contacts:status",
+          "description": "v9:connection-system-contacts:description",
+          "toggle": "v9:connection-system-contacts:toggle"
+        }
+      },
+      {
+        "id": "connection-system-files",
+        "title": "系统文件",
+        "icon": "file",
+        "colorClass": "system",
+        "initialStatus": "未连接",
+        "renderedStatus": "未连接",
+        "permissionDescription": "允许 Bluebird 访问你授权的系统文件，用于预览、整理和内容检索。",
+        "button": {
+          "text": "连接 系统文件",
+          "className": "small-btn primary",
+          "dataConnectionToggle": "system-files"
+        },
+        "afterConnect": {
+          "status": "已允许",
+          "button": "断开连接",
+          "toast": "系统文件 已连接"
+        },
+        "afterDisconnect": {
+          "status": "未连接",
+          "button": "连接 系统文件",
+          "toast": "系统文件 已断开"
+        },
+        "testIDs": {
+          "back": "v9:connection-system-files:back",
+          "title": "v9:connection-system-files:title",
+          "status": "v9:connection-system-files:status",
+          "description": "v9:connection-system-files:description",
+          "toggle": "v9:connection-system-files:toggle"
+        }
+      }
+    ],
+    "connectorDataSource": "  const CONNECTORS = [\n    {id:'github',name:'GitHub',desc:'读取仓库、Issue 与 Pull Request',icon:'github',color:'github',detail:'连接后，Bluebird 可以读取你授权的仓库信息、Issue 和 Pull Request，并在聊天中直接引用。',defaultAccount:'songze4401'},\n    {id:'qqmail',name:'QQ 邮箱',desc:'搜索、阅读和起草邮件',icon:'qqmail',color:'qqmail',detail:'连接后，Bluebird 可以搜索、阅读和起草邮件。发送前仍会请求你的确认。',defaultAccount:'songze@qq.com'},\n    {id:'gmail',name:'Gmail',desc:'搜索、阅读和起草邮件',icon:'gmail',color:'gmail',detail:'连接后，Bluebird 可以搜索、阅读和起草 Gmail 邮件。发送前仍会请求你的确认。',defaultAccount:'songze@gmail.com'}\n  ];\n  const SYSTEM_CONNECTORS = [\n    {id:'system-calendar',name:'日历',desc:'读取日程与提醒',icon:'calendar',color:'system',detail:'允许 Bluebird 读取本机日历中的日程和提醒，用于查询时间、安排任务和生成摘要。',defaultAccount:'已允许'},\n    {id:'system-messages',name:'信息',desc:'读取和发送短信',icon:'chat',color:'system',detail:'允许 Bluebird 读取和发送短信。发送前会展示内容并请求你的确认。',defaultAccount:'已允许'},\n    {id:'system-location',name:'位置',desc:'获取当前位置与轨迹',icon:'location',color:'system',detail:'允许 Bluebird 在需要时获取当前位置或近期轨迹，用于出行、提醒和本地信息查询。',defaultAccount:'已允许'},\n    {id:'system-contacts',name:'通讯录',desc:'读取联系人',icon:'contacts',color:'system',detail:'允许 Bluebird 读取通讯录联系人，用于查找姓名、电话号码和整理通信记录。',defaultAccount:'已允许'},\n    {id:'system-files',name:'系统文件',desc:'访问授权的系统文件',icon:'file',color:'system',detail:'允许 Bluebird 访问你授权的系统文件，用于预览、整理和内容检索。',defaultAccount:'已允许'}\n  ];"
+  },
+  "toasts": {
+    "element": {
+      "id": "toast",
+      "role": "status",
+      "ariaLive": "polite",
+      "className": "toast"
+    },
+    "implementationSourceLine": 935,
+    "durationMs": 2200,
+    "restartTimer": true,
+    "clickToDismiss": false,
+    "manifestClaim": "2.2 秒自动消失或点击",
+    "actual": "仅 2200ms 自动消失；没有点击关闭逻辑。",
+    "all": [
+      {
+        "text": "请选择图片文件",
+        "trigger": "壁纸或头像选择非 image/* 文件",
+        "kind": "literal",
+        "sourceLines": [
+          976,
+          1093
+        ]
+      },
+      {
+        "text": "自定义壁纸已应用",
+        "trigger": "成功选择自定义壁纸",
+        "kind": "literal",
+        "sourceLines": [
+          981
+        ]
+      },
+      {
+        "text": "${app.name} 已连接",
+        "trigger": "连接任意连接器成功",
+        "kind": "dynamic",
+        "sourceLines": [
+          1059
+        ]
+      },
+      {
+        "text": "${app.name} 已断开",
+        "trigger": "断开任意连接器",
+        "kind": "dynamic",
+        "sourceLines": [
+          1059
+        ]
+      },
+      {
+        "text": "头像已更换",
+        "trigger": "成功选择自定义头像",
+        "kind": "literal",
+        "sourceLines": [
+          1096
+        ]
+      },
+      {
+        "text": "已切换到${name}",
+        "trigger": "切换本地/工作区账号",
+        "kind": "dynamic",
+        "sourceLines": [
+          1111
+        ]
+      },
+      {
+        "text": "语言偏好已更新",
+        "trigger": "选择语言",
+        "kind": "literal",
+        "sourceLines": [
+          1126
+        ]
+      },
+      {
+        "text": "字号已更新",
+        "trigger": "选择字号",
+        "kind": "literal",
+        "sourceLines": [
+          1142
+        ]
+      },
+      {
+        "text": "已确认，并合并到原记忆",
+        "trigger": "记忆确认并合并",
+        "kind": "variable",
+        "sourceLines": [
+          1185
+        ]
+      },
+      {
+        "text": "已确认，这条记忆现在参与检索",
+        "trigger": "记忆确认",
+        "kind": "variable",
+        "sourceLines": [
+          1185
+        ]
+      },
+      {
+        "text": "已拒绝，这条候选不会进入记忆中心",
+        "trigger": "拒绝候选",
+        "kind": "variable",
+        "sourceLines": [
+          1185
+        ]
+      },
+      {
+        "text": "已归档，不再参与记忆检索",
+        "trigger": "归档",
+        "kind": "variable",
+        "sourceLines": [
+          1185
+        ]
+      },
+      {
+        "text": "已删除",
+        "trigger": "删除记忆",
+        "kind": "variable",
+        "sourceLines": [
+          1185
+        ]
+      },
+      {
+        "text": "已否认，条目归档并保留审计",
+        "trigger": "否认",
+        "kind": "variable",
+        "sourceLines": [
+          1185
+        ]
+      },
+      {
+        "text": "已纠正，新版本生效，旧版本保留为历史",
+        "trigger": "纠正",
+        "kind": "variable",
+        "sourceLines": [
+          1185
+        ]
+      },
+      {
+        "text": "纠正内容不能为空",
+        "trigger": "纠正内容为空",
+        "kind": "literal",
+        "sourceLines": [
+          1185
+        ]
+      },
+      {
+        "text": "纠正内容与当前记忆相同",
+        "trigger": "纠正内容未变化",
+        "kind": "literal",
+        "sourceLines": [
+          1185
+        ]
+      },
+      {
+        "text": "已复制",
+        "trigger": "复制成功",
+        "kind": "literal",
+        "sourceLines": [
+          1253
+        ]
+      },
+      {
+        "text": "复制失败",
+        "trigger": "复制失败",
+        "kind": "literal",
+        "sourceLines": [
+          1253
+        ]
+      },
+      {
+        "text": "已收藏",
+        "trigger": "收藏消息",
+        "kind": "literal",
+        "sourceLines": [
+          1261
+        ]
+      },
+      {
+        "text": "已取消收藏",
+        "trigger": "取消收藏",
+        "kind": "literal",
+        "sourceLines": [
+          1261
+        ]
+      },
+      {
+        "text": "消息已撤回",
+        "trigger": "确认撤回",
+        "kind": "literal",
+        "sourceLines": [
+          1273
+        ]
+      },
+      {
+        "text": "已分享",
+        "trigger": "系统分享成功",
+        "kind": "literal",
+        "sourceLines": [
+          1279
+        ]
+      },
+      {
+        "text": "已复制回复，可粘贴分享",
+        "trigger": "无 navigator.share 时复制成功",
+        "kind": "literal",
+        "sourceLines": [
+          1282
+        ]
+      },
+      {
+        "text": "分享失败",
+        "trigger": "分享与复制均失败",
+        "kind": "literal",
+        "sourceLines": [
+          1282
+        ]
+      },
+      {
+        "text": "回复已隐藏",
+        "trigger": "隐藏助手回复",
+        "kind": "literal",
+        "sourceLines": [
+          1288
+        ]
+      },
+      {
+        "text": "已切换为 ${name}",
+        "trigger": "选择模型",
+        "kind": "dynamic",
+        "sourceLines": [
+          1295
+        ]
+      },
+      {
+        "text": "已写入长期记忆",
+        "trigger": "旧版内联记忆确认",
+        "kind": "literal",
+        "sourceLines": [
+          1297
+        ]
+      },
+      {
+        "text": "已忽略",
+        "trigger": "旧版内联记忆忽略",
+        "kind": "literal",
+        "sourceLines": [
+          1297
+        ]
+      },
+      {
+        "text": "请先停止当前回复",
+        "trigger": "生成中新建对话",
+        "kind": "literal",
+        "sourceLines": [
+          1298
+        ]
+      },
+      {
+        "text": "已停止",
+        "trigger": "停止生成",
+        "kind": "literal",
+        "sourceLines": [
+          1324
+        ]
+      },
+      {
+        "text": "请输入消息",
+        "trigger": "空消息发送",
+        "kind": "literal",
+        "sourceLines": [
+          1331
+        ]
+      },
+      {
+        "text": "已打开添加定时任务入口",
+        "trigger": "新建任务",
+        "kind": "literal",
+        "sourceLines": [
+          1351
+        ]
+      },
+      {
+        "text": "已模拟上传入口",
+        "trigger": "上传",
+        "kind": "literal",
+        "sourceLines": [
+          1351
+        ]
+      },
+      {
+        "text": "技能面板将复用现有配置",
+        "trigger": "旧版 data-command=\"skills\"",
+        "kind": "literal",
+        "sourceLines": [
+          1351
+        ]
+      },
+      {
+        "text": "自定义人格已保存",
+        "trigger": "保存编辑",
+        "kind": "literal",
+        "sourceLines": [
+          1351
+        ]
+      },
+      {
+        "text": "自定义模型已保存",
+        "trigger": "保存自定义模型",
+        "kind": "literal",
+        "sourceLines": [
+          1351
+        ]
+      },
+      {
+        "text": "请先完整填写模型配置",
+        "trigger": "测试连接缺少必填项",
+        "kind": "literal",
+        "sourceLines": [
+          1351
+        ]
+      },
+      {
+        "text": "任务已停止",
+        "trigger": "任务详情停止任务",
+        "kind": "literal",
+        "sourceLines": [
+          1351
+        ]
+      },
+      {
+        "text": "已退出登录（演示）",
+        "trigger": "退出登录",
+        "kind": "literal",
+        "sourceLines": [
+          1351
+        ]
+      },
+      {
+        "text": "该入口当前为演示占位",
+        "trigger": "connect/project/build 命令",
+        "kind": "literal",
+        "sourceLines": [
+          1351
+        ]
+      },
+      {
+        "text": "演示数据不会冒充真实结果",
+        "trigger": "demo-* 命令",
+        "kind": "literal",
+        "sourceLines": [
+          1351
+        ]
+      },
+      {
+        "text": "打开：${historyItem.dataset.historyItem}",
+        "trigger": "点击历史对话",
+        "kind": "dynamic",
+        "sourceLines": [
+          1365
+        ],
+        "sourceExpression": "'打开：'+historyItem.dataset.historyItem"
+      },
+      {
+        "text": "画像已从记忆重新派生",
+        "trigger": "刷新画像",
+        "kind": "literal",
+        "sourceLines": [
+          1383
+        ]
+      },
+      {
+        "text": "添加连接（演示）",
+        "trigger": "添加连接",
+        "kind": "literal",
+        "sourceLines": [
+          1386
+        ]
+      },
+      {
+        "text": "模型已删除",
+        "trigger": "删除模型",
+        "kind": "literal",
+        "sourceLines": [
+          1398
+        ]
+      },
+      {
+        "text": "按住说话（演示）",
+        "trigger": "语音输入",
+        "kind": "literal",
+        "sourceLines": [
+          1407
+        ]
+      },
+      {
+        "text": "已选择 ${recent.dataset.recent}",
+        "trigger": "选择最近图片",
+        "kind": "dynamic",
+        "sourceLines": [
+          1408
+        ]
+      },
+      {
+        "text": "强调色已切换",
+        "trigger": "选择任意强调色",
+        "kind": "literal",
+        "sourceLines": [
+          1413
+        ]
+      },
+      {
+        "text": "最多 4 个附件",
+        "trigger": "添加第 5 个附件",
+        "kind": "literal",
+        "sourceLines": [
+          1414
+        ]
+      },
+      {
+        "text": "已添加",
+        "trigger": "添加拍照或文件附件",
+        "kind": "literal",
+        "sourceLines": [
+          1414
+        ]
+      },
+      {
+        "text": "通知已开启",
+        "trigger": "通知关→开",
+        "kind": "literal",
+        "sourceLines": [
+          1417
+        ]
+      },
+      {
+        "text": "通知已关闭",
+        "trigger": "通知开→关",
+        "kind": "literal",
+        "sourceLines": [
+          1417
+        ]
+      },
+      {
+        "text": "定时任务已开启",
+        "trigger": "任务开关→开",
+        "kind": "literal",
+        "sourceLines": [
+          1418
+        ]
+      },
+      {
+        "text": "定时任务已关闭",
+        "trigger": "任务开关→关",
+        "kind": "literal",
+        "sourceLines": [
+          1418
+        ]
+      },
+      {
+        "text": "技能已启用",
+        "trigger": "技能开关→开",
+        "kind": "literal",
+        "sourceLines": [
+          1419
+        ]
+      },
+      {
+        "text": "技能已停用",
+        "trigger": "技能开关→关",
+        "kind": "literal",
+        "sourceLines": [
+          1419
+        ]
+      },
+      {
+        "text": "已切换到 ${session.dataset.session}",
+        "trigger": "选择会话",
+        "kind": "dynamic",
+        "sourceLines": [
+          1421
+        ]
+      },
+      {
+        "text": "已选择 ${file.dataset.file}",
+        "trigger": "选择文件",
+        "kind": "dynamic",
+        "sourceLines": [
+          1422
+        ]
+      }
+    ],
+    "notes": [
+      "图片附件添加故意不显示 Toast。",
+      "“测试中…”“连接成功”是页内状态，不是 Toast。",
+      "选择壁纸、头像预设、模型、连接详情打开/关闭不显示 Toast。"
+    ]
+  },
+  "sourceFunctions": {
+    "aboutContent": {
+      "startLine": 1144,
+      "endLine": 1144,
+      "source": "  function aboutContent() { return `<div class=\"about-card\"><span class=\"about-mark\">${icon('bird')}</span><h2>Bluebird v9</h2><p>个人 AI 助手<br>V9 界面概念<br>数据保存在本机</p></div>`; }"
+    },
+    "accountsContent": {
+      "startLine": 1098,
+      "endLine": 1101,
+      "source": "  function accountsContent() {\n    const accounts = [['local','用户账号','当前设备'],['workspace','工作区账号','团队协作']];\n    return `<div class=\"setting-list\">${accounts.map(([id,name,sub]) => `<button class=\"model-option ${state.account===name?'active':''}\" type=\"button\" data-account=\"${id}\" data-account-name=\"${name}\" aria-pressed=\"${state.account===name}\"><span class=\"agent-badge\">${id==='local'?'本':'工'}</span><span><strong>${name}</strong><small>${sub}</small></span>${state.account===name?icon('check'):''}</button>`).join('')}</div>`;\n  }"
+    },
+    "applyCustomAvatar": {
+      "startLine": 1092,
+      "endLine": 1097,
+      "source": "  function applyCustomAvatar(file) {\n    if (!file || !file.type.startsWith('image/')) { toast('请选择图片文件'); return; }\n    if (state.userAvatarUrl) URL.revokeObjectURL(state.userAvatarUrl);\n    setAvatar('custom', URL.createObjectURL(file));\n    toast('头像已更换');\n  }"
+    },
+    "applyCustomWallpaper": {
+      "startLine": 975,
+      "endLine": 982,
+      "source": "  function applyCustomWallpaper(file) {\n    if (!file || !file.type.startsWith('image/')) { toast('请选择图片文件'); return; }\n    if (state.customWallpaperUrl) URL.revokeObjectURL(state.customWallpaperUrl);\n    state.customWallpaperUrl = URL.createObjectURL(file);\n    state.customWallpaperName = file.name;\n    setWallpaper('custom');\n    toast('自定义壁纸已应用');\n  }"
+    },
+    "avatarContent": {
+      "startLine": 1065,
+      "endLine": 1069,
+      "source": "  function avatarContent() {\n    const presets = ['用','蓝','鸟','AI','🌙','☀️','🌿','🪶'];\n    const custom = state.userAvatarImage ? `<button class=\"avatar-choice\" type=\"button\" data-avatar-choice=\"custom\" aria-pressed=\"true\" aria-label=\"当前自定义头像\"><img src=\"${state.userAvatarUrl}\" alt=\"\"></button>` : '';\n    return `<div class=\"avatar-grid\">${custom}${presets.map(value => `<button class=\"avatar-choice\" type=\"button\" data-avatar-choice=\"${value}\" aria-pressed=\"${!state.userAvatarImage && state.userAvatar===value}\" aria-label=\"头像：${value}\">${value}</button>`).join('')}</div><button class=\"wallpaper-upload avatar-upload\" type=\"button\" data-avatar-upload aria-pressed=\"${state.userAvatarImage}\"><span class=\"wallpaper-upload-icon\">${icon('upload')}</span><span><strong>从本机选择图片</strong></span>${icon('chevron')}</button><input id=\"avatarFile\" type=\"file\" accept=\"image/*\" hidden>`;\n  }"
+    },
+    "connectionDetailContent": {
+      "startLine": 1030,
+      "endLine": 1035,
+      "source": "  function connectionDetailContent(id) {\n    const app = connectorById(id);\n    if (!app) return '';\n    const connection = state.connections[id];\n    return `<div class=\"connection-detail\"><span class=\"connection-icon ${app.color}\">${icon(app.icon)}</span><h2>${app.name}</h2><span class=\"connection-detail-status\">${connection.connected?`<span class=\"connection-dot\"></span>${escapeHtml(connection.account)}`:'未连接'}</span><p>${app.detail}</p><div class=\"connection-detail-actions\">${connection.connected?`<button class=\"small-btn danger\" type=\"button\" data-connection-toggle=\"${id}\">断开连接</button>`:`<button class=\"small-btn primary\" type=\"button\" data-connection-toggle=\"${id}\">连接 ${app.name}</button>`}</div></div>`;\n  }"
+    },
+    "connectionsContent": {
+      "startLine": 1017,
+      "endLine": 1029,
+      "source": "  function connectionsContent() {\n    const sorted = [...CONNECTORS].sort((a,b) => Number(state.connections[b.id].connected) - Number(state.connections[a.id].connected));\n    const systemSorted = [...SYSTEM_CONNECTORS].sort((a,b) => Number(state.connections[b.id].connected) - Number(state.connections[a.id].connected));\n    const appRows = sorted.map(app => {\n      const connection = state.connections[app.id];\n      return `<div class=\"connection-row\"><span class=\"connection-icon ${app.color}\">${icon(app.icon)}</span><span class=\"connection-main\"><strong>${app.name}</strong><small>${app.desc}</small></span>${connection.connected?`<span class=\"connection-state\"><span class=\"connection-account\">${escapeHtml(connection.account)}</span><span class=\"connection-dot\" aria-label=\"已连接\"></span></span>`:`<button class=\"connection-connect\" type=\"button\" data-connect-app=\"${app.id}\" data-connect-direct=\"true\">连接</button>`}<button class=\"connection-hit\" type=\"button\" data-connection-app=\"${app.id}\" aria-label=\"查看 ${app.name} 连接详情\"></button></div>`;\n    }).join('');\n    const systemRows = systemSorted.map(app => {\n      const connection = state.connections[app.id];\n      return `<div class=\"connection-row\"><span class=\"connection-icon ${app.color}\">${icon(app.icon)}</span><span class=\"connection-main\"><strong>${app.name}</strong><small>${app.desc}</small></span>${connection.connected?`<span class=\"connection-state\"><span class=\"connection-account\">${escapeHtml(connection.account)}</span><span class=\"connection-dot\" aria-label=\"已连接\"></span></span>`:`<button class=\"connection-connect\" type=\"button\" data-connect-app=\"${app.id}\" data-connect-direct=\"true\">连接</button>`}<button class=\"connection-hit\" type=\"button\" data-connection-app=\"${app.id}\" aria-label=\"查看 ${app.name} 连接详情\"></button></div>`;\n    }).join('');\n    return `<div class=\"connections-list\">${appRows}</div><div class=\"system-connections-card\"><div class=\"system-connections-list\">${systemRows}</div></div>`;\n  }"
+    },
+    "connectorById": {
+      "startLine": 1011,
+      "endLine": 1011,
+      "source": "  function connectorById(id) { return [...CONNECTORS, ...SYSTEM_CONNECTORS].find(item => item.id === id); }"
+    },
+    "customModelContent": {
+      "startLine": 1152,
+      "endLine": 1152,
+      "source": "  function customModelContent() { const provider=state.customModel.provider; const meta=supplierMeta(provider); const custom=isCustomSupplier(provider); const models=modelOptionsFor(provider); const modelSection=custom?`<div class=\"setting-list\"><label class=\"setting-row model-field\" for=\"customModelId\"><span>模型 ID</span><input id=\"customModelId\" type=\"text\" value=\"${escapeHtml(state.customModel.model)}\" placeholder=\"请输入模型 ID\"></label></div>`:provider?`<div class=\"setting-list\">${models.map(item=>`<button class=\"model-choice ${state.customModel.model===item.name?'active':''}\" type=\"button\" data-model-choice=\"${escapeHtml(item.name)}\" aria-pressed=\"${state.customModel.model===item.name}\"><span class=\"model-choice-icon ${meta.cls}\">${meta.mark}</span><span class=\"model-choice-copy\"><strong>${escapeHtml(item.name)}</strong><small>${escapeHtml(item.desc)}</small></span><span class=\"model-choice-check\">${state.customModel.model===item.name?icon('check'):''}</span></button>`).join('')}</div>`:`<div class=\"setting-list\"><div class=\"model-choice is-disabled\"><span class=\"model-choice-icon custom\">${icon('plus')}</span><span class=\"model-choice-copy\"><strong>请选择模型</strong><small>选择供应商后可选择模型</small></span></div></div>`; return `<div class=\"setting-group\"><div class=\"setting-label\">供应商</div><div class=\"setting-list\"><button class=\"setting-row supplier-trigger\" id=\"supplierTrigger\" type=\"button\" aria-expanded=\"false\"><span class=\"supplier-icon ${meta.cls}\">${meta.mark}</span><span class=\"supplier-name\">${escapeHtml(meta.label)}</span></button><div class=\"supplier-list\" id=\"supplierList\" hidden><button class=\"setting-row supplier-option\" type=\"button\" data-supplier=\"DeepSeek\"><span class=\"supplier-icon deepseek\"><svg class=\"supplier-brand-icon\"><use href=\"#i-deepseek\"/></svg></span><span class=\"supplier-name\">DeepSeek</span></button><button class=\"setting-row supplier-option\" type=\"button\" data-supplier=\"Qwen\"><span class=\"supplier-icon qwen\"><svg class=\"supplier-brand-icon\"><use href=\"#i-qwen\"/></svg></span><span class=\"supplier-name\">Qwen</span></button><button class=\"setting-row supplier-option\" type=\"button\" data-supplier=\"自定义供应商\"><span class=\"supplier-icon custom\">${icon('plus')}</span><span class=\"supplier-name\">自定义供应商</span></button></div></div></div>${custom?`<div class=\"setting-group\"><div class=\"setting-label\">接口地址</div><div class=\"setting-list\"><label class=\"setting-row model-field\" for=\"customModelBaseUrl\"><span>地址</span><input id=\"customModelBaseUrl\" type=\"url\" value=\"${escapeHtml(state.customModel.baseUrl)}\" placeholder=\"https://api.example.com/v1\" autocomplete=\"off\"></label></div></div>`:''}<div class=\"setting-group\"><div class=\"setting-label\">模型选择</div>${modelSection}</div><div class=\"setting-group\"><div class=\"setting-label\">API Key</div><div class=\"setting-list\"><label class=\"setting-row model-field\" for=\"customModelKey\"><span>Key</span><input id=\"customModelKey\" type=\"password\" value=\"${escapeHtml(state.customModel.apiKey)}\" placeholder=\"请输入 API Key\" autocomplete=\"off\"></label></div></div><div class=\"setting-group\"><div class=\"setting-label\">连接测试</div><div class=\"setting-list\"><div class=\"setting-row model-test-row\"><span class=\"model-test-copy\"><strong>测试连接</strong><small id=\"modelTestStatus\" class=\"model-test-status\">${escapeHtml(state.customModel.testStatus)}</small></span><button class=\"small-btn\" type=\"button\" data-command=\"test-custom-model\">测试</button></div></div></div><button class=\"small-btn primary\" type=\"button\" style=\"width:100%\" data-command=\"save-custom-model\">保存自定义模型</button>`; }"
+    },
+    "devicesContent": {
+      "startLine": 1211,
+      "endLine": 1211,
+      "source": "  function devicesContent() { return `<div class=\"setting-list device-list\"><div class=\"setting-row device-row\"><svg class=\"i\"><use href=\"#i-desktop\"/></svg><span class=\"device-main\"><strong>SK-20260226TTFJ</strong><span class=\"device-state\"><span class=\"device-dot\"></span>在线</span></span><div class=\"device-menu-wrap\"><button class=\"device-more\" type=\"button\" data-device-menu aria-expanded=\"false\" aria-label=\"设备操作\"><svg class=\"i\"><use href=\"#i-menu-lines\"/></svg></button><div class=\"device-popover\" hidden><span class=\"device-warn\">!</span><span>退出设备</span></div></div></div></div>`; }"
+    },
+    "fontContent": {
+      "startLine": 1128,
+      "endLine": 1131,
+      "source": "  function fontContent() {\n    const fonts = [['small','小',0.9],['standard','标准',1],['large','大',1.12]];\n    return `<div class=\"setting-list\">${fonts.map(([id,label]) => `<button class=\"model-option ${state.font===label?'active':''}\" type=\"button\" data-font=\"${id}\" data-font-label=\"${label}\" aria-pressed=\"${state.font===label}\"><span class=\"agent-badge\">字</span><span><strong>${label}</strong></span>${state.font===label?icon('check'):''}</button>`).join('')}</div>`;\n  }"
+    },
+    "isCustomSupplier": {
+      "startLine": 1149,
+      "endLine": 1149,
+      "source": "  function isCustomSupplier(provider) { return Boolean(provider)&&provider!=='DeepSeek'&&provider!=='Qwen'; }"
+    },
+    "languageContent": {
+      "startLine": 1113,
+      "endLine": 1116,
+      "source": "  function languageContent() {\n    const languages = ['简体中文','English','日本語'];\n    return `<div class=\"setting-list\">${languages.map(language => `<button class=\"model-option ${state.language===language?'active':''}\" type=\"button\" data-language=\"${language}\" aria-pressed=\"${state.language===language}\"><span class=\"agent-badge\">文</span><span><strong>${language}</strong></span>${state.language===language?icon('check'):''}</button>`).join('')}</div>`;\n  }"
+    },
+    "modelContent": {
+      "startLine": 1147,
+      "endLine": 1147,
+      "source": "  function modelContent() { const option=([name,sub])=>`<button class=\"model-option ${name===state.model?'active':''}\" type=\"button\" data-model=\"${escapeHtml(name)}\"><span class=\"agent-badge ${name.startsWith('DeepSeek')?'deepseek':''}\">${name==='自定义模型'?icon('plus'):(name.startsWith('DeepSeek')?'<svg class=\"supplier-brand-icon\"><use href=\"#i-deepseek\"/></svg>':'AI')}</span><span><strong>${name}</strong>${name==='自定义模型'?'':`<small>${sub}</small>`}</span>${name===state.model?icon('check'):''}</button>`; const myModelCards=state.myModels.map(([name,sub])=>`<div class=\"model-option model-card ${name===state.model?'active':''}\"><button class=\"model-select\" type=\"button\" data-model=\"${escapeHtml(name)}\"><span class=\"agent-badge ${name.startsWith('DeepSeek')?'deepseek':''}\">${name.startsWith('DeepSeek')?'<svg class=\"supplier-brand-icon\"><use href=\"#i-deepseek\"/></svg>':'AI'}</span><span><strong>${name}</strong><small>${sub}</small></span>${name===state.model?icon('check'):''}</button><div class=\"device-menu-wrap\"><button class=\"device-more\" type=\"button\" data-model-menu aria-expanded=\"false\" aria-label=\"模型操作\"><svg class=\"i\"><use href=\"#i-menu-lines\"/></svg></button><div class=\"device-popover\" hidden><span class=\"device-warn\">!</span><span data-delete-model=\"${escapeHtml(name)}\">删除模型</span></div></div></div>`).join(''); return `<div class=\"setting-group model-custom-group\"><div class=\"setting-label\">自定义模型</div><div class=\"setting-list\">${option(['自定义模型','OpenAI 兼容'])}</div></div><div class=\"setting-group\"><div class=\"setting-label\">我的模型</div><div class=\"setting-list\">${myModelCards||'<div class=\"setting-row\">暂无模型</div>'}</div></div>`; }"
+    },
+    "modelOptionsFor": {
+      "startLine": 1150,
+      "endLine": 1150,
+      "source": "  function modelOptionsFor(provider) { if(provider==='DeepSeek')return [{name:'DeepSeek Chat',desc:'通用对话 · 工具调用'},{name:'DeepSeek Reasoner',desc:'深度推理 · 复杂任务'}]; if(provider==='Qwen')return [{name:'Qwen Max',desc:'旗舰模型 · 复杂推理'},{name:'Qwen Plus',desc:'均衡模型 · 日常任务'},{name:'Qwen Turbo',desc:'快速模型 · 低延迟'}]; return []; }"
+    },
+    "openConnectionDetail": {
+      "startLine": 1036,
+      "endLine": 1048,
+      "source": "  function openConnectionDetail(id) {\n    if (!connectorById(id)) return;\n    state.settingsSection = 'connection-detail';\n    state.connectionDetail = id;\n    $('#settingsMain').hidden = true;\n    $('#settingsSubpage').hidden = false;\n    $('#settingsPageTitle').textContent = connectorById(id).name;\n    $('#settingsBack').hidden = false;\n    $('#settingsSubpageBody').innerHTML = connectionDetailContent(id);\n    const scroller = $('[data-view=\"settings\"] .files-scroll');\n    if (scroller) scroller.scrollTop = 0;\n    $('#settingsBack').focus({preventScroll:true});\n  }"
+    },
+    "openSettingsSection": {
+      "startLine": 1146,
+      "endLine": 1146,
+      "source": "  function openSettingsSection(section) { const titles={model:'模型',memory:'记忆',monitoring:'系统',skills:'技能',connections:'连接',profile:'编辑',devices:'设备',wallpaper:'壁纸',avatar:'更换头像',accounts:'账号',language:'语言',font:'字号',about:'关于','custom-model':'自定义模型'}; const bodies={model:modelContent,memory:memoryContent,monitoring:monitoringContent,skills:skillsContent,connections:connectionsContent,profile:profileContent,devices:devicesContent,wallpaper:wallpaperContent,avatar:avatarContent,accounts:accountsContent,language:languageContent,font:fontContent,about:aboutContent,'custom-model':customModelContent}; if(!titles[section])return; state.settingsSection=section; $('#settingsMain').hidden=true; $('#settingsSubpage').hidden=false; $('#settingsPageTitle').textContent=titles[section]; $('#settingsBack').hidden=false; $('#connectionsAdd').hidden=section!=='connections'; $('#settingsSubpageBody').innerHTML=bodies[section](); const scroller=$('[data-view=\"settings\"] .files-scroll'); if(scroller)scroller.scrollTop=0; $('#settingsBack').focus({preventScroll:true}); }"
+    },
+    "profileContent": {
+      "startLine": 1212,
+      "endLine": 1212,
+      "source": "  function profileContent() { const avatar=state.userAvatarImage?`<img src=\"${state.userAvatarUrl}\" alt=\"\">`:(state.userAvatar==='用'?`<svg class=\"i\"><use href=\"#i-plus\"/></svg>`:escapeHtml(state.userAvatar)); return `<div class=\"profile-hero\"><button class=\"profile-avatar\" type=\"button\" data-avatar-upload aria-label=\"从相册选择头像\"><span id=\"profileAvatar\">${avatar}</span><span class=\"avatar-edit-badge\" aria-hidden=\"true\">${icon('image')}</span></button><input id=\"avatarFile\" type=\"file\" accept=\"image/*\" hidden></div><section class=\"custom-prompt-card\" aria-labelledby=\"customPromptTitle\"><div class=\"custom-prompt-head\"><h2 id=\"customPromptTitle\">自定义</h2></div><label class=\"custom-prompt-field\"><span>名字</span><input id=\"profileNameInput\" type=\"text\" maxlength=\"40\" value=\"${escapeHtml(state.profileName)}\" placeholder=\"给 TA 起个名字\"></label><p>写下 TA 的性格、说话方式、互动偏好和边界。留空时使用默认人格。</p><textarea id=\"customPromptInput\" maxlength=\"4000\" placeholder=\"例如：你是一个克制、温暖、先给结论的助手……\">${escapeHtml(state.customPrompt)}</textarea><div class=\"custom-prompt-foot\"><span id=\"customPromptCount\">${state.customPrompt.length}/4000</span></div></section><button class=\"small-btn primary\" type=\"button\" style=\"width:100%\" data-command=\"save-profile\">保存编辑</button>`; }"
+    },
+    "refreshConnectionsView": {
+      "startLine": 1049,
+      "endLine": 1053,
+      "source": "  function refreshConnectionsView() {\n    updateConnectionsLabel();\n    if (state.view === 'settings' && state.settingsSection === 'connections') openSettingsSection('connections');\n    else if (state.view === 'settings' && state.settingsSection === 'connection-detail') openConnectionDetail(state.connectionDetail);\n  }"
+    },
+    "resetCustomModelTest": {
+      "startLine": 1153,
+      "endLine": 1153,
+      "source": "  function resetCustomModelTest() { state.customModel.testStatus='尚未测试'; const status=$('#modelTestStatus'); if(status){status.textContent='尚未测试';status.className='model-test-status';} const button=$('[data-command=\"test-custom-model\"]'); if(button){button.disabled=false;button.textContent='测试';} }"
+    },
+    "runCommand": {
+      "startLine": 1351,
+      "endLine": 1426,
+      "source": "  function runCommand(command) { closeSheet(); if(command==='new-chat')newChat(); else if(command==='add-task')toast('已打开添加定时任务入口'); else if(command==='upload')toast('已模拟上传入口'); else if(command==='skills')toast('技能面板将复用现有配置'); else if(command==='save-profile'){state.profileName=$('#profileNameInput')?.value ?? state.profileName;state.customPrompt=$('#customPromptInput')?.value ?? state.customPrompt;toast('自定义人格已保存');showSettingsMain();} else if(command==='refresh-monitoring'){state.monitoringUpdated=new Date().toLocaleTimeString('zh-CN',{hour12:false});openSettingsSection('monitoring');} else if(command==='save-custom-model'){state.customModel.apiKey=$('#customModelKey')?.value ?? state.customModel.apiKey;state.customModel.baseUrl=$('#customModelBaseUrl')?.value ?? state.customModel.baseUrl;state.customModel.model=state.customModel.model || $('#customModelId')?.value || '';setModel('自定义模型');toast('自定义模型已保存');openSettingsSection('model');} else if(command==='test-custom-model'){const provider=state.customModel.provider;const apiKey=$('#customModelKey')?.value.trim()||'';const baseUrl=$('#customModelBaseUrl')?.value.trim()||'';const model=state.customModel.model || $('#customModelId')?.value.trim() || '';if(!provider||!apiKey||!model||(isCustomSupplier(provider)&&!baseUrl)){toast('请先完整填写模型配置');return;}state.customModel.apiKey=apiKey;state.customModel.baseUrl=baseUrl;state.customModel.model=model;state.customModel.testStatus='测试中…';const status=$('#modelTestStatus');const button=$('[data-command=\"test-custom-model\"]');if(status){status.textContent='测试中…';status.className='model-test-status testing';}if(button){button.disabled=true;button.textContent='测试中…';}setTimeout(()=>{state.customModel.testStatus='连接成功';if(status){status.textContent='连接成功';status.className='model-test-status success';}if(button){button.disabled=false;button.textContent='重新测试';}},800);} else if(command==='cancel-task'){toast('任务已停止');closeSheet();} else if(command==='logout'){toast('已退出登录（演示）');closeSheet();} else if(command==='connect'||command==='project'||command==='build')toast('该入口当前为演示占位'); else if(command.startsWith('demo-'))toast('演示数据不会冒充真实结果'); }\n\n  $('#themePreview').addEventListener('click',()=>setTheme(state.theme==='light'?'dark':'light'));\n  $('#keyboardPreview').addEventListener('click',event=>setKeyboard(!state.keyboard,event.currentTarget));\n  $('#thread').addEventListener('scroll',updateScrollButton);\n  $('#scrollBottomBtn').addEventListener('click',()=>{const thread=$('#thread');thread.scrollTo({top:thread.scrollHeight,behavior:'smooth'});});\n  $('#dismissKeyboard').addEventListener('click',()=>setKeyboard(false));\n  sendButton.addEventListener('click',sendMessage);\n  input.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage();}});\n  attachInput.addEventListener('keydown',e=>{if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();sendMessage();}});\n  document.addEventListener('click',e=>{\n    const headerNew=e.target.closest('[data-header-new]'); if(headerNew){newChat();return;}\n    const headerHistory=e.target.closest('[data-header-history]'); if(headerHistory){setDrawer(true);return;}\n    if(e.target.closest('#drawerScrim')){setDrawer(false);return;}\n    const historyItem=e.target.closest('[data-history-item]'); if(historyItem&&!e.target.closest('[data-device-menu]')&&!e.target.closest('.device-popover')){setDrawer(false);toast('打开：'+historyItem.dataset.historyItem);return;}\n    const headerProfile=e.target.closest('[data-header-profile]'); if(headerProfile){switchView('settings');state.profileFromChat=true;openSettingsSection('profile');return;}\n    const view=e.target.closest('button[data-view]'); if(view)switchView(view.dataset.view);\n    const imagePreview=e.target.closest('[data-image-preview]'); if(imagePreview){state.imagePreview={src:imagePreview.dataset.imagePreview,name:imagePreview.dataset.imageName||'图片预览'};openSheet('image-preview');return;}\n    const settingsSection=e.target.closest('[data-settings-section]'); if(settingsSection)openSettingsSection(settingsSection.dataset.settingsSection);\n    const memoryTab=e.target.closest('[data-memory-tab]'); if(memoryTab){state.memoryTab=memoryTab.dataset.memoryTab;openSettingsSection('memory');return;}\n    const memoryQuickView=e.target.closest('[data-memory-quick-view]'); if(memoryQuickView){state.memoryTab='manage';state.memoryStatusFilter=memoryQuickView.dataset.memoryQuickView;openSettingsSection('memory');return;}\n    const memoryStatusFilter=e.target.closest('[data-memory-status]'); if(memoryStatusFilter){state.memoryStatusFilter=memoryStatusFilter.dataset.memoryStatus;openSettingsSection('memory');return;}\n    const memoryTypeFilter=e.target.closest('[data-memory-type]'); if(memoryTypeFilter){state.memoryTypeFilter=memoryTypeFilter.dataset.memoryType;openSettingsSection('memory');return;}\n    const memoryReset=e.target.closest('[data-memory-reset-filters]'); if(memoryReset){state.memoryQuery='';state.memoryStatusFilter='all';state.memoryTypeFilter='all';openSettingsSection('memory');return;}\n    const memoryClearSearch=e.target.closest('[data-memory-clear-search]'); if(memoryClearSearch){state.memoryQuery='';openSettingsSection('memory');$('#memorySearchInput')?.focus();return;}\n    const memoryOpen=e.target.closest('[data-memory-open]'); if(memoryOpen){state.memorySelectedId=memoryOpen.dataset.memoryOpen;state.memoryCorrecting=false;openSheet('memory-detail');return;}\n    const memoryAction=e.target.closest('[data-memory-action]'); if(memoryAction){requestMemoryAction(memoryAction.dataset.memoryAction,memoryAction.dataset.memoryId);return;}\n    const memoryConfirm=e.target.closest('[data-memory-confirm-action]'); if(memoryConfirm&&state.memoryConfirm){performMemoryAction(state.memoryConfirm.action,state.memoryConfirm.id);return;}\n    const memoryCancelConfirm=e.target.closest('[data-memory-cancel-confirm]'); if(memoryCancelConfirm){state.memoryConfirm=null;openSheet('memory-detail');return;}\n    const memoryCancelCorrect=e.target.closest('[data-memory-cancel-correct]'); if(memoryCancelCorrect){state.memoryCorrecting=false;openSheet('memory-detail');return;}\n    const memorySaveCorrection=e.target.closest('[data-memory-save-correction]'); if(memorySaveCorrection){state.memoryCorrectionDraft=$('#memoryCorrectionInput')?.value??state.memoryCorrectionDraft;if(state.memorySelectedId)performMemoryAction('correct',state.memorySelectedId);return;}\n    const memoryToggleInactive=e.target.closest('[data-memory-toggle-inactive]'); if(memoryToggleInactive){state.memoryIncludeInactive=!state.memoryIncludeInactive;openSettingsSection('memory');return;}\n    const memoryRefresh=e.target.closest('[data-memory-refresh]'); if(memoryRefresh){openSettingsSection('memory');toast('画像已从记忆重新派生');return;}\n    const supplierTrigger=e.target.closest('#supplierTrigger'); if(supplierTrigger){const list=$('#supplierList');const open=list?.hidden;if(list)list.hidden=!open;supplierTrigger.setAttribute('aria-expanded',String(Boolean(open)));return;}\n    const supplierOption=e.target.closest('[data-supplier]'); if(supplierOption){setSupplier(supplierOption.dataset.supplier);return;}\n    const connectionsAdd=e.target.closest('[data-connections-add]'); if(connectionsAdd){toast('添加连接（演示）');return;}\n    const settingsBack=e.target.closest('[data-settings-back]'); if(settingsBack){if(state.settingsSection==='profile'&&state.profileFromChat){state.profileFromChat=false;switchView('chat');return;}if(state.settingsSection==='connection-detail')openSettingsSection('connections');else if(state.settingsSection==='custom-model')openSettingsSection('model');else showSettingsMain();}\n    const connect=e.target.closest('[data-connect-app]'); if(connect){if(connect.dataset.connectDirect==='true')setConnection(connect.dataset.connectApp,true);else{switchView('settings');openConnectionDetail(connect.dataset.connectApp);}return;}\n    const connectionToggle=e.target.closest('[data-connection-toggle]'); if(connectionToggle){const id=connectionToggle.dataset.connectionToggle;setConnection(id,!state.connections[id].connected);return;}\n    const connection=e.target.closest('[data-connection-app]'); if(connection)openConnectionDetail(connection.dataset.connectionApp);\n    const avatar=e.target.closest('[data-avatar-choice]'); if(avatar){setAvatar(avatar.dataset.avatarChoice,avatar.dataset.avatarChoice==='custom'?state.userAvatarUrl:null);avatar.focus();}\n    const avatarUpload=e.target.closest('[data-avatar-upload]'); if(avatarUpload)$('#avatarFile')?.click();\n    const account=e.target.closest('[data-account]'); if(account){setAccount(account.dataset.account,account.dataset.accountName);account.focus();}\n    const language=e.target.closest('[data-language]'); if(language){setLanguage(language.dataset.language);language.focus();}\n    const font=e.target.closest('[data-font]'); if(font){const scales={small:0.9,standard:1,large:1.12};setFont(font.dataset.font,font.dataset.fontLabel,scales[font.dataset.font]);font.focus();}\n    const messageAction=e.target.closest('[data-message-action]'); if(messageAction){void runMessageAction(messageAction.dataset.messageAction);}\n    const menu=e.target.closest('[data-device-menu],[data-model-menu]'); if(menu){const popover=menu.nextElementSibling;const willOpen=popover.hidden;$$('.device-popover').forEach(p=>p.hidden=true);$$('[data-device-menu],[data-model-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));popover.hidden=!willOpen;menu.setAttribute('aria-expanded',String(willOpen));return;}\n    const deleteModel=e.target.closest('[data-delete-model]'); if(deleteModel){const name=deleteModel.dataset.deleteModel;state.myModels=state.myModels.filter(([modelName])=>modelName!==name);if(state.model===name)state.model=state.myModels[0]?.[0]||'自定义模型';$$('.device-popover').forEach(p=>p.hidden=true);$$('[data-device-menu],[data-model-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));openSettingsSection('model');toast('模型已删除');return;}\n    if(!e.target.closest('.device-popover')){$$('.device-popover').forEach(p=>p.hidden=true);$$('[data-device-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));}\n    const pageTransition=e.target.closest('[data-page-transition]'); if(pageTransition){setPageTransition(pageTransition.dataset.pageTransition);pageTransition.focus();return;}\n    const wallpaper=e.target.closest('[data-wallpaper-choice]'); if(wallpaper){setWallpaper(wallpaper.dataset.wallpaperChoice);wallpaper.focus();}\n    const wallpaperUpload=e.target.closest('[data-wallpaper-upload]'); if(wallpaperUpload)$('#wallpaperFile')?.click();\n    const open=e.target.closest('[data-sheet]'); if(open)openSheet(open.dataset.sheet,open.dataset.traceId);\n    const close=e.target.closest('[data-close-sheet]'); if(close)closeSheet();\n    const panel=e.target.closest('[data-panel-toggle]'); if(panel){if(attachSheet.classList.contains('open'))closeAttachSheet();else{setKeyboard(false);openAttachSheet(panel);}return;}\n    const closeAttach=e.target.closest('[data-close-attach]'); if(closeAttach){closeAttachSheet();return;}\n    const voice=e.target.closest('[data-voice]'); if(voice){toast('按住说话（演示）');return;}\n    const recent=e.target.closest('[data-recent]'); if(recent){toast(`已选择 ${recent.dataset.recent}`);return;}\n    const monitorRange=e.target.closest('[data-monitor-range]'); if(monitorRange){state.monitoringRange=monitorRange.dataset.monitorRange;openSettingsSection('monitoring');return;}\n    const modelChoice=e.target.closest('[data-model-choice]'); if(modelChoice){state.customModel.model=modelChoice.dataset.modelChoice;$$('.model-choice').forEach(button=>{const active=button.dataset.modelChoice===state.customModel.model;button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));const check=button.querySelector('.model-choice-check');if(check)check.innerHTML=active?icon('check'):'';});resetCustomModelTest();return;}\n    const model=e.target.closest('[data-model]'); if(model){if(model.dataset.model==='自定义模型')openSettingsSection('custom-model');else setModel(model.dataset.model);}\n    const theme=e.target.closest('[data-theme-choice]'); if(theme)setTheme(theme.dataset.themeChoice);\n    const accent=e.target.closest('[data-accent]'); if(accent){$$('.swatch').forEach(s=>s.classList.remove('active'));accent.classList.add('active');document.documentElement.style.setProperty('--card',accent.dataset.accent);toast('强调色已切换');}\n    const attach=e.target.closest('[data-attach]'); if(attach){if(state.attachments.length>=4){toast('最多 4 个附件');return;}const item=attach.dataset.attach==='图片'?{type:'image',name:'天空.jpg',src:'bluebird-chat-demo-9x16.jpg'}:attach.dataset.attach;state.attachments.push(item);renderAttachments();closeAttachSheet();if(item.type!=='image')toast('已添加');}\n    const remove=e.target.closest('[data-remove-attachment]'); if(remove){state.attachments.splice(Number(remove.dataset.removeAttachment),1);renderAttachments();}\n    const memory=e.target.closest('[data-memory]'); if(memory)resolveMemory(memory.dataset.memory);\n    const notify=e.target.closest('[data-notify-toggle]'); if(notify){state.notify=!state.notify;notify.classList.toggle('on',state.notify);notify.setAttribute('aria-checked',String(state.notify));toast(state.notify?'通知已开启':'通知已关闭');}\n    const task=e.target.closest('[data-task-toggle]'); if(task){task.classList.toggle('on');toast(task.classList.contains('on')?'定时任务已开启':'定时任务已关闭');}\n    const skill=e.target.closest('[data-skill-toggle]'); if(skill){skill.classList.toggle('on');toast(skill.classList.contains('on')?'技能已启用':'技能已停用');}\n    const tool=e.target.closest('[data-tool-toggle]'); if(tool){const d=$('#toolDetail');if(d){d.hidden=!d.hidden;tool.setAttribute('aria-expanded',String(!d.hidden));}}\n    const session=e.target.closest('[data-session]'); if(session){switchView('chat');toast(`已切换到 ${session.dataset.session}`);}\n    const file=e.target.closest('[data-file]'); if(file)toast(`已选择 ${file.dataset.file}`);\n    const command=e.target.closest('[data-command]'); if(command)runCommand(command.dataset.command);\n  });\n  document.addEventListener('change',e=>{if(e.target.matches('#wallpaperFile'))applyCustomWallpaper(e.target.files?.[0]);if(e.target.matches('#avatarFile'))applyCustomAvatar(e.target.files?.[0]);});\n  document.addEventListener('input',e=>{if(e.target.matches('#profileNameInput')){state.profileName=e.target.value;return;}if(e.target.matches('#customPromptInput')){state.customPrompt=e.target.value;const count=$('#customPromptCount');if(count)count.textContent=`${state.customPrompt.length}/4000`;return;}if(e.target.matches('#customModelBaseUrl')){state.customModel.baseUrl=e.target.value;resetCustomModelTest();return;}if(e.target.matches('#customModelId')){state.customModel.model=e.target.value;resetCustomModelTest();return;}if(e.target.matches('#customModelKey')){state.customModel.apiKey=e.target.value;resetCustomModelTest();return;}if(e.target.matches('#memorySearchInput')){state.memoryQuery=e.target.value;const position=e.target.selectionStart;openSettingsSection('memory');const next=$('#memorySearchInput');if(next){next.focus();next.setSelectionRange(position,position);}return;}if(e.target.matches('#memoryCorrectionInput')){state.memoryCorrectionDraft=e.target.value;const note=$('.memory-note',sheetBody);if(note)note.textContent=`${e.target.value.trim().length}/100`;return;}});"
+    },
+    "setAccount": {
+      "startLine": 1102,
+      "endLine": 1112,
+      "source": "  function setAccount(id, name) {\n    state.account = name;\n    const label = $('#settingsAccountLabel');\n    if (label) label.textContent = name;\n    $$('[data-account]').forEach(button => {\n      const active = button.dataset.account === id;\n      button.classList.toggle('active', active);\n      button.setAttribute('aria-pressed', String(active));\n    });\n    toast(`已切换到${name}`);\n  }"
+    },
+    "setAvatar": {
+      "startLine": 1070,
+      "endLine": 1091,
+      "source": "  function setAvatar(value, imageUrl = null) {\n    if (!imageUrl && state.userAvatarUrl) URL.revokeObjectURL(state.userAvatarUrl);\n    state.userAvatar = value;\n    state.userAvatarImage = Boolean(imageUrl);\n    state.userAvatarUrl = imageUrl;\n    const profileAvatar = $('#profileAvatar');\n    if (profileAvatar) {\n      if (imageUrl) profileAvatar.innerHTML = `<img src=\"${imageUrl}\" alt=\"\">`;\n      else profileAvatar.innerHTML = value==='用'?`<svg class=\"i\"><use href=\"#i-plus\"/></svg>`:escapeHtml(value);\n    }\n    const headerBrand = $('.avatar-bubble .brand');\n    if (headerBrand) {\n      if (imageUrl) headerBrand.innerHTML = `<img src=\"${imageUrl}\" alt=\"\">`;\n      else headerBrand.innerHTML = value==='用'?`<svg class=\"i\"><use href=\"#i-plus\"/></svg>`:escapeHtml(value);\n    }\n    $$('[data-avatar-choice]').forEach(button => {\n      const active = imageUrl ? button.dataset.avatarChoice === 'custom' : button.dataset.avatarChoice === value;\n      button.setAttribute('aria-pressed', String(active));\n    });\n    const upload = $('[data-avatar-upload]');\n    if (upload) upload.setAttribute('aria-pressed', String(Boolean(imageUrl)));\n  }"
+    },
+    "setConnection": {
+      "startLine": 1054,
+      "endLine": 1060,
+      "source": "  function setConnection(id, connected) {\n    const app = connectorById(id);\n    if (!app) return;\n    state.connections[id] = { connected, account:connected ? app.defaultAccount : '' };\n    refreshConnectionsView();\n    toast(connected ? `${app.name} 已连接` : `${app.name} 已断开`);\n  }"
+    },
+    "setFont": {
+      "startLine": 1132,
+      "endLine": 1143,
+      "source": "  function setFont(id, label, scale) {\n    state.font = label;\n    document.documentElement.style.setProperty('--font-scale', String(scale));\n    const value = $('#settingsFontLabel');\n    if (value) value.textContent = label;\n    $$('[data-font]').forEach(button => {\n      const active = button.dataset.font === id;\n      button.classList.toggle('active', active);\n      button.setAttribute('aria-pressed', String(active));\n    });\n    toast('字号已更新');\n  }"
+    },
+    "setLanguage": {
+      "startLine": 1117,
+      "endLine": 1127,
+      "source": "  function setLanguage(language) {\n    state.language = language;\n    const label = $('#settingsLanguageLabel');\n    if (label) label.textContent = language;\n    $$('[data-language]').forEach(button => {\n      const active = button.dataset.language === language;\n      button.classList.toggle('active', active);\n      button.setAttribute('aria-pressed', String(active));\n    });\n    toast('语言偏好已更新');\n  }"
+    },
+    "setModel": {
+      "startLine": 1295,
+      "endLine": 1295,
+      "source": "  function setModel(name) { state.model=name; const modelLabel=$('#modelLabel'); if(modelLabel)modelLabel.textContent=name; const settingsLabel=$('#settingsModelLabel'); if(settingsLabel)settingsLabel.textContent=name; closeSheet(); if(state.view==='settings'&&state.settingsSection==='model')openSettingsSection('model'); toast(`已切换为 ${name}`); }"
+    },
+    "setPageTransition": {
+      "startLine": 938,
+      "endLine": 938,
+      "source": "  function setPageTransition(value) { if(!['default','slide'].includes(value))return; state.pageTransition=value; $('#app').classList.toggle('transition-slide', value==='slide'); $$('[data-page-transition]').forEach(b=>{const on=b.dataset.pageTransition===value;b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));}); }"
+    },
+    "setSupplier": {
+      "startLine": 1151,
+      "endLine": 1151,
+      "source": "  function setSupplier(provider) { if(state.customModel.provider===provider){const list=$('#supplierList');if(list)list.hidden=true;$('#supplierTrigger')?.setAttribute('aria-expanded','false');return;} state.customModel.provider=provider; state.customModel.model=''; state.customModel.testStatus='尚未测试'; openSettingsSection('custom-model'); }"
+    },
+    "settingsContent": {
+      "startLine": 1009,
+      "endLine": 1009,
+      "source": "  function settingsContent() { return `<div class=\"profile-row\"><span class=\"profile-avatar\">用</span><span><strong>用户</strong></span></div><div class=\"setting-group\"><div class=\"setting-label\">模型</div><div class=\"setting-list\"><button class=\"setting-row\" type=\"button\" data-sheet=\"model\">${icon('system')}模型</button></div></div><div class=\"setting-group\"><div class=\"setting-label\">能力</div><div class=\"setting-list\"><button class=\"setting-row\" type=\"button\" data-sheet=\"memory\">${icon('memory')}记忆</button><button class=\"setting-row\" type=\"button\" data-sheet=\"monitoring\">${icon('system')}系统</button><button class=\"setting-row\" type=\"button\" data-command=\"skills\">${icon('grid')}技能</button></div></div><div class=\"setting-group\"><div class=\"setting-label\">外观</div><div class=\"setting-list\"><div class=\"setting-row\">${icon(state.theme==='light'?'moon':'bird')}主题<span class=\"segment\" style=\"margin-left:auto\"><button type=\"button\" data-theme-choice=\"light\" class=\"${state.theme==='light'?'active':''}\">浅色</button><button type=\"button\" data-theme-choice=\"dark\" class=\"${state.theme==='dark'?'active':''}\">深色</button></span></div><div class=\"setting-row\"><svg class=\"i\"><use href=\"#i-transition\"/></svg>切页动效<span class=\"segment\" style=\"margin-left:auto\"><button type=\"button\" data-page-transition=\"default\" class=\"active\" aria-pressed=\"true\">默认</button><button type=\"button\" data-page-transition=\"slide\" aria-pressed=\"false\">平移</button></span></div><div class=\"swatches\"><button class=\"swatch active\" type=\"button\" data-accent=\"#151715\" style=\"background:#151715\" aria-label=\"黑色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#3566a8\" style=\"background:#3566a8\" aria-label=\"蓝色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#5a3f96\" style=\"background:#5a3f96\" aria-label=\"紫色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#276a46\" style=\"background:#276a46\" aria-label=\"绿色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#9d3b60\" style=\"background:#9d3b60\" aria-label=\"粉色强调\"></button><button class=\"swatch\" type=\"button\" data-accent=\"#9f5f25\" style=\"background:#9f5f25\" aria-label=\"橙色强调\"></button></div></div></div><div class=\"setting-group\"><div class=\"setting-label\">个人</div><div class=\"setting-list\"><button class=\"setting-row\" type=\"button\" data-sheet=\"profile\">${icon('persona')}编辑</button><button class=\"setting-row\" type=\"button\" data-settings-section=\"devices\"><svg class=\"i\"><use href=\"#i-desktop\"/></svg>设备</button></div></div>`; }"
+    },
+    "setWallpaper": {
+      "startLine": 954,
+      "endLine": 970,
+      "source": "  function setWallpaper(value) {\n    if (!['default','deep','light','custom'].includes(value)) return;\n    state.wallpaper = value;\n    wallpaperLayer.dataset.wallpaper = value;\n    if (value === 'custom' && state.customWallpaperUrl) wallpaperLayer.style.backgroundImage = `url(\"${state.customWallpaperUrl}\")`;\n    else wallpaperLayer.style.removeProperty('background-image');\n    const labels = { default:'默认', deep:'蓝色光晕', light:'冰蓝', custom:'自定义' };\n    const settingsLabel = $('#settingsWallpaperLabel');\n    if (settingsLabel) settingsLabel.textContent = labels[value];\n    $$('[data-wallpaper-choice]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.wallpaperChoice === value)));\n    const upload = $('[data-wallpaper-upload]');\n    if (upload) {\n      upload.setAttribute('aria-pressed', String(value === 'custom'));\n      const name = $('[data-wallpaper-name]', upload);\n      if (name) name.textContent = state.customWallpaperName;\n    }\n  }"
+    },
+    "showSettingsMain": {
+      "startLine": 1145,
+      "endLine": 1145,
+      "source": "  function showSettingsMain() { state.settingsSection='main'; state.profileFromChat=false; $('#settingsMain').hidden=false; $('#settingsSubpage').hidden=true; $('#settingsSubpageBody').innerHTML=''; $('#settingsPageTitle').textContent='设置'; $('#settingsBack').hidden=true; $('#connectionsAdd').hidden=true; const scroller=$('[data-view=\"settings\"] .files-scroll'); if(scroller)scroller.scrollTop=0; }"
+    },
+    "skillsContent": {
+      "startLine": 1010,
+      "endLine": 1010,
+      "source": "  function skillsContent() { return `<div class=\"setting-list\"><div class=\"setting-row\">${icon('memory')}记忆检索<button class=\"toggle on\" type=\"button\" data-skill-toggle aria-label=\"切换记忆检索\"></button></div><div class=\"setting-row\">${icon('file')}工作区读取<button class=\"toggle on\" type=\"button\" data-skill-toggle aria-label=\"切换工作区读取\"></button></div><div class=\"setting-row\">${icon('grid')}技能加载<button class=\"toggle on\" type=\"button\" data-skill-toggle aria-label=\"切换技能加载\"></button></div></div>`; }"
+    },
+    "supplierMeta": {
+      "startLine": 1148,
+      "endLine": 1148,
+      "source": "  function supplierMeta(provider) { if(provider==='DeepSeek')return {label:'DeepSeek',cls:'deepseek',mark:'<svg class=\"supplier-brand-icon\"><use href=\"#i-deepseek\"/></svg>'}; if(provider==='Qwen')return {label:'Qwen',cls:'qwen',mark:'<svg class=\"supplier-brand-icon\"><use href=\"#i-qwen\"/></svg>'}; if(provider)return {label:provider,cls:'custom',mark:icon('plus')}; return {label:'请选择供应商',cls:'custom',mark:icon('plus')}; }"
+    },
+    "switchView": {
+      "startLine": 984,
+      "endLine": 984,
+      "source": "  function switchView(view, animate=true) { if(!['chat','tasks','files','settings'].includes(view))return; const order=['chat','tasks','files','settings']; const current=$('.view.active'); const changed=animate&&state.pageTransition==='slide'&&current&&current.dataset.view!==view; let dir='next'; if(changed){dir=order.indexOf(view)>order.indexOf(current.dataset.view)?'next':'prev';current.classList.add('leaving',dir==='next'?'leave-next':'leave-prev');$('#app').classList.add('animating');window.setTimeout(()=>{current.classList.remove('leaving','leave-next','leave-prev');$('#app').classList.remove('animating');},280);} $('#app').classList.toggle('slide-prev',changed&&dir==='prev'); state.view=view; if(view==='chat'&&(!current||current.dataset.view!=='chat'))requestAnimationFrame(()=>{const t=$('#thread');if(t)t.scrollTo({top:0,behavior:'instant'});}); $$('.view').forEach(v=>v.classList.toggle('active',v.dataset.view===view)); $$('.nav-btn[data-view]').forEach(b=>{const active=b.dataset.view===view;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}); showSettingsMain(); closeSheet(); closeAttachSheet(); }"
+    },
+    "toast": {
+      "startLine": 935,
+      "endLine": 935,
+      "source": "  function toast(message) { const el=$('#toast'); el.textContent=message; el.classList.add('show'); clearTimeout(state.toastTimer); state.toastTimer=setTimeout(()=>el.classList.remove('show'),2200); }"
+    },
+    "updateConnectionsLabel": {
+      "startLine": 1012,
+      "endLine": 1016,
+      "source": "  function updateConnectionsLabel() {\n    const count = CONNECTORS.filter(app => state.connections[app.id].connected).length;\n    const label = $('#settingsConnectionsLabel');\n    if (label) label.textContent = `${count} 个已连接`;\n  }"
+    },
+    "wallpaperContent": {
+      "startLine": 971,
+      "endLine": 974,
+      "source": "  function wallpaperContent() {\n    const options = [['default','默认'],['deep','蓝色光晕'],['light','冰蓝']];\n    return `<div class=\"wallpaper-grid\">${options.map(([id,label]) => `<button class=\"wallpaper-option\" type=\"button\" data-wallpaper-choice=\"${id}\" aria-pressed=\"${state.wallpaper===id}\" aria-label=\"壁纸：${label}\"><span class=\"wallpaper-preview ${id}\"><span class=\"wallpaper-check\">${icon('check')}</span></span><span class=\"wallpaper-name\">${label}</span></button>`).join('')}</div><button class=\"wallpaper-upload\" type=\"button\" data-wallpaper-upload aria-pressed=\"${state.wallpaper==='custom'}\"><span class=\"wallpaper-upload-icon\">${icon('upload')}</span><span><strong>上传自定义壁纸</strong>${state.customWallpaperName?`<small data-wallpaper-name>${escapeHtml(state.customWallpaperName)}</small>`:''}</span>${icon('chevron')}</button><input id=\"wallpaperFile\" type=\"file\" accept=\"image/*\" hidden>`;\n  }"
+    }
+  },
+  "interactionSource": {
+    "delegatedClickAndChangeAndInput": "  document.addEventListener('click',e=>{\n    const headerNew=e.target.closest('[data-header-new]'); if(headerNew){newChat();return;}\n    const headerHistory=e.target.closest('[data-header-history]'); if(headerHistory){setDrawer(true);return;}\n    if(e.target.closest('#drawerScrim')){setDrawer(false);return;}\n    const historyItem=e.target.closest('[data-history-item]'); if(historyItem&&!e.target.closest('[data-device-menu]')&&!e.target.closest('.device-popover')){setDrawer(false);toast('打开：'+historyItem.dataset.historyItem);return;}\n    const headerProfile=e.target.closest('[data-header-profile]'); if(headerProfile){switchView('settings');state.profileFromChat=true;openSettingsSection('profile');return;}\n    const view=e.target.closest('button[data-view]'); if(view)switchView(view.dataset.view);\n    const imagePreview=e.target.closest('[data-image-preview]'); if(imagePreview){state.imagePreview={src:imagePreview.dataset.imagePreview,name:imagePreview.dataset.imageName||'图片预览'};openSheet('image-preview');return;}\n    const settingsSection=e.target.closest('[data-settings-section]'); if(settingsSection)openSettingsSection(settingsSection.dataset.settingsSection);\n    const memoryTab=e.target.closest('[data-memory-tab]'); if(memoryTab){state.memoryTab=memoryTab.dataset.memoryTab;openSettingsSection('memory');return;}\n    const memoryQuickView=e.target.closest('[data-memory-quick-view]'); if(memoryQuickView){state.memoryTab='manage';state.memoryStatusFilter=memoryQuickView.dataset.memoryQuickView;openSettingsSection('memory');return;}\n    const memoryStatusFilter=e.target.closest('[data-memory-status]'); if(memoryStatusFilter){state.memoryStatusFilter=memoryStatusFilter.dataset.memoryStatus;openSettingsSection('memory');return;}\n    const memoryTypeFilter=e.target.closest('[data-memory-type]'); if(memoryTypeFilter){state.memoryTypeFilter=memoryTypeFilter.dataset.memoryType;openSettingsSection('memory');return;}\n    const memoryReset=e.target.closest('[data-memory-reset-filters]'); if(memoryReset){state.memoryQuery='';state.memoryStatusFilter='all';state.memoryTypeFilter='all';openSettingsSection('memory');return;}\n    const memoryClearSearch=e.target.closest('[data-memory-clear-search]'); if(memoryClearSearch){state.memoryQuery='';openSettingsSection('memory');$('#memorySearchInput')?.focus();return;}\n    const memoryOpen=e.target.closest('[data-memory-open]'); if(memoryOpen){state.memorySelectedId=memoryOpen.dataset.memoryOpen;state.memoryCorrecting=false;openSheet('memory-detail');return;}\n    const memoryAction=e.target.closest('[data-memory-action]'); if(memoryAction){requestMemoryAction(memoryAction.dataset.memoryAction,memoryAction.dataset.memoryId);return;}\n    const memoryConfirm=e.target.closest('[data-memory-confirm-action]'); if(memoryConfirm&&state.memoryConfirm){performMemoryAction(state.memoryConfirm.action,state.memoryConfirm.id);return;}\n    const memoryCancelConfirm=e.target.closest('[data-memory-cancel-confirm]'); if(memoryCancelConfirm){state.memoryConfirm=null;openSheet('memory-detail');return;}\n    const memoryCancelCorrect=e.target.closest('[data-memory-cancel-correct]'); if(memoryCancelCorrect){state.memoryCorrecting=false;openSheet('memory-detail');return;}\n    const memorySaveCorrection=e.target.closest('[data-memory-save-correction]'); if(memorySaveCorrection){state.memoryCorrectionDraft=$('#memoryCorrectionInput')?.value??state.memoryCorrectionDraft;if(state.memorySelectedId)performMemoryAction('correct',state.memorySelectedId);return;}\n    const memoryToggleInactive=e.target.closest('[data-memory-toggle-inactive]'); if(memoryToggleInactive){state.memoryIncludeInactive=!state.memoryIncludeInactive;openSettingsSection('memory');return;}\n    const memoryRefresh=e.target.closest('[data-memory-refresh]'); if(memoryRefresh){openSettingsSection('memory');toast('画像已从记忆重新派生');return;}\n    const supplierTrigger=e.target.closest('#supplierTrigger'); if(supplierTrigger){const list=$('#supplierList');const open=list?.hidden;if(list)list.hidden=!open;supplierTrigger.setAttribute('aria-expanded',String(Boolean(open)));return;}\n    const supplierOption=e.target.closest('[data-supplier]'); if(supplierOption){setSupplier(supplierOption.dataset.supplier);return;}\n    const connectionsAdd=e.target.closest('[data-connections-add]'); if(connectionsAdd){toast('添加连接（演示）');return;}\n    const settingsBack=e.target.closest('[data-settings-back]'); if(settingsBack){if(state.settingsSection==='profile'&&state.profileFromChat){state.profileFromChat=false;switchView('chat');return;}if(state.settingsSection==='connection-detail')openSettingsSection('connections');else if(state.settingsSection==='custom-model')openSettingsSection('model');else showSettingsMain();}\n    const connect=e.target.closest('[data-connect-app]'); if(connect){if(connect.dataset.connectDirect==='true')setConnection(connect.dataset.connectApp,true);else{switchView('settings');openConnectionDetail(connect.dataset.connectApp);}return;}\n    const connectionToggle=e.target.closest('[data-connection-toggle]'); if(connectionToggle){const id=connectionToggle.dataset.connectionToggle;setConnection(id,!state.connections[id].connected);return;}\n    const connection=e.target.closest('[data-connection-app]'); if(connection)openConnectionDetail(connection.dataset.connectionApp);\n    const avatar=e.target.closest('[data-avatar-choice]'); if(avatar){setAvatar(avatar.dataset.avatarChoice,avatar.dataset.avatarChoice==='custom'?state.userAvatarUrl:null);avatar.focus();}\n    const avatarUpload=e.target.closest('[data-avatar-upload]'); if(avatarUpload)$('#avatarFile')?.click();\n    const account=e.target.closest('[data-account]'); if(account){setAccount(account.dataset.account,account.dataset.accountName);account.focus();}\n    const language=e.target.closest('[data-language]'); if(language){setLanguage(language.dataset.language);language.focus();}\n    const font=e.target.closest('[data-font]'); if(font){const scales={small:0.9,standard:1,large:1.12};setFont(font.dataset.font,font.dataset.fontLabel,scales[font.dataset.font]);font.focus();}\n    const messageAction=e.target.closest('[data-message-action]'); if(messageAction){void runMessageAction(messageAction.dataset.messageAction);}\n    const menu=e.target.closest('[data-device-menu],[data-model-menu]'); if(menu){const popover=menu.nextElementSibling;const willOpen=popover.hidden;$$('.device-popover').forEach(p=>p.hidden=true);$$('[data-device-menu],[data-model-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));popover.hidden=!willOpen;menu.setAttribute('aria-expanded',String(willOpen));return;}\n    const deleteModel=e.target.closest('[data-delete-model]'); if(deleteModel){const name=deleteModel.dataset.deleteModel;state.myModels=state.myModels.filter(([modelName])=>modelName!==name);if(state.model===name)state.model=state.myModels[0]?.[0]||'自定义模型';$$('.device-popover').forEach(p=>p.hidden=true);$$('[data-device-menu],[data-model-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));openSettingsSection('model');toast('模型已删除');return;}\n    if(!e.target.closest('.device-popover')){$$('.device-popover').forEach(p=>p.hidden=true);$$('[data-device-menu]').forEach(b=>b.setAttribute('aria-expanded','false'));}\n    const pageTransition=e.target.closest('[data-page-transition]'); if(pageTransition){setPageTransition(pageTransition.dataset.pageTransition);pageTransition.focus();return;}\n    const wallpaper=e.target.closest('[data-wallpaper-choice]'); if(wallpaper){setWallpaper(wallpaper.dataset.wallpaperChoice);wallpaper.focus();}\n    const wallpaperUpload=e.target.closest('[data-wallpaper-upload]'); if(wallpaperUpload)$('#wallpaperFile')?.click();\n    const open=e.target.closest('[data-sheet]'); if(open)openSheet(open.dataset.sheet,open.dataset.traceId);\n    const close=e.target.closest('[data-close-sheet]'); if(close)closeSheet();\n    const panel=e.target.closest('[data-panel-toggle]'); if(panel){if(attachSheet.classList.contains('open'))closeAttachSheet();else{setKeyboard(false);openAttachSheet(panel);}return;}\n    const closeAttach=e.target.closest('[data-close-attach]'); if(closeAttach){closeAttachSheet();return;}\n    const voice=e.target.closest('[data-voice]'); if(voice){toast('按住说话（演示）');return;}\n    const recent=e.target.closest('[data-recent]'); if(recent){toast(`已选择 ${recent.dataset.recent}`);return;}\n    const monitorRange=e.target.closest('[data-monitor-range]'); if(monitorRange){state.monitoringRange=monitorRange.dataset.monitorRange;openSettingsSection('monitoring');return;}\n    const modelChoice=e.target.closest('[data-model-choice]'); if(modelChoice){state.customModel.model=modelChoice.dataset.modelChoice;$$('.model-choice').forEach(button=>{const active=button.dataset.modelChoice===state.customModel.model;button.classList.toggle('active',active);button.setAttribute('aria-pressed',String(active));const check=button.querySelector('.model-choice-check');if(check)check.innerHTML=active?icon('check'):'';});resetCustomModelTest();return;}\n    const model=e.target.closest('[data-model]'); if(model){if(model.dataset.model==='自定义模型')openSettingsSection('custom-model');else setModel(model.dataset.model);}\n    const theme=e.target.closest('[data-theme-choice]'); if(theme)setTheme(theme.dataset.themeChoice);\n    const accent=e.target.closest('[data-accent]'); if(accent){$$('.swatch').forEach(s=>s.classList.remove('active'));accent.classList.add('active');document.documentElement.style.setProperty('--card',accent.dataset.accent);toast('强调色已切换');}\n    const attach=e.target.closest('[data-attach]'); if(attach){if(state.attachments.length>=4){toast('最多 4 个附件');return;}const item=attach.dataset.attach==='图片'?{type:'image',name:'天空.jpg',src:'bluebird-chat-demo-9x16.jpg'}:attach.dataset.attach;state.attachments.push(item);renderAttachments();closeAttachSheet();if(item.type!=='image')toast('已添加');}\n    const remove=e.target.closest('[data-remove-attachment]'); if(remove){state.attachments.splice(Number(remove.dataset.removeAttachment),1);renderAttachments();}\n    const memory=e.target.closest('[data-memory]'); if(memory)resolveMemory(memory.dataset.memory);\n    const notify=e.target.closest('[data-notify-toggle]'); if(notify){state.notify=!state.notify;notify.classList.toggle('on',state.notify);notify.setAttribute('aria-checked',String(state.notify));toast(state.notify?'通知已开启':'通知已关闭');}\n    const task=e.target.closest('[data-task-toggle]'); if(task){task.classList.toggle('on');toast(task.classList.contains('on')?'定时任务已开启':'定时任务已关闭');}\n    const skill=e.target.closest('[data-skill-toggle]'); if(skill){skill.classList.toggle('on');toast(skill.classList.contains('on')?'技能已启用':'技能已停用');}\n    const tool=e.target.closest('[data-tool-toggle]'); if(tool){const d=$('#toolDetail');if(d){d.hidden=!d.hidden;tool.setAttribute('aria-expanded',String(!d.hidden));}}\n    const session=e.target.closest('[data-session]'); if(session){switchView('chat');toast(`已切换到 ${session.dataset.session}`);}\n    const file=e.target.closest('[data-file]'); if(file)toast(`已选择 ${file.dataset.file}`);\n    const command=e.target.closest('[data-command]'); if(command)runCommand(command.dataset.command);\n  });\n  document.addEventListener('change',e=>{if(e.target.matches('#wallpaperFile'))applyCustomWallpaper(e.target.files?.[0]);if(e.target.matches('#avatarFile'))applyCustomAvatar(e.target.files?.[0]);});\n  document.addEventListener('input',e=>{if(e.target.matches('#profileNameInput')){state.profileName=e.target.value;return;}if(e.target.matches('#customPromptInput')){state.customPrompt=e.target.value;const count=$('#customPromptCount');if(count)count.textContent=`${state.customPrompt.length}/4000`;return;}if(e.target.matches('#customModelBaseUrl')){state.customModel.baseUrl=e.target.value;resetCustomModelTest();return;}if(e.target.matches('#customModelId')){state.customModel.model=e.target.value;resetCustomModelTest();return;}if(e.target.matches('#customModelKey')){state.customModel.apiKey=e.target.value;resetCustomModelTest();return;}if(e.target.matches('#memorySearchInput')){state.memoryQuery=e.target.value;const position=e.target.selectionStart;openSettingsSection('memory');const next=$('#memorySearchInput');if(next){next.focus();next.setSelectionRange(position,position);}return;}if(e.target.matches('#memoryCorrectionInput')){state.memoryCorrectionDraft=e.target.value;const note=$('.memory-note',sheetBody);if(note)note.textContent=`${e.target.value.trim().length}/100`;return;}});",
+    "theme": {
+      "startLine": 939,
+      "endLine": 951,
+      "source": "  function setTheme(value) {\n    const mode = ['light','dark','system'].includes(value) ? value : 'light';\n    state.themeMode = mode;\n    state.theme = mode === 'system' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : mode;\n    $('#prototype').dataset.theme = state.theme;\n    $('#themePreview').textContent = state.theme === 'light' ? '深色' : '浅色';\n    $('#themePreview').setAttribute('aria-pressed', String(state.theme === 'dark'));\n    $$('[data-theme-choice]').forEach(button => {\n      const active = button.dataset.themeChoice === mode;\n      button.classList.toggle('active', active);\n      button.setAttribute('aria-pressed', String(active));\n    });\n  }"
+    },
+    "pageTransition": {
+      "startLine": 938,
+      "endLine": 938,
+      "source": "  function setPageTransition(value) { if(!['default','slide'].includes(value))return; state.pageTransition=value; $('#app').classList.toggle('transition-slide', value==='slide'); $$('[data-page-transition]').forEach(b=>{const on=b.dataset.pageTransition===value;b.classList.toggle('active',on);b.setAttribute('aria-pressed',String(on));}); }"
+    },
+    "keyboard": {
+      "startLine": 983,
+      "endLine": 983,
+      "source": "  function setKeyboard(value, trigger) { const wasOpen=state.keyboard; if(value&&trigger)state.keyboardTrigger=trigger; state.keyboard=value; phone.classList.toggle('keyboard-open',value); setNavHidden(value); const keyboard=$('.keyboard'); keyboard.setAttribute('aria-hidden',String(!value)); keyboard.inert=!value; const preview=$('#keyboardPreview'); preview.textContent=value?'收起键盘':'键盘弹起'; preview.setAttribute('aria-pressed',String(value)); preview.setAttribute('aria-expanded',String(value)); if(value){switchView('chat');requestAnimationFrame(()=>{input.focus();const thread=$('#thread');if(thread)thread.scrollTo({top:thread.scrollHeight,behavior:'smooth'});updateScrollButton();});} else if(wasOpen){const target=state.keyboardTrigger||input;state.keyboardTrigger=null;target.focus?.();} }"
+    }
+  },
+  "stableTestIDConvention": {
+    "pattern": "v9:<page-or-overlay>:<element>[:<stable-item>]",
+    "rules": [
+      "使用固定 id，不使用显示文案作为唯一标识。",
+      "动态连接器/模型/技能使用稳定数据 id。",
+      "页面级 back/title/status 各自独立。",
+      "色板、开关、模型菜单、透明连接行 hit 必须可分别定位。",
+      "模板没有 testID；本文件均为实现建议。"
+    ],
+    "global": [
+      "v9:shell:settings-nav",
+      "v9:settings:settings-back",
+      "v9:settings:settings-title",
+      "v9:settings:settings-add-connection",
+      "v9:shell:toast-message"
+    ]
+  },
+  "manifestComparison": {
+    "authority": "冻结 HTML",
+    "differences": [
+      {
+        "topic": "viewport",
+        "manifest": "390×844 dp",
+        "html": "手机外框高度 min(824px, calc(100vh - 68px))，另加 8px border"
+      },
+      {
+        "topic": "QQ 邮箱",
+        "manifest": "搜索、阅读和起草邮件；发送前确认",
+        "htmlList": "搜索、阅读和起草邮件",
+        "htmlDetail": "连接后，Bluebird 可以搜索、阅读和起草邮件。发送前仍会请求你的确认。"
+      },
+      {
+        "topic": "Gmail",
+        "manifest": "搜索、阅读和起草 Gmail；发送前确认",
+        "htmlList": "搜索、阅读和起草邮件",
+        "htmlDetail": "连接后，Bluebird 可以搜索、阅读和起草 Gmail 邮件。发送前仍会请求你的确认。"
+      },
+      {
+        "topic": "日历",
+        "manifest": "读取日程与提醒",
+        "htmlList": "读取日程与提醒",
+        "htmlDetail": "允许 Bluebird 读取本机日历中的日程和提醒，用于查询时间、安排任务和生成摘要。"
+      },
+      {
+        "topic": "信息",
+        "manifest": "读取和发送短信；发送前确认",
+        "htmlList": "读取和发送短信",
+        "htmlDetail": "允许 Bluebird 读取和发送短信。发送前会展示内容并请求你的确认。"
+      },
+      {
+        "topic": "位置",
+        "manifest": "获取当前位置或近期轨迹",
+        "htmlList": "获取当前位置与轨迹",
+        "htmlDetail": "允许 Bluebird 在需要时获取当前位置或近期轨迹，用于出行、提醒和本地信息查询。"
+      },
+      {
+        "topic": "系统文件",
+        "manifest": "访问授权系统文件",
+        "htmlList": "访问授权的系统文件",
+        "htmlDetail": "允许 Bluebird 访问你授权的系统文件，用于预览、整理和内容检索。"
+      },
+      {
+        "topic": "未连接系统账号",
+        "manifest": "account=已允许",
+        "html": "state account 为空；连接后才显示 defaultAccount=已允许"
+      },
+      {
+        "topic": "模型更多图标",
+        "manifest": "more",
+        "html": "menu-lines"
+      },
+      {
+        "topic": "设置入口 id",
+        "manifest": "account",
+        "html": "data-settings-section=accounts；页面 id=account"
+      },
+      {
+        "topic": "Toast 关闭",
+        "manifest": "2.2 秒自动消失或点击",
+        "html": "只设置 2200ms 定时器，无点击关闭"
+      },
+      {
+        "topic": "设备/模型菜单",
+        "manifest": "overlay",
+        "html": "页面内联 .device-popover"
+      },
+      {
+        "topic": "连接分组",
+        "manifest": "第三方应用/系统连接 group",
+        "html": "只有两个容器，不渲染分组标题"
+      },
+      {
+        "topic": "testID",
+        "manifest": "${ownerId}:${elementId}",
+        "html": "模板完全没有 testID"
+      }
+    ]
+  },
+  "templateDefectsToPreserve": [
+    {
+      "id": "row-count-request-mismatch",
+      "severity": "spec",
+      "detail": "主设置页只有 16 个 .setting-row；第 17 个设置项若存在只能是独立 .swatches，不是 row。"
+    },
+    {
+      "id": "five-groups-four-labels",
+      "severity": "dom",
+      "detail": "用户资料行 + 4 个 .setting-group，共 5 个视觉/语义分组；只有 4 个 .setting-label，且主页面全部 display:none。"
+    },
+    {
+      "id": "static-default-overridden",
+      "severity": "state",
+      "detail": "HTML wallpaperLayer data-wallpaper=\"default\"，但初始化 setWallpaper(\"light\")，最终是冰蓝。"
+    },
+    {
+      "id": "viewport-drift",
+      "severity": "manifest",
+      "detail": "manifest viewport 390×844，CSS 手机外框高度上限 824px，另加 8px border。"
+    },
+    {
+      "id": "connections-group-heading-missing",
+      "severity": "dom",
+      "detail": "CSS 定义 .system-connections-head，实际不渲染“第三方应用”“系统连接”标题。"
+    },
+    {
+      "id": "connection-account-manifest-drift",
+      "severity": "manifest",
+      "detail": "manifest 给未连接系统连接器 account=\"已允许\"，但 HTML state account=\"\"；defaultAccount=\"已允许\" 仅在连接后显示。"
+    },
+    {
+      "id": "accent-partial-theme",
+      "severity": "behavior",
+      "detail": "强调色只修改 --card，不修改 --ink、--up、--down、--warn 或硬编码白/黑。"
+    },
+    {
+      "id": "custom-model-no-real-test",
+      "severity": "behavior",
+      "detail": "800ms 后固定连接成功，无网络请求或失败分支。"
+    },
+    {
+      "id": "custom-model-not-added",
+      "severity": "behavior",
+      "detail": "保存自定义模型仅切 state.model，不向 myModels 添加卡片，不持久化。"
+    },
+    {
+      "id": "custom-model-save-unvalidated",
+      "severity": "behavior",
+      "detail": "保存允许空配置；测试才校验必填。"
+    },
+    {
+      "id": "custom-model-test-timer-stale",
+      "severity": "behavior",
+      "detail": "测试 setTimeout 捕获旧 status/button；若 800ms 内离页，state 仍变连接成功，DOM 操作指向旧节点。"
+    },
+    {
+      "id": "custom-model-custom-provider-no-name",
+      "severity": "behavior",
+      "detail": "自定义供应商没有名称字段，provider 固定为“自定义供应商”。"
+    },
+    {
+      "id": "skill-toggle-no-state",
+      "severity": "behavior",
+      "detail": "技能开关仅切 class，无 state、role=switch 或 aria-checked，重绘后复原 on。"
+    },
+    {
+      "id": "device-logout-dead",
+      "severity": "behavior",
+      "detail": "退出设备是无事件的 span，不显示 Toast。"
+    },
+    {
+      "id": "avatar-no-save",
+      "severity": "behavior",
+      "detail": "预设/自定义头像立即全局应用，无保存或取消；离开页面不回滚。"
+    },
+    {
+      "id": "language-no-i18n",
+      "severity": "behavior",
+      "detail": "语言只存偏好并 Toast，不翻译任何 DOM。"
+    },
+    {
+      "id": "account-no-auth-change",
+      "severity": "behavior",
+      "detail": "账号切换不改变资料行身份、数据或权限。"
+    },
+    {
+      "id": "profile-save-returns-main",
+      "severity": "behavior",
+      "detail": "保存编辑后不留在编辑页，也不更新设置主页资料行名称。"
+    },
+    {
+      "id": "logout-demo-only",
+      "severity": "behavior",
+      "detail": "退出登录只 Toast，不清 state、不跳转。"
+    },
+    {
+      "id": "toast-click-not-implemented",
+      "severity": "manifest",
+      "detail": "manifest 称可点击消失，实际只有 2200ms 自动消失。"
+    },
+    {
+      "id": "toast-overlap",
+      "severity": "behavior",
+      "detail": "连续 Toast 复用同一 #toast，textContent 直接覆盖并重置计时。"
+    },
+    {
+      "id": "undefined-css-vars",
+      "severity": "css",
+      "detail": "--muted、--overlap、--plate-h 被引用但 :root 未定义。"
+    },
+    {
+      "id": "missing-document-wrapper",
+      "severity": "html",
+      "detail": "文件从 <title> 开始，无 doctype、html、head、body；浏览器会隐式补全。"
+    },
+    {
+      "id": "legacy-sheet-settings",
+      "severity": "dead-code",
+      "detail": "settingsContent() 是旧版底部弹层设置内容，与主设置页不同；当前主导航不调用它。"
+    },
+    {
+      "id": "manifest-testid-drift",
+      "severity": "manifest",
+      "detail": "manifest 的 testID 为 pageId:elementId；模板无 testID，本文件另给 v9: 命名建议。"
+    }
+  ],
+  "parsing": {
+    "jsonParse": "ok",
+    "htmlParseMode": "source text + exact line/function extraction；未执行浏览器 DOM 序列化",
+    "htmlImplicitParsing": "浏览器会为缺失的 html/head/body 补全；static DOM 字段保留源文本。",
+    "javascriptParse": "未执行模板脚本；函数按源边界提取。",
+    "manifestParse": "TypeScript 未编译执行；以源文本核对。",
+    "warnings": [
+      "请求所称 17 个 setting-row 与实际 16 个不符。",
+      "manifest 与冻结 HTML 存在文案、viewport、testID 行为差异。",
+      "5 个分组实际由资料行 + 4 个 setting-group 构成。",
+      "模板含未定义 CSS 变量和不可达旧版设置函数。"
+    ],
+    "validation": {
+      "jsonParse": "ok",
+      "sourceHashVerification": "ok",
+      "settingRowsVerified": 16,
+      "accentColorsVerified": 6,
+      "pagesVerified": 12,
+      "connectionDetailsVerified": 8,
+      "toastBranchesVerified": 59,
+      "suggestedTestIDsUnique": true,
+      "onlyOutputFile": "settings-basic-spec.json"
+    }
+  }
+}

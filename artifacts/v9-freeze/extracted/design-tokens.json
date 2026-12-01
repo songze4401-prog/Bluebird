@@ -1,0 +1,3763 @@
+{
+  "schemaVersion": "1.0",
+  "source": {
+    "file": "C:\\Users\\Administrator\\Documents\\Qoder\\2026-10-27\\975cfd2c\\Bluebird\\artifacts\\v9-freeze\\reference\\bluebird-main-v9-polish.html",
+    "sha256": "301a1a0f111ef348cb26cc432b1ae64724909fd061a2c443f54c599e549977f8",
+    "encoding": "UTF-8"
+  },
+  "themes": {
+    "root": {
+      "selector": ":root",
+      "rawCustomProperties": {
+        "--bg": "#f7f7f5",
+        "--surface": "#ffffff",
+        "--card": "#151715",
+        "--on": "#ffffff",
+        "--ink": "#151715",
+        "--sec": "var(--ink)",
+        "--mut": "var(--ink)",
+        "--soft": "#efefec",
+        "--line": "rgba(21, 23, 21, 0.09)",
+        "--up": "#2f7d50",
+        "--down": "#b23a2f",
+        "--warn": "#8a5d18",
+        "--sh-lg": "0 14px 34px rgba(21, 23, 21, 0.08), 0 2px 8px rgba(21, 23, 21, 0.04)",
+        "--sh-md": "0 7px 18px rgba(21, 23, 21, 0.07), 0 1px 4px rgba(21, 23, 21, 0.04)",
+        "--sh-card": "0 12px 28px rgba(21, 23, 21, 0.18), 0 2px 8px rgba(21, 23, 21, 0.1)",
+        "--font": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif",
+        "--font-scale": "1"
+      },
+      "categorized": {
+        "colors": {
+          "--bg": "#f7f7f5",
+          "--surface": "#ffffff",
+          "--card": "#151715",
+          "--on": "#ffffff",
+          "--ink": "#151715",
+          "--sec": "var(--ink)",
+          "--mut": "var(--ink)",
+          "--soft": "#efefec",
+          "--line": "rgba(21, 23, 21, 0.09)",
+          "--up": "#2f7d50",
+          "--down": "#b23a2f",
+          "--warn": "#8a5d18"
+        },
+        "shadows": {
+          "--sh-lg": "0 14px 34px rgba(21, 23, 21, 0.08), 0 2px 8px rgba(21, 23, 21, 0.04)",
+          "--sh-md": "0 7px 18px rgba(21, 23, 21, 0.07), 0 1px 4px rgba(21, 23, 21, 0.04)",
+          "--sh-card": "0 12px 28px rgba(21, 23, 21, 0.18), 0 2px 8px rgba(21, 23, 21, 0.1)"
+        },
+        "typography": {
+          "--font": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif",
+          "--font-scale": "1"
+        }
+      }
+    },
+    "dark": {
+      "selector": "[data-theme=\"dark\"]",
+      "inheritsFrom": ":root",
+      "rawCustomProperties": {
+        "--bg": "#17181a",
+        "--surface": "#222427",
+        "--card": "#ecece7",
+        "--on": "#17181a",
+        "--ink": "#f1f1ec",
+        "--sec": "var(--ink)",
+        "--mut": "var(--ink)",
+        "--soft": "#2b2d30",
+        "--line": "rgba(241, 241, 236, 0.1)",
+        "--up": "#74c795",
+        "--down": "#ff8c7c",
+        "--warn": "#e4bd78",
+        "--sh-lg": "0 16px 38px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.2)",
+        "--sh-md": "0 8px 20px rgba(0, 0, 0, 0.24), 0 1px 4px rgba(0, 0, 0, 0.18)",
+        "--sh-card": "0 14px 32px rgba(0, 0, 0, 0.34), 0 2px 8px rgba(0, 0, 0, 0.22)"
+      },
+      "categorized": {
+        "colors": {
+          "--bg": "#17181a",
+          "--surface": "#222427",
+          "--card": "#ecece7",
+          "--on": "#17181a",
+          "--ink": "#f1f1ec",
+          "--sec": "var(--ink)",
+          "--mut": "var(--ink)",
+          "--soft": "#2b2d30",
+          "--line": "rgba(241, 241, 236, 0.1)",
+          "--up": "#74c795",
+          "--down": "#ff8c7c",
+          "--warn": "#e4bd78"
+        },
+        "shadows": {
+          "--sh-lg": "0 16px 38px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.2)",
+          "--sh-md": "0 8px 20px rgba(0, 0, 0, 0.24), 0 1px 4px rgba(0, 0, 0, 0.18)",
+          "--sh-card": "0 14px 32px rgba(0, 0, 0, 0.34), 0 2px 8px rgba(0, 0, 0, 0.22)"
+        },
+        "typography": {}
+      }
+    }
+  },
+  "accentColors": [
+    {
+      "label": "黑色强调",
+      "value": "#151715",
+      "inlineBackground": "background:#151715",
+      "activeByDefault": true,
+      "appliedProperty": "--card"
+    },
+    {
+      "label": "蓝色强调",
+      "value": "#3566a8",
+      "inlineBackground": "background:#3566a8",
+      "activeByDefault": false,
+      "appliedProperty": "--card"
+    },
+    {
+      "label": "紫色强调",
+      "value": "#5a3f96",
+      "inlineBackground": "background:#5a3f96",
+      "activeByDefault": false,
+      "appliedProperty": "--card"
+    },
+    {
+      "label": "绿色强调",
+      "value": "#276a46",
+      "inlineBackground": "background:#276a46",
+      "activeByDefault": false,
+      "appliedProperty": "--card"
+    },
+    {
+      "label": "粉色强调",
+      "value": "#9d3b60",
+      "inlineBackground": "background:#9d3b60",
+      "activeByDefault": false,
+      "appliedProperty": "--card"
+    },
+    {
+      "label": "橙色强调",
+      "value": "#9f5f25",
+      "inlineBackground": "background:#9f5f25",
+      "activeByDefault": false,
+      "appliedProperty": "--card"
+    }
+  ],
+  "fontScaling": {
+    "property": "--font-scale",
+    "default": "1",
+    "levels": [
+      {
+        "id": "small",
+        "label": "小",
+        "scale": 0.9
+      },
+      {
+        "id": "standard",
+        "label": "标准",
+        "scale": 1
+      },
+      {
+        "id": "large",
+        "label": "大",
+        "scale": 1.12
+      }
+    ],
+    "handlerVerified": true
+  },
+  "wallpapers": {
+    "default": {
+      "label": "默认",
+      "layer": {
+        "base": "var(--bg)",
+        "backgroundImage": null,
+        "backgroundPosition": "center",
+        "backgroundSize": "cover",
+        "customInlineBackgroundImage": null
+      },
+      "preview": {
+        "backgroundColor": "#f4f6fa",
+        "backgroundImage": "linear-gradient(135deg, #f4f6fa 0 49%, #17171a 51% 100%)",
+        "backgroundPosition": null,
+        "backgroundSize": null
+      }
+    },
+    "deep": {
+      "label": "蓝色光晕",
+      "layer": {
+        "base": "var(--bg)",
+        "backgroundImage": "radial-gradient(ellipse at 30% 30%, rgba(130,185,255,.45), transparent 26%), radial-gradient(ellipse at 22% 18%, rgba(47,107,255,.85), transparent 62%), radial-gradient(ellipse at 86% 42%, rgba(55,182,255,.5), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(56,70,178,.55), transparent 62%), linear-gradient(180deg, #060913, #0b1226)",
+        "backgroundPosition": "center",
+        "backgroundSize": "cover",
+        "customInlineBackgroundImage": null
+      },
+      "preview": {
+        "backgroundColor": "#f4f6fa",
+        "backgroundImage": "radial-gradient(ellipse at 30% 30%, rgba(130,185,255,.45), transparent 26%), radial-gradient(ellipse at 22% 18%, rgba(47,107,255,.85), transparent 62%), radial-gradient(ellipse at 86% 42%, rgba(55,182,255,.5), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(56,70,178,.55), transparent 62%), linear-gradient(180deg, #060913, #0b1226)",
+        "backgroundPosition": null,
+        "backgroundSize": null
+      }
+    },
+    "light": {
+      "label": "冰蓝",
+      "layer": {
+        "base": "var(--bg)",
+        "backgroundImage": "radial-gradient(ellipse at 30% 30%, rgba(255,255,255,.55), transparent 26%), radial-gradient(ellipse at 24% 20%, rgba(70,120,250,.38), transparent 60%), radial-gradient(ellipse at 85% 45%, rgba(90,175,255,.3), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(130,150,248,.3), transparent 60%), linear-gradient(180deg, #e1e9f7, #ccdcef)",
+        "backgroundPosition": "center",
+        "backgroundSize": "cover",
+        "customInlineBackgroundImage": null
+      },
+      "preview": {
+        "backgroundColor": "#f4f6fa",
+        "backgroundImage": "radial-gradient(ellipse at 30% 30%, rgba(255,255,255,.55), transparent 26%), radial-gradient(ellipse at 24% 20%, rgba(70,120,250,.38), transparent 60%), radial-gradient(ellipse at 85% 45%, rgba(90,175,255,.3), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(130,150,248,.3), transparent 60%), linear-gradient(180deg, #e1e9f7, #ccdcef)",
+        "backgroundPosition": null,
+        "backgroundSize": null
+      }
+    },
+    "custom": {
+      "label": "自定义",
+      "layer": {
+        "base": "var(--bg)",
+        "backgroundImage": null,
+        "backgroundPosition": "center",
+        "backgroundSize": "cover",
+        "customInlineBackgroundImage": null
+      },
+      "preview": {
+        "backgroundColor": "#f4f6fa",
+        "backgroundImage": null,
+        "backgroundPosition": "center",
+        "backgroundSize": "cover"
+      },
+      "runtime": {
+        "allowedValues": [
+          "default",
+          "deep",
+          "light",
+          "custom"
+        ],
+        "inlineBackgroundImage": "url(\"${state.customWallpaperUrl}\")",
+        "source": "state.customWallpaperUrl",
+        "fallback": "removeProperty('background-image')"
+      }
+    }
+  },
+  "geometry": {
+    "borderRadii": {
+      "border-radius": [
+        {
+          "selector": ".preview-tools button",
+          "value": "8px"
+        },
+        {
+          "selector": ".phone",
+          "value": "44px"
+        },
+        {
+          "selector": ".history-drawer",
+          "value": "0"
+        },
+        {
+          "selector": ".drawer-search",
+          "value": "999px"
+        },
+        {
+          "selector": ".drawer-group-card",
+          "value": "16px"
+        },
+        {
+          "selector": ".drawer-group-card .history-item:first-child",
+          "value": "16px 16px 0 0"
+        },
+        {
+          "selector": ".drawer-group-card .history-item:last-child",
+          "value": "0 0 16px 16px"
+        },
+        {
+          "selector": ".drawer-group-card .history-item:only-child",
+          "value": "16px"
+        },
+        {
+          "selector": ".header-panel",
+          "value": "calc(var(--nav-h) / 2)"
+        },
+        {
+          "selector": ".header-action",
+          "value": "50%"
+        },
+        {
+          "selector": ".header-divider",
+          "value": "1px"
+        },
+        {
+          "selector": ".avatar-bubble",
+          "value": "50%"
+        },
+        {
+          "selector": ".brand",
+          "value": "50%"
+        },
+        {
+          "selector": ".brand img",
+          "value": "50%"
+        },
+        {
+          "selector": ".status-dot",
+          "value": "50%"
+        },
+        {
+          "selector": ".identity-name",
+          "value": "var(--plate-h)"
+        },
+        {
+          "selector": ".message",
+          "value": "18px"
+        },
+        {
+          "selector": ".user .bubble",
+          "value": "16px 4px 16px 16px"
+        },
+        {
+          "selector": ".user .sent-image",
+          "value": "16px 4px 16px 16px"
+        },
+        {
+          "selector": ".sheet.image-preview-sheet",
+          "value": "18px"
+        },
+        {
+          "selector": ".image-preview-body",
+          "value": "inherit"
+        },
+        {
+          "selector": ".image-preview-body img",
+          "value": "18px"
+        },
+        {
+          "selector": ".assistant .bubble",
+          "value": "4px 16px 16px 16px"
+        },
+        {
+          "selector": ".numbered .n b",
+          "value": "6px"
+        },
+        {
+          "selector": ".tool",
+          "value": "8px"
+        },
+        {
+          "selector": ".tool .check",
+          "value": "50%"
+        },
+        {
+          "selector": ".memory-inline",
+          "value": "14px"
+        },
+        {
+          "selector": ".small-btn",
+          "value": "9px"
+        },
+        {
+          "selector": ".typing i",
+          "value": "50%"
+        },
+        {
+          "selector": ".pending-item",
+          "value": "12px"
+        },
+        {
+          "selector": ".pending-item.image img",
+          "value": "inherit"
+        },
+        {
+          "selector": ".pending-item button",
+          "value": "50%"
+        },
+        {
+          "selector": ".composer",
+          "value": "999px"
+        },
+        {
+          "selector": ".round-btn",
+          "value": "50%"
+        },
+        {
+          "selector": ".attach-sheet",
+          "value": "24px 24px 0 0"
+        },
+        {
+          "selector": ".attach-input-row",
+          "value": "999px"
+        },
+        {
+          "selector": ".attach-card",
+          "value": "18px"
+        },
+        {
+          "selector": ".attach-thumb",
+          "value": "12px"
+        },
+        {
+          "selector": ".attach-thumb::before",
+          "value": "5px"
+        },
+        {
+          "selector": ".attach-thumb::after",
+          "value": "3px"
+        },
+        {
+          "selector": ".tone-5::before",
+          "value": "50%"
+        },
+        {
+          "selector": ".bottom-nav",
+          "value": "999px"
+        },
+        {
+          "selector": ".nav-btn",
+          "value": "999px"
+        },
+        {
+          "selector": ".entry-card",
+          "value": "18px"
+        },
+        {
+          "selector": ".entry-icon",
+          "value": "10px"
+        },
+        {
+          "selector": ".section-head button",
+          "value": "9px"
+        },
+        {
+          "selector": ".surface-card",
+          "value": "18px"
+        },
+        {
+          "selector": ".toggle",
+          "value": "999px"
+        },
+        {
+          "selector": ".toggle::after",
+          "value": "50%"
+        },
+        {
+          "selector": ".quick",
+          "value": "16px"
+        },
+        {
+          "selector": ".quick .quick-icon",
+          "value": "10px"
+        },
+        {
+          "selector": ".recent-avatar",
+          "value": "11px"
+        },
+        {
+          "selector": ".agent-badge",
+          "value": "11px"
+        },
+        {
+          "selector": ".status",
+          "value": "999px"
+        },
+        {
+          "selector": ".icon-button",
+          "value": "12px"
+        },
+        {
+          "selector": ".upload",
+          "value": "10px"
+        },
+        {
+          "selector": ".file-icon",
+          "value": "8px"
+        },
+        {
+          "selector": ".file-card",
+          "value": "20px"
+        },
+        {
+          "selector": ".wallpaper-option",
+          "value": "16px"
+        },
+        {
+          "selector": ".wallpaper-preview",
+          "value": "14px"
+        },
+        {
+          "selector": ".wallpaper-check",
+          "value": "50%"
+        },
+        {
+          "selector": ".wallpaper-upload",
+          "value": "14px"
+        },
+        {
+          "selector": ".wallpaper-upload-icon",
+          "value": "10px"
+        },
+        {
+          "selector": ".sheet",
+          "value": "28px 28px 0 0"
+        },
+        {
+          "selector": ".grab",
+          "value": "2px"
+        },
+        {
+          "selector": ".sheet-head button",
+          "value": "12px"
+        },
+        {
+          "selector": ".action-list",
+          "value": "14px"
+        },
+        {
+          "selector": ".setting-list",
+          "value": "14px"
+        },
+        {
+          "selector": ".device-dot",
+          "value": "50%"
+        },
+        {
+          "selector": "#settingsSubpage .device-list .setting-row:first-child",
+          "value": "16px 16px 0 0"
+        },
+        {
+          "selector": "#settingsSubpage .device-list .setting-row:last-child",
+          "value": "0 0 16px 16px"
+        },
+        {
+          "selector": "#settingsSubpage .device-list .setting-row:only-child",
+          "value": "16px"
+        },
+        {
+          "selector": ".device-more",
+          "value": "12px"
+        },
+        {
+          "selector": ".device-popover",
+          "value": "14px"
+        },
+        {
+          "selector": ".device-warn",
+          "value": "50%"
+        },
+        {
+          "selector": ".profile-avatar",
+          "value": "15px"
+        },
+        {
+          "selector": ".profile-hero .profile-avatar",
+          "value": "50%"
+        },
+        {
+          "selector": ".profile-hero .profile-avatar > span:first-child",
+          "value": "50%"
+        },
+        {
+          "selector": ".avatar-edit-badge",
+          "value": "50%"
+        },
+        {
+          "selector": ".custom-prompt-card",
+          "value": "20px"
+        },
+        {
+          "selector": ".custom-prompt-field input",
+          "value": "12px"
+        },
+        {
+          "selector": ".custom-prompt-card textarea",
+          "value": "14px"
+        },
+        {
+          "selector": ".avatar-choice",
+          "value": "16px"
+        },
+        {
+          "selector": ".avatar-choice img",
+          "value": "inherit"
+        },
+        {
+          "selector": ".about-card",
+          "value": "18px"
+        },
+        {
+          "selector": ".about-mark",
+          "value": "18px"
+        },
+        {
+          "selector": ".swatch",
+          "value": "50%"
+        },
+        {
+          "selector": ".segment",
+          "value": "10px"
+        },
+        {
+          "selector": ".segment button",
+          "value": "8px"
+        },
+        {
+          "selector": ".memory-summary-card",
+          "value": "18px"
+        },
+        {
+          "selector": ".memory-hero",
+          "value": "18px"
+        },
+        {
+          "selector": ".memory-sample-badge",
+          "value": "999px"
+        },
+        {
+          "selector": ".memory-stat",
+          "value": "12px"
+        },
+        {
+          "selector": ".memory-list-card",
+          "value": "16px"
+        },
+        {
+          "selector": ".memory-badge",
+          "value": "999px"
+        },
+        {
+          "selector": ".memory-action",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-search",
+          "value": "13px"
+        },
+        {
+          "selector": ".memory-chip",
+          "value": "999px"
+        },
+        {
+          "selector": ".memory-empty",
+          "value": "16px"
+        },
+        {
+          "selector": ".memory-profile-hero",
+          "value": "18px"
+        },
+        {
+          "selector": ".memory-detail-notice",
+          "value": "12px"
+        },
+        {
+          "selector": ".memory-detail-grid",
+          "value": "13px"
+        },
+        {
+          "selector": ".memory-correct-input",
+          "value": "11px"
+        },
+        {
+          "selector": ".model-option",
+          "value": "12px"
+        },
+        {
+          "selector": ".model-choice-icon",
+          "value": "11px"
+        },
+        {
+          "selector": ".supplier-icon",
+          "value": "11px"
+        },
+        {
+          "selector": ".monitor-health-card",
+          "value": "18px"
+        },
+        {
+          "selector": ".monitor-health-icon",
+          "value": "13px"
+        },
+        {
+          "selector": ".monitor-badge",
+          "value": "999px"
+        },
+        {
+          "selector": ".monitor-stat",
+          "value": "16px"
+        },
+        {
+          "selector": ".monitor-card",
+          "value": "16px"
+        },
+        {
+          "selector": ".monitor-legend i",
+          "value": "50%"
+        },
+        {
+          "selector": ".monitor-status-dot",
+          "value": "50%"
+        },
+        {
+          "selector": ".monitor-level",
+          "value": "7px"
+        },
+        {
+          "selector": ".monitor-health-list",
+          "value": "12px"
+        },
+        {
+          "selector": ".monitor-note",
+          "value": "12px"
+        },
+        {
+          "selector": ".monitor-detail-hero",
+          "value": "14px"
+        },
+        {
+          "selector": ".monitor-detail-grid div",
+          "value": "12px"
+        },
+        {
+          "selector": ".monitor-stage",
+          "value": "10px"
+        },
+        {
+          "selector": ".connections-list",
+          "value": "16px"
+        },
+        {
+          "selector": ".system-connections-card",
+          "value": "16px"
+        },
+        {
+          "selector": ".system-connections-head .connection-icon",
+          "value": "12px"
+        },
+        {
+          "selector": "#settingsSubpage .setting-list, #settingsSubpage .surface-card, #settingsSubpage .memory-summary-card, #settingsSubpage .about-card",
+          "value": "16px"
+        },
+        {
+          "selector": "#settingsSubpage .setting-row, #settingsSubpage .model-option",
+          "value": "0"
+        },
+        {
+          "selector": ".connection-hit",
+          "value": "inherit"
+        },
+        {
+          "selector": ".connection-icon",
+          "value": "12px"
+        },
+        {
+          "selector": ".connection-dot",
+          "value": "50%"
+        },
+        {
+          "selector": ".connection-connect",
+          "value": "999px"
+        },
+        {
+          "selector": ".connection-detail",
+          "value": "18px"
+        },
+        {
+          "selector": ".connection-detail .connection-icon",
+          "value": "19px"
+        },
+        {
+          "selector": ".app-tag",
+          "value": "999px"
+        },
+        {
+          "selector": ".tool-tag",
+          "value": "999px"
+        },
+        {
+          "selector": ".connect-inline",
+          "value": "999px"
+        },
+        {
+          "selector": ".kb-tool",
+          "value": "7px"
+        },
+        {
+          "selector": ".key",
+          "value": "6px"
+        },
+        {
+          "selector": ".toast",
+          "value": "10px"
+        }
+      ],
+      "border-top-left-radius": [],
+      "border-top-right-radius": [],
+      "border-bottom-left-radius": [],
+      "border-bottom-right-radius": [],
+      "border-start-start-radius": [],
+      "border-start-end-radius": [],
+      "border-end-start-radius": [],
+      "border-end-end-radius": []
+    },
+    "spacing": {
+      "padding": [
+        {
+          "selector": ".prototype",
+          "value": "56px 20px 12px"
+        },
+        {
+          "selector": ".preview-tools button",
+          "value": "0 11px"
+        },
+        {
+          "selector": ".statusbar",
+          "value": "0 24px"
+        },
+        {
+          "selector": ".history-drawer",
+          "value": "44px 16px 18px"
+        },
+        {
+          "selector": ".drawer-search",
+          "value": "6px 14px"
+        },
+        {
+          "selector": ".drawer-group-label",
+          "value": "0 6px 8px"
+        },
+        {
+          "selector": ".history-item",
+          "value": "12px 14px"
+        },
+        {
+          "selector": ".header-panel",
+          "value": "0 8px 0 calc(var(--bubble) - 22px)"
+        },
+        {
+          "selector": ".header-action",
+          "value": "0"
+        },
+        {
+          "selector": ".avatar-bubble",
+          "value": "0"
+        },
+        {
+          "selector": ".identity-name",
+          "value": "0 10px 5px"
+        },
+        {
+          "selector": ".thread",
+          "value": "128px var(--chat-gutter) 124px"
+        },
+        {
+          "selector": ".bubble",
+          "value": "12px 14px"
+        },
+        {
+          "selector": ".user .sent-image",
+          "value": "0"
+        },
+        {
+          "selector": ".image-preview-body",
+          "value": "0"
+        },
+        {
+          "selector": ".tool",
+          "value": "0 7px"
+        },
+        {
+          "selector": ".memory-inline",
+          "value": "13px 14px"
+        },
+        {
+          "selector": ".small-btn",
+          "value": "0 12px"
+        },
+        {
+          "selector": ".composer-dock",
+          "value": "0 18px"
+        },
+        {
+          "selector": ".pending",
+          "value": "0 2px 8px"
+        },
+        {
+          "selector": ".pending-item button",
+          "value": "0"
+        },
+        {
+          "selector": ".composer",
+          "value": "6px"
+        },
+        {
+          "selector": ".composer textarea",
+          "value": "8px 5px"
+        },
+        {
+          "selector": ".round-btn",
+          "value": "0"
+        },
+        {
+          "selector": ".attach-input-row",
+          "value": "5px"
+        },
+        {
+          "selector": ".attach-input-row textarea",
+          "value": "7px 4px"
+        },
+        {
+          "selector": ".attach-quick",
+          "value": "8px 16px"
+        },
+        {
+          "selector": ".attach-recent",
+          "value": "2px 16px calc(12px + env(safe-area-inset-bottom))"
+        },
+        {
+          "selector": ".bottom-nav",
+          "value": "6px"
+        },
+        {
+          "selector": ".nav-btn",
+          "value": "0"
+        },
+        {
+          "selector": ".nav-btn.icon-only",
+          "value": "0"
+        },
+        {
+          "selector": ".home-scroll, .files-scroll",
+          "value": "26px 18px 92px"
+        },
+        {
+          "selector": ".entry-card",
+          "value": "0 14px"
+        },
+        {
+          "selector": ".task-row",
+          "value": "0 13px"
+        },
+        {
+          "selector": ".toggle",
+          "value": "0"
+        },
+        {
+          "selector": ".recent-row",
+          "value": "0 13px"
+        },
+        {
+          "selector": ".running-row",
+          "value": "0 13px"
+        },
+        {
+          "selector": ".status",
+          "value": "4px 7px"
+        },
+        {
+          "selector": ".icon-button",
+          "value": "0"
+        },
+        {
+          "selector": ".upload",
+          "value": "0 11px"
+        },
+        {
+          "selector": ".file-row",
+          "value": "0 13px"
+        },
+        {
+          "selector": ".file-card",
+          "value": "14px"
+        },
+        {
+          "selector": ".wallpaper-option",
+          "value": "0"
+        },
+        {
+          "selector": ".wallpaper-upload",
+          "value": "0 14px"
+        },
+        {
+          "selector": ".sheet-head",
+          "value": "8px 20px 14px"
+        },
+        {
+          "selector": ".sheet-body",
+          "value": "14px 20px calc(26px + env(safe-area-inset-bottom))"
+        },
+        {
+          "selector": ".action-row",
+          "value": "0 14px"
+        },
+        {
+          "selector": ".setting-row",
+          "value": "0 12px"
+        },
+        {
+          "selector": ".device-more",
+          "value": "0"
+        },
+        {
+          "selector": ".device-popover",
+          "value": "12px 14px"
+        },
+        {
+          "selector": ".profile-row",
+          "value": "4px 2px 18px"
+        },
+        {
+          "selector": ".profile-hero",
+          "value": "10px 0 26px"
+        },
+        {
+          "selector": ".profile-hero .profile-avatar",
+          "value": "0"
+        },
+        {
+          "selector": ".custom-prompt-card",
+          "value": "16px"
+        },
+        {
+          "selector": ".custom-prompt-field input",
+          "value": "11px 12px"
+        },
+        {
+          "selector": ".custom-prompt-card textarea",
+          "value": "12px"
+        },
+        {
+          "selector": ".avatar-choice",
+          "value": "0"
+        },
+        {
+          "selector": ".about-card",
+          "value": "28px 20px"
+        },
+        {
+          "selector": ".swatches",
+          "value": "10px 12px 14px"
+        },
+        {
+          "selector": ".swatch",
+          "value": "0"
+        },
+        {
+          "selector": ".segment",
+          "value": "4px"
+        },
+        {
+          "selector": ".memory-item",
+          "value": "14px"
+        },
+        {
+          "selector": ".memory-summary-head",
+          "value": "0 2px 10px"
+        },
+        {
+          "selector": ".memory-summary-card",
+          "value": "20px"
+        },
+        {
+          "selector": ".memory-hero",
+          "value": "18px"
+        },
+        {
+          "selector": ".memory-sample-badge",
+          "value": "4px 8px"
+        },
+        {
+          "selector": ".memory-stat",
+          "value": "10px 8px"
+        },
+        {
+          "selector": ".memory-entry",
+          "value": "14px"
+        },
+        {
+          "selector": ".memory-badge",
+          "value": "4px 7px"
+        },
+        {
+          "selector": ".memory-action",
+          "value": "0 12px"
+        },
+        {
+          "selector": ".memory-search",
+          "value": "0 12px"
+        },
+        {
+          "selector": ".memory-chips",
+          "value": "0 2px 3px"
+        },
+        {
+          "selector": ".memory-chip",
+          "value": "0 11px"
+        },
+        {
+          "selector": ".memory-empty",
+          "value": "28px 18px"
+        },
+        {
+          "selector": ".memory-write-row",
+          "value": "13px 14px"
+        },
+        {
+          "selector": ".memory-profile-hero",
+          "value": "17px"
+        },
+        {
+          "selector": ".memory-detail-notice",
+          "value": "12px"
+        },
+        {
+          "selector": ".memory-detail-row",
+          "value": "11px 13px"
+        },
+        {
+          "selector": ".memory-quote",
+          "value": "12px 13px"
+        },
+        {
+          "selector": ".memory-correct-input",
+          "value": "11px"
+        },
+        {
+          "selector": ".model-option",
+          "value": "0 12px"
+        },
+        {
+          "selector": ".model-card",
+          "value": "0"
+        },
+        {
+          "selector": ".model-select",
+          "value": "12px 14px"
+        },
+        {
+          "selector": ".model-field",
+          "value": "12px 14px"
+        },
+        {
+          "selector": ".model-field input, .model-field select",
+          "value": "0"
+        },
+        {
+          "selector": ".model-choice",
+          "value": "12px 14px"
+        },
+        {
+          "selector": ".supplier-trigger",
+          "value": "12px 14px"
+        },
+        {
+          "selector": ".supplier-option",
+          "value": "10px 14px"
+        },
+        {
+          "selector": ".model-test-row .small-btn",
+          "value": "0 14px"
+        },
+        {
+          "selector": ".monitor-health-card",
+          "value": "16px"
+        },
+        {
+          "selector": ".monitor-badge",
+          "value": "4px 8px"
+        },
+        {
+          "selector": ".monitor-stat",
+          "value": "14px"
+        },
+        {
+          "selector": ".monitor-card",
+          "value": "16px"
+        },
+        {
+          "selector": ".monitor-trace",
+          "value": "12px 0"
+        },
+        {
+          "selector": ".monitor-event",
+          "value": "12px 0"
+        },
+        {
+          "selector": ".monitor-level",
+          "value": "3px 6px"
+        },
+        {
+          "selector": ".monitor-note",
+          "value": "12px 14px"
+        },
+        {
+          "selector": ".monitor-detail-hero",
+          "value": "14px"
+        },
+        {
+          "selector": ".monitor-detail-grid div",
+          "value": "12px"
+        },
+        {
+          "selector": ".monitor-stage",
+          "value": "10px 12px"
+        },
+        {
+          "selector": ".system-connections-head",
+          "value": "0 2px 12px"
+        },
+        {
+          "selector": ".connection-row",
+          "value": "12px 14px"
+        },
+        {
+          "selector": "#settingsSubpage .setting-row, #settingsSubpage .model-option",
+          "value": "12px 14px"
+        },
+        {
+          "selector": ".connection-connect",
+          "value": "0 12px"
+        },
+        {
+          "selector": ".connection-detail",
+          "value": "22px 18px"
+        },
+        {
+          "selector": ".app-tag",
+          "value": "3px 7px"
+        },
+        {
+          "selector": ".tool-tag",
+          "value": "3px 7px"
+        },
+        {
+          "selector": ".connect-inline",
+          "value": "0 12px"
+        },
+        {
+          "selector": ".keyboard",
+          "value": "0 6px 6px"
+        },
+        {
+          "selector": ".kb-toolbar",
+          "value": "0 4px"
+        },
+        {
+          "selector": ".kb-tool",
+          "value": "0 5px"
+        },
+        {
+          "selector": ".key-row.kb-indent",
+          "value": "0 17px"
+        },
+        {
+          "selector": ".key-row.kb-bottom",
+          "value": "0 2px"
+        },
+        {
+          "selector": ".toast",
+          "value": "10px 13px"
+        }
+      ],
+      "padding-top": [
+        {
+          "selector": ".numbered .n span",
+          "value": "0"
+        },
+        {
+          "selector": ".memory-summary-section + .memory-summary-section",
+          "value": "20px"
+        }
+      ],
+      "padding-right": [],
+      "padding-bottom": [
+        {
+          "selector": ".keyboard-open .thread",
+          "value": "366px"
+        },
+        {
+          "selector": ".attach-open .thread",
+          "value": "calc(var(--attach-h, 232px) + 92px)"
+        },
+        {
+          "selector": ".settings-page .profile-row",
+          "value": "18px"
+        }
+      ],
+      "padding-left": [
+        {
+          "selector": ".assistant .bubble ol",
+          "value": "20px"
+        },
+        {
+          "selector": ".assistant .bubble li",
+          "value": "2px"
+        }
+      ],
+      "padding-inline": [],
+      "padding-block": [],
+      "gap": [
+        {
+          "selector": ".status-icons",
+          "value": "5px"
+        },
+        {
+          "selector": ".drawer-search",
+          "value": "10px"
+        },
+        {
+          "selector": ".history-item",
+          "value": "12px"
+        },
+        {
+          "selector": ".conversation",
+          "value": "0"
+        },
+        {
+          "selector": ".message",
+          "value": "4px"
+        },
+        {
+          "selector": ".numbered",
+          "value": "7px"
+        },
+        {
+          "selector": ".numbered .n",
+          "value": "6px"
+        },
+        {
+          "selector": ".tool",
+          "value": "7px"
+        },
+        {
+          "selector": ".memory-title",
+          "value": "7px"
+        },
+        {
+          "selector": ".memory-actions",
+          "value": "7px"
+        },
+        {
+          "selector": ".typing",
+          "value": "8px"
+        },
+        {
+          "selector": ".pending",
+          "value": "8px"
+        },
+        {
+          "selector": ".composer",
+          "value": "7px"
+        },
+        {
+          "selector": ".attach-input-row",
+          "value": "6px"
+        },
+        {
+          "selector": ".attach-quick",
+          "value": "8px"
+        },
+        {
+          "selector": ".attach-card",
+          "value": "8px"
+        },
+        {
+          "selector": ".attach-grid",
+          "value": "8px"
+        },
+        {
+          "selector": ".bottom-nav",
+          "value": "2px"
+        },
+        {
+          "selector": ".entry-row",
+          "value": "12px"
+        },
+        {
+          "selector": ".entry-card",
+          "value": "10px"
+        },
+        {
+          "selector": ".section-head",
+          "value": "8px"
+        },
+        {
+          "selector": ".task-row",
+          "value": "10px"
+        },
+        {
+          "selector": ".quick-grid",
+          "value": "9px"
+        },
+        {
+          "selector": ".quick",
+          "value": "9px"
+        },
+        {
+          "selector": ".recent-row",
+          "value": "11px"
+        },
+        {
+          "selector": ".running-row",
+          "value": "11px"
+        },
+        {
+          "selector": ".files-head",
+          "value": "10px"
+        },
+        {
+          "selector": ".upload",
+          "value": "6px"
+        },
+        {
+          "selector": ".file-row",
+          "value": "11px"
+        },
+        {
+          "selector": ".file-grid",
+          "value": "12px"
+        },
+        {
+          "selector": ".wallpaper-grid",
+          "value": "12px"
+        },
+        {
+          "selector": ".wallpaper-upload",
+          "value": "11px"
+        },
+        {
+          "selector": ".sheet-head",
+          "value": "10px"
+        },
+        {
+          "selector": ".action-row",
+          "value": "10px"
+        },
+        {
+          "selector": ".setting-row",
+          "value": "10px"
+        },
+        {
+          "selector": ".device-main",
+          "value": "5px"
+        },
+        {
+          "selector": ".device-state",
+          "value": "6px"
+        },
+        {
+          "selector": ".device-popover",
+          "value": "10px"
+        },
+        {
+          "selector": ".profile-row",
+          "value": "12px"
+        },
+        {
+          "selector": ".custom-prompt-head",
+          "value": "12px"
+        },
+        {
+          "selector": ".custom-prompt-foot",
+          "value": "12px"
+        },
+        {
+          "selector": ".avatar-grid",
+          "value": "10px"
+        },
+        {
+          "selector": ".swatches",
+          "value": "9px"
+        },
+        {
+          "selector": ".segment",
+          "value": "4px"
+        },
+        {
+          "selector": ".memory-summary-head",
+          "value": "8px"
+        },
+        {
+          "selector": ".memory-stats",
+          "value": "8px"
+        },
+        {
+          "selector": ".memory-section-head",
+          "value": "8px"
+        },
+        {
+          "selector": ".memory-entry-top",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-badges",
+          "value": "6px"
+        },
+        {
+          "selector": ".memory-actions",
+          "value": "7px"
+        },
+        {
+          "selector": ".memory-search",
+          "value": "8px"
+        },
+        {
+          "selector": ".memory-chips",
+          "value": "6px"
+        },
+        {
+          "selector": ".memory-write-head",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-toolbar",
+          "value": "7px"
+        },
+        {
+          "selector": ".memory-detail-row",
+          "value": "16px"
+        },
+        {
+          "selector": ".memory-confirm-actions",
+          "value": "8px"
+        },
+        {
+          "selector": ".model-option",
+          "value": "11px"
+        },
+        {
+          "selector": ".model-card",
+          "value": "0"
+        },
+        {
+          "selector": ".model-select",
+          "value": "11px"
+        },
+        {
+          "selector": ".model-field",
+          "value": "14px"
+        },
+        {
+          "selector": ".model-choice",
+          "value": "11px"
+        },
+        {
+          "selector": ".supplier-trigger",
+          "value": "11px"
+        },
+        {
+          "selector": ".supplier-option",
+          "value": "11px"
+        },
+        {
+          "selector": ".model-test-row",
+          "value": "12px"
+        },
+        {
+          "selector": ".monitor-health-card",
+          "value": "12px"
+        },
+        {
+          "selector": ".monitor-toolbar",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-grid",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-stat-head",
+          "value": "8px"
+        },
+        {
+          "selector": ".monitor-stat-value",
+          "value": "5px"
+        },
+        {
+          "selector": ".monitor-stat-metrics",
+          "value": "5px"
+        },
+        {
+          "selector": ".monitor-stat-metrics span",
+          "value": "8px"
+        },
+        {
+          "selector": ".monitor-card-head",
+          "value": "12px"
+        },
+        {
+          "selector": ".monitor-legend",
+          "value": "14px"
+        },
+        {
+          "selector": ".monitor-legend span",
+          "value": "5px"
+        },
+        {
+          "selector": ".monitor-trace",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-event",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-note",
+          "value": "8px"
+        },
+        {
+          "selector": ".monitor-detail-hero",
+          "value": "12px"
+        },
+        {
+          "selector": ".monitor-detail-grid",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-stage-list",
+          "value": "8px"
+        },
+        {
+          "selector": ".monitor-stage",
+          "value": "12px"
+        },
+        {
+          "selector": ".system-connections-head",
+          "value": "12px"
+        },
+        {
+          "selector": ".connection-row",
+          "value": "12px"
+        },
+        {
+          "selector": ".connection-state",
+          "value": "6px"
+        },
+        {
+          "selector": ".connection-detail-status",
+          "value": "6px"
+        },
+        {
+          "selector": ".connection-detail-actions",
+          "value": "8px"
+        },
+        {
+          "selector": ".app-tag",
+          "value": "4px"
+        },
+        {
+          "selector": ".message-tags",
+          "value": "8px"
+        },
+        {
+          "selector": ".tool-tag",
+          "value": "4px"
+        },
+        {
+          "selector": ".kb-toolbar",
+          "value": "2px"
+        },
+        {
+          "selector": ".keys",
+          "value": "6px"
+        },
+        {
+          "selector": ".key-row",
+          "value": "5px"
+        }
+      ],
+      "row-gap": [],
+      "column-gap": [],
+      "margin": [
+        {
+          "selector": "html, body",
+          "value": "0"
+        },
+        {
+          "selector": ".identity",
+          "value": "14px 18px 0"
+        },
+        {
+          "selector": ".header-divider",
+          "value": "0 6px"
+        },
+        {
+          "selector": ".assistant .bubble p",
+          "value": "0 0 8px"
+        },
+        {
+          "selector": ".assistant .bubble ol",
+          "value": "6px 0 0"
+        },
+        {
+          "selector": ".assistant .bubble li",
+          "value": "4px 0"
+        },
+        {
+          "selector": ".tool-detail",
+          "value": "3px 0 0 2px"
+        },
+        {
+          "selector": ".memory-inline p",
+          "value": "7px 0 0"
+        },
+        {
+          "selector": ".attach-input-row",
+          "value": "10px 16px 2px"
+        },
+        {
+          "selector": ".attach-recent h3",
+          "value": "4px 2px 8px"
+        },
+        {
+          "selector": ".greeting",
+          "value": "2px 2px 18px"
+        },
+        {
+          "selector": ".greeting h1",
+          "value": "0"
+        },
+        {
+          "selector": ".greeting p",
+          "value": "6px 0 0"
+        },
+        {
+          "selector": ".section-head",
+          "value": "0 2px 10px"
+        },
+        {
+          "selector": ".section-head h2",
+          "value": "0"
+        },
+        {
+          "selector": ".files-head",
+          "value": "2px 2px 18px"
+        },
+        {
+          "selector": ".files-head h1",
+          "value": "0"
+        },
+        {
+          "selector": "[data-view=\"settings\"] .files-head",
+          "value": "2px auto 18px"
+        },
+        {
+          "selector": ".settings-page",
+          "value": "0 auto"
+        },
+        {
+          "selector": ".wallpaper-name",
+          "value": "8px 2px 0"
+        },
+        {
+          "selector": ".grab",
+          "value": "10px auto 4px"
+        },
+        {
+          "selector": ".sheet-head h2",
+          "value": "0"
+        },
+        {
+          "selector": ".action-note",
+          "value": "12px 2px 0"
+        },
+        {
+          "selector": ".setting-label",
+          "value": "0 0 7px 2px"
+        },
+        {
+          "selector": ".custom-prompt-head h2",
+          "value": "0"
+        },
+        {
+          "selector": ".custom-prompt-card p",
+          "value": "0 0 12px"
+        },
+        {
+          "selector": ".about-card h2",
+          "value": "16px 0 5px"
+        },
+        {
+          "selector": ".about-card p",
+          "value": "0"
+        },
+        {
+          "selector": ".memory-item h3",
+          "value": "7px 0 6px"
+        },
+        {
+          "selector": ".memory-item p",
+          "value": "0"
+        },
+        {
+          "selector": ".memory-summary-section h3",
+          "value": "0 0 9px"
+        },
+        {
+          "selector": ".memory-summary-section p",
+          "value": "0"
+        },
+        {
+          "selector": ".memory-section-head",
+          "value": "18px 2px 10px"
+        },
+        {
+          "selector": ".memory-chips",
+          "value": "0 -2px 9px"
+        },
+        {
+          "selector": ".memory-empty p",
+          "value": "7px 0 0"
+        },
+        {
+          "selector": ".memory-note",
+          "value": "12px 3px 0"
+        },
+        {
+          "selector": ".memory-write-row p",
+          "value": "6px 0 0"
+        },
+        {
+          "selector": ".memory-profile-hero p",
+          "value": "6px 0 0"
+        },
+        {
+          "selector": ".memory-detail-content",
+          "value": "0"
+        },
+        {
+          "selector": ".memory-detail-notice p",
+          "value": "5px 0 0"
+        },
+        {
+          "selector": ".memory-quote p",
+          "value": "0"
+        },
+        {
+          "selector": ".memory-confirm-copy",
+          "value": "0 0 16px"
+        },
+        {
+          "selector": ".monitor-card-head h3",
+          "value": "0"
+        },
+        {
+          "selector": ".monitor-detail-grid",
+          "value": "14px 0"
+        },
+        {
+          "selector": ".connection-detail .connection-icon",
+          "value": "0 auto"
+        },
+        {
+          "selector": ".connection-detail h2",
+          "value": "15px 0 6px"
+        },
+        {
+          "selector": ".connection-detail p",
+          "value": "16px 0 0"
+        },
+        {
+          "selector": ".message-tags .app-tag",
+          "value": "0 0 0 auto"
+        }
+      ],
+      "margin-top": [
+        {
+          "selector": ".drawer-group + .drawer-group",
+          "value": "18px"
+        },
+        {
+          "selector": ".numbered",
+          "value": "0"
+        },
+        {
+          "selector": ".memory-inline",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-actions",
+          "value": "10px"
+        },
+        {
+          "selector": ".section",
+          "value": "22px"
+        },
+        {
+          "selector": ".recent-sub",
+          "value": "4px"
+        },
+        {
+          "selector": ".running-main span",
+          "value": "4px"
+        },
+        {
+          "selector": ".file-main span",
+          "value": "4px"
+        },
+        {
+          "selector": ".file-card .file-main",
+          "value": "auto"
+        },
+        {
+          "selector": ".wallpaper-upload",
+          "value": "18px"
+        },
+        {
+          "selector": ".wallpaper-upload small",
+          "value": "4px"
+        },
+        {
+          "selector": ".profile-row > span:not(.profile-avatar)",
+          "value": "4px"
+        },
+        {
+          "selector": ".custom-prompt-foot",
+          "value": "10px"
+        },
+        {
+          "selector": ".avatar-upload",
+          "value": "16px"
+        },
+        {
+          "selector": ".memory-source",
+          "value": "8px"
+        },
+        {
+          "selector": ".memory-summary-section + .memory-summary-section",
+          "value": "20px"
+        },
+        {
+          "selector": ".memory-hero-number",
+          "value": "8px"
+        },
+        {
+          "selector": ".memory-stats",
+          "value": "16px"
+        },
+        {
+          "selector": ".memory-stat strong",
+          "value": "4px"
+        },
+        {
+          "selector": ".memory-hero-foot",
+          "value": "12px"
+        },
+        {
+          "selector": ".memory-badges",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-keywords",
+          "value": "8px"
+        },
+        {
+          "selector": ".memory-meta",
+          "value": "7px"
+        },
+        {
+          "selector": ".memory-actions",
+          "value": "11px"
+        },
+        {
+          "selector": ".memory-empty button",
+          "value": "12px"
+        },
+        {
+          "selector": ".memory-write-row small",
+          "value": "5px"
+        },
+        {
+          "selector": ".memory-detail-notice",
+          "value": "14px"
+        },
+        {
+          "selector": ".memory-detail-grid",
+          "value": "14px"
+        },
+        {
+          "selector": ".memory-quote small",
+          "value": "5px"
+        },
+        {
+          "selector": ".model-option small",
+          "value": "4px"
+        },
+        {
+          "selector": ".model-choice-copy small",
+          "value": "4px"
+        },
+        {
+          "selector": ".model-test-copy small",
+          "value": "4px"
+        },
+        {
+          "selector": ".monitor-health-copy small",
+          "value": "5px"
+        },
+        {
+          "selector": ".monitor-trace-main small",
+          "value": "4px"
+        },
+        {
+          "selector": ".monitor-trace-meta small",
+          "value": "4px"
+        },
+        {
+          "selector": ".monitor-event-main small",
+          "value": "4px"
+        },
+        {
+          "selector": ".monitor-note .i",
+          "value": "1px"
+        },
+        {
+          "selector": ".monitor-detail-hero small",
+          "value": "4px"
+        },
+        {
+          "selector": ".monitor-detail-grid strong",
+          "value": "5px"
+        },
+        {
+          "selector": ".system-connections-card",
+          "value": "16px"
+        },
+        {
+          "selector": ".system-connections-head small",
+          "value": "4px"
+        },
+        {
+          "selector": ".connection-main small",
+          "value": "4px"
+        },
+        {
+          "selector": ".connection-detail-actions",
+          "value": "18px"
+        },
+        {
+          "selector": ".app-tag",
+          "value": "2px"
+        },
+        {
+          "selector": ".message-tags",
+          "value": "2px"
+        },
+        {
+          "selector": ".key-row.kb-bottom",
+          "value": "2px"
+        }
+      ],
+      "margin-right": [
+        {
+          "selector": ".header-new",
+          "value": "10px"
+        },
+        {
+          "selector": ".model-card .device-menu-wrap",
+          "value": "10px"
+        }
+      ],
+      "margin-bottom": [
+        {
+          "selector": ".drawer-search",
+          "value": "20px"
+        },
+        {
+          "selector": ".assistant .bubble p:last-child",
+          "value": "0"
+        },
+        {
+          "selector": ".setting-group",
+          "value": "20px"
+        },
+        {
+          "selector": "#settingsMain .setting-group",
+          "value": "12px"
+        },
+        {
+          "selector": ".custom-prompt-card",
+          "value": "20px"
+        },
+        {
+          "selector": ".custom-prompt-head",
+          "value": "8px"
+        },
+        {
+          "selector": ".custom-prompt-field",
+          "value": "14px"
+        },
+        {
+          "selector": ".custom-prompt-field > span",
+          "value": "7px"
+        },
+        {
+          "selector": ".memory-summary",
+          "value": "16px"
+        },
+        {
+          "selector": ".memory-tabs",
+          "value": "14px"
+        },
+        {
+          "selector": ".memory-hero",
+          "value": "16px"
+        },
+        {
+          "selector": ".memory-search",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-profile-hero",
+          "value": "14px"
+        },
+        {
+          "selector": ".memory-toolbar",
+          "value": "8px"
+        },
+        {
+          "selector": ".monitor-health-card",
+          "value": "14px"
+        },
+        {
+          "selector": ".monitor-toolbar",
+          "value": "16px"
+        },
+        {
+          "selector": ".monitor-grid",
+          "value": "16px"
+        },
+        {
+          "selector": ".monitor-stat-head",
+          "value": "12px"
+        },
+        {
+          "selector": ".monitor-stat-value",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-card",
+          "value": "16px"
+        },
+        {
+          "selector": ".monitor-card-head",
+          "value": "14px"
+        },
+        {
+          "selector": ".monitor-legend",
+          "value": "8px"
+        }
+      ],
+      "margin-left": [
+        {
+          "selector": ".history-menu-wrap",
+          "value": "auto"
+        },
+        {
+          "selector": ".wallpaper-upload .i:last-child",
+          "value": "auto"
+        },
+        {
+          "selector": ".setting-row .value",
+          "value": "auto"
+        },
+        {
+          "selector": ".device-menu-wrap",
+          "value": "auto"
+        },
+        {
+          "selector": ".memory-summary-head span",
+          "value": "auto"
+        },
+        {
+          "selector": ".memory-hero-number small",
+          "value": "5px"
+        },
+        {
+          "selector": ".memory-section-head button",
+          "value": "auto"
+        },
+        {
+          "selector": ".model-option .check",
+          "value": "auto"
+        },
+        {
+          "selector": ".kb-tool.kb-collapse",
+          "value": "auto"
+        }
+      ],
+      "margin-inline": [],
+      "margin-block": []
+    },
+    "keySizes": {
+      ".phone": {
+        "width": "min(390px, calc(100vw - 40px))",
+        "height": "min(824px, calc(100dvh - 68px))",
+        "min-height": "0"
+      },
+      ".statusbar": {
+        "height": "30px",
+        "flex": "none"
+      },
+      ".identity": {
+        "flex": "none",
+        "height": "72px"
+      },
+      ".header-panel": {
+        "width": "152px",
+        "height": "var(--nav-h)"
+      },
+      ".avatar-bubble": {
+        "width": "var(--bubble)",
+        "height": "var(--bubble)"
+      },
+      ".brand": {
+        "width": "var(--avatar)",
+        "height": "var(--avatar)"
+      },
+      ".status-dot": {
+        "width": "var(--dot)",
+        "height": "var(--dot)"
+      },
+      ".bubble": {
+        "max-width": "100%"
+      },
+      ".composer textarea": {
+        "flex": "1",
+        "min-width": "0",
+        "min-height": "36px",
+        "max-height": "104px"
+      },
+      ".round-btn": {
+        "width": "36px",
+        "height": "36px",
+        "flex": "none"
+      },
+      ".pending-item": {
+        "width": "48px",
+        "height": "48px"
+      },
+      ".pending-item.image": {
+        "width": "45px",
+        "height": "80px"
+      },
+      ".bottom-nav": {
+        "height": "49px"
+      },
+      ".nav-btn": {
+        "flex": "1",
+        "height": "37px"
+      },
+      ".nav-btn.icon-only": {
+        "width": "40px"
+      },
+      ".home-scroll, .files-scroll": {
+        "flex": "1",
+        "min-height": "0"
+      },
+      ".entry-card": {
+        "min-height": "58px"
+      },
+      ".entry-icon": {
+        "width": "30px",
+        "height": "30px"
+      },
+      ".setting-row": {
+        "width": "100%",
+        "min-height": "50px"
+      },
+      ".icon-button": {
+        "width": "38px",
+        "height": "38px",
+        "flex": "none"
+      },
+      ".attach-sheet": {
+        "height": "232px",
+        "max-height": "calc(100% - 20px)"
+      },
+      ".attach-card": {
+        "width": "100%",
+        "aspect-ratio": "1"
+      },
+      ".attach-thumb": {
+        "aspect-ratio": "1"
+      },
+      ".keyboard": {
+        "height": "288px"
+      },
+      ".key": {
+        "height": "42px",
+        "min-width": "0",
+        "flex": "1"
+      },
+      ".sheet": {
+        "height": "86%",
+        "max-height": "86%"
+      },
+      ".toast": {
+        "max-width": "calc(100% - 30px)"
+      },
+      ".wallpaper-preview": {
+        "aspect-ratio": "1.45 / 1"
+      },
+      ".swatch": {
+        "width": "27px",
+        "height": "27px"
+      },
+      ".history-drawer": {
+        "width": "var(--drawer-w)"
+      },
+      ".drawer-search": {
+        "height": "48px",
+        "flex": "none"
+      },
+      ".history-item": {
+        "width": "100%",
+        "min-height": "64px"
+      },
+      ".profile-row": {
+        "width": "100%"
+      },
+      ".profile-avatar": {
+        "width": "48px",
+        "height": "48px",
+        "flex": "none"
+      }
+    },
+    "componentCustomProperties": {
+      "--bg": [
+        {
+          "selector": ":root",
+          "value": "#f7f7f5"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "#17181a"
+        }
+      ],
+      "--surface": [
+        {
+          "selector": ":root",
+          "value": "#ffffff"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "#222427"
+        }
+      ],
+      "--card": [
+        {
+          "selector": ":root",
+          "value": "#151715"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "#ecece7"
+        }
+      ],
+      "--on": [
+        {
+          "selector": ":root",
+          "value": "#ffffff"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "#17181a"
+        }
+      ],
+      "--ink": [
+        {
+          "selector": ":root",
+          "value": "#151715"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "#f1f1ec"
+        }
+      ],
+      "--sec": [
+        {
+          "selector": ":root",
+          "value": "var(--ink)"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "var(--ink)"
+        }
+      ],
+      "--mut": [
+        {
+          "selector": ":root",
+          "value": "var(--ink)"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "var(--ink)"
+        }
+      ],
+      "--soft": [
+        {
+          "selector": ":root",
+          "value": "#efefec"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "#2b2d30"
+        }
+      ],
+      "--line": [
+        {
+          "selector": ":root",
+          "value": "rgba(21, 23, 21, 0.09)"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "rgba(241, 241, 236, 0.1)"
+        }
+      ],
+      "--up": [
+        {
+          "selector": ":root",
+          "value": "#2f7d50"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "#74c795"
+        }
+      ],
+      "--down": [
+        {
+          "selector": ":root",
+          "value": "#b23a2f"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "#ff8c7c"
+        }
+      ],
+      "--warn": [
+        {
+          "selector": ":root",
+          "value": "#8a5d18"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "#e4bd78"
+        }
+      ],
+      "--sh-lg": [
+        {
+          "selector": ":root",
+          "value": "0 14px 34px rgba(21, 23, 21, 0.08), 0 2px 8px rgba(21, 23, 21, 0.04)"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "0 16px 38px rgba(0, 0, 0, 0.28), 0 2px 8px rgba(0, 0, 0, 0.2)"
+        }
+      ],
+      "--sh-md": [
+        {
+          "selector": ":root",
+          "value": "0 7px 18px rgba(21, 23, 21, 0.07), 0 1px 4px rgba(21, 23, 21, 0.04)"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "0 8px 20px rgba(0, 0, 0, 0.24), 0 1px 4px rgba(0, 0, 0, 0.18)"
+        }
+      ],
+      "--sh-card": [
+        {
+          "selector": ":root",
+          "value": "0 12px 28px rgba(21, 23, 21, 0.18), 0 2px 8px rgba(21, 23, 21, 0.1)"
+        },
+        {
+          "selector": "[data-theme=\"dark\"]",
+          "value": "0 14px 32px rgba(0, 0, 0, 0.34), 0 2px 8px rgba(0, 0, 0, 0.22)"
+        }
+      ],
+      "--font": [
+        {
+          "selector": ":root",
+          "value": "-apple-system, BlinkMacSystemFont, \"Segoe UI\", \"PingFang SC\", \"Hiragino Sans GB\", \"Microsoft YaHei\", sans-serif"
+        }
+      ],
+      "--font-scale": [
+        {
+          "selector": ":root",
+          "value": "1"
+        }
+      ],
+      "--drawer-w": [
+        {
+          "selector": ".phone",
+          "value": "320px"
+        }
+      ],
+      "--nav-h": [
+        {
+          "selector": ".identity",
+          "value": "48px"
+        }
+      ],
+      "--bubble": [
+        {
+          "selector": ".identity",
+          "value": "68px"
+        }
+      ],
+      "--avatar": [
+        {
+          "selector": ".identity",
+          "value": "56px"
+        }
+      ],
+      "--dot": [
+        {
+          "selector": ".identity",
+          "value": "14px"
+        }
+      ],
+      "--chat-gutter": [
+        {
+          "selector": ".chat-view",
+          "value": "18px"
+        }
+      ]
+    }
+  },
+  "motion": {
+    "durations": {
+      "transition-duration": [
+        {
+          "selector": "*, *::before, *::after",
+          "value": ".01ms !important"
+        }
+      ],
+      "animation-duration": [
+        {
+          "selector": "*, *::before, *::after",
+          "value": ".01ms !important"
+        }
+      ]
+    },
+    "timingFunctions": {
+      "transition-timing-function": [],
+      "animation-timing-function": []
+    },
+    "shorthandDeclarations": {
+      "transition": [
+        {
+          "selector": ".history-drawer",
+          "value": "transform 280ms cubic-bezier(.2,.8,.2,1)"
+        },
+        {
+          "selector": ".drawer-scrim",
+          "value": "opacity 280ms ease"
+        },
+        {
+          "selector": ".statusbar, .app",
+          "value": "transform 280ms cubic-bezier(.2,.8,.2,1)"
+        },
+        {
+          "selector": ".thread",
+          "value": "padding-bottom 260ms cubic-bezier(.2,.8,.2,1)"
+        },
+        {
+          "selector": ".sheet.image-preview-sheet",
+          "value": "transform 220ms cubic-bezier(.2,.8,.2,1), opacity 180ms ease"
+        },
+        {
+          "selector": ".composer-dock",
+          "value": "bottom 260ms cubic-bezier(.2,.8,.2,1)"
+        },
+        {
+          "selector": ".scroll-bottom-btn",
+          "value": "opacity 180ms ease, transform 180ms ease, bottom 180ms ease"
+        },
+        {
+          "selector": ".attach-sheet",
+          "value": "transform 260ms cubic-bezier(.2,.8,.2,1)"
+        },
+        {
+          "selector": ".bottom-nav",
+          "value": "opacity 200ms ease, transform 260ms cubic-bezier(.2,.8,.2,1)"
+        },
+        {
+          "selector": ".toggle::after",
+          "value": "transform 160ms ease"
+        },
+        {
+          "selector": ".file-card",
+          "value": "transform 120ms ease"
+        },
+        {
+          "selector": ".scrim",
+          "value": "opacity 180ms ease"
+        },
+        {
+          "selector": ".sheet",
+          "value": "transform 240ms cubic-bezier(.2,.8,.2,1)"
+        },
+        {
+          "selector": ".keyboard",
+          "value": "transform 260ms cubic-bezier(.2,.8,.2,1), visibility 260ms"
+        },
+        {
+          "selector": ".toast",
+          "value": "opacity 160ms ease, transform 160ms ease"
+        }
+      ],
+      "animation": [
+        {
+          "selector": ".app.transition-slide.animating .view.active",
+          "value": "viewInNext 260ms cubic-bezier(.2,.8,.2,1)"
+        },
+        {
+          "selector": ".app.transition-slide.animating .view.leave-next",
+          "value": "viewOutNext 260ms cubic-bezier(.2,.8,.2,1) forwards"
+        },
+        {
+          "selector": ".app.transition-slide.animating .view.leave-prev",
+          "value": "viewOutPrev 260ms cubic-bezier(.2,.8,.2,1) forwards"
+        },
+        {
+          "selector": ".message",
+          "value": "reveal 220ms ease-out"
+        },
+        {
+          "selector": ".typing i",
+          "value": "pulse 1s ease-in-out infinite"
+        },
+        {
+          "selector": ".device-popover",
+          "value": "devicePop 180ms cubic-bezier(.2,.8,.2,1)"
+        }
+      ]
+    },
+    "keyframes": {
+      "devicePop": "from { opacity: 0; transform: scaleY(.2) translateY(-6px); } to { opacity: 1; transform: scaleY(1) translateY(0); }",
+      "pulse": "0%,100% { opacity:.3; } 50% { opacity:1; }",
+      "reveal": "from { opacity:0; transform:translateY(6px); } to { opacity:1; transform:translateY(0); }",
+      "viewInNext": "from { transform:translateX(100%); } to { transform:translateX(0); }",
+      "viewInPrev": "from { transform:translateX(-100%); } to { transform:translateX(0); }",
+      "viewOutNext": "from { transform:translateX(0); } to { transform:translateX(-100%); }",
+      "viewOutPrev": "from { transform:translateX(0); } to { transform:translateX(100%); }"
+    },
+    "reducedMotion": null
+  },
+  "icons": {
+    "defaultRule": {
+      "width": "20px",
+      "height": "20px",
+      "fill": "none",
+      "stroke": "currentColor",
+      "stroke-width": "1.8",
+      "stroke-linecap": "round",
+      "stroke-linejoin": "round"
+    },
+    "variantsAndOverrides": {
+      ".i": {
+        "width": "20px",
+        "height": "20px",
+        "fill": "none",
+        "stroke": "currentColor",
+        "stroke-width": "1.8",
+        "stroke-linecap": "round",
+        "stroke-linejoin": "round"
+      },
+      ".i.sm": {
+        "width": "16px",
+        "height": "16px"
+      },
+      ".icon-button .i": {
+        "width": "20px",
+        "height": "20px",
+        "stroke-width": "1.9"
+      },
+      ".header-action .i": {
+        "width": "23px",
+        "height": "23px",
+        "stroke-width": "1.9"
+      },
+      ".nav-btn svg": {
+        "width": "23px",
+        "height": "23px",
+        "stroke-width": "1.9"
+      },
+      ".attach-card .i": {
+        "width": "26px",
+        "height": "26px",
+        "stroke-width": "1.7"
+      }
+    }
+  },
+  "typography": {
+    "fontSizes": {
+      "font-size": [
+        {
+          "selector": ".preview-tools button",
+          "value": "11px"
+        },
+        {
+          "selector": ".statusbar",
+          "value": "11px"
+        },
+        {
+          "selector": ".status-icons",
+          "value": "9px"
+        },
+        {
+          "selector": ".drawer-search",
+          "value": "13px"
+        },
+        {
+          "selector": ".drawer-group-label",
+          "value": "11px"
+        },
+        {
+          "selector": ".history-main strong",
+          "value": "14px"
+        },
+        {
+          "selector": ".identity-name",
+          "value": "12px"
+        },
+        {
+          "selector": ".meta",
+          "value": "10px"
+        },
+        {
+          "selector": ".bubble",
+          "value": "calc(14px * var(--font-scale))"
+        },
+        {
+          "selector": ".numbered .n b",
+          "value": "10px"
+        },
+        {
+          "selector": ".tool",
+          "value": "11px"
+        },
+        {
+          "selector": ".tool-detail",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-title",
+          "value": "12px"
+        },
+        {
+          "selector": ".memory-inline p",
+          "value": "11px"
+        },
+        {
+          "selector": ".small-btn",
+          "value": "11px"
+        },
+        {
+          "selector": ".typing",
+          "value": "11px"
+        },
+        {
+          "selector": ".pending-item button",
+          "value": "12px"
+        },
+        {
+          "selector": ".composer textarea",
+          "value": "14px"
+        },
+        {
+          "selector": ".attach-input-row textarea",
+          "value": "13px"
+        },
+        {
+          "selector": ".attach-card",
+          "value": "13px"
+        },
+        {
+          "selector": ".attach-recent h3",
+          "value": "12px"
+        },
+        {
+          "selector": ".greeting h1",
+          "value": "24px"
+        },
+        {
+          "selector": ".greeting p",
+          "value": "11px"
+        },
+        {
+          "selector": ".entry-card",
+          "value": "13px"
+        },
+        {
+          "selector": ".section-head h2",
+          "value": "12px"
+        },
+        {
+          "selector": ".section-head .count",
+          "value": "10px"
+        },
+        {
+          "selector": ".task-time",
+          "value": "10px"
+        },
+        {
+          "selector": ".task-name",
+          "value": "calc(12px * var(--font-scale))"
+        },
+        {
+          "selector": ".quick",
+          "value": "11px"
+        },
+        {
+          "selector": ".recent-title",
+          "value": "12px"
+        },
+        {
+          "selector": ".recent-sub",
+          "value": "10px"
+        },
+        {
+          "selector": ".recent-time",
+          "value": "9px"
+        },
+        {
+          "selector": ".agent-badge",
+          "value": "10px"
+        },
+        {
+          "selector": ".running-main strong",
+          "value": "12px"
+        },
+        {
+          "selector": ".running-main span",
+          "value": "10px"
+        },
+        {
+          "selector": ".status",
+          "value": "9px"
+        },
+        {
+          "selector": ".files-head h1",
+          "value": "24px"
+        },
+        {
+          "selector": ".upload",
+          "value": "11px"
+        },
+        {
+          "selector": ".file-icon",
+          "value": "9px"
+        },
+        {
+          "selector": ".file-main strong",
+          "value": "calc(12px * var(--font-scale))"
+        },
+        {
+          "selector": ".file-main span",
+          "value": "10px"
+        },
+        {
+          "selector": ".file-size",
+          "value": "9px"
+        },
+        {
+          "selector": ".wallpaper-name",
+          "value": "11px"
+        },
+        {
+          "selector": ".wallpaper-upload strong",
+          "value": "12px"
+        },
+        {
+          "selector": ".wallpaper-upload small",
+          "value": "10px"
+        },
+        {
+          "selector": ".sheet-head h2",
+          "value": "17px"
+        },
+        {
+          "selector": ".action-row",
+          "value": "13px"
+        },
+        {
+          "selector": ".action-note",
+          "value": "10px"
+        },
+        {
+          "selector": ".setting-label",
+          "value": "10px"
+        },
+        {
+          "selector": ".setting-row",
+          "value": "calc(12px * var(--font-scale))"
+        },
+        {
+          "selector": ".setting-row .value",
+          "value": "10px"
+        },
+        {
+          "selector": ".device-main strong",
+          "value": "14px"
+        },
+        {
+          "selector": ".device-state",
+          "value": "10px"
+        },
+        {
+          "selector": ".device-popover",
+          "value": "12px"
+        },
+        {
+          "selector": ".device-warn",
+          "value": "14px"
+        },
+        {
+          "selector": ".profile-avatar",
+          "value": "18px"
+        },
+        {
+          "selector": ".profile-hero .profile-avatar",
+          "value": "36px"
+        },
+        {
+          "selector": ".profile-row strong",
+          "value": "15px"
+        },
+        {
+          "selector": ".profile-row > span:not(.profile-avatar)",
+          "value": "10px"
+        },
+        {
+          "selector": ".custom-prompt-head h2",
+          "value": "16px"
+        },
+        {
+          "selector": ".custom-prompt-card p",
+          "value": "11px"
+        },
+        {
+          "selector": ".custom-prompt-field > span",
+          "value": "11px"
+        },
+        {
+          "selector": ".custom-prompt-field input",
+          "value": "13px"
+        },
+        {
+          "selector": ".custom-prompt-card textarea",
+          "value": "13px"
+        },
+        {
+          "selector": ".custom-prompt-foot",
+          "value": "10px"
+        },
+        {
+          "selector": ".avatar-choice",
+          "value": "24px"
+        },
+        {
+          "selector": ".about-card h2",
+          "value": "20px"
+        },
+        {
+          "selector": ".about-card p",
+          "value": "11px"
+        },
+        {
+          "selector": ".segment button",
+          "value": "11px"
+        },
+        {
+          "selector": ".memory-type",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-item h3",
+          "value": "13px"
+        },
+        {
+          "selector": ".memory-item p",
+          "value": "calc(11px * var(--font-scale))"
+        },
+        {
+          "selector": ".memory-source",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-summary-head strong",
+          "value": "14px"
+        },
+        {
+          "selector": ".memory-summary-head span",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-summary-section h3",
+          "value": "15px"
+        },
+        {
+          "selector": ".memory-summary-section p",
+          "value": "12px"
+        },
+        {
+          "selector": ".memory-hero-top",
+          "value": "11px"
+        },
+        {
+          "selector": ".memory-sample-badge",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-hero-number",
+          "value": "34px"
+        },
+        {
+          "selector": ".memory-hero-number small",
+          "value": "11px"
+        },
+        {
+          "selector": ".memory-stat span",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-stat strong",
+          "value": "17px"
+        },
+        {
+          "selector": ".memory-hero-foot",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-section-head strong",
+          "value": "13px"
+        },
+        {
+          "selector": ".memory-section-head span",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-section-head button",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-entry-content",
+          "value": "12px"
+        },
+        {
+          "selector": ".memory-entry-chev",
+          "value": "18px"
+        },
+        {
+          "selector": ".memory-badge",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-keywords",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-meta",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-action",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-search input",
+          "value": "12px"
+        },
+        {
+          "selector": ".memory-search button",
+          "value": "15px"
+        },
+        {
+          "selector": ".memory-chip",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-empty strong",
+          "value": "13px"
+        },
+        {
+          "selector": ".memory-empty p",
+          "value": "11px"
+        },
+        {
+          "selector": ".memory-note",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-write-head",
+          "value": "11px"
+        },
+        {
+          "selector": ".memory-write-head span",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-write-row p",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-write-row small",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-profile-hero strong",
+          "value": "24px"
+        },
+        {
+          "selector": ".memory-profile-hero p",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-detail-content",
+          "value": "16px"
+        },
+        {
+          "selector": ".memory-detail-notice strong",
+          "value": "11px"
+        },
+        {
+          "selector": ".memory-detail-notice p",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-detail-row",
+          "value": "10px"
+        },
+        {
+          "selector": ".memory-quote p",
+          "value": "11px"
+        },
+        {
+          "selector": ".memory-quote small",
+          "value": "9px"
+        },
+        {
+          "selector": ".memory-correct-input",
+          "value": "12px"
+        },
+        {
+          "selector": ".memory-confirm-copy",
+          "value": "12px"
+        },
+        {
+          "selector": ".model-option strong",
+          "value": "12px"
+        },
+        {
+          "selector": ".model-option small",
+          "value": "9px"
+        },
+        {
+          "selector": ".model-field > span",
+          "value": "12px"
+        },
+        {
+          "selector": ".model-field input, .model-field select",
+          "value": "13px"
+        },
+        {
+          "selector": ".model-choice-copy strong",
+          "value": "13px"
+        },
+        {
+          "selector": ".model-choice-copy small",
+          "value": "10px"
+        },
+        {
+          "selector": ".supplier-icon",
+          "value": "11px"
+        },
+        {
+          "selector": ".supplier-name",
+          "value": "13px"
+        },
+        {
+          "selector": ".model-test-copy strong",
+          "value": "13px"
+        },
+        {
+          "selector": ".model-test-copy small",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-health-copy strong",
+          "value": "14px"
+        },
+        {
+          "selector": ".monitor-health-copy small",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-badge",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-stat-head strong",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-stat-value strong",
+          "value": "22px"
+        },
+        {
+          "selector": ".monitor-stat-value span",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-stat-metrics span",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-card-head h3",
+          "value": "13px"
+        },
+        {
+          "selector": ".monitor-card-head > span",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-legend",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-trace-main strong",
+          "value": "12px"
+        },
+        {
+          "selector": ".monitor-trace-main small",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-trace-meta",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-trace-meta small",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-level",
+          "value": "8px"
+        },
+        {
+          "selector": ".monitor-event-main strong",
+          "value": "11px"
+        },
+        {
+          "selector": ".monitor-event-main small",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-event-time",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-health-list .setting-row",
+          "value": "11px"
+        },
+        {
+          "selector": ".monitor-note",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-detail-hero strong",
+          "value": "14px"
+        },
+        {
+          "selector": ".monitor-detail-hero small",
+          "value": "10px"
+        },
+        {
+          "selector": ".monitor-detail-grid small",
+          "value": "9px"
+        },
+        {
+          "selector": ".monitor-detail-grid strong",
+          "value": "13px"
+        },
+        {
+          "selector": ".monitor-stage",
+          "value": "11px"
+        },
+        {
+          "selector": ".monitor-stage b",
+          "value": "12px"
+        },
+        {
+          "selector": ".system-connections-head strong",
+          "value": "14px"
+        },
+        {
+          "selector": ".system-connections-head small",
+          "value": "10px"
+        },
+        {
+          "selector": ".connection-main strong",
+          "value": "13px"
+        },
+        {
+          "selector": ".connection-main small",
+          "value": "10px"
+        },
+        {
+          "selector": ".connection-state",
+          "value": "10px"
+        },
+        {
+          "selector": ".connection-connect",
+          "value": "10px"
+        },
+        {
+          "selector": ".connection-detail h2",
+          "value": "19px"
+        },
+        {
+          "selector": ".connection-detail-status",
+          "value": "10px"
+        },
+        {
+          "selector": ".connection-detail p",
+          "value": "12px"
+        },
+        {
+          "selector": ".app-tag",
+          "value": "9px"
+        },
+        {
+          "selector": ".tool-tag",
+          "value": "9px"
+        },
+        {
+          "selector": ".connect-inline",
+          "value": "10px"
+        },
+        {
+          "selector": ".kb-tool",
+          "value": "11px"
+        },
+        {
+          "selector": ".kb-tool.kb-logo",
+          "value": "15px"
+        },
+        {
+          "selector": ".kb-tool.kb-collapse",
+          "value": "16px"
+        },
+        {
+          "selector": ".key",
+          "value": "14px"
+        },
+        {
+          "selector": ".key.fn",
+          "value": "12px"
+        },
+        {
+          "selector": ".key.space",
+          "value": "11px"
+        },
+        {
+          "selector": ".key.lang",
+          "value": "10px"
+        },
+        {
+          "selector": ".key-row.kb-bottom .key",
+          "value": "15px"
+        },
+        {
+          "selector": ".toast",
+          "value": "11px"
+        }
+      ]
+    },
+    "lineHeights": {
+      "line-height": [
+        {
+          "selector": ".bubble",
+          "value": "1.68"
+        },
+        {
+          "selector": ".tool-detail",
+          "value": "1.65"
+        },
+        {
+          "selector": ".memory-inline p",
+          "value": "1.6"
+        },
+        {
+          "selector": ".composer textarea",
+          "value": "1.5"
+        },
+        {
+          "selector": ".attach-input-row textarea",
+          "value": "1.45"
+        },
+        {
+          "selector": ".greeting h1",
+          "value": "1.2"
+        },
+        {
+          "selector": ".file-card .file-main strong",
+          "value": "1.4"
+        },
+        {
+          "selector": ".action-note",
+          "value": "1.6"
+        },
+        {
+          "selector": ".custom-prompt-card p",
+          "value": "1.6"
+        },
+        {
+          "selector": ".custom-prompt-card textarea",
+          "value": "1.6"
+        },
+        {
+          "selector": ".about-card p",
+          "value": "1.7"
+        },
+        {
+          "selector": ".memory-item p",
+          "value": "1.6"
+        },
+        {
+          "selector": ".memory-summary-section h3",
+          "value": "1.4"
+        },
+        {
+          "selector": ".memory-summary-section p",
+          "value": "1.8"
+        },
+        {
+          "selector": ".memory-hero-number",
+          "value": "1"
+        },
+        {
+          "selector": ".memory-hero-foot",
+          "value": "1.5"
+        },
+        {
+          "selector": ".memory-entry-content",
+          "value": "1.55"
+        },
+        {
+          "selector": ".memory-entry-chev",
+          "value": "1"
+        },
+        {
+          "selector": ".memory-empty p",
+          "value": "1.6"
+        },
+        {
+          "selector": ".memory-note",
+          "value": "1.65"
+        },
+        {
+          "selector": ".memory-write-row p",
+          "value": "1.55"
+        },
+        {
+          "selector": ".memory-profile-hero p",
+          "value": "1.6"
+        },
+        {
+          "selector": ".memory-detail-content",
+          "value": "1.55"
+        },
+        {
+          "selector": ".memory-detail-notice p",
+          "value": "1.6"
+        },
+        {
+          "selector": ".memory-quote p",
+          "value": "1.6"
+        },
+        {
+          "selector": ".memory-correct-input",
+          "value": "1.6"
+        },
+        {
+          "selector": ".memory-confirm-copy",
+          "value": "1.7"
+        },
+        {
+          "selector": ".model-choice-copy small",
+          "value": "1.4"
+        },
+        {
+          "selector": ".monitor-event-main small",
+          "value": "1.45"
+        },
+        {
+          "selector": ".monitor-note",
+          "value": "1.55"
+        },
+        {
+          "selector": ".connection-main small",
+          "value": "1.45"
+        },
+        {
+          "selector": ".connection-detail p",
+          "value": "1.75"
+        },
+        {
+          "selector": ".app-tag",
+          "value": "1.3"
+        },
+        {
+          "selector": ".tool-tag",
+          "value": "1.3"
+        },
+        {
+          "selector": ".key.lang",
+          "value": "1.05"
+        }
+      ]
+    },
+    "fontWeights": {
+      "font-weight": [
+        {
+          "selector": ".preview-tools button",
+          "value": "700"
+        },
+        {
+          "selector": ".statusbar",
+          "value": "750"
+        },
+        {
+          "selector": ".drawer-group-label",
+          "value": "600"
+        },
+        {
+          "selector": ".history-main strong",
+          "value": "600"
+        },
+        {
+          "selector": ".identity-name",
+          "value": "600"
+        },
+        {
+          "selector": ".memory-title",
+          "value": "750"
+        },
+        {
+          "selector": ".small-btn",
+          "value": "700"
+        },
+        {
+          "selector": ".attach-card",
+          "value": "750"
+        },
+        {
+          "selector": ".attach-recent h3",
+          "value": "700"
+        },
+        {
+          "selector": ".greeting h1",
+          "value": "780"
+        },
+        {
+          "selector": ".entry-card",
+          "value": "750"
+        },
+        {
+          "selector": ".section-head h2",
+          "value": "750"
+        },
+        {
+          "selector": ".quick",
+          "value": "700"
+        },
+        {
+          "selector": ".recent-title",
+          "value": "700"
+        },
+        {
+          "selector": ".agent-badge",
+          "value": "800"
+        },
+        {
+          "selector": ".status",
+          "value": "700"
+        },
+        {
+          "selector": ".upload",
+          "value": "750"
+        },
+        {
+          "selector": ".file-icon",
+          "value": "800"
+        },
+        {
+          "selector": ".wallpaper-name",
+          "value": "650"
+        },
+        {
+          "selector": ".wallpaper-option[aria-pressed=\"true\"] .wallpaper-name",
+          "value": "750"
+        },
+        {
+          "selector": ".setting-label",
+          "value": "700"
+        },
+        {
+          "selector": ".device-main strong",
+          "value": "650"
+        },
+        {
+          "selector": ".device-popover",
+          "value": "650"
+        },
+        {
+          "selector": ".device-warn",
+          "value": "800"
+        },
+        {
+          "selector": ".profile-avatar",
+          "value": "800"
+        },
+        {
+          "selector": ".custom-prompt-field > span",
+          "value": "700"
+        },
+        {
+          "selector": ".segment button.active",
+          "value": "750"
+        },
+        {
+          "selector": ".memory-type",
+          "value": "700"
+        },
+        {
+          "selector": ".memory-summary-head span",
+          "value": "700"
+        },
+        {
+          "selector": ".memory-hero-top",
+          "value": "700"
+        },
+        {
+          "selector": ".memory-hero-number",
+          "value": "800"
+        },
+        {
+          "selector": ".memory-hero-number small",
+          "value": "650"
+        },
+        {
+          "selector": ".memory-entry-content",
+          "value": "700"
+        },
+        {
+          "selector": ".memory-badge",
+          "value": "700"
+        },
+        {
+          "selector": ".memory-action",
+          "value": "700"
+        },
+        {
+          "selector": ".memory-chip.active",
+          "value": "700"
+        },
+        {
+          "selector": ".memory-write-head",
+          "value": "750"
+        },
+        {
+          "selector": ".memory-write-head span",
+          "value": "500"
+        },
+        {
+          "selector": ".memory-detail-content",
+          "value": "750"
+        },
+        {
+          "selector": ".memory-detail-row b",
+          "value": "650"
+        },
+        {
+          "selector": ".model-field > span",
+          "value": "650"
+        },
+        {
+          "selector": ".supplier-icon",
+          "value": "800"
+        },
+        {
+          "selector": ".supplier-name",
+          "value": "650"
+        },
+        {
+          "selector": ".monitor-badge",
+          "value": "700"
+        },
+        {
+          "selector": ".monitor-stat-metrics b",
+          "value": "650"
+        },
+        {
+          "selector": ".monitor-level",
+          "value": "750"
+        },
+        {
+          "selector": ".connection-connect",
+          "value": "750"
+        },
+        {
+          "selector": ".app-tag",
+          "value": "750"
+        },
+        {
+          "selector": ".tool-tag",
+          "value": "750"
+        },
+        {
+          "selector": ".connect-inline",
+          "value": "750"
+        },
+        {
+          "selector": ".kb-tool",
+          "value": "750"
+        },
+        {
+          "selector": ".key",
+          "value": "650"
+        },
+        {
+          "selector": ".key.space",
+          "value": "500"
+        }
+      ]
+    }
+  },
+  "tokenCount": 887,
+  "tokenCountBreakdown": {
+    "themeCustomProperties": 32,
+    "accentColors": 6,
+    "fontScaleLevels": 3,
+    "wallpapers": 4,
+    "borderRadiusDeclarations": 136,
+    "spacingDeclarations": 340,
+    "keySizeSelectors": 34,
+    "durationDeclarations": 2,
+    "timingFunctionDeclarations": 0,
+    "transitionOrAnimationDeclarations": 21,
+    "keyframes": 7,
+    "iconDefaults": 6,
+    "fixedFontSizeDeclarations": 170,
+    "lineHeightDeclarations": 35,
+    "fontWeightDeclarations": 53,
+    "additionalComponentCustomProperties": 38
+  },
+  "notes": [
+    "CSS values are retained exactly as declared; no normalization or inferred values.",
+    "dark does not redeclare --font or --font-scale; both inherit from :root.",
+    "Wallpaper default layer background is var(--bg); its preview uses the separate default preview gradient.",
+    "Spacing and radius inventories include every declaration in the source stylesheet, including media-query overrides.",
+    "tokenCount is the sum of tokenCountBreakdown values; selector occurrences count as separate declaration records."
+  ]
+}

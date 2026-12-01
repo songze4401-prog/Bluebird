@@ -1,0 +1,49 @@
+{
+  "verified": true,
+  "original_workspace_status_unchanged": true,
+  "new_untracked_entry_allowed": "?? artifacts/",
+  "workspace_snapshot_file_count": 23,
+  "workspace_snapshot_hash_mismatches": [],
+  "reference_checks": {
+    "bluebird-main-v9-polish.html": {
+      "source_sha256": "301a1a0f111ef348cb26cc432b1ae64724909fd061a2c443f54c599e549977f8",
+      "frozen_sha256": "301a1a0f111ef348cb26cc432b1ae64724909fd061a2c443f54c599e549977f8"
+    },
+    "bluebird-chat-demo-9x16.jpg": {
+      "source_sha256": "4a4d33e341de52d57e21175f3127a75a39c1f09a08df98c418af633f2a4c332d",
+      "frozen_sha256": "4a4d33e341de52d57e21175f3127a75a39c1f09a08df98c418af633f2a4c332d"
+    }
+  },
+  "acceptance_coordinate": {
+    "device_viewport": {
+      "width": 390,
+      "height": 844,
+      "unit": "dp"
+    },
+    "template_phone": {
+      "width": 390,
+      "height": 824,
+      "border": 8,
+      "border_radius": 44,
+      "content_width": 374,
+      "content_height": 808,
+      "unit": "css px"
+    },
+    "mapping": {
+      "exclude_from_app_ui": [
+        "browser background",
+        "phone bezel",
+        "phone shadow"
+      ],
+      "content_area": {
+        "width": 374,
+        "height": 808
+      },
+      "safe_area": {
+        "top": 18,
+        "bottom": 18
+      },
+      "rule": "Use one fixed 390x844 logical viewport; do not scale each screen independently."
+    }
+  }
+}
