@@ -26,3 +26,6 @@ artifacts/v9-freeze/workspace-snapshot/
 artifacts/v9-preview/capture-parity.mjs
 artifacts/v9-preview/capture-parity-playwright.mjs
 artifacts/v9-preview/compare-parity-playwright.mjs
+
+# v9 接线验证用的真实数据副本（含个人记忆/会话），仅本地，绝不入库
+artifacts/v9-preview/test-data/
