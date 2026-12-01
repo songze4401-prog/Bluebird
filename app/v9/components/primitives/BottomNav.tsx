@@ -14,7 +14,7 @@ export function V9BottomNav() {
   useEffect(() => {
     Animated.timing(progress, {
       toValue: hidden ? 0 : 1,
-      duration: hidden ? 200 : V9_DURATIONS.slide,
+      duration: hidden ? V9_DURATIONS.navHide : V9_DURATIONS.slide,
       useNativeDriver: Platform.OS !== 'web',
     }).start();
   }, [hidden, progress]);

@@ -44,7 +44,7 @@ export function V9Shell({
         <View
           testID="v9-status-dim"
           pointerEvents="none"
-          style={[styles.statusDim, { height: insets.top + 30 }]}
+          style={[styles.statusDim, { height: insets.top + V9_SIZES.statusBar }]}
         />
       )}
       {overlay}

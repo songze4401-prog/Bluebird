@@ -3,6 +3,7 @@ import { registerRootComponent } from 'expo';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { V9Root } from './app/v9/V9Root';
+import { V9ErrorBoundary } from './app/v9/components/primitives/ErrorBoundary';
 import { ChatScreen } from './app/v9/screens/ChatScreen';
 import { TasksScreen } from './app/v9/screens/TasksScreen';
 import { WorkspaceFilesScreen } from './app/v9/screens/WorkspaceFilesScreen';
@@ -23,9 +24,13 @@ function renderPage(id: V9MainPageId) {
 
 function Root() {
   return React.createElement(
-    SafeAreaProvider,
+    V9ErrorBoundary,
     null,
-    React.createElement(V9Root, { renderPage })
+    React.createElement(
+      SafeAreaProvider,
+      null,
+      React.createElement(V9Root, { renderPage })
+    )
   );
 }
 

@@ -148,6 +148,7 @@ export const V9_SIZES = {
 
 export const V9_DURATIONS = {
   drawer: 280,
+  navHide: 200,
   slide: 260,
   reveal: 220,
   preview: 220,
