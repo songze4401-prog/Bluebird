@@ -1,0 +1,101 @@
+{
+  "schemaVersion": "1.0",
+  "source": {
+    "path": "C:\\Users\\Administrator\\Documents\\Qoder\\2026-10-27\\975cfd2c\\Bluebird\\artifacts\\v9-freeze\\reference\\bluebird-main-v9-polish.html",
+    "sha256": "301a1a0f111ef348cb26cc432b1ae64724909fd061a2c443f54c599e549977f8",
+    "sizeBytes": 209810,
+    "lastModifiedUtc": "2026-11-29T17:23:23.573509+00:00"
+  },
+  "outputs": {
+    "designTokens": "C:\\Users\\Administrator\\Documents\\Qoder\\2026-10-27\\975cfd2c\\Bluebird\\artifacts\\v9-freeze\\extracted\\design-tokens.json",
+    "icons": "C:\\Users\\Administrator\\Documents\\Qoder\\2026-10-27\\975cfd2c\\Bluebird\\artifacts\\v9-freeze\\extracted\\icons.json",
+    "report": "C:\\Users\\Administrator\\Documents\\Qoder\\2026-10-27\\975cfd2c\\Bluebird\\artifacts\\v9-freeze\\extracted\\extraction-report.json",
+    "designTokensSha256": "b5f231841a006dbef28e525b15be6a6bebb46bc7c3010d4497e9bd8a13886c4e",
+    "iconsSha256": "6b2195ba97fae4aa4d779fb59d2680d123afb7630dc6b62f4b0071335d88aaf0"
+  },
+  "counts": {
+    "iconCount": 58,
+    "symbolCount": 58,
+    "tokenCount": 887,
+    "rootCustomPropertyCount": 17,
+    "darkCustomPropertyCount": 15,
+    "accentColorCount": 6,
+    "fontScaleLevelCount": 3,
+    "wallpaperCount": 4,
+    "distinctConcreteIconReferenceCount": 33,
+    "unresolvedIconReferenceCount": 0,
+    "symbolsWithExtraAttributes": 0
+  },
+  "tokenCountBreakdown": {
+    "themeCustomProperties": 32,
+    "accentColors": 6,
+    "fontScaleLevels": 3,
+    "wallpapers": 4,
+    "borderRadiusDeclarations": 136,
+    "spacingDeclarations": 340,
+    "keySizeSelectors": 34,
+    "durationDeclarations": 2,
+    "timingFunctionDeclarations": 0,
+    "transitionOrAnimationDeclarations": 21,
+    "keyframes": 7,
+    "iconDefaults": 6,
+    "fixedFontSizeDeclarations": 170,
+    "lineHeightDeclarations": 35,
+    "fontWeightDeclarations": 53,
+    "additionalComponentCustomProperties": 38
+  },
+  "extractionMethod": {
+    "mode": "Read-only source scan; deterministic local extraction; source not modified.",
+    "sourceHash": "SHA-256 over the original source bytes before extraction.",
+    "css": "First <style> block; comments removed only in the parsing copy. Rules split on braces and semicolons; declaration values and selector text retained without value normalization.",
+    "themeTokens": "All custom properties in exact :root and [data-theme=\"dark\"] rules, plus categorized colors, shadows and typography.",
+    "accents": "Six swatch buttons from static HTML before <script>; values from data-accent and inline style, labels from aria-label. The same six buttons also occur in a JavaScript template string and were not double-counted.",
+    "fontScales": "Array literal const fonts; values cross-checked against click-handler scales object.",
+    "wallpapers": "Exact .wallpaper-layer and .wallpaper-preview rules for default/deep/light/custom, plus runtime labels and custom URL behavior.",
+    "icons": "Every <symbol> in document order via case-insensitive raw regex; attributes parsed from the original start tag; inner is the exact substring between start and closing tags, with no reserialization.",
+    "iconKeyConvention": "The source registry helper is icon(name) => <use href=\"#i-${name}\">; therefore JSON keys strip only the leading i- from symbol ids.",
+    "symbolValidation": "Python HTMLParser independently enumerated symbol ids in document order and matched the raw extraction order.",
+    "referenceValidation": "All 33 distinct concrete href=\"#i-...\" references resolve to extracted symbols; the helper template placeholder ${name} is not a concrete reference.",
+    "counting": "tokenCount is the arithmetic sum of tokenCountBreakdown. Each selector occurrence is a declaration record; this is not a count of unique CSS values.",
+    "serialization": "UTF-8 JSON, 2-space indentation, original key/declaration order, trailing newline."
+  },
+  "validation": {
+    "expectedIconCount": 58,
+    "actualIconCount": 58,
+    "uniqueIconKeys": 58,
+    "expectedAccentCount": 6,
+    "actualAccentCount": 6,
+    "expectedFontScaleCount": 3,
+    "actualFontScaleCount": 3,
+    "expectedWallpaperCount": 4,
+    "actualWallpaperCount": 4,
+    "allChecksPassed": true
+  },
+  "parseWarnings": [
+    {
+      "type": "undefinedCssVariableReference",
+      "variables": [
+        "--attach-h",
+        "--muted",
+        "--overlap",
+        "--plate-h"
+      ],
+      "detail": "Referenced by CSS but never declared in the source stylesheet. Values were not inferred or added."
+    },
+    {
+      "type": "symbolAttributes",
+      "detail": "No symbol-level attributes other than id and viewBox were found. Child-element attributes such as fill=\"currentColor\" and stroke=\"none\" on i-github are preserved verbatim inside inner."
+    }
+  ],
+  "parseErrors": [],
+  "scope": {
+    "sourceModified": false,
+    "sourceCodeModified": false,
+    "filesCreated": [
+      "C:\\Users\\Administrator\\Documents\\Qoder\\2026-10-27\\975cfd2c\\Bluebird\\artifacts\\v9-freeze\\extracted\\design-tokens.json",
+      "C:\\Users\\Administrator\\Documents\\Qoder\\2026-10-27\\975cfd2c\\Bluebird\\artifacts\\v9-freeze\\extracted\\icons.json",
+      "C:\\Users\\Administrator\\Documents\\Qoder\\2026-10-27\\975cfd2c\\Bluebird\\artifacts\\v9-freeze\\extracted\\extraction-report.json"
+    ],
+    "note": "The request initially says two JSON files but item 3 explicitly requires extraction-report.json; all three explicitly requested JSON artifacts were created and no other files were written."
+  }
+}

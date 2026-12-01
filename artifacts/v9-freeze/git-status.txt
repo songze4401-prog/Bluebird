@@ -1,0 +1,23 @@
+ M app/BluebirdApp.tsx
+ M app/ChatScreen.tsx
+ M app/SettingsScreen.tsx
+ M app/WorkspaceFilesScreen.tsx
+ M app/ui-state.tsx
+ M components/IdentityHeader.tsx
+ M components/SheetScaffold.tsx
+ M components/V7Icons.tsx
+ M data/ui-contract.ts
+ M package-lock.json
+ M package.json
+ M tests/unit/ui-v7-attachments.test.tsx
+ M tests/unit/ui-v7-chat-render.test.tsx
+ M tests/unit/ui-v7-smoke.test.tsx
+?? app/TasksScreen.tsx
+?? app/V9SettingsScreen.tsx
+?? components/HistoryDrawer.tsx
+?? tests/unit/ui-v8-chat-history.test.tsx
+?? tests/unit/ui-v8-history-drawer.test.tsx
+?? tests/unit/ui-v8-settings.test.tsx
+?? tests/unit/ui-v9-settings.test.tsx
+?? tests/unit/ui-v9-tasks.test.tsx
+?? tests/unit/workspace-files-screen.test.tsx
