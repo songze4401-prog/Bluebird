@@ -1,0 +1,235 @@
+/// <reference types="jest" />
+
+import React from 'react';
+import { Animated, StyleSheet } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
+
+import { ChatScreen } from '../../app/v9/screens/ChatScreen';
+import { V9Toast } from '../../app/v9/components/primitives/Toast';
+import { V9Provider } from '../../app/v9/V9Provider';
+
+jest.mock('react-native-safe-area-context', () =>
+  jest.requireActual('react-native-safe-area-context/jest/mock').default
+);
+
+async function renderChat() {
+  return render(
+    <V9Provider>
+      <ChatScreen />
+      <V9Toast />
+    </V9Provider>
+  );
+}
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.spyOn(Animated, 'timing').mockImplementation(() => ({
+    start: (callback?: (result: { finished: boolean }) => void) =>
+      callback?.({ finished: true }),
+    stop: () => undefined,
+    reset: () => undefined,
+  }) as ReturnType<typeof Animated.timing>);
+});
+
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
+
+describe('v9 聊天主页面', () => {
+  it('默认渲染头部、10 条消息、工具标签和输入区', async () => {
+    const utils = await renderChat();
+
+    expect(utils.getByTestId('chat:header')).toBeTruthy();
+    expect(utils.getByTestId('chat:avatar')).toBeTruthy();
+    expect(utils.getByTestId('chat:history-button')).toBeTruthy();
+    expect(utils.getByTestId('chat:new-chat-button')).toBeTruthy();
+    expect(utils.getAllByTestId(/chat:message:/)).toHaveLength(10);
+    expect(utils.getByText('把这次 UI 打磨的改动整理一下。')).toBeTruthy();
+    expect(utils.getByText('已核对 8 个界面区域')).toBeTruthy();
+    expect(utils.getByText('已整理 3 个分组')).toBeTruthy();
+    expect(utils.getByTestId('chat:input')).toBeTruthy();
+    expect(utils.getByTestId('chat:send-button')).toBeTruthy();
+  });
+
+  it('历史抽屉按 280ms 同步平移，关闭动画结束后卸载', async () => {
+    const utils = await renderChat();
+
+    await fireEvent.press(utils.getByTestId('chat:history-button'));
+    expect(utils.getByTestId('chat:history-drawer')).toBeTruthy();
+    expect(Animated.timing).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      toValue: 1,
+      duration: 280,
+    }));
+
+    await fireEvent.press(utils.getByTestId('chat:history-scrim'));
+    expect(Animated.timing).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({
+      toValue: 0,
+      duration: 280,
+    }));
+    expect(utils.queryByTestId('chat:history-drawer')).toBeNull();
+  });
+
+  it('输入框保持 36px 起始高度并按内容增长', async () => {
+    const utils = await renderChat();
+    const input = utils.getByTestId('chat:input');
+
+    expect(StyleSheet.flatten(input.props.style).height).toBe(36);
+    expect(StyleSheet.flatten(utils.getByTestId('chat:composer-pill').props.style)).toMatchObject({
+      height: 49,
+      width: '100%',
+      shadowColor: '#151715',
+    });
+    await fireEvent(input, 'contentSizeChange', {
+      nativeEvent: { contentSize: { height: 88 } },
+    });
+    expect(StyleSheet.flatten(utils.getByTestId('chat:input').props.style).height).toBe(36);
+
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '测试');
+    await fireEvent(utils.getByTestId('chat:input'), 'contentSizeChange', {
+      nativeEvent: { contentSize: { height: 63 } },
+    });
+    expect(StyleSheet.flatten(utils.getByTestId('chat:input').props.style).height).toBe(79);
+    expect(StyleSheet.flatten(utils.getByTestId('chat:composer-pill').props.style).height).toBe(92);
+  });
+
+  it('发送文本后先显示用户消息和发送态，再显示演示回复', async () => {
+    const utils = await renderChat();
+
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '你好');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+
+    expect(utils.getByText('你好')).toBeTruthy();
+    expect(utils.getByTestId('chat:typing')).toBeTruthy();
+
+    await act(async () => {
+      jest.advanceTimersByTime(1000);
+    });
+    expect(utils.queryByTestId('chat:typing')).toBeNull();
+  });
+
+  it('添加图片不弹 Toast，并显示待发送图片', async () => {
+    const utils = await renderChat();
+
+    await fireEvent.press(utils.getByTestId('chat:attach-button'));
+    expect(utils.getByTestId('chat:attachment-sheet')).toBeTruthy();
+    await fireEvent.press(utils.getByTestId('chat:attach-action:image'));
+
+    expect(utils.getByTestId('chat:pending-attachment:0')).toBeTruthy();
+    expect(utils.queryByTestId('v9-toast')).toBeNull();
+  });
+
+  it('待发送图片可打开圆角预览，点击遮罩关闭', async () => {
+    const utils = await renderChat();
+
+    await fireEvent.press(utils.getByTestId('chat:attach-button'));
+    await fireEvent.press(utils.getByTestId('chat:attach-action:image'));
+    await fireEvent.press(utils.getByTestId('chat:pending-image:0'));
+
+    expect(utils.getByTestId('chat:image-preview')).toBeTruthy();
+    expect(utils.getByTestId('chat:image-preview-scrim')).toBeTruthy();
+    expect(utils.queryByText('关闭')).toBeNull();
+
+    await fireEvent.press(utils.getByTestId('chat:image-preview-scrim'));
+    expect(utils.queryByTestId('chat:image-preview')).toBeNull();
+  });
+
+  it('长按用户消息打开消息操作', async () => {
+    const utils = await renderChat();
+
+    await fireEvent(utils.getByTestId('chat:message:m-user-1'), 'longPress');
+    expect(utils.getByTestId('chat:message-actions')).toBeTruthy();
+    expect(utils.getByText('复制文字')).toBeTruthy();
+    expect(utils.getByText('撤回这条消息')).toBeTruthy();
+  });
+
+  it('新对话清空默认消息并显示问候', async () => {
+    const utils = await renderChat();
+
+    await fireEvent.press(utils.getByTestId('chat:new-chat-button'));
+    expect(utils.queryByText('把这次 UI 打磨的改动整理一下。')).toBeNull();
+    expect(utils.getByTestId('chat:greeting')).toBeTruthy();
+  });
+
+  it('第二个工具标签仍切换第一个详情，保留冻结缺陷', async () => {
+    const utils = await renderChat();
+
+    await fireEvent.press(utils.getByTestId('chat:tool-badge:history-groups'));
+    expect(utils.getByTestId('chat:tool-detail:toolDetail')).toBeTruthy();
+    expect(utils.queryByTestId('chat:tool-detail:toolDetail2')).toBeNull();
+  });
+
+  it('图片-only 发送生成图片消息和固定回复', async () => {
+    const utils = await renderChat();
+
+    await fireEvent.press(utils.getByTestId('chat:attach-button'));
+    await fireEvent.press(utils.getByTestId('chat:attach-action:image'));
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+
+    expect(utils.getAllByTestId(/chat:sent-image:/).length).toBeGreaterThan(0);
+    expect(utils.getByTestId('chat:typing')).toBeTruthy();
+
+    await act(async () => {
+      jest.advanceTimersByTime(1200);
+    });
+    expect(utils.getByText(/收到，这是一张 9:16 竖图/)).toBeTruthy();
+  });
+
+  it('附件最多 4 个，超限时面板保持打开', async () => {
+    const utils = await renderChat();
+
+    for (let index = 0; index < 4; index += 1) {
+      await fireEvent.press(utils.getByTestId('chat:attach-button'));
+      await fireEvent.press(utils.getByTestId('chat:attach-action:camera'));
+    }
+    expect(utils.getAllByTestId(/chat:pending-attachment:/)).toHaveLength(4);
+
+    await fireEvent.press(utils.getByTestId('chat:attach-button'));
+    await fireEvent.press(utils.getByTestId('chat:attach-action:camera'));
+    expect(utils.getAllByTestId(/chat:pending-attachment:/)).toHaveLength(4);
+    expect(utils.getByTestId('chat:attachment-sheet')).toBeTruthy();
+  });
+
+  it('停止生成会删除部分回复并恢复发送按钮', async () => {
+    const utils = await renderChat();
+
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '你好');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+    await act(async () => {
+      jest.advanceTimersByTime(1100);
+    });
+    expect(utils.getByTestId('chat:send-button').props.accessibilityLabel).toBe('停止');
+
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+    expect(utils.getByTestId('chat:send-button').props.accessibilityLabel).toBe('发送');
+    expect(utils.queryByText('我在。有什么要我处理的？')).toBeNull();
+  });
+
+  it('撤回用户消息不级联删除助手回复', async () => {
+    const utils = await renderChat();
+
+    await fireEvent(utils.getByTestId('chat:message:m-user-1'), 'longPress');
+    await fireEvent.press(utils.getByTestId('chat:message-action:recall'));
+    await fireEvent.press(utils.getByTestId('chat:recall-confirm-button'));
+
+    expect(utils.queryByTestId('chat:message:m-user-1')).toBeNull();
+    expect(utils.getByTestId('chat:message:m-assistant-1')).toBeTruthy();
+  });
+
+  it('隐藏助手回复后直接移除该消息', async () => {
+    const utils = await renderChat();
+
+    await fireEvent(utils.getByTestId('chat:message:m-assistant-3'), 'longPress');
+    await fireEvent.press(utils.getByTestId('chat:message-action:hide'));
+    expect(utils.queryByTestId('chat:message:m-assistant-3')).toBeNull();
+  });
+
+  it('历史按钮打开 3 组 5 条对话抽屉', async () => {
+    const utils = await renderChat();
+
+    await fireEvent.press(utils.getByTestId('chat:history-button'));
+    expect(utils.getByTestId('chat:history-drawer')).toBeTruthy();
+    expect(utils.getAllByTestId(/chat:history-item:/)).toHaveLength(5);
+  });
+});

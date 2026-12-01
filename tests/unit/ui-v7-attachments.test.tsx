@@ -77,8 +77,8 @@ describe('v7 附件入口（真实上传通道）', () => {
     const utils = await renderAttachments(makeAttachments({ pickImage }));
 
     await fireEvent.press(utils.getByLabelText('更多选项'));
-    // 面板状态在 act 之后才落地：等指针事件放行再点「图片」
-    await waitFor(() => expect(utils.getByLabelText('关闭加号面板')).toBeTruthy());
+    // 面板状态在 act 之后才落地：等实际面板内容出现再点「图片」
+    await waitFor(() => expect(utils.getByText('拍照')).toBeTruthy());
     await fireEvent.press(utils.getByLabelText('图片'));
 
     await waitFor(() => expect(pickImage).toHaveBeenCalledWith('album'));
