@@ -18,30 +18,19 @@ const completedAnimation = {
 } as ReturnType<typeof Animated.timing>;
 jest.spyOn(Animated, 'timing').mockImplementation(() => completedAnimation);
 
-const NOW = new Date('2026-11-29T12:00:00.000Z');
+// 组件内部按真实当天分组，测试日期必须相对运行当天生成，
+// 硬编码日期会随日期推移落到"更早"分组导致断言失效。
+const NOW = new Date();
+const at = (daysAgo: number) => {
+  const d = new Date(NOW);
+  d.setDate(d.getDate() - daysAgo);
+  return d.toISOString();
+};
 
 const SESSIONS: SessionMeta[] = [
-  {
-    id: 'today',
-    title: '今天的会话',
-    createdAt: '2026-11-29T01:00:00.000Z',
-    updatedAt: '2026-11-29T02:00:00.000Z',
-    messageCount: 3,
-  },
-  {
-    id: 'yesterday',
-    title: '昨天的会话',
-    createdAt: '2026-11-28T01:00:00.000Z',
-    updatedAt: '2026-11-28T02:00:00.000Z',
-    messageCount: 1,
-  },
-  {
-    id: 'old',
-    title: '更早的会话',
-    createdAt: '2026-11-20T01:00:00.000Z',
-    updatedAt: '2026-11-20T02:00:00.000Z',
-    messageCount: 0,
-  },
+  { id: 'today', title: '今天的会话', createdAt: at(0), updatedAt: at(0), messageCount: 3 },
+  { id: 'yesterday', title: '昨天的会话', createdAt: at(1), updatedAt: at(1), messageCount: 1 },
+  { id: 'old', title: '更早的会话', createdAt: at(9), updatedAt: at(9), messageCount: 0 },
 ];
 
 async function renderDrawer(overrides: Partial<React.ComponentProps<typeof HistoryDrawer>> = {}) {
