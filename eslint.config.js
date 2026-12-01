@@ -21,7 +21,7 @@ module.exports = defineConfig([
   // 阶段 0 基线护栏 → 阶段 1 收口：禁止组件层直接调用 fetch。
   //
   // 演进过程：
-  //   阶段 0 设为 warn —— 旧壳 App.tsx + components/ 当时有 17 处历史调用，
+  //   阶段 0 设为 warn —— 当时的组件层有 17 处历史调用，
   //   设为 error 会立即产生 17 个错误、阻塞回归；warn 只做基线护栏。
   //   阶段 1 已把这 17 处全部收口到 lib/api/client（PR #24），组件层不再
   //   直接 fetch，因此本规则提升为 error：新代码一旦绕过网络层就立即失败。
