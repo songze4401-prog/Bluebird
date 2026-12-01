@@ -116,6 +116,7 @@ describe('v9 设计令牌', () => {
       drawer: 280,
       slide: 260,
       reveal: 220,
+      navHide: 200,
       toast: 2200,
     });
   });

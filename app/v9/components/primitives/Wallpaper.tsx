@@ -68,6 +68,8 @@ export function V9Wallpaper({
     return (
       <View
         testID={testID}
+        // backgroundImage 是 web-only CSS 属性，React Native 的 ViewStyle 类型里没有；
+        // 冻结模板在 web 上依赖它渲染渐变壁纸，因此这里显式双重断言绕过类型检查。
         style={[styles.fill, { backgroundImage: WEB_BACKGROUNDS[activeId] } as unknown as ViewStyle]}
       />
     );

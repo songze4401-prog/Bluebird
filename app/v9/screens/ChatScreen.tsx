@@ -27,6 +27,8 @@ type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-
 
 const TEMPLATE_KEYBOARD_SCROLL_OFFSET = 272;
 const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
+// 冻结模板 thread 顶部留白，避开状态栏和导航胶囊。
+const TEMPLATE_THREAD_TOP_PADDING = 128;
 
 export function ChatScreen() {
   const { colors, keyboardOpen, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast } = useV9();
@@ -66,7 +68,11 @@ export function ChatScreen() {
   const selectedMessage = messages.find((message) => message.id === selectedMessageId) ?? null;
 
   function schedule(callback: () => void, delay: number) {
-    const timer = setTimeout(callback, delay);
+    const timer = setTimeout(() => {
+      // 触发后从集合里移除，避免长会话中 timers 数组无界增长。
+      timers.current = timers.current.filter((item) => item !== timer);
+      callback();
+    }, delay);
     timers.current.push(timer);
     return timer;
   }
@@ -420,7 +426,7 @@ const styles = StyleSheet.create({
     ...FILL,
   },
   threadContent: {
-    paddingTop: 128,
+    paddingTop: TEMPLATE_THREAD_TOP_PADDING,
     paddingHorizontal: 18,
   },
   toolDetail: {

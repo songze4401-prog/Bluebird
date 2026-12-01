@@ -194,7 +194,7 @@ export function V9Provider({
     historyDrawerAnimation.current?.stop();
     const animation = Animated.timing(historyDrawerProgress, {
       toValue: historyDrawerOpen ? 1 : 0,
-      duration: 280,
+      duration: V9_DURATIONS.drawer,
       easing: Easing.bezier(0.2, 0.8, 0.2, 1),
       useNativeDriver: Platform.OS !== 'web',
     });
