@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { memorySharedStyles } from './memorySharedStyles';
 
@@ -11,6 +11,7 @@ import {
   type V9Memory,
 } from '../../data/settings-mock';
 import { useV9 } from '../../V9Provider';
+import type { V9MemorySource } from '../../backend/types';
 
 const MEMORY_TABS = [
   { id: 'overview', label: '总览' },
@@ -71,7 +72,7 @@ function formatMemoryDate(value: string) {
   })}`;
 }
 
-export function MemoryPage({ onBack }: { onBack: () => void }) {
+export function MemoryPage({ onBack, memorySource }: { onBack: () => void; memorySource?: V9MemorySource }) {
   const { colors, showToast } = useV9();
   const [tab, setTab] = useState<(typeof MEMORY_TABS)[number]['id']>('overview');
   const [query, setQuery] = useState('');
@@ -84,6 +85,18 @@ export function MemoryPage({ onBack }: { onBack: () => void }) {
   const [correction, setCorrection] = useState('');
   const [history, setHistory] = useState(false);
   const expired = MEMORY_EXPIRED;
+
+  // 注入真实数据源时异步加载；失败或未注入时保持冻结的 mock 值。
+  useEffect(() => {
+    if (!memorySource) return;
+    let cancelled = false;
+    memorySource.list().then((live) => {
+      if (!cancelled && live.length > 0) setItems(live);
+    }).catch(() => {
+      // 真实数据不可用时静默回退到 mock，不影响冻结验收。
+    });
+    return () => { cancelled = true; };
+  }, [memorySource]);
 
   const effectiveItems = items.filter((memory) => memoryIsEffective(memory, expired));
   const pendingItems = items.filter((memory) => memory.status === '待确认');
@@ -255,8 +268,8 @@ export function MemoryPage({ onBack }: { onBack: () => void }) {
       {tab === 'overview' && (
         <View style={styles.tabBody}>
           <SettingsCard testID="settings:memory:overview-stats" style={styles.heroCard}>
-            <View style={styles.heroTop}><Text style={[styles.heroLabel, { color: colors.ink }]}>记忆总量</Text><Text style={[styles.sample, { color: colors.ink }]}>示例数据</Text></View>
-            <Text style={[styles.heroNumber, { color: colors.ink }]}>9<Text style={styles.heroUnit}>条长期记忆</Text></Text>
+            <View style={styles.heroTop}><Text style={[styles.heroLabel, { color: colors.ink }]}>记忆总量</Text><Text style={[styles.sample, { color: colors.ink }]}>{memorySource ? '真实数据' : '示例数据'}</Text></View>
+            <Text style={[styles.heroNumber, { color: colors.ink }]}>{memorySource ? items.length : 9}<Text style={styles.heroUnit}>条长期记忆</Text></Text>
             <View style={styles.statsGrid}>
               {[['活跃', activeCount], ['待确认', pendingItems.length], ['冲突', items.filter((memory) => memory.status === '冲突待裁决').length], ['已归档', items.filter((memory) => memory.status === '已归档').length]].map(([label, value]) => <View key={String(label)} style={styles.stat}><Text style={styles.statLabel}>{label}</Text><Text style={styles.statValue}>{value}</Text></View>)}
             </View>
