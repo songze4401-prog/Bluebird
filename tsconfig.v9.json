@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "types": ["jest", "node", "react"],
+    "typeRoots": ["./node_modules/@types", "./node_modules"]
+  },
+  "include": [
+    "app/v9/**/*.ts",
+    "app/v9/**/*.tsx",
+    "tests/unit/ui-v9-rebuild-*.ts",
+    "tests/unit/ui-v9-rebuild-*.tsx"
+  ],
+  "exclude": ["artifacts/v9-freeze/workspace-snapshot"]
+}
