@@ -3,7 +3,7 @@
 // + 底部悬浮导航（黑 pill 高亮滑移）+ 设置弹层。
 // 进入默认落在聊天页（原型 openRecent：进入即回到最近一次对话）。
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Alert,
   Animated,
@@ -11,7 +11,6 @@ import {
   Keyboard,
   KeyboardAvoidingView,
   Pressable,
-  Text,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -20,10 +19,11 @@ import { StatusBar } from 'expo-status-bar';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { V7_SHADOWS } from './ui-theme';
+import type { ViewId } from '../data/ui-contract';
 import { UiStateProvider, useUi } from './ui-state';
-import { HomeScreen } from './HomeScreen';
 import { ChatScreen } from './ChatScreen';
-import { SettingsScreen } from './SettingsScreen';
+import { TasksScreen } from './TasksScreen';
+import { V9SettingsScreen } from './V9SettingsScreen';
 import { WorkspaceFilesScreen } from './WorkspaceFilesScreen';
 
 // 真实聊天链路：复用旧壳的全套 hooks（v7 壳只换皮不换逻辑）
@@ -39,57 +39,34 @@ import { useAttachments } from '../hooks/useAttachments';
 import { useBotResultStream } from '../hooks/useBotResultStream';
 import { NavIcon } from '../components/V7Icons';
 
-// ---- 底部导航单键：选中键展开到 66 显示文字，未选中收成 40 只留图标 ----
+const VIEW_ORDER: ViewId[] = ['chat', 'tasks', 'files', 'settings'];
+
+// ---- 底部导航单键：无文字、白底黑图标，选中态只加深图标 ----
 function NavTab(props: {
-  icon: 'home' | 'chat' | 'settings' | 'files';
+  icon: 'chat' | 'tasks' | 'files' | 'settings';
   label: string;
-  width: Animated.AnimatedInterpolation<number> | number;
-  labelWidth: Animated.AnimatedInterpolation<number> | number;
-  labelOpacity: Animated.AnimatedInterpolation<number> | number;
   onPress: () => void;
   active: boolean;
 }) {
   return (
-    <Animated.View style={{ width: props.width, height: 36, zIndex: 1 }}>
-      {/* 命中区必须铺满整个 tab：此前 onPress 挂在 Text 上，未选中标签宽度为 0，
-          可点区域只剩图标那一小块，真机上点「主页」经常点不中。 */}
-      <Pressable
-        onPress={props.onPress}
-        testID={`nav-tab-${props.icon}`}
-        accessibilityRole="button"
-        accessibilityLabel={props.label}
-        style={{
-          flex: 1,
-          flexDirection: 'row',
-          justifyContent: 'center',
-          alignItems: 'center',
-        }}
-      >
-        <NavIcon kind={props.icon} />
-        {/* 原型 .tb .lbl：未选中 max-width:0 + overflow:hidden，选中才展开 28px；
-            不用固定 gap，否则收起态的图标会被 5px 间隙顶偏、文字竖排换行 */}
-        <Animated.View
-          style={{
-            width: props.labelWidth,
-            overflow: 'hidden',
-            opacity: props.labelOpacity,
-          }}
-        >
-          <Text
-            numberOfLines={1}
-            style={{
-              paddingLeft: 5,
-              color: '#ffffff',
-              fontSize: 12,
-              fontWeight: '600',
-              opacity: props.active ? 1 : 0.6,
-            }}
-          >
-            {props.label}
-          </Text>
-        </Animated.View>
-      </Pressable>
-    </Animated.View>
+    <Pressable
+      onPress={props.onPress}
+      testID={`nav-tab-${props.icon}`}
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{ selected: props.active }}
+      style={{
+        flex: 1,
+        height: 36,
+        alignItems: 'center',
+        justifyContent: 'center',
+      }}
+    >
+      <NavIcon
+        kind={props.icon}
+        color={props.active ? '#151715' : 'rgba(21,23,21,0.45)'}
+      />
+    </Pressable>
   );
 }
 
@@ -97,11 +74,15 @@ function InnerShell() {
   const ui = useUi();
   const { width } = useWindowDimensions();
   const insets = useSafeAreaInsets();
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [nonFilesView, setNonFilesView] = useState<'home' | 'chat'>(ui.view === 'home' ? 'home' : 'chat');
-  const setScreenView = (view: 'home' | 'chat' | 'files') => {
-    if (view !== 'files') setNonFilesView(view);
+  const settingsReturnView = useRef<ViewId>(ui.view === 'settings' ? 'chat' : ui.view);
+  const [settingsInitialSection, setSettingsInitialSection] = useState<'main' | 'profile'>('main');
+  const setScreenView = (view: ViewId) => {
+    if (view === 'settings' && ui.view !== 'settings') settingsReturnView.current = ui.view;
     ui.setView(view);
+  };
+  const openSettings = (section: 'main' | 'profile' = 'main') => {
+    setSettingsInitialSection(section);
+    setScreenView('settings');
   };
 
   // 键盘可见时收起底部导航：导航是悬浮层，不收起会被 KAV 顶到输入条上方挤占空间。
@@ -278,47 +259,44 @@ function InnerShell() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // 切回主页时刷新会话列表：标题 / 时间以服务端为权威（旧壳打开历史列表同语义）。
-  // 引导结束后才允许刷新，避免抢掉 bootstrap 的会话列表请求。
+  // 回到聊天页时刷新会话列表：历史抽屉使用服务端最新标题与时间。
   useEffect(() => {
-    if (bootstrapped && ui.view === 'home') void sessionList.refresh();
+    if (bootstrapped && ui.view === 'chat') void sessionList.refresh();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [bootstrapped, ui.view]);
 
-  // 文件页覆盖在轨道之上；主页/聊天轨道停在进入文件前的位置，不卸载其状态。
-  const [trackX] = useState(() => new Animated.Value(ui.view === 'chat' ? -width : 0));
-  const trackView = ui.view === 'files' ? nonFilesView : ui.view;
+  // 四页横向轨道：聊天常驻，任务/文件/设置不卸载自身状态。
+  const activeIndex = Math.max(0, VIEW_ORDER.indexOf(ui.view));
+  const [trackX] = useState(() => new Animated.Value(-activeIndex * width));
   useEffect(() => {
+    trackX.stopAnimation();
+    if (ui.pageTransition === 'default') {
+      trackX.setValue(-activeIndex * width);
+      return;
+    }
     Animated.timing(trackX, {
-      toValue: trackView === 'home' ? 0 : -width,
-      duration: 380,
-      easing: Easing.bezier(0.32, 0.72, 0.28, 1),
+      toValue: -activeIndex * width,
+      duration: 260,
+      easing: Easing.bezier(0.2, 0.8, 0.2, 1),
       useNativeDriver: true,
     }).start();
-  }, [trackView, width, trackX]);
+  }, [activeIndex, ui.pageTransition, width, trackX]);
 
-  // 高亮在主页、聊天、文件三键间滑移；设置仍是独立弹层入口。
-  const [navProgress] = useState(() => new Animated.Value(ui.view === 'home' ? 0 : ui.view === 'files' ? 2 : 1));
-  useEffect(() => {
-    Animated.timing(navProgress, {
-      toValue: ui.view === 'home' ? 0 : ui.view === 'files' ? 2 : 1,
-      duration: 380,
-      easing: Easing.bezier(0.3, 1.1, 0.45, 1),
-      useNativeDriver: false,
-    }).start();
-  }, [ui.view, navProgress]);
+  const selectSession = (sessionId: string) => {
+    if (actions.busy) {
+      ui.toast('正在回复中，请稍后再试');
+      return;
+    }
+    void actions.selectSession(sessionId);
+  };
 
-  const navRange = [0, 1, 2];
-  const homeWidth = navProgress.interpolate({ inputRange: navRange, outputRange: [66, 40, 40] });
-  const chatWidth = navProgress.interpolate({ inputRange: navRange, outputRange: [40, 66, 40] });
-  const fileWidth = navProgress.interpolate({ inputRange: navRange, outputRange: [40, 40, 66] });
-  const homeLabel = navProgress.interpolate({ inputRange: navRange, outputRange: [1, 0, 0] });
-  const chatLabel = navProgress.interpolate({ inputRange: navRange, outputRange: [0, 1, 0] });
-  const fileLabel = navProgress.interpolate({ inputRange: navRange, outputRange: [0, 0, 1] });
-  const homeLabelW = navProgress.interpolate({ inputRange: navRange, outputRange: [33, 0, 0] });
-  const chatLabelW = navProgress.interpolate({ inputRange: navRange, outputRange: [0, 33, 0] });
-  const fileLabelW = navProgress.interpolate({ inputRange: navRange, outputRange: [0, 0, 33] });
-  const pillX = navProgress.interpolate({ inputRange: navRange, outputRange: [0, 40, 120] });
+  const createNewChat = () => {
+    if (actions.busy) {
+      ui.toast('正在回复中，请稍后再试');
+      return;
+    }
+    void actions.createNewChat();
+  };
 
   return (
     <KeyboardAvoidingView style={{ flex: 1 }}>
@@ -328,39 +306,28 @@ function InnerShell() {
           style={{
             flex: 1,
             flexDirection: 'row',
-            width: width * 2,
+            width: width * VIEW_ORDER.length,
             transform: [{ translateX: trackX }],
           }}
         >
-          <View style={{ width }}>
-            <HomeScreen
+          <View
+            style={{ width }}
+            aria-hidden={ui.view !== 'chat' ? true : undefined}
+            accessibilityElementsHidden={ui.view !== 'chat' ? true : undefined}
+            importantForAccessibility={ui.view === 'chat' ? 'auto' : 'no-hide-descendants'}
+            pointerEvents={ui.view === 'chat' ? 'auto' : 'none'}
+          >
+            <ChatScreen
+              chat={{ ...chat, messages: visibleMessages }}
+              sessionId={currentSessionId}
               sessions={sessionList.sessions}
               currentSessionId={currentSessionId}
               loadingSessions={sessionList.loading}
               sessionsError={sessionList.error}
-              onSelectSession={sessionId => {
-                // 回复中 / 历史加载中不切会话（与旧壳一致），但要给出可见反馈，
-                // 避免主页点击看起来没反应。
-                if (actions.busy) {
-                  ui.toast('正在回复中，请稍后切换');
-                  return;
-                }
-                void actions.selectSession(sessionId);
-              }}
-              onNewChat={() => {
-                if (actions.busy) {
-                  ui.toast('正在回复中，请稍后新建');
-                  return;
-                }
-                void actions.createNewChat();
-              }}
-              onSheetOpenChange={setSheetOpen}
-            />
-          </View>
-          <View style={{ width }}>
-            <ChatScreen
-              chat={{ ...chat, messages: visibleMessages }}
-              sessionId={currentSessionId}
+              onSelectSession={selectSession}
+              onDeleteSession={id => void actions.deleteSession(id)}
+              onNewChat={createNewChat}
+              onOpenProfile={() => openSettings('profile')}
               modelLabel={selectedModelLabel}
               models={modelProviders}
               currentModel={selectedModel}
@@ -372,7 +339,6 @@ function InnerShell() {
                 return ok;
               }}
               attachments={attachments}
-              // 表情包点按直发：附件即消息，无正文（旧壳 App.sendSticker 同款）
               onSendSticker={attachment => {
                 void chat.sendMessage(undefined, undefined, {
                   attachments: [attachment],
@@ -385,62 +351,85 @@ function InnerShell() {
               onSheetOpenChange={setSheetOpen}
             />
           </View>
+
+          <View
+            style={{ width }}
+            aria-hidden={ui.view !== 'tasks' ? true : undefined}
+            accessibilityElementsHidden={ui.view !== 'tasks' ? true : undefined}
+            importantForAccessibility={ui.view === 'tasks' ? 'auto' : 'no-hide-descendants'}
+            pointerEvents={ui.view === 'tasks' ? 'auto' : 'none'}
+          >
+            <TasksScreen visible={ui.view === 'tasks'} onSheetOpenChange={setSheetOpen} />
+          </View>
+
+          <View
+            style={{ width }}
+            aria-hidden={ui.view !== 'files' ? true : undefined}
+            accessibilityElementsHidden={ui.view !== 'files' ? true : undefined}
+            importantForAccessibility={ui.view === 'files' ? 'auto' : 'no-hide-descendants'}
+            pointerEvents={ui.view === 'files' ? 'auto' : 'none'}
+          >
+            <WorkspaceFilesScreen visible={ui.view === 'files'} />
+          </View>
+
+          <View
+            style={{ width }}
+            aria-hidden={ui.view !== 'settings' ? true : undefined}
+            accessibilityElementsHidden={ui.view !== 'settings' ? true : undefined}
+            importantForAccessibility={ui.view === 'settings' ? 'auto' : 'no-hide-descendants'}
+            pointerEvents={ui.view === 'settings' ? 'auto' : 'none'}
+          >
+            <V9SettingsScreen
+              visible={ui.view === 'settings'}
+              initialSection={settingsInitialSection}
+              onClose={() => {
+                const back = settingsReturnView.current;
+                setScreenView(back === 'settings' ? 'chat' : back);
+              }}
+              models={modelProviders}
+              currentModel={selectedModel}
+              onSelectModel={async (providerId, modelId) => {
+                const ok = await setDefaultModel(providerId, modelId);
+                ui.toast(ok ? '已切换默认模型' : '切换失败，请稍后再试');
+                return ok;
+              }}
+              onDefaultsChanged={() => void refreshModelSelection()}
+            />
+          </View>
         </Animated.View>
-      </View>
 
-      <WorkspaceFilesScreen visible={ui.view === 'files'} />
-
-      {/* 底部悬浮导航：绝对定位覆盖在内容之上（原型 .tb）；主页/聊天各自在内容底部
-          预留导航高度，消息与输入条不会被它压住。空白处点击穿透，pill 本体可按。
-          键盘弹出时收起，避免被顶到输入条上方。 */}
+      {/* 底部悬浮导航：无文字白底黑图标，键盘/弹层打开时收起 */}
       {!keyboardVisible && !sheetOpen && (
         <View
           pointerEvents="box-none"
           style={{
             position: 'absolute',
-            left: 0,
-            right: 0,
-            bottom: insets.bottom + 12,
-            alignItems: 'center',
+            left: 18,
+            right: 18,
+            bottom: insets.bottom + 14,
+            height: 49,
+            zIndex: 21,
           }}
         >
           <View
             style={{
-              height: 44,
-              borderRadius: 18,
-              backgroundColor: ui.tokens.card,
+              flex: 1,
+              borderRadius: 999,
+              backgroundColor: '#ffffff',
               flexDirection: 'row',
               paddingHorizontal: 6,
               overflow: 'hidden',
               ...V7_SHADOWS.card,
             }}
           >
-            <Animated.View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                left: 6,
-                top: 4,
-              width: 66,
-              height: 36,
-              borderRadius: 12,
-              backgroundColor: 'rgba(255,255,255,0.18)',
-              transform: [{ translateX: pillX }],
-            }}
-          />
-            <NavTab icon="home" label="主页" width={homeWidth} labelWidth={homeLabelW} labelOpacity={homeLabel} active={ui.view === 'home'} onPress={() => setScreenView('home')} />
-            <NavTab icon="chat" label="聊天" width={chatWidth} labelWidth={chatLabelW} labelOpacity={chatLabel} active={ui.view === 'chat'} onPress={() => setScreenView('chat')} />
-            <NavTab icon="settings" label="设置" width={40} labelWidth={0} labelOpacity={0} active={false} onPress={() => setSettingsOpen(true)} />
-            <NavTab icon="files" label="文件" width={fileWidth} labelWidth={fileLabelW} labelOpacity={fileLabel} active={ui.view === 'files'} onPress={() => setScreenView('files')} />
+            <NavTab icon="chat" label="对话" active={ui.view === 'chat'} onPress={() => setScreenView('chat')} />
+            <NavTab icon="tasks" label="任务" active={ui.view === 'tasks'} onPress={() => setScreenView('tasks')} />
+            <NavTab icon="files" label="文件" active={ui.view === 'files'} onPress={() => setScreenView('files')} />
+            <NavTab icon="settings" label="设置" active={ui.view === 'settings'} onPress={() => openSettings('main')} />
           </View>
         </View>
       )}
-
-      <SettingsScreen
-        visible={settingsOpen}
-        onClose={() => setSettingsOpen(false)}
-        onDefaultsChanged={() => void refreshModelSelection()}
-      />
+      </View>
     </KeyboardAvoidingView>
   );
 }

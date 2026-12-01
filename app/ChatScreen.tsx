@@ -19,6 +19,7 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
   type ScrollViewInstance,
 } from 'react-native';
 import { Image as ExpoImage } from 'expo-image';
@@ -32,6 +33,7 @@ import { SheetScaffold } from '../components/SheetScaffold';
 import { parseStickerMarkers } from '../lib/utils';
 import { buildWelcomeMessages } from '../lib/chat-messages';
 import { IdentityHeader } from '../components/IdentityHeader';
+import { HistoryDrawer } from '../components/HistoryDrawer';
 import { EditProfileSheet } from '../components/EditProfileSheet';
 import { ModelPickerSheet } from '../components/ModelPickerSheet';
 import { ToolDetailSheet } from '../components/ToolDetailSheet';
@@ -50,6 +52,7 @@ import type {
   ModelDefaults,
   ModelProvider,
   ToolStepView,
+  SessionMeta,
 } from '../lib/types';
 
 // 全屏绝对定位（与 app/ui-state.tsx 同款写法：本仓库 RN 版型里没有 absoluteFillObject）
@@ -74,6 +77,27 @@ function wsModeLabel(mode: 'create' | 'overwrite' | 'append'): string {
   if (mode === 'append') return '追加';
   if (mode === 'overwrite') return '覆盖';
   return '新建';
+}
+
+const TOOL_SOURCE_LABELS: Record<string, string> = {
+  memory_search: '记忆',
+  memory_remember: '记忆',
+  knowledge_search: '知识',
+  workspace_list: '工作区',
+  workspace_read: '工作区',
+  workspace_write: '工作区',
+  delegate_to_bot: '任务',
+  load_skill: '技能',
+};
+
+function messageSources(steps?: ToolStepView[]) {
+  const labels = new Set<string>();
+  for (const step of steps ?? []) {
+    if (!step.ok || step.running) continue;
+    const label = TOOL_SOURCE_LABELS[step.name];
+    if (label) labels.add(label);
+  }
+  return [...labels];
 }
 
 // 行内表情包图片（旧壳 InlineSticker 同源：/sticker-repo/:id/image + 鉴权头）。
@@ -113,6 +137,12 @@ function InlineStickerImage({
 
 // 原型 --spring：加号面板宽/高/圆角形变共用的弹簧曲线
 const SPRING = Easing.bezier(0.3, 1.1, 0.45, 1);
+const DEMO_RECENT_IMAGES = [
+  { label: '示例图片 1', color: '#dbe7f6' },
+  { label: '示例图片 2', color: '#e7e1f4' },
+  { label: '示例图片 3', color: '#f3e4d8' },
+  { label: '示例图片 4', color: '#dcebe3' },
+];
 
 // busy 打字三点（原型 .typing + @keyframes bl）：6px 圆 ink 底，透明度 0.25↔1 循环，
 // 三点各延迟 150ms 相位错开、周期保持 1s；卸载时 stop 收掉。
@@ -168,19 +198,19 @@ const createStyles = (t: V7Tokens, fd: number) =>
     // 用确定的 width:'86%' 而不是 maxWidth：气泡本身仍按内容收缩（alignItems 决定
     // 靠左/靠右），但行宽在测量/布局两趟里有确定值，避免安卓 shrink-to-fit 下
     // 换行行高少算、文字溢出气泡（真机「串行」现象）。
-    mUser: { width: '86%', alignSelf: 'flex-end', alignItems: 'flex-end', gap: 8 },
-    mBlue: { width: '86%', alignSelf: 'flex-start', alignItems: 'flex-start', gap: 8 },
+    mUser: { width: '86%', alignSelf: 'flex-end', alignItems: 'flex-end', gap: 4 },
+    mBlue: { width: '86%', alignSelf: 'flex-start', alignItems: 'flex-start', gap: 4 },
     who: { fontSize: 10, color: t.ink },
 
     // 用户黑泡（原型 .bub：card 底，圆角 14/4/14/14，p12/15，阴影 card）
     bub: {
       backgroundColor: t.card,
-      borderTopLeftRadius: 14,
+      borderTopLeftRadius: 16,
       borderTopRightRadius: 4,
-      borderBottomRightRadius: 14,
-      borderBottomLeftRadius: 14,
+      borderBottomRightRadius: 16,
+      borderBottomLeftRadius: 16,
       paddingVertical: 12,
-      paddingHorizontal: 15,
+      paddingHorizontal: 14,
       ...V7_SHADOWS.card,
     },
     bubTxt: { fontSize: 14, lineHeight: 23, color: t.on },
@@ -200,11 +230,11 @@ const createStyles = (t: V7Tokens, fd: number) =>
     txt: {
       backgroundColor: t.surface,
       borderTopLeftRadius: 4,
-      borderTopRightRadius: 14,
-      borderBottomRightRadius: 14,
-      borderBottomLeftRadius: 14,
-      paddingVertical: 9,
-      paddingHorizontal: 12,
+      borderTopRightRadius: 16,
+      borderBottomRightRadius: 16,
+      borderBottomLeftRadius: 16,
+      paddingVertical: 12,
+      paddingHorizontal: 14,
       ...V7_SHADOWS.md,
     },
     txtTxt: { fontSize: 15 + fd, lineHeight: Math.round((15 + fd) * 1.7), color: t.ink },
@@ -292,9 +322,41 @@ const createStyles = (t: V7Tokens, fd: number) =>
     },
     jumpTxt: { fontSize: 16, color: t.ink },
     // 工具标签（原型 .tool：行 gap 8，✓ ink w700 + 文案 sec；按下开工具详情）
-    tool: { flexDirection: 'row', alignItems: 'center', gap: 8 },
-    toolCk: { fontSize: 12, fontWeight: '700', color: t.ink },
-    toolTxt: { fontSize: 12, color: t.sec },
+    tool: {
+      alignSelf: 'flex-start',
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 7,
+      minHeight: 30,
+      paddingHorizontal: 8,
+      borderRadius: 999,
+      backgroundColor: t.surface,
+      ...V7_SHADOWS.md,
+    },
+    toolCk: {
+      width: 16,
+      height: 16,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: t.soft,
+      textAlign: 'center',
+      lineHeight: 14,
+      fontSize: 10,
+      fontWeight: '700',
+      color: t.ink,
+    },
+    toolTxt: { fontSize: 11, color: t.ink },
+    sourceTags: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+    sourceTag: {
+      color: t.ink,
+      fontSize: 10,
+      fontWeight: '600',
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 999,
+      backgroundColor: t.surface,
+      ...V7_SHADOWS.md,
+    },
     // 任务书接法 a：待确认写入行（surface 卡 + 确认/取消；颜色全走 tokens）
     wsPending: {
       flexDirection: 'row',
@@ -313,6 +375,18 @@ const createStyles = (t: V7Tokens, fd: number) =>
 
     // 悬浮身份组外壳（原型 .chatbrand：top 由安全区+4 在 JSX 给；点击穿透交给 box-none）
     headerWrap: { position: 'absolute', left: 0, right: 0 },
+    headerSide: {
+      position: 'absolute',
+      top: 6,
+      width: 38,
+      height: 38,
+      borderRadius: 19,
+      backgroundColor: t.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      ...V7_SHADOWS.md,
+    },
+    headerSideTxt: { fontSize: 20, lineHeight: 22, color: t.ink },
 
     // v7 屏根：常规流列布局（键盘避让走壳层 KAV padding）
     screen: { flex: 1 },
@@ -394,51 +468,96 @@ const createStyles = (t: V7Tokens, fd: number) =>
     },
     sendTxt: { fontSize: 15, color: t.on },
 
-    // 加号面板（原型 .pp：从＋钮位置就地长成；尺寸/圆角/透明度由动画值驱动）
-    pp: {
+    // 附件底部抽屉
+    attachScrim: { backgroundColor: 'rgba(0,0,0,0.3)' },
+    attachSheet: {
       position: 'absolute',
-      left: 18,
+      left: 0,
+      right: 0,
       bottom: 0,
+      zIndex: 12,
       backgroundColor: t.surface,
-      overflow: 'hidden',
-      ...V7_SHADOWS.lg,
+      borderTopLeftRadius: 26,
+      borderTopRightRadius: 26,
+      paddingHorizontal: 18,
+      ...V7_SHADOWS.card,
+      shadowOffset: { width: 0, height: -V7_SHADOWS.card.shadowOffset.height },
     },
-    // 面板内容（原型 .ppi：列 gap 4 p10；透明度延迟淡入由动画值驱动）
-    ppi: { flex: 1, gap: 4, padding: 10 },
-    ppxRow: { flexDirection: 'row', justifyContent: 'flex-end' },
-    // 右上 ✕（原型 .ppx：30 圆 surface 底阴影 md）
-    ppx: {
-      width: 30,
-      height: 30,
-      borderRadius: 15,
+    attachGrab: {
+      width: 36,
+      height: 4,
+      borderRadius: 2,
+      backgroundColor: '#e6e6e3',
+      alignSelf: 'center',
+      marginBottom: 12,
+    },
+    attachInputRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+    attachRound: {
+      width: 34,
+      height: 34,
+      borderRadius: 17,
       backgroundColor: t.surface,
       alignItems: 'center',
       justifyContent: 'center',
       ...V7_SHADOWS.md,
     },
-    ppxTxt: { fontSize: 14, color: t.ink },
-    // 面板选项行（原型 .prow：行 gap 12 p11/10 r14，按下泛 soft 底）。
-    // 面板高度按内容给足（见 ppHeight），行不再收缩，避免文字叠在一起。
-    prow: {
-      flexDirection: 'row',
-      alignItems: 'center',
-      gap: 12,
-      paddingVertical: 11,
-      paddingHorizontal: 10,
-      borderRadius: 14,
+    attachRoundTxt: { color: t.ink, fontSize: 16 },
+    attachInput: {
+      flex: 1,
+      minHeight: 38,
+      maxHeight: 92,
+      color: '#151715',
+      fontSize: 14,
+      paddingHorizontal: 12,
+      paddingVertical: 8,
+      backgroundColor: '#ffffff',
+      borderRadius: 18,
     },
-    prowPressed: { backgroundColor: t.soft },
-    pi: {
-      width: 32,
-      height: 32,
-      borderRadius: 10,
-      backgroundColor: t.card,
+    attachQuick: { flexDirection: 'row', gap: 10, marginTop: 14 },
+    attachCard: {
+      flex: 1,
+      aspectRatio: 1.25,
+      borderRadius: 18,
+      backgroundColor: '#ffffff',
+      alignItems: 'center',
+      justifyContent: 'center',
+      gap: 8,
+      ...V7_SHADOWS.md,
+    },
+    attachCardPressed: { backgroundColor: '#ffffff', opacity: 0.75 },
+    attachCardIcon: { color: '#151715', fontSize: 24 },
+    attachCardText: { color: '#151715', fontSize: 13, fontWeight: '600' },
+    attachRecent: { marginTop: 16 },
+    attachRecentTitle: { color: t.ink, fontSize: 12, fontWeight: '600', marginBottom: 8 },
+    attachGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+    attachThumbWrap: { width: '23%', aspectRatio: 1, borderRadius: 14, overflow: 'hidden' },
+    attachThumb: { width: '100%', height: '100%' },
+    attachDemoText: { color: '#151715', fontSize: 11, fontWeight: '600' },
+    attachThumbRemove: {
+      position: 'absolute',
+      right: 4,
+      top: 4,
+      width: 22,
+      height: 22,
+      borderRadius: 11,
+      backgroundColor: 'rgba(0,0,0,0.65)',
       alignItems: 'center',
       justifyContent: 'center',
     },
-    piTxt: { fontSize: 14, color: t.on },
-    pl: { flexShrink: 0, fontSize: 13, fontWeight: '500', color: t.ink },
-    pv: { flexShrink: 1, fontSize: 12, color: t.mut },
+    attachThumbRemoveTxt: { color: '#ffffff', fontSize: 14 },
+    attachTools: { flexDirection: 'row', gap: 10, marginTop: 14 },
+    attachTool: {
+      flex: 1,
+      minHeight: 38,
+      borderRadius: 14,
+      backgroundColor: t.surface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      paddingHorizontal: 10,
+      ...V7_SHADOWS.md,
+    },
+    attachToolText: { color: t.ink, fontSize: 12, fontWeight: '600' },
+    prowPressed: { backgroundColor: t.soft },
   });
 
 // W6-3：回执状态必须是用户可读的确定文案，不用模型自由叙述判断。
@@ -480,6 +599,14 @@ export function ChatScreen(props: {
   // 弹层打开/关闭通知：壳层的悬浮导航在 pane 之上，弹层需要它临时收起
   onSheetOpenChange?: (open: boolean) => void;
   onHideMessage?: (message: Message) => void;
+  sessions?: SessionMeta[];
+  currentSessionId?: string;
+  loadingSessions?: boolean;
+  sessionsError?: string;
+  onSelectSession?: (sessionId: string) => void;
+  onDeleteSession?: (sessionId: string) => void;
+  onNewChat?: () => void;
+  onOpenProfile?: () => void;
 }) {
   const ui = useUi();
   const chat = props.chat;
@@ -487,6 +614,7 @@ export function ChatScreen(props: {
   const t = ui.tokens;
   const styles = createStyles(t, ui.fontDelta);
   const insets = useSafeAreaInsets();
+  const { height: windowHeight } = useWindowDimensions();
   // 键盘避让改走壳层 KeyboardAvoidingView padding（旧壳同款机制，真机实证可用）：
   // 输入条回到常规流，键盘弹出时 KAV 收缩容器 → 输入条原生上移，不依赖键盘高度事件
   // （WorkBuddy 的 keyboardH 事件方案在部分安卓 edge-to-edge 设备上不触发，实测踩坑）
@@ -534,15 +662,17 @@ export function ChatScreen(props: {
   // 长按操作：open 控制弹层显隐（关闭动画期间保留目标消息，避免滑出动画里空白）
   const [actionOpen, setActionOpen] = useState(false);
   const [actionMsg, setActionMsg] = useState<Message | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(false);
 
   // 任一弹层打开时通知壳层收起悬浮导航：弹层在聊天 pane 内，层级上盖不过壳层导航，
   // 不收起会把弹层底部（如「人设」字数）压在导航下面。
   const onSheetOpenChange = props.onSheetOpenChange;
   useEffect(() => {
     onSheetOpenChange?.(
-      editOpen || modelOpen || toolOpen || actionOpen || stickersOpen
+      editOpen || modelOpen || toolOpen || actionOpen || stickersOpen || historyOpen || panelOpen
     );
-  }, [editOpen, modelOpen, toolOpen, actionOpen, stickersOpen, onSheetOpenChange]);
+  }, [editOpen, modelOpen, toolOpen, actionOpen, stickersOpen, historyOpen, panelOpen, onSheetOpenChange]);
 
   // 线程滚动引用：内容撑高后「仅在用户本就停留在底部附近」才跟随滚到底——
   // 流式增量期间用户上滑阅读不被逐帧拽回（旧壳 follow 三态机的轻量版）。
@@ -576,12 +706,11 @@ export function ChatScreen(props: {
     setActionOpen(true);
   };
 
-  // 加号面板：panelOpen 驱动交互（垫层/pointerEvents/＋钮透明）；progress 形变、
-  // ppFade 面板整体淡入淡出（原型 .pp opacity .18s）、fade 内容延迟淡入（.ppi .16s delay .1s）
-  const [panelOpen, setPanelOpen] = useState(false);
-  const [progress] = useState(() => new Animated.Value(0));
+  // 加号面板：底部抽屉；progress 0=打开、1=收起，scrim/content 分别淡入淡出。
+  const [progress] = useState(() => new Animated.Value(1));
   const [ppFade] = useState(() => new Animated.Value(0));
   const [fade] = useState(() => new Animated.Value(0));
+  const panelY = progress.interpolate({ inputRange: [0, 1], outputRange: [0, windowHeight] });
 
   // 消息附件媒体（旧壳 BubbleAttachments 同源：uploads / 表情包仓库路由 + 鉴权头；
   // 仓库条目被物理删除时 GET /history 标注 expired → 占位）
@@ -686,47 +815,44 @@ export function ChatScreen(props: {
     return () => clearTimeout(timer);
   }, [keyboardH]);
 
-  // 面板形变三值：宽 34↔248、高 34↔190、圆角 17↔20（原型 openPlus/closePlus）
-  const ppWidth = progress.interpolate({ inputRange: [0, 1], outputRange: [34, 248] });
-  // 内容实际高度：padding 20 + 关闭行 30 + 4 行（32 图标 + 22 内边距）= 282，
-  // 原来固定 190 会把四行压扁、文字互相叠住（真机复现）。
-  const ppHeight = progress.interpolate({ inputRange: [0, 1], outputRange: [34, 284] });
-  const ppRadius = progress.interpolate({ inputRange: [0, 1], outputRange: [17, 20] });
-
   const openPanel = () => {
+    Keyboard.dismiss();
     setPanelOpen(true);
-    progress.setValue(0);
+    progress.setValue(1);
     ppFade.setValue(0);
     fade.setValue(0);
-    Animated.timing(progress, {
-      toValue: 1,
-      duration: 300,
-      easing: SPRING,
-      useNativeDriver: false,
-    }).start();
-    Animated.timing(ppFade, { toValue: 1, duration: 180, useNativeDriver: false }).start();
-    Animated.timing(fade, {
-      toValue: 1,
-      duration: 160,
-      delay: 100,
-      useNativeDriver: true,
-    }).start();
+    Animated.parallel([
+      Animated.timing(progress, {
+        toValue: 0,
+        duration: 300,
+        easing: SPRING,
+        useNativeDriver: true,
+      }),
+      Animated.timing(ppFade, { toValue: 1, duration: 180, useNativeDriver: true }),
+      Animated.timing(fade, {
+        toValue: 1,
+        duration: 160,
+        delay: 70,
+        useNativeDriver: true,
+      }),
+    ]).start();
   };
 
   const closePanel = () => {
     setPanelOpen(false);
-    Animated.timing(progress, {
-      toValue: 0,
-      duration: 300,
-      easing: SPRING,
-      useNativeDriver: false,
-    }).start();
-    Animated.timing(ppFade, { toValue: 0, duration: 180, useNativeDriver: false }).start();
-    Animated.timing(fade, { toValue: 0, duration: 160, useNativeDriver: true }).start();
+    Animated.parallel([
+      Animated.timing(progress, {
+        toValue: 1,
+        duration: 240,
+        easing: SPRING,
+        useNativeDriver: true,
+      }),
+      Animated.timing(ppFade, { toValue: 0, duration: 160, useNativeDriver: true }),
+      Animated.timing(fade, { toValue: 0, duration: 120, useNativeDriver: true }),
+    ]).start();
   };
 
-  // 加号面板：图片走真实相册选图 → 上传 → 进入待发送预览行；
-  // 文件上传目前没有后端能力，保留明确的演示占位（不假装成功）。
+  // 图片：相册 / 相机都走已有上传链路；文件与语音没有后端能力，明确提示而不伪造成功。
   const pickPhoto = () => {
     if (chat.sending || chat.loadingHistory || attachments.uploadingImage) return;
 
@@ -734,9 +860,20 @@ export function ChatScreen(props: {
     void attachments.pickImage('album');
   };
 
-  const demoFile = () => {
-    ui.toast('演示版：文件上传暂未接入');
+  const pickCamera = () => {
+    if (chat.sending || chat.loadingHistory || attachments.uploadingImage) return;
+
     closePanel();
+    void attachments.pickImage('camera');
+  };
+
+  const demoFile = () => {
+    ui.toast('文件上传暂未接入');
+    closePanel();
+  };
+
+  const demoVoice = () => {
+    ui.toast('按住说话（演示）');
   };
 
   // 模型切换：先收面板，260ms 后再开默认模型抽屉（原型 data-opt=model 的时序）
@@ -788,6 +925,7 @@ export function ChatScreen(props: {
     if (!text && !hasPending) return;
     void chat.sendMessage(undefined, undefined, { overrideText: text });
     setInput('');
+    closePanel();
     Keyboard.dismiss();
   };
 
@@ -805,12 +943,15 @@ export function ChatScreen(props: {
       {/* 1. 线程：透明底消息流 */}
       <ScrollView
         ref={scrollRef}
+        aria-hidden={historyOpen || panelOpen ? true : undefined}
+        accessibilityElementsHidden={historyOpen || panelOpen ? true : undefined}
+        importantForAccessibility={historyOpen || panelOpen ? 'no-hide-descendants' : 'auto'}
         style={styles.thread}
         contentContainerStyle={[
           styles.threadContent,
           // 顶部给悬浮身份组让位；底部预留按输入坞实测高度 + 键盘高度动态算，
           // 输入坞与导航都是悬浮层，消息滚到底时停在它们上方，不被遮挡。
-          { paddingTop: insets.top + 76, paddingBottom: threadPadBottom },
+          { paddingTop: insets.top + 110, paddingBottom: threadPadBottom },
         ]}
         showsVerticalScrollIndicator={false}
         onScroll={e => {
@@ -975,6 +1116,19 @@ export function ChatScreen(props: {
                   </View>
                 );
               })}
+              {messageSources(m.toolSteps).length > 0 && (
+                <View style={styles.sourceTags}>
+                  {messageSources(m.toolSteps).map(label => (
+                    <Text
+                      key={label}
+                      style={styles.sourceTag}
+                      accessibilityLabel={`来源：${label}`}
+                    >
+                      {label}
+                    </Text>
+                  ))}
+                </View>
+              )}
               {props.isFavorite?.(m) && <Text style={styles.favStar}>★ 已收藏</Text>}
             </Pressable>
           )
@@ -994,20 +1148,45 @@ export function ChatScreen(props: {
         {chat.sending && <TypingDots />}
       </ScrollView>
 
-      {/* 2. 悬浮身份组：点身份 pill 开资料弹层（外壳 box-none 不吃两侧点击） */}
-      <View pointerEvents="box-none" style={[styles.headerWrap, { top: insets.top + 4 }]}>
-        <IdentityHeader onOpenProfile={() => setEditOpen(true)} />
+      {/* 2. v9 头部：68px 头像气泡 + 历史/新对话横向控制条 */}
+      <View
+        pointerEvents="box-none"
+        aria-hidden={historyOpen || panelOpen ? true : undefined}
+        accessibilityElementsHidden={historyOpen || panelOpen ? true : undefined}
+        importantForAccessibility={historyOpen || panelOpen ? 'no-hide-descendants' : 'auto'}
+        style={[styles.headerWrap, { top: insets.top + 14, left: 18, right: 18, height: 72 }]}
+      >
+        <IdentityHeader
+          onOpenHistory={() => {
+            Keyboard.dismiss();
+            setHistoryOpen(true);
+          }}
+          onNewChat={() => props.onNewChat?.()}
+          onOpenProfile={() => {
+            if (props.onOpenProfile) props.onOpenProfile();
+            else setEditOpen(true);
+          }}
+        />
       </View>
 
-      {/* 3. 加号面板开着时垫全屏透明垫层：点面板外任意处收面板 */}
-      {panelOpen && (
+      {/* 3. 附件抽屉遮罩：常驻挂载以保留滑出动画，关闭后不吃点击 */}
+      <Animated.View
+        pointerEvents={panelOpen ? 'auto' : 'none'}
+        accessibilityElementsHidden={!panelOpen}
+        importantForAccessibility={panelOpen ? 'auto' : 'no-hide-descendants'}
+        style={[
+          ABS_FILL,
+          styles.attachScrim,
+          { opacity: ppFade, zIndex: 11, display: panelOpen ? 'flex' : 'none' },
+        ]}
+      >
         <Pressable
           style={ABS_FILL}
           onPress={closePanel}
           accessibilityRole="button"
           accessibilityLabel="关闭加号面板"
         />
-      )}
+      </Animated.View>
 
         {/* 返回底部：用户上滑阅读、新内容到达时出现（旧壳「返回底部」箭头的轻量版） */}
         {showJump && !panelOpen && (
@@ -1029,13 +1208,16 @@ export function ChatScreen(props: {
              底部让出导航 pill（44+12）；消息的 paddingBottom 已预留同等高度，
              滚到底时最后一条气泡停在输入条上方。键盘弹出时按实测高度整体上移。 */}
       <View
+        aria-hidden={historyOpen || panelOpen ? true : undefined}
+        accessibilityElementsHidden={historyOpen || panelOpen ? true : undefined}
+        importantForAccessibility={historyOpen || panelOpen ? 'no-hide-descendants' : 'auto'}
         style={[
           styles.compDock,
           {
             bottom:
               keyboardH > 0
                 ? keyboardH + 8
-                : insets.bottom + 64,
+                : insets.bottom + 70,
           },
         ]}
       >
@@ -1103,77 +1285,147 @@ export function ChatScreen(props: {
             <Text style={styles.sendTxt}>{chat.sending ? '■' : '↑'}</Text>
           </Pressable>
         </View>
+      </View>
 
-        {/* 加号面板（原型 .pp 就地长成）：宽/高/圆角 300ms 弹簧形变，内容延迟淡入 */}
-        <Animated.View
-          pointerEvents={panelOpen ? 'auto' : 'none'}
-          style={[
-            styles.pp,
-            { width: ppWidth, height: ppHeight, borderRadius: ppRadius, opacity: ppFade },
-          ]}
-        >
-          <Animated.View style={[styles.ppi, { opacity: fade }]}>
-            <View style={styles.ppxRow}>
-              <Pressable
-                style={styles.ppx}
-                onPress={closePanel}
-                accessibilityRole="button"
-                accessibilityLabel="关闭面板"
-              >
-                <Text style={styles.ppxTxt}>✕</Text>
-              </Pressable>
-            </View>
+      {/* 4. 附件底部抽屉：顶部输入 + 拍照/图片/文件三卡 + 待发送图片 + 表情包/模型 */}
+      <Animated.View
+        pointerEvents={panelOpen ? 'auto' : 'none'}
+        accessibilityViewIsModal={panelOpen ? true : undefined}
+        accessibilityElementsHidden={!panelOpen}
+        importantForAccessibility={panelOpen ? 'auto' : 'no-hide-descendants'}
+        style={[
+          styles.attachSheet,
+          {
+            paddingBottom: insets.bottom + 16,
+            opacity: ppFade,
+            display: panelOpen ? 'flex' : 'none',
+            transform: [{ translateY: panelY }],
+          },
+        ]}
+      >
+        <Animated.View style={{ opacity: fade }}>
+          <View style={styles.attachGrab} />
+          <View style={styles.attachInputRow}>
             <Pressable
-              style={({ pressed }) => [styles.prow, pressed && styles.prowPressed]}
+              style={styles.attachRound}
+              onPress={pickCamera}
+              accessibilityRole="button"
+              accessibilityLabel="打开相机"
+            >
+              <Text style={styles.attachRoundTxt}>◉</Text>
+            </Pressable>
+            <TextInput
+              style={styles.attachInput}
+              value={input}
+              onChangeText={setInput}
+              placeholder="发消息或按住说话"
+              placeholderTextColor={t.mut}
+              multiline
+              onSubmitEditing={doSend}
+            />
+            <Pressable
+              style={styles.attachRound}
+              onPress={demoVoice}
+              accessibilityRole="button"
+              accessibilityLabel="语音输入"
+            >
+              <Text style={styles.attachRoundTxt}>≋</Text>
+            </Pressable>
+            <Pressable
+              style={styles.attachRound}
+              onPress={closePanel}
+              accessibilityRole="button"
+              accessibilityLabel="关闭附件面板"
+            >
+              <Text style={styles.attachRoundTxt}>✕</Text>
+            </Pressable>
+          </View>
+
+          <View style={styles.attachQuick}>
+            <Pressable
+              style={({ pressed }) => [styles.attachCard, pressed && styles.attachCardPressed]}
+              onPress={pickCamera}
+              accessibilityRole="button"
+              accessibilityLabel="拍照"
+            >
+              <Text style={styles.attachCardIcon}>◉</Text>
+              <Text style={styles.attachCardText}>拍照</Text>
+            </Pressable>
+            <Pressable
+              style={({ pressed }) => [styles.attachCard, pressed && styles.attachCardPressed]}
               onPress={pickPhoto}
               accessibilityRole="button"
               accessibilityLabel="图片"
             >
-              <View style={styles.pi}>
-                <Text style={styles.piTxt}>🖼</Text>
-              </View>
-              <Text style={styles.pl}>图片</Text>
+              <Text style={styles.attachCardIcon}>▧</Text>
+              <Text style={styles.attachCardText}>图片</Text>
             </Pressable>
             <Pressable
-              style={({ pressed }) => [styles.prow, pressed && styles.prowPressed]}
+              style={({ pressed }) => [styles.attachCard, pressed && styles.attachCardPressed]}
               onPress={demoFile}
               accessibilityRole="button"
               accessibilityLabel="文件"
             >
-              <View style={styles.pi}>
-                <Text style={styles.piTxt}>📎</Text>
-              </View>
-              <Text style={styles.pl}>文件</Text>
+              <Text style={styles.attachCardIcon}>▤</Text>
+              <Text style={styles.attachCardText}>文件</Text>
             </Pressable>
+          </View>
+
+          <View style={styles.attachRecent}>
+            <Text style={styles.attachRecentTitle}>
+              {attachments.pendingAttachments.length > 0 ? '待发送图片' : '图片 · 演示'}
+            </Text>
+            <View style={styles.attachGrid}>
+              {attachments.pendingAttachments.length > 0
+                ? attachments.pendingAttachments.map(item => (
+                    <View key={item.attachment.id} style={styles.attachThumbWrap}>
+                      <Image source={{ uri: item.previewUri }} style={styles.attachThumb} />
+                      <Pressable
+                        style={styles.attachThumbRemove}
+                        onPress={() => attachments.removeAttachment(item.attachment.id)}
+                        accessibilityRole="button"
+                        accessibilityLabel="移除待发送图片"
+                      >
+                        <Text style={styles.attachThumbRemoveTxt}>×</Text>
+                      </Pressable>
+                    </View>
+                  ))
+                : DEMO_RECENT_IMAGES.map(item => (
+                    <Pressable
+                      key={item.label}
+                      style={[styles.attachThumbWrap, { backgroundColor: item.color }]}
+                      onPress={() => ui.toast(`已选择 ${item.label}（演示）`)}
+                      accessibilityRole="button"
+                      accessibilityLabel={item.label}
+                    >
+                      <Text style={styles.attachDemoText}>图片</Text>
+                    </Pressable>
+                  ))}
+            </View>
+          </View>
+
+          <View style={styles.attachTools}>
             <Pressable
-              style={({ pressed }) => [styles.prow, pressed && styles.prowPressed]}
+              style={styles.attachTool}
               onPress={openStickerPicker}
               accessibilityRole="button"
               accessibilityLabel="表情包"
             >
-              <View style={styles.pi}>
-                <Text style={styles.piTxt}>🙂</Text>
-              </View>
-              <Text style={styles.pl}>表情包</Text>
+              <Text style={styles.attachToolText}>表情包</Text>
             </Pressable>
             <Pressable
-              style={({ pressed }) => [styles.prow, pressed && styles.prowPressed]}
+              style={styles.attachTool}
               onPress={openModelPicker}
               accessibilityRole="button"
               accessibilityLabel="模型切换"
             >
-              <View style={styles.pi}>
-                <Text style={styles.piTxt}>◉</Text>
-              </View>
-              <Text style={styles.pl}>模型切换</Text>
-              {/* 模型名可能很长（含服务商前缀），单行省略，不能把标签挤掉 */}
-              <Text numberOfLines={1} style={styles.pv}>
-                {props.modelLabel}
+              <Text numberOfLines={1} style={styles.attachToolText}>
+                模型 · {props.modelLabel}
               </Text>
             </Pressable>
-          </Animated.View>
+          </View>
         </Animated.View>
-      </View>
+      </Animated.View>
 
       {/* 5. 本屏弹层：资料编辑 / 默认模型 / 工具详情 */}
       <EditProfileSheet
@@ -1341,6 +1593,18 @@ export function ChatScreen(props: {
           <Text style={styles.loadingTxt}>正在读取表情包仓库…</Text>
         )}
       </SheetScaffold>
+
+      <HistoryDrawer
+        visible={historyOpen}
+        sessions={props.sessions ?? []}
+        currentSessionId={props.currentSessionId ?? props.sessionId ?? ''}
+        loading={props.loadingSessions ?? false}
+        error={props.sessionsError ?? ''}
+        onClose={() => setHistoryOpen(false)}
+        onSelect={id => props.onSelectSession?.(id)}
+        onDelete={id => props.onDeleteSession?.(id)}
+        onNewChat={() => props.onNewChat?.()}
+      />
       </View>
   );
 }

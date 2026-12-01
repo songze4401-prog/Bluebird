@@ -7,7 +7,10 @@
 // 其余字段全部由真实 hooks/后端驱动。
 
 // ---- 视图 ----
-export type ViewId = 'home' | 'chat' | 'files';
+export type ViewId = 'home' | 'chat' | 'tasks' | 'files' | 'settings';
+
+// ---- 切页动效偏好 ----
+export type PageTransition = 'default' | 'slide';
 
 // ---- 主题偏好（系统外观三态）----
 export type ThemePref = 'system' | 'light' | 'dark';
@@ -102,6 +105,7 @@ export type UiState = {
     notify: boolean;
     wallpaper: WallpaperId;
     customWall: string | null;
+    pageTransition: PageTransition;
   };
   tone: string;
   model: string;
@@ -201,6 +205,7 @@ export function createInitialState(): UiState {
       notify: true,
       wallpaper: 'light',
       customWall: null,
+      pageTransition: 'default',
     },
     tone: '自然',
     model: 'DeepSeek',

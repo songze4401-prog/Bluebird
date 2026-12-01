@@ -1,0 +1,163 @@
+import React from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { V9Icon, type V9IconName } from '../../assets/icons';
+import type { V9ChatMessage } from '../../data/chat-mock';
+import { V9_RADII } from '../../theme';
+
+export function ChatMessageActionsSheet({
+  message,
+  onClose,
+  onCopy,
+  onFavorite,
+  onRecall,
+  onShare,
+  onHide,
+}: {
+  message: V9ChatMessage;
+  onClose: () => void;
+  onCopy: () => void;
+  onFavorite: () => void;
+  onRecall: () => void;
+  onShare: () => void;
+  onHide: () => void;
+}) {
+  const actions: {
+    id: string;
+    label: string;
+    icon: V9IconName;
+    onPress: () => void;
+    danger?: boolean;
+  }[] = [
+    { id: 'copy', label: '复制文字', icon: 'copy', onPress: onCopy },
+    { id: 'favorite', label: message.favorite ? '取消收藏' : '收藏消息', icon: 'star', onPress: onFavorite },
+  ];
+  if (message.role === 'user') {
+    actions.push({ id: 'recall', label: '撤回这条消息', icon: 'recall', onPress: onRecall, danger: true });
+  } else {
+    actions.push({ id: 'share', label: '分享这条回复', icon: 'share', onPress: onShare });
+    actions.push({ id: 'hide', label: '隐藏这条回复', icon: 'hide', onPress: onHide, danger: true });
+  }
+
+  return (
+    <>
+      <Pressable testID="chat:message-actions-scrim" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={onClose} style={styles.scrim} />
+      <View testID="chat:message-actions" accessibilityRole="dialog" accessibilityLabel="消息操作" style={styles.sheet}>
+        <View style={styles.grab} />
+        <View style={styles.head}>
+          <Text style={styles.title}>消息操作</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={onClose} style={styles.close}>
+            <V9Icon name="close" size={20} color="#151715" />
+          </Pressable>
+        </View>
+        <View style={styles.body}>
+          <View style={styles.actionList}>
+            {actions.map((action) => (
+              <Pressable
+                key={action.id}
+                testID={`chat:message-action:${action.id}`}
+                accessibilityRole="button"
+                onPress={action.onPress}
+                style={styles.actionRow}
+              >
+                <V9Icon name={action.icon} size={18} color={action.danger ? '#b23a2f' : '#151715'} />
+                <Text style={[styles.actionText, action.danger && styles.dangerText]}>{action.label}</Text>
+              </Pressable>
+            ))}
+          </View>
+          <Text style={styles.note}>
+            {message.role === 'user' ? '用户消息 · 长按、右键或聚焦后按回车打开' : '模型回复 · 长按、右键或聚焦后按回车打开'}
+          </Text>
+        </View>
+      </View>
+    </>
+  );
+}
+
+const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
+
+const styles = StyleSheet.create({
+  scrim: {
+    ...FILL,
+    zIndex: 20,
+    backgroundColor: 'rgba(21,23,21,.36)',
+  },
+  sheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '86%',
+    zIndex: 21,
+    overflow: 'hidden',
+    borderTopLeftRadius: V9_RADII.sheet,
+    borderTopRightRadius: V9_RADII.sheet,
+    backgroundColor: '#ffffff',
+  },
+  grab: {
+    width: 36,
+    height: 4,
+    marginTop: 10,
+    marginBottom: 4,
+    alignSelf: 'center',
+    borderRadius: 2,
+    backgroundColor: 'rgba(21,23,21,.09)',
+  },
+  head: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(21,23,21,.09)',
+  },
+  title: {
+    flex: 1,
+    fontSize: 17,
+    fontWeight: '700',
+    color: '#151715',
+  },
+  close: {
+    width: 38,
+    height: 38,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 12,
+    backgroundColor: '#ffffff',
+  },
+  body: {
+    flex: 1,
+    padding: 14,
+  },
+  actionList: {
+    borderRadius: 14,
+    backgroundColor: '#ffffff',
+    overflow: 'hidden',
+  },
+  actionRow: {
+    minHeight: 50,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 14,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(21,23,21,.09)',
+    backgroundColor: '#ffffff',
+  },
+  actionText: {
+    fontSize: 13,
+    color: '#151715',
+  },
+  dangerText: {
+    color: '#b23a2f',
+  },
+  note: {
+    marginTop: 12,
+    marginHorizontal: 2,
+    fontSize: 10,
+    lineHeight: 16,
+    color: '#151715',
+  },
+});

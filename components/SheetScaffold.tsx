@@ -18,6 +18,8 @@ import {
   View,
 } from 'react-native';
 
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
 import { useUi } from '../app/ui-state';
 import { V7_SHADOWS } from '../app/ui-theme';
 
@@ -44,11 +46,13 @@ export function SheetScaffold(props: {
   title: string;
   onBack?: () => void; // 二级面板返回箭头（‹，30 圆形无边框）
   draggable?: boolean; // true=拖拽抽屉：height 88%、内建 useDrawerGesture
+  fullScreen?: boolean; // true=独立全屏页面，无遮罩/圆角/把手
   children: React.ReactNode;
 }): React.JSX.Element | null {
-  const { visible, onClose, title, onBack, draggable = false, children } = props;
+  const { visible, onClose, title, onBack, draggable = false, fullScreen = false, children } = props;
   const { tokens } = useUi();
   const { height } = useWindowDimensions();
+  const insets = useSafeAreaInsets();
 
   // 尺寸（原型 .sheet max-height:86% / .sheet.drag height:88%）
   const maxSheetHeight = Math.round(height * 0.86);
@@ -132,8 +136,15 @@ export function SheetScaffold(props: {
   const translateY = draggable ? gesture.pan : slide;
 
   return (
-    <View style={ABS_FILL} pointerEvents={visible ? 'box-none' : 'none'}>
+    <View
+      aria-hidden={!visible ? true : undefined}
+      accessibilityElementsHidden={!visible ? true : undefined}
+      importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
+      style={[ABS_FILL, fullScreen && { backgroundColor: tokens.surface, zIndex: 20 }]}
+      pointerEvents={visible ? 'box-none' : 'none'}
+    >
       {/* Scrim：黑 30%，点按关闭（原型 .scrim） */}
+      {!fullScreen && (
       <Animated.View
         pointerEvents={visible ? 'auto' : 'none'}
         style={{
@@ -150,6 +161,7 @@ export function SheetScaffold(props: {
           onPress={onClose}
         />
       </Animated.View>
+      )}
 
       {/* Sheet：底部全宽圆角面板（原型 .sheet / .sheet.drag） */}
       <Animated.View
@@ -158,24 +170,28 @@ export function SheetScaffold(props: {
           left: 0,
           right: 0,
           bottom: 0,
+          top: fullScreen ? 0 : undefined,
           zIndex: 10,
           backgroundColor: tokens.surface,
-          borderTopLeftRadius: 26,
-          borderTopRightRadius: 26,
+          borderTopLeftRadius: fullScreen ? 0 : 26,
+          borderTopRightRadius: fullScreen ? 0 : 26,
           // 原型 .sheet 是内容高度 + max-height 86%：内容超高时由 sh-body 滚动。
           // RN 里 ScrollView 用 flexShrink:1（而非 flex:1/flexBasis 0）才能在
           // 未定高的 sheet 里正确取内容高度并被 maxHeight 截断，避免真机上
           // 顶部内容被挤出可视区（设置页用户卡被裁的根因）。
           overflow: 'hidden',
-          maxHeight: draggable ? undefined : maxSheetHeight,
-          height: draggable ? sheetHeight : undefined,
+          maxHeight: fullScreen ? undefined : draggable ? undefined : maxSheetHeight,
+          height: fullScreen ? undefined : draggable ? sheetHeight : undefined,
           // 原型 box-shadow: 0 -14px 44px（负 y 向上投影）：复用 card 阴影、翻转偏移
           ...V7_SHADOWS.card,
-          shadowOffset: { width: 0, height: -V7_SHADOWS.card.shadowOffset.height },
+          shadowOffset: fullScreen
+            ? { width: 0, height: 0 }
+            : { width: 0, height: -V7_SHADOWS.card.shadowOffset.height },
           transform: [{ translateY }],
         }}
       >
         {/* grab 把手：拖拽抽屉时接管手势（原型 .grab，固定浅灰不随主题） */}
+        {!fullScreen && (
         <View
           style={{
             width: 36,
@@ -189,6 +205,7 @@ export function SheetScaffold(props: {
           }}
           {...(draggable ? gesture.grabHandlers : null)}
         />
+        )}
 
         {/* sh-head：返回箭头 + 标题 + ✕（原型 .sh-head） */}
         <View
@@ -198,7 +215,7 @@ export function SheetScaffold(props: {
             gap: 12,
             paddingLeft: 20,
             paddingRight: 20,
-            paddingTop: 10,
+            paddingTop: fullScreen ? insets.top + 10 : 10,
             paddingBottom: 14,
             flexShrink: 0,
           }}
@@ -248,7 +265,7 @@ export function SheetScaffold(props: {
             用 flexShrink 而不是 flex:1：sheet 未定高（只有 maxHeight），flexBasis 0 会让
             ScrollView 在真机上量不到内容高度，内容可能从顶部被裁。 */}
         <ScrollView
-          style={{ flexShrink: 1 }}
+          style={fullScreen ? { flex: 1 } : { flexShrink: 1 }}
           keyboardShouldPersistTaps="handled"
           showsVerticalScrollIndicator={false}
         >

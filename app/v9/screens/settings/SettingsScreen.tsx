@@ -1,0 +1,145 @@
+import React, { useState } from 'react';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
+
+import { ConnectionDetailPage, ConnectionsPage } from './ConnectionPages';
+import { MemoryPage } from './MemoryPage';
+import { SystemPage } from './MemorySystemPages';
+import { CustomModelPage, ModelPage } from './ModelPages';
+import {
+  AboutPage,
+  AccountPage,
+  AvatarPage,
+  DevicesPage,
+  FontSizePage,
+  LanguagePage,
+  ProfilePage,
+  SkillsPage,
+  WallpaperPage,
+} from './PersonalPages';
+import { SettingsCard, SettingsPage, SettingsRow, SettingsSegment, SettingsToggle } from '../../components/settings/SettingsPrimitives';
+import { V9_CONNECTIONS, type V9Connection, type V9ConnectionId, type V9SettingsSection } from '../../data/settings-mock';
+import { V9_ACCENTS } from '../../theme';
+import { useV9 } from '../../V9Provider';
+
+type Section = V9SettingsSection | 'main';
+
+export function SettingsScreen() {
+  const {
+    colors,
+    themePreference,
+    setThemePreference,
+    accent,
+    setAccent,
+    profileFromChat,
+    setProfileFromChat,
+    setView,
+    showToast,
+  } = useV9();
+  // 从聊天头像进入时直接落在编辑页；否则从设置主页开始。
+  const [section, setSection] = useState<Section>(profileFromChat ? 'profile' : 'main');
+  const [notify, setNotify] = useState(true);
+  const [connections, setConnections] = useState<V9Connection[]>(V9_CONNECTIONS);
+  const [connectionId, setConnectionId] = useState<V9ConnectionId | null>(null);
+
+  function openSection(next: Section) {
+    setConnectionId(null);
+    setSection(next);
+  }
+
+  function back() {
+    if (connectionId) {
+      setConnectionId(null);
+      return;
+    }
+    if (section === 'custom-model') {
+      setSection('model');
+      return;
+    }
+    if (section === 'profile' && profileFromChat) {
+      setProfileFromChat(false);
+      setView('chat');
+      return;
+    }
+    setSection('main');
+  }
+
+  function toggleConnection(id: V9ConnectionId) {
+    const current = connections.find((connection) => connection.id === id);
+    if (!current) return;
+    const nextConnected = !current.connected;
+    setConnections((previous) => previous.map((connection) => connection.id === id ? { ...connection, connected: nextConnected } : connection));
+    showToast(`${current.name} ${nextConnected ? '已连接' : '已断开'}`);
+  }
+
+  if (connectionId) {
+    const connection = connections.find((item) => item.id === connectionId)!;
+    return <ConnectionDetailPage connection={connection} onBack={back} onToggle={() => toggleConnection(connection.id)} onAdd={() => showToast('添加连接（演示）')} />;
+  }
+
+  if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} />;
+  if (section === 'custom-model') return <CustomModelPage onBack={back} />;
+  if (section === 'memory') return <MemoryPage onBack={back} />;
+  if (section === 'system') return <SystemPage onBack={back} />;
+  if (section === 'skills') return <SkillsPage onBack={back} />;
+  if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} />;
+  if (section === 'profile') return <ProfilePage onBack={back} onOpenAvatar={() => openSection('avatar')} onSaved={() => setSection('main')} />;
+  if (section === 'devices') return <DevicesPage onBack={back} />;
+  if (section === 'wallpaper') return <WallpaperPage onBack={back} />;
+  if (section === 'avatar') return <AvatarPage onBack={back} />;
+  if (section === 'account') return <AccountPage onBack={back} />;
+  if (section === 'language') return <LanguagePage onBack={back} />;
+  if (section === 'font-size') return <FontSizePage onBack={back} />;
+  if (section === 'about') return <AboutPage onBack={back} />;
+
+  return (
+    <SettingsPage testID="settings:main-screen" title="设置">
+      <Pressable testID="settings:profile-row" accessibilityRole="button" accessibilityLabel="更换头像" onPress={() => openSection('avatar')} style={styles.profileRow}>
+        <View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>用</Text></View>
+        <Text style={[styles.profileName, { color: colors.ink }]}>用户</Text>
+      </Pressable>
+
+      <SettingsCard testID="settings:group-accounts" style={styles.groupCard}>
+        <SettingsRow testID="settings:account" label="账号" icon="user" onPress={() => openSection('account')} />
+        <SettingsRow testID="settings:notify" label="通知" icon="bell" right={<SettingsToggle testID="settings:notify:toggle" label="通知" value={notify} onChange={() => setNotify((value) => !value)} />} />
+        <SettingsRow testID="settings:devices" label="设备" icon="desktop" onPress={() => openSection('devices')} />
+      </SettingsCard>
+
+      <SettingsCard testID="settings:group-model" style={styles.groupCard}>
+        <SettingsRow testID="settings:model" label="模型" icon="system" onPress={() => openSection('model')} />
+        <SettingsRow testID="settings:memory" label="记忆" icon="memory" onPress={() => openSection('memory')} />
+        <SettingsRow testID="settings:monitoring" label="系统" icon="system" onPress={() => openSection('system')} />
+        <SettingsRow testID="settings:skills" label="技能" icon="grid" onPress={() => openSection('skills')} />
+        <SettingsRow testID="settings:connections" label="连接" icon="connect" onPress={() => openSection('connections')} />
+      </SettingsCard>
+
+      <SettingsCard testID="settings:group-appearance" style={styles.groupCard}>
+        <SettingsRow testID="settings:theme" label="主题" icon="moon" right={<SettingsSegment testID="settings:theme:segment" options={[{ id: 'light', label: '浅色' }, { id: 'dark', label: '深色' }, { id: 'system', label: '系统' }]} value={themePreference} onChange={setThemePreference} />} />
+        <View style={styles.swatches}>
+          {V9_ACCENTS.map((item) => (
+            <Pressable key={item.id} testID={`settings:accent-swatch:${item.id}`} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={{ selected: accent === item.id }} onPress={() => setAccent(item.id)} style={[styles.swatch, { backgroundColor: item.value }, accent === item.id && styles.swatchActive]} />
+          ))}
+        </View>
+        <SettingsRow testID="settings:wallpaper" label="壁纸" icon="image" onPress={() => openSection('wallpaper')} />
+      </SettingsCard>
+
+      <SettingsCard testID="settings:group-personal" style={styles.groupCard}>
+        <SettingsRow testID="settings:profile" label="编辑" icon="persona" onPress={() => openSection('profile')} />
+        <SettingsRow testID="settings:language" label="语言" icon="globe" onPress={() => openSection('language')} />
+        <SettingsRow testID="settings:font" label="字号" icon="type" onPress={() => openSection('font-size')} />
+        <SettingsRow testID="settings:about" label="关于" icon="info" onPress={() => openSection('about')} />
+        <SettingsRow testID="settings:logout" label="退出登录" icon="logout" danger onPress={() => showToast('已退出登录（演示）')} />
+      </SettingsCard>
+    </SettingsPage>
+  );
+}
+
+const styles = StyleSheet.create({
+  profileRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 2, paddingBottom: 18 },
+  profileAvatar: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(21,23,21,.09)', borderRadius: 15, backgroundColor: '#ffffff' },
+  profileAvatarText: { fontSize: 18, fontWeight: '800', color: '#151715' },
+  profileName: { fontSize: 16, fontWeight: '700' },
+  groupCard: { marginBottom: 12 },
+  swatches: { flexDirection: 'row', gap: 10, paddingHorizontal: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(21,23,21,.09)' },
+  swatch: { width: 24, height: 24, borderRadius: 12 },
+  swatchActive: { borderWidth: 2, borderColor: '#151715' },
+});
