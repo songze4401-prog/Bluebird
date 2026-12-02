@@ -51,6 +51,7 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
   const streamTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const activeAssistantId = useRef<string | null>(null);
   const sessionIdRef = useRef('default');
+  const pendingInitialScrollRef = useRef(false);
   const idCounter = useRef(0);
 
   function nextId(prefix: string) {
@@ -100,7 +101,8 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
       if (!cancelled) {
         // 新会话返回空列表也要清空界面；只有加载失败才保留 mock。
         setMessages(live);
-        if (live.length > 0) requestAnimationFrame(() => scrollToBottom());
+        // 真机上 requestAnimationFrame 太早，列表还没测量完；等 onContentSizeChange 再滚。
+        if (live.length > 0) pendingInitialScrollRef.current = true;
       }
     }).catch(() => {
       // 静默回退 mock。
@@ -353,7 +355,14 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
         }}
         scrollEventThrottle={16}
         onLayout={(event) => { threadViewportHeightRef.current = event.nativeEvent.layout.height; }}
-        onContentSizeChange={(_width, height) => { threadContentHeightRef.current = height; }}
+        onContentSizeChange={(_width, height) => {
+          threadContentHeightRef.current = height;
+          // 真实历史加载完毕后首次布局才滚，确保真机上 50 条消息已测量完成。
+          if (pendingInitialScrollRef.current && height > 0) {
+            pendingInitialScrollRef.current = false;
+            scrollRef.current?.scrollToEnd({ animated: false });
+          }
+        }}
       >
         {messages.map((message) => {
           const isGreeting = message.id.startsWith('m-new-');
