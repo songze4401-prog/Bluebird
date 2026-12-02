@@ -1,23 +1,43 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
 import { V9_HISTORY_GROUPS } from '../../data/chat-mock';
 import { V9_SIZES } from '../../theme';
 import { useV9 } from '../../V9Provider';
+import type { V9HistoryGroupView, V9HistorySource } from '../../backend/types';
 
 export function ChatHistoryDrawer({
   onClose,
   onSelect,
   onDelete,
+  historySource,
 }: {
   onClose: () => void;
   onSelect: (title: string) => void;
   onDelete: (title: string) => void;
+  historySource?: V9HistorySource;
 }) {
+  const [groups, setGroups] = useState<V9HistoryGroupView[]>([]);
   const [menuId, setMenuId] = useState<string | null>(null);
   const { historyDrawerProgress } = useV9();
   const drawerTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [-V9_SIZES.drawerWidth, 0] });
+
+  // 注入真实数据源时异步加载；失败或未注入时回退冻结 mock。
+  useEffect(() => {
+    if (!historySource) return;
+    let cancelled = false;
+    historySource.list().then((live) => {
+      if (!cancelled && live.length > 0) setGroups(live);
+    }).catch(() => {
+      // 静默回退 mock。
+    });
+    return () => { cancelled = true; };
+  }, [historySource]);
+
+  const visibleGroups: readonly V9HistoryGroupView[] = groups.length > 0
+    ? groups
+    : V9_HISTORY_GROUPS;
 
   return (
     <View testID="chat:history-layer" style={styles.layer}>
@@ -28,7 +48,7 @@ export function ChatHistoryDrawer({
           <Text style={styles.searchText}>搜索对话内容...</Text>
         </View>
         <View style={styles.scroll}>
-          {V9_HISTORY_GROUPS.map((group) => (
+          {visibleGroups.map((group) => (
             <View key={group.id} style={styles.group}>
               <Text style={styles.groupLabel}>{group.label}</Text>
               <View testID={`chat:history-group-card:${group.id}`} style={styles.groupCard}>
@@ -136,16 +156,18 @@ const styles = StyleSheet.create({
   historyRow: {
     position: 'relative',
     minHeight: 64,
-    // 菜单打开时提升整行层级，否则 DOM 靠后的行会盖住前一行的 popover。
-  },
-  historyRowActive: {
-    zIndex: 10,
+    // 布局属性必须在默认态就有；此前只在 historyRowActive 上，导致
+    // 菜单打开前后标题与按钮的位置跳变。
     flexDirection: 'row',
     alignItems: 'center',
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderBottomWidth: 1,
     borderBottomColor: 'rgba(21,23,21,.09)',
+  },
+  historyRowActive: {
+    // 菜单打开时提升整行层级，否则 DOM 靠后的行会盖住前一行的 popover。
+    zIndex: 10,
   },
   historyMain: {
     flex: 1,

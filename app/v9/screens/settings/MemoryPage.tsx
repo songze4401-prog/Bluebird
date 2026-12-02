@@ -11,7 +11,7 @@ import {
   type V9Memory,
 } from '../../data/settings-mock';
 import { useV9 } from '../../V9Provider';
-import type { V9MemorySource } from '../../backend/types';
+import type { V9MemorySource, V9ProfileSource, V9ProfileView } from '../../backend/types';
 
 const MEMORY_TABS = [
   { id: 'overview', label: '总览' },
@@ -72,13 +72,14 @@ function formatMemoryDate(value: string) {
   })}`;
 }
 
-export function MemoryPage({ onBack, memorySource }: { onBack: () => void; memorySource?: V9MemorySource }) {
+export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: () => void; memorySource?: V9MemorySource; profileSource?: V9ProfileSource }) {
   const { colors, showToast } = useV9();
   const [tab, setTab] = useState<(typeof MEMORY_TABS)[number]['id']>('overview');
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<string>('all');
   const [type, setType] = useState<string>('all');
   const [items, setItems] = useState<V9Memory[]>(V9_MEMORIES);
+  const [profileView, setProfileView] = useState<V9ProfileView | null>(null);
   const [selected, setSelected] = useState<V9Memory | null>(null);
   const [confirmAction, setConfirmAction] = useState<string | null>(null);
   const [correcting, setCorrecting] = useState(false);
@@ -97,6 +98,18 @@ export function MemoryPage({ onBack, memorySource }: { onBack: () => void; memor
     });
     return () => { cancelled = true; };
   }, [memorySource]);
+
+  // 画像 tab：注入时加载服务端派生画像；失败时保留本地从记忆派生的分组。
+  useEffect(() => {
+    if (!profileSource) return;
+    let cancelled = false;
+    profileSource.load().then((view) => {
+      if (!cancelled) setProfileView(view);
+    }).catch(() => {
+      // 静默回退本地派生。
+    });
+    return () => { cancelled = true; };
+  }, [profileSource]);
 
   const effectiveItems = items.filter((memory) => memoryIsEffective(memory, expired));
   const pendingItems = items.filter((memory) => memory.status === '待确认');
@@ -342,13 +355,22 @@ export function MemoryPage({ onBack, memorySource }: { onBack: () => void; memor
         <View style={styles.tabBody}>
           <SettingsCard testID="settings:memory:profile-hero" style={styles.profileHero}>
             <View style={styles.heroTop}><Text style={styles.profileHeroTitle}>可追溯画像</Text><Text style={styles.sample}>从记忆生成</Text></View>
-            <Text style={styles.profileHeroNumber}>{activeCount}<Text style={styles.profileHeroUnit}>条当前事实</Text></Text>
+            <Text style={styles.profileHeroNumber}>{profileView?.activeCount ?? activeCount}<Text style={styles.profileHeroUnit}>条当前事实</Text></Text>
           </SettingsCard>
           <View style={styles.profileToolbar}>
             <Pressable testID="settings:memory:history-toggle" accessibilityRole="button" onPress={() => setHistory((value) => !value)} style={[styles.chip, history && styles.chipActive]}><Text style={[styles.chipText, history && styles.chipTextActive]}>{history ? '隐藏历史版本' : '显示历史版本'}</Text></Pressable>
-            <Pressable testID="settings:memory:refresh" accessibilityRole="button" onPress={() => showToast('画像已从记忆重新派生')} style={styles.chip}><Text style={styles.chipText}>刷新画像</Text></Pressable>
+            <Pressable testID="settings:memory:refresh" accessibilityRole="button" onPress={() => {
+              if (profileSource) {
+                profileSource.load().then((view) => {
+                  setProfileView(view);
+                  showToast('画像已从记忆重新派生');
+                }).catch(() => showToast('刷新失败'));
+              } else {
+                showToast('画像已从记忆重新派生');
+              }
+            }} style={styles.chip}><Text style={styles.chipText}>刷新画像</Text></Pressable>
           </View>
-          {profileGroups.map((group) => <View key={group.type}>
+          {(profileView?.groups ?? profileGroups).map((group) => <View key={group.type}>
             <View style={styles.sectionHead}><Text style={styles.sectionTitle}>{group.type}</Text><Text style={styles.summaryCount}>{group.items.length} 条</Text></View>
             <SettingsCard testID={`settings:memory:profile-group:${group.type}`} style={styles.profileCard}>
               {group.items.map((memory) => {
@@ -378,8 +400,8 @@ export function MemoryPage({ onBack, memorySource }: { onBack: () => void; memor
             <View style={styles.sectionHead}><Text style={styles.sectionTitle}>历史与审计</Text><Text style={styles.summaryCount}>{historyItems.length} 条</Text></View>
             <SettingsCard testID="settings:memory:history-card" style={styles.profileCard}>{historyItems.map((memory) => <View key={memory.id} testID={`settings:memory:history:${memory.id}`} style={styles.profileRow}><Text style={styles.badge}>{memoryDisplayStatus(memory, expired)}</Text><Text style={styles.profileText}>{memory.content}</Text></View>)}</SettingsCard>
           </View>}
-          <View style={styles.sectionHead}><Text style={styles.sectionTitle}>反馈历史</Text><Text style={styles.summaryCount}>{MEMORY_FEEDBACK.length} 条</Text></View>
-          <SettingsCard testID="settings:memory:feedback-card" style={styles.feedbackCard}>{MEMORY_FEEDBACK.map((feedback) => <View key={feedback.id} testID={`settings:memory:feedback:${feedback.id}`} style={styles.feedbackRow}><Text style={styles.memoryType}>{feedback.action}</Text><View style={styles.feedbackMain}><Text style={styles.profileText}>{feedback.reason}</Text><Text style={styles.memoryMeta}>{feedback.time}</Text></View></View>)}</SettingsCard>
+          <View style={styles.sectionHead}><Text style={styles.sectionTitle}>反馈历史</Text><Text style={styles.summaryCount}>{(profileView?.feedback ?? MEMORY_FEEDBACK).length} 条</Text></View>
+          <SettingsCard testID="settings:memory:feedback-card" style={styles.feedbackCard}>{(profileView?.feedback ?? MEMORY_FEEDBACK).map((feedback) => <View key={feedback.id} testID={`settings:memory:feedback:${feedback.id}`} style={styles.feedbackRow}><Text style={styles.memoryType}>{feedback.action}</Text><View style={styles.feedbackMain}><Text style={styles.profileText}>{feedback.reason}</Text><Text style={styles.memoryMeta}>{feedback.time}</Text></View></View>)}</SettingsCard>
         </View>
       )}
     </SettingsPage>
