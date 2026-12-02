@@ -46,7 +46,6 @@ export { V9Provider, useV9 } from './V9Provider';
 export type { V9UiSnapshot, V9UiStore } from './V9Provider';
 export { V9Root } from './V9Root';
 export { V9Shell } from './V9Shell';
-export { V9StatusBar } from './components/primitives/StatusBar';
 export { V9Toast } from './components/primitives/Toast';
 export { V9BottomNav } from './components/primitives/BottomNav';
 export { V9Wallpaper } from './components/primitives/Wallpaper';

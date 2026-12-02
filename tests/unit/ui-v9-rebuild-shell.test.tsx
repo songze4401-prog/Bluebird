@@ -56,12 +56,12 @@ afterEach(() => {
 });
 
 describe('v9 应用外壳', () => {
-  it('默认渲染聊天页、状态栏和四栏底部导航', async () => {
+  it('默认渲染聊天页和四栏底部导航（不渲染模板假状态栏）', async () => {
     const utils = await renderShell();
 
     expect(utils.getByTestId('v9-shell')).toBeTruthy();
-    expect(utils.getByTestId('v9-status-bar')).toBeTruthy();
-    expect(utils.getByText('9:41')).toBeTruthy();
+    expect(utils.queryByTestId('v9-status-bar')).toBeNull();
+    expect(utils.queryByText('9:41')).toBeNull();
     expect(utils.getByTestId('test-page-chat')).toBeTruthy();
     expect(utils.getByTestId('v9-nav-chat')).toBeTruthy();
     expect(utils.getByTestId('v9-nav-tasks')).toBeTruthy();
