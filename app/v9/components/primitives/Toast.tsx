@@ -6,7 +6,7 @@ import { V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
 
 export function V9Toast() {
-  const { toast, colors, keyboardOpen } = useV9();
+  const { toast, colors, keyboardOpen, keyboardHeight } = useV9();
   const insets = useSafeAreaInsets();
   const [progress] = useState(() => new Animated.Value(0));
 
@@ -27,7 +27,7 @@ export function V9Toast() {
       style={[
         styles.toast,
         {
-          bottom: insets.bottom + (keyboardOpen ? 306 : 74),
+          bottom: insets.bottom + (keyboardOpen ? (Platform.OS === 'web' ? 306 : keyboardHeight + 12) : 74),
           backgroundColor: colors.card,
           opacity: progress,
           transform: [
