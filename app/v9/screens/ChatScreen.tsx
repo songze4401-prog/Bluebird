@@ -1,5 +1,7 @@
 import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ImageSourcePropType, type ScrollViewInstance } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import { readAsStringAsync } from 'expo-file-system/legacy';
 
 import { V9Icon } from '../assets/icons';
 
@@ -189,7 +191,10 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
       setSending(true);
       setTyping(true);
       scrollToBottom();
-      chatSource.send(sessionIdRef.current, text).then((reply) => {
+      const imageIds = attachments
+        .filter((attachment) => attachment.type === 'image' && !!attachment.uploadId)
+        .map((attachment) => attachment.uploadId as string);
+      chatSource.send(sessionIdRef.current, text, imageIds).then((reply) => {
         setTyping(false);
         setMessages((previous) => [
           ...previous,
@@ -241,12 +246,46 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
     }, 1000);
   }
 
-  function addAttachment(value: '拍照' | '图片' | '文件') {
+  async function addAttachment(value: '拍照' | '图片' | '文件') {
     if (attachments.length >= 4) {
       showToast('最多 4 个');
       return;
     }
-    if (value === '图片') {
+    if (value === '图片' || value === '拍照') {
+      // 真机接真实图片选择 + 上传；无 chatSource 时（验收/预览）保持 mock 行为。
+      if (chatSource && Platform.OS !== 'web') {
+        try {
+          const permission = value === '拍照'
+            ? await ImagePicker.requestCameraPermissionsAsync()
+            : await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (!permission.granted) {
+            showToast('需要相册/相机权限');
+            setOverlay(null);
+            return;
+          }
+          const result = value === '拍照'
+            ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 })
+            : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+          if (result.canceled || !result.assets?.[0]) {
+            setOverlay(null);
+            return;
+          }
+          const asset = result.assets[0];
+          const base64 = await readAsStringAsync(asset.uri, { encoding: 'base64' });
+          const mime = asset.mimeType || 'image/jpeg';
+          const dataUrl = `data:${mime};base64,${base64}`;
+          const name = asset.fileName || asset.uri.split('/').pop() || '图片.jpg';
+          const uploadId = await chatSource.uploadImage(dataUrl, name);
+          setAttachments((previous) => [
+            ...previous,
+            { id: nextId('image'), type: 'image', name, source: { uri: asset.uri }, uploadId },
+          ]);
+        } catch (_) {
+          showToast('图片上传失败');
+        }
+        setOverlay(null);
+        return;
+      }
       setAttachments((previous) => [...previous, { ...V9_DEMO_ATTACHMENT, id: nextId('image') }]);
     } else {
       setAttachments((previous) => [
