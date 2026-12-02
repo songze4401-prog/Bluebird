@@ -33,8 +33,10 @@ export function ChatComposer({
   const [inputHeight, setInputHeight] = useState(36);
   // 真机输入框随行数长高，上限放宽到 200；web 冻结上限仍是 104。
   const maxInputHeight = Platform.OS === 'web' ? 104 : 200;
+  // 文字清空就强制回到单行胶囊，避免原生 onContentSizeChange 竞态把高度卡在展开态。
+  const effectiveHeight = value ? inputHeight : 36;
   // 真机单行是胶囊圆角，多行长高后切成方形圆角；web 冻结模板不变。
-  const multiline = Platform.OS !== 'web' && inputHeight > 44;
+  const multiline = Platform.OS !== 'web' && !!value && effectiveHeight > 44;
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -98,7 +100,7 @@ export function ChatComposer({
           styles.composer,
           {
             backgroundColor: colors.surface,
-            height: inputHeight + 13,
+            height: effectiveHeight + 13,
             ...(multiline ? {
               borderRadius: 20,
               alignItems: 'flex-end' as const,
@@ -139,7 +141,7 @@ export function ChatComposer({
             styles.input,
             {
               color: colors.ink,
-              height: inputHeight,
+              height: effectiveHeight,
               ...(multiline ? { textAlignVertical: 'top' as const } : null),
               // 冻结模板用 :focus-visible 画描边；捕获脚本的点击聚焦不触发
               // :focus-visible，所以 HTML 版没有黄框。RN Web 的 TextInput 默认
