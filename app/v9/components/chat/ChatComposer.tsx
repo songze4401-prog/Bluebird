@@ -31,6 +31,10 @@ export function ChatComposer({
 }) {
   const { colors, keyboardOpen, keyboardHeight, setKeyboardOpen } = useV9();
   const [inputHeight, setInputHeight] = useState(36);
+  // 真机输入框随行数长高，上限放宽到 200；web 冻结上限仍是 104。
+  const maxInputHeight = Platform.OS === 'web' ? 104 : 200;
+  // 真机单行是胶囊圆角，多行长高后切成方形圆角；web 冻结模板不变。
+  const multiline = Platform.OS !== 'web' && inputHeight > 44;
 
   useEffect(() => {
     if (Platform.OS !== 'web') return;
@@ -92,7 +96,14 @@ export function ChatComposer({
         testID="chat:composer-pill"
         style={[
           styles.composer,
-          { backgroundColor: colors.surface, height: inputHeight + 13 },
+          {
+            backgroundColor: colors.surface,
+            height: inputHeight + 13,
+            ...(multiline ? {
+              borderRadius: 20,
+              alignItems: 'flex-end' as const,
+            } : null),
+          },
         ]}
       >
         <Pressable
@@ -121,7 +132,7 @@ export function ChatComposer({
           onContentSizeChange={(event) => {
             if (!value) return;
             const nextHeight = event.nativeEvent.contentSize.height + 16;
-            setInputHeight(Math.min(104, Math.max(36, nextHeight)));
+            setInputHeight(Math.min(maxInputHeight, Math.max(36, nextHeight)));
           }}
           multiline
           style={[
@@ -129,6 +140,7 @@ export function ChatComposer({
             {
               color: colors.ink,
               height: inputHeight,
+              ...(multiline ? { textAlignVertical: 'top' as const } : null),
               // 冻结模板用 :focus-visible 画描边；捕获脚本的点击聚焦不触发
               // :focus-visible，所以 HTML 版没有黄框。RN Web 的 TextInput 默认
               // 走浏览器 :focus 描边，这里显式关掉以对齐模板。
