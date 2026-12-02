@@ -1,14 +1,12 @@
 import React from 'react';
-import { Animated, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { V9BottomNav } from './components/primitives/BottomNav';
 import { V9PageTransition } from './components/primitives/PageTransition';
-import { V9StatusBar } from './components/primitives/StatusBar';
 import { V9Toast } from './components/primitives/Toast';
 import { V9Wallpaper } from './components/primitives/Wallpaper';
 import type { V9MainPageId } from './navigation';
-import { V9_SIZES } from './theme';
 import { useV9 } from './V9Provider';
 
 export function V9Shell({
@@ -18,15 +16,13 @@ export function V9Shell({
   renderPage: (id: V9MainPageId) => React.ReactNode;
   overlay?: React.ReactNode;
 }) {
-  const { view, transitionFrom, transitionDirection, finishTransition, overlayOpen, historyDrawerOpen, historyDrawerProgress, colors } = useV9();
+  const { view, transitionFrom, transitionDirection, finishTransition, overlayOpen, historyDrawerOpen, colors } = useV9();
   const insets = useSafeAreaInsets();
-  const statusBarTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [0, V9_SIZES.drawerWidth] });
 
   return (
     <View testID="v9-shell" style={[styles.root, { backgroundColor: colors.bg }]}>
       <V9Wallpaper />
       <View style={[styles.content, { paddingTop: insets.top }]}>
-        <Animated.View style={{ transform: [{ translateX: statusBarTranslateX }] }}><V9StatusBar /></Animated.View>
         <View testID="v9-app" style={styles.app}>
           <V9PageTransition
             pageId={view}
@@ -44,7 +40,7 @@ export function V9Shell({
         <View
           testID="v9-status-dim"
           pointerEvents="none"
-          style={[styles.statusDim, { height: insets.top + V9_SIZES.statusBar }]}
+          style={[styles.statusDim, { height: insets.top }]}
         />
       )}
       {overlay}
