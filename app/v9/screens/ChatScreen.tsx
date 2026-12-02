@@ -108,11 +108,18 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
     });
   }, [chatSource, scrollToBottom]);
 
-  // 注入真实聊天数据源时加载历史；失败时保留冻结 mock 消息。
+  // 注入真实聊天数据源时先定位最近会话，再加载其历史；失败回退默认会话。
   useEffect(() => {
     if (!chatSource) return;
     let cancelled = false;
-    loadSession(sessionIdRef.current, () => !cancelled);
+    chatSource.latestSessionId().then((id) => {
+      if (cancelled) return;
+      sessionIdRef.current = id ?? 'default';
+      loadSession(sessionIdRef.current, () => !cancelled);
+    }).catch(() => {
+      if (cancelled) return;
+      loadSession(sessionIdRef.current, () => !cancelled);
+    });
     return () => { cancelled = true; };
   }, [chatSource, loadSession]);
 
