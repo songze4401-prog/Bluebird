@@ -5,10 +5,23 @@ import { V9Icon, type V9IconName } from '../../assets/icons';
 import { SettingsCard, SettingsPage } from '../../components/settings/SettingsPrimitives';
 import { V9_MODELS, V9_SUPPLIERS, V9_SUPPLIER_MODELS, type V9Model } from '../../data/settings-mock';
 import { useV9 } from '../../V9Provider';
+import type { V9ModelSource } from '../../backend/types';
 
-export function ModelPage({ onBack, onCustom }: { onBack: () => void; onCustom: () => void }) {
+export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => void; onCustom: () => void; modelSource?: V9ModelSource }) {
   const { colors, showToast } = useV9();
   const [models, setModels] = useState<V9Model[]>(V9_MODELS);
+
+  // 注入真实数据源时异步加载；失败或未注入时保持冻结的 mock 值。
+  useEffect(() => {
+    if (!modelSource) return;
+    let cancelled = false;
+    modelSource.list().then((live) => {
+      if (!cancelled && live.length > 0) setModels(live);
+    }).catch(() => {
+      // 真实数据不可用时静默回退到 mock，不影响冻结验收。
+    });
+    return () => { cancelled = true; };
+  }, [modelSource]);
   const [selectedId, setSelectedId] = useState('deepseek-flash');
   const [menuId, setMenuId] = useState<string | null>(null);
 

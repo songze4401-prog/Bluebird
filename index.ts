@@ -9,8 +9,8 @@ import { TasksScreen } from './app/v9/screens/TasksScreen';
 import { WorkspaceFilesScreen } from './app/v9/screens/WorkspaceFilesScreen';
 import { SettingsScreen } from './app/v9/screens/settings/SettingsScreen';
 import type { V9MainPageId } from './app/v9/navigation';
-import type { V9MemorySource } from './app/v9/backend/types';
-import type { V9Memory, V9MemoryStatus, V9MemoryType } from './app/v9/data/settings-mock';
+import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView } from './app/v9/backend/types';
+import type { V9Memory, V9MemoryStatus, V9MemoryType, V9Model } from './app/v9/data/settings-mock';
 import { apiFetch } from './lib/api/client';
 import { API_PATHS } from './lib/api/endpoints';
 
@@ -72,17 +72,80 @@ function createMemorySource(): V9MemorySource | undefined {
   };
 }
 
-function renderPage(id: V9MainPageId, memorySource?: V9MemorySource) {
-  if (id === 'chat') return React.createElement(ChatScreen);
+// ---- 真实模型数据源（与记忆页同模式）----
+type LiveModel = {
+  id?: string; name?: string; contextWindow?: number;
+  capabilities?: { tools?: boolean; vision?: boolean };
+};
+
+function toV9Model(raw: LiveModel): V9Model {
+  const caps = raw.capabilities ?? {};
+  const modality = caps.vision ? '视觉' : '文本';
+  const window = raw.contextWindow
+    ? `${raw.contextWindow >= 1_000_000 ? `${Math.round(raw.contextWindow / 1_000_000)}M` : `${Math.round(raw.contextWindow / 1000)}K`} 窗口声明`
+    : '窗口未声明';
+  return {
+    id: raw.id ?? '',
+    name: raw.name ?? '',
+    // 描述格式与冻结 mock 一致：工具 · 视觉/文本 · 窗口声明
+    description: `${caps.tools ? '工具' : '对话'} · ${modality} · ${window}`,
+  };
+}
+
+function createModelSource(): V9ModelSource | undefined {
+  if (!process.env.EXPO_PUBLIC_API_URL) return undefined;
+  return {
+    async list() {
+      const response = await apiFetch(API_PATHS.modelProviders);
+      const payload: unknown = await response.json();
+      const providers = (payload as { providers?: { models?: LiveModel[] }[] })?.providers ?? [];
+      return providers.flatMap((provider) => (provider.models ?? []).map(toV9Model))
+        .filter((model) => model.id && model.name);
+    },
+  };
+}
+
+// ---- 真实会话历史数据源（按更新日期分组，格式与 mock 一致）----
+type LiveSession = { id?: string; title?: string; updatedAt?: string };
+
+function createHistorySource(): V9HistorySource | undefined {
+  if (!process.env.EXPO_PUBLIC_API_URL) return undefined;
+  return {
+    async list(): Promise<V9HistoryGroupView[]> {
+      const response = await apiFetch(API_PATHS.sessions);
+      const payload: unknown = await response.json();
+      const rows = (payload as { sessions?: LiveSession[] })?.sessions ?? [];
+      const byDate = new Map<string, { id: string; label: string; items: { id: string; title: string }[] }>();
+      for (const row of rows) {
+        const date = (row.updatedAt ?? '').slice(0, 10);
+        if (!date) continue;
+        const [, month, day] = date.split('-');
+        let group = byDate.get(date);
+        if (!group) {
+          group = { id: date, label: `${Number(month)}月${Number(day)}日`, items: [] };
+          byDate.set(date, group);
+        }
+        group.items.push({ id: row.id ?? '', title: row.title || '新会话' });
+      }
+      // 最近日期在前；每组内保留服务端顺序。
+      return [...byDate.values()].sort((a, b) => b.id.localeCompare(a.id));
+    },
+  };
+}
+
+function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource) {
+  if (id === 'chat') return React.createElement(ChatScreen, { historySource });
   if (id === 'tasks') return React.createElement(TasksScreen);
   if (id === 'files') return React.createElement(WorkspaceFilesScreen);
-  if (id === 'settings') return React.createElement(SettingsScreen, { memorySource });
+  if (id === 'settings') return React.createElement(SettingsScreen, { memorySource, modelSource });
   return null;
 }
 
 function Root() {
   // 装配一次，避免每次渲染重建数据源导致 MemoryPage 反复拉取。
   const memorySource = useMemo(createMemorySource, []);
+  const modelSource = useMemo(createModelSource, []);
+  const historySource = useMemo(createHistorySource, []);
   return React.createElement(
     V9ErrorBoundary,
     null,
@@ -90,7 +153,7 @@ function Root() {
       SafeAreaProvider,
       null,
       React.createElement(V9Root, {
-        renderPage: (id: V9MainPageId) => renderPage(id, memorySource),
+        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource),
       })
     )
   );

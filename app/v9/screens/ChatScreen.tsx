@@ -22,6 +22,7 @@ import {
 } from '../data/chat-mock';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
+import type { V9HistorySource } from '../backend/types';
 
 type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-preview' | null;
 
@@ -30,7 +31,7 @@ const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
 // 冻结模板 thread 顶部留白，避开状态栏和导航胶囊。
 const TEMPLATE_THREAD_TOP_PADDING = 128;
 
-export function ChatScreen() {
+export function ChatScreen({ historySource }: { historySource?: V9HistorySource }) {
   const { colors, keyboardOpen, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast } = useV9();
   const [messages, setMessages] = useState<V9ChatMessage[]>(V9_INITIAL_MESSAGES);
   const [input, setInput] = useState('');
@@ -376,6 +377,7 @@ export function ChatScreen() {
       )}
       {historyDrawerOpen && (
         <ChatHistoryDrawer
+          historySource={historySource}
           onClose={closeHistory}
           onSelect={(title) => {
             closeHistory();
