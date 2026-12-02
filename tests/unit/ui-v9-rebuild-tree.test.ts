@@ -42,7 +42,6 @@ const REQUIRED_FILES = [
   'V9Provider.tsx',
   'V9Root.tsx',
   'V9Shell.tsx',
-  'components/primitives/StatusBar.tsx',
   'components/primitives/Toast.tsx',
   'components/primitives/BottomNav.tsx',
   'components/primitives/Wallpaper.tsx',

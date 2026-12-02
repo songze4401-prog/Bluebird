@@ -45,7 +45,7 @@ export function ChatHistoryDrawer({
   return (
     <View testID="chat:history-layer" style={styles.layer}>
       <Pressable testID="chat:history-scrim" accessibilityRole="button" accessibilityLabel="关闭历史对话" onPress={onClose} style={styles.scrim} />
-      <Animated.View testID="chat:history-drawer" accessibilityRole="navigation" accessibilityLabel="对话历史" style={[styles.drawer, { width: drawerWidth, transform: [{ translateX: drawerTranslateX }] }]}>
+      <Animated.View testID="chat:history-drawer" accessibilityLabel="对话历史" style={[styles.drawer, { width: drawerWidth, transform: [{ translateX: drawerTranslateX }] }]}>
         <View testID="chat:history-search" style={styles.search}>
           <V9Icon name="search" size={18} color="#151715" />
           <Text style={styles.searchText}>搜索对话内容...</Text>
