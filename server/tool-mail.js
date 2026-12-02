@@ -284,6 +284,12 @@ const mailListDefinition = Object.freeze({
       preview: Object.freeze({ type: 'integer', description: '正文摘要字数，默认 200' }),
     }),
   }),
+  validate(args = {}) {
+    const limit = Math.min(Math.max(parseInt(args.limit, 10) || 10, 1), CLI_MAX_LIST);
+    const preview = Math.min(Math.max(parseInt(args.preview, 10) || 200, 0), PREVIEW_MAX);
+    const page = args.page === undefined || args.page === null || args.page === '' ? null : String(args.page);
+    return { ok: true, args: { limit, preview, page } };
+  },
   async handler(args) {
     const limit = Math.min(Math.max(parseInt(args.limit, 10) || 10, 1), CLI_MAX_LIST);
     const preview = Math.min(Math.max(parseInt(args.preview, 10) || 200, 0), PREVIEW_MAX);
@@ -320,6 +326,14 @@ const mailSearchDefinition = Object.freeze({
     }),
     required: Object.freeze(['query']),
   }),
+  validate(args = {}) {
+    const query = String(args.query || '').trim();
+    if (!query) return { ok: false, error: 'query 不能为空' };
+    const limit = Math.min(Math.max(parseInt(args.limit, 10) || 10, 1), CLI_MAX_LIST);
+    const preview = Math.min(Math.max(parseInt(args.preview, 10) || 200, 0), PREVIEW_MAX);
+    const cursor = args.cursor === undefined || args.cursor === null || args.cursor === '' ? null : String(args.cursor);
+    return { ok: true, args: { query, limit, preview, cursor } };
+  },
   async handler(args) {
     const limit = Math.min(Math.max(parseInt(args.limit, 10) || 10, 1), CLI_MAX_LIST);
     const preview = Math.min(Math.max(parseInt(args.preview, 10) || 200, 0), PREVIEW_MAX);
@@ -352,6 +366,11 @@ const mailReadDefinition = Object.freeze({
     }),
     required: Object.freeze(['id']),
   }),
+  validate(args = {}) {
+    const id = String(args.id || '').trim();
+    if (!id) return { ok: false, error: 'id 不能为空' };
+    return { ok: true, args: { id } };
+  },
   async handler(args) {
     const id = String(args.id || '').trim();
     if (!id) throw fail('mail_invalid_args', 'id 不能为空');
@@ -426,6 +445,15 @@ const mailSendDefinition = Object.freeze({
     }),
     required: Object.freeze(['to', 'subject', 'body']),
   }),
+  validate(args = {}) {
+    try {
+      const { to, subject, body } = assertSendArgs(args, true);
+      const cc = Array.isArray(args.cc) ? args.cc.map(a => String(a || '').trim()).filter(Boolean) : [];
+      return { ok: true, args: { to, subject, body, cc } };
+    } catch (error) {
+      return { ok: false, error: error.message };
+    }
+  },
   async handler(args) {
     const { to, subject, body } = assertSendArgs(args, true);
     const cliArgs = buildSendArgs('send', { to, subject, body, cc: args.cc });
@@ -459,6 +487,14 @@ const mailReplyDefinition = Object.freeze({
     }),
     required: Object.freeze(['id', 'body']),
   }),
+  validate(args = {}) {
+    const id = String(args.id || '').trim();
+    if (!id) return { ok: false, error: 'id 不能为空' };
+    const body = String(args.body || '').trim();
+    if (!body) return { ok: false, error: 'body 不能为空' };
+    const cc = Array.isArray(args.cc) ? args.cc.map(a => String(a || '').trim()).filter(Boolean) : [];
+    return { ok: true, args: { id, body, cc } };
+  },
   async handler(args) {
     const id = String(args.id || '').trim();
     if (!id) throw fail('mail_invalid_args', 'id 不能为空');
