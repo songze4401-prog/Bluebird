@@ -93,13 +93,12 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
     scrollRef.current?.scrollToEnd({ animated: true });
   }, []);
 
-  // 注入真实聊天数据源时加载历史；失败时保留冻结 mock 消息。
-  useEffect(() => {
+  // 加载指定会话的消息；live 模式切会话和首屏共用。
+  const loadSession = useCallback((id: string, isCurrent: () => boolean = () => true) => {
     if (!chatSource) return;
-    let cancelled = false;
-    chatSource.loadHistory(sessionIdRef.current).then((live) => {
-      if (!cancelled) {
-        // 新会话返回空列表也要清空界面；只有加载失败才保留 mock。
+    chatSource.loadHistory(id).then((live) => {
+      if (isCurrent()) {
+        // 空会话也要清空界面；只有加载失败才保留 mock。
         setMessages(live);
         // 真机上 requestAnimationFrame 太早，列表还没测量完；等 onContentSizeChange 再滚。
         if (live.length > 0) pendingInitialScrollRef.current = true;
@@ -107,8 +106,15 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
     }).catch(() => {
       // 静默回退 mock。
     });
-    return () => { cancelled = true; };
   }, [chatSource, scrollToBottom]);
+
+  // 注入真实聊天数据源时加载历史；失败时保留冻结 mock 消息。
+  useEffect(() => {
+    if (!chatSource) return;
+    let cancelled = false;
+    loadSession(sessionIdRef.current, () => !cancelled);
+    return () => { cancelled = true; };
+  }, [chatSource, loadSession]);
 
   const scrollToBottomWithOffset = useCallback((offset: number) => {
     if (Platform.OS === 'web') {
@@ -444,8 +450,12 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
         <ChatHistoryDrawer
           historySource={historySource}
           onClose={closeHistory}
-          onSelect={(title) => {
+          onSelect={(id, title) => {
             closeHistory();
+            if (chatSource) {
+              sessionIdRef.current = id;
+              loadSession(id);
+            }
             showToast(`打开：${title}`);
           }}
           onDelete={(title) => showToast(`已删除对话：${title}`)}

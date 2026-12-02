@@ -14,7 +14,7 @@ export function ChatHistoryDrawer({
   historySource,
 }: {
   onClose: () => void;
-  onSelect: (title: string) => void;
+  onSelect: (id: string, title: string) => void;
   onDelete: (title: string) => void;
   historySource?: V9HistorySource;
 }) {
@@ -60,7 +60,7 @@ export function ChatHistoryDrawer({
                     <Pressable
                       testID={`chat:history-item:${item.id}`}
                       accessibilityRole="button"
-                      onPress={() => onSelect(item.title)}
+                      onPress={() => onSelect(item.id, item.title)}
                       style={styles.historyMain}
                     >
                       <Text style={styles.historyTitle}>{item.title}</Text>
