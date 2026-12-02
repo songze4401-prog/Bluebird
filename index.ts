@@ -169,6 +169,12 @@ function createChatSource(): V9ChatSource | undefined {
       if (result.error || !result.reply) throw new Error(result.error || 'empty reply');
       return { id: result.assistantMessageId ?? '', text: result.reply };
     },
+    async latestSessionId() {
+      const response = await apiFetch(API_PATHS.sessions);
+      const payload: unknown = await response.json();
+      const rows = (payload as { sessions?: { id?: string }[] })?.sessions ?? [];
+      return rows.find((row) => typeof row.id === 'string' && row.id)?.id ?? null;
+    },
     async newSession() {
       const response = await apiFetch(API_PATHS.sessions, {
         method: 'POST',

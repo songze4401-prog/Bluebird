@@ -34,6 +34,8 @@ export interface V9ChatSource {
   loadHistory(sessionId: string): Promise<V9ChatMessage[]>;
   send(sessionId: string, text: string): Promise<{ id: string; text: string }>;
   newSession(): Promise<string>;
+  /** 最近更新的会话 id；无会话或失败时返回 null。 */
+  latestSessionId(): Promise<string | null>;
 }
 
 export interface V9ProfileGroupView {
