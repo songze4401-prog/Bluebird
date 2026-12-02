@@ -59,3 +59,8 @@ export interface V9ProfileView {
 export interface V9ProfileSource {
   load(): Promise<V9ProfileView>;
 }
+
+/** 文件 tab 数据源：服务端从工作区目录列出的真实文件。 */
+export interface V9FileSource {
+  list(): Promise<import('../data/tasks-files-mock').V9WorkspaceFile[]>;
+}

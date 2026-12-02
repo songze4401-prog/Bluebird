@@ -42,7 +42,7 @@ export const V9_SCHEDULED_TASKS: V9ScheduledTask[] = [
   { id: 'daily-choices', time: '21:30', title: '整理今天的选择', enabled: false },
 ];
 
-export type V9FileType = 'MD' | 'PNG' | 'JSON';
+export type V9FileType = 'MD' | 'PNG' | 'JSON' | 'FILE';
 
 export interface V9WorkspaceFile {
   id: string;
