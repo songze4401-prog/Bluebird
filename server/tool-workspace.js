@@ -148,6 +148,20 @@ function resolveWithinRoot(relPath) {
   return { rootReal, absolutePath: rebuilt, relativePath: resolvedRelative || '.' };
 }
 
+// 无后缀的文件名默认补 .md：模型经常写 "workspace/notes" 这类路径，
+// 旧行为直接抛 workspace_extension_not_allowed 且不会重试。补后缀幂等，
+// 已带任意后缀的路径原样返回（仍由 assertTextExtension 做白名单校验）。
+function withDefaultMarkdownExtension(relativePath) {
+  if (typeof relativePath !== 'string' || !relativePath.trim()) return relativePath;
+  const trimmed = relativePath.trim();
+  // 只看最后一段（文件名）；目录里的点不算后缀。
+  const segments = trimmed.split(/[\\/]/);
+  const file = segments[segments.length - 1];
+  if (!file || path.extname(file)) return relativePath;
+  segments[segments.length - 1] = `${file}.md`;
+  return segments.join('/');
+}
+
 function assertTextExtension(absolutePath) {
   const ext = path.extname(absolutePath).toLowerCase();
   if (!TEXT_EXTENSIONS.includes(ext)) {
@@ -489,7 +503,7 @@ const workspaceWriteDefinition = Object.freeze({
   description:
     '在 Agent 工作区里写一个文本文件。mode：create（新建，已存在则报错）/ ' +
     'overwrite（覆盖，旧文件自动备份到 .history，保留最近 10 份）/ append（追加，文件不存在则新建）。' +
-    '只允许文本扩展名；单文件上限 256KB，工作区总量上限 50MB。' +
+    '只允许文本扩展名；无后缀的路径会自动补 .md；单文件上限 256KB，工作区总量上限 50MB。' +
     '该工具为高风险写入，需要用户确认流程放行后才会真正执行。',
   parameters: Object.freeze({
     type: 'object',
@@ -536,7 +550,14 @@ const workspaceWriteDefinition = Object.freeze({
     if (!['create', 'overwrite', 'append'].includes(mode)) {
       return { ok: false, error: 'mode 必须是 create / overwrite / append' };
     }
-    return { ok: true, args: { path: args.path, content: args.content, mode } };
+    return {
+      ok: true,
+      args: {
+        path: withDefaultMarkdownExtension(args.path),
+        content: args.content,
+        mode,
+      },
+    };
   },
 
   async handler(args, context = {}) {
@@ -566,11 +587,13 @@ async function executeWrite(args, { confirmed = false } = {}) {
           'workspace_file_too_large',
           `单文件写入上限 ${LIMITS.writeMaxBytes} 字节，本次 ${incoming} 字节`
         );
-        recordOp({ tool: 'workspace_write', relPath: args.path.slice(0, 200), mode: args.mode, status: 'failed', code: result.code, confirmed });
+        recordOp({ tool: 'workspace_write', relPath: withDefaultMarkdownExtension(args.path).slice(0, 200), mode: args.mode, status: 'failed', code: result.code, confirmed });
         return result;
       }
 
-      resolved = resolveWithinRoot(args.path);
+      // 确认路由不经 validate，这里补一次；幂等，已带后缀的路径不变。
+      const writePath = withDefaultMarkdownExtension(args.path);
+      resolved = resolveWithinRoot(writePath);
       const { absolutePath, relativePath, rootReal } = resolved;
       assertTextExtension(absolutePath);
       const rootWithSep = rootReal.endsWith(path.sep) ? rootReal : rootReal + path.sep;
@@ -695,7 +718,8 @@ async function executeWrite(args, { confirmed = false } = {}) {
 // 结构化结果，模型据此告知用户去聊天里确认。沙箱在这里预检一次（给模型即时
 // 反馈）；确认执行时会用同一套逻辑重查（防创建→确认之间目录状态变化）。
 function createPendingWriteResult(args, context) {
-  const relForLog = typeof args.path === 'string' ? args.path.slice(0, 200) : null;
+  const pendingPath = withDefaultMarkdownExtension(args.path);
+  const relForLog = typeof pendingPath === 'string' ? pendingPath.slice(0, 200) : null;
   const incoming = Buffer.byteLength(args.content, 'utf8');
   if (incoming > LIMITS.writeMaxBytes) {
     const result = toolError(
@@ -708,12 +732,12 @@ function createPendingWriteResult(args, context) {
   try {
     // 沙箱预检（含扩展名白名单，oracle 低-2）：给模型即时反馈；
     // 确认执行时会用同一套逻辑重查（防创建→确认之间目录状态变化）。
-    const precheck = resolveWithinRoot(args.path);
+    const precheck = resolveWithinRoot(pendingPath);
     assertTextExtension(precheck.absolutePath);
     const record = workspacePending.createPendingWrite({
       sessionId: context.sessionId,
       userId: context.userId || null,
-      path: args.path,
+      path: pendingPath,
       mode: args.mode,
       content: args.content,
     });

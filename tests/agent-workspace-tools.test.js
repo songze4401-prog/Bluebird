@@ -241,11 +241,20 @@ test('k. 扩展名白名单：write 与 read 双侧拒绝非文本后缀', async
   });
   assert.equal(exeWrite.code, 'workspace_extension_not_allowed');
 
+  // 无后缀自动补 .md（11-26 实测 bug：不带后缀写不进去也不会重试）
   const noExt = await runTool(toolWorkspace.workspaceWriteDefinition, {
     path: 'README',
     content: 'x',
   });
-  assert.equal(noExt.code, 'workspace_extension_not_allowed');
+  assert.equal(noExt.ok, true);
+  assert.equal(fs.readFileSync(workspacePath('README.md'), 'utf8'), 'x');
+
+  const noExtNested = await runTool(toolWorkspace.workspaceWriteDefinition, {
+    path: 'v1.2/notes',
+    content: 'nested',
+  });
+  assert.equal(noExtNested.ok, true);
+  assert.equal(fs.readFileSync(workspacePath('v1.2/notes.md'), 'utf8'), 'nested');
 
   fs.writeFileSync(workspacePath('real.env'), 'LEAK=1', 'utf8');
   const envRead = await runTool(toolWorkspace.workspaceReadDefinition, { path: 'real.env' });
@@ -557,6 +566,18 @@ test('s. 参数校验：缺参 / 非法 mode / 超长路径 / 空字节', () => 
   assert.equal(
     toolWorkspace.workspaceWriteDefinition.validate({ path: `${'a'.repeat(600)}`, content: 'x' }).ok,
     false
+  );
+  assert.equal(
+    toolWorkspace.workspaceWriteDefinition.validate({ path: 'notes', content: 'x' }).args.path,
+    'notes.md'
+  );
+  assert.equal(
+    toolWorkspace.workspaceWriteDefinition.validate({ path: 'a.b/notes', content: 'x' }).args.path,
+    'a.b/notes.md'
+  );
+  assert.equal(
+    toolWorkspace.workspaceWriteDefinition.validate({ path: 'notes.txt', content: 'x' }).args.path,
+    'notes.txt'
   );
   assert.equal(
     toolWorkspace.workspaceReadDefinition.validate({}).ok,
