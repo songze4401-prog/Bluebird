@@ -321,6 +321,7 @@ const {
   replaceMessages,
   getAllMessages,
   deleteSession,
+  renameSessionFromFirstMessage,
 } = require('./sessions');
 
 // 在线状态感知：用户活跃状态与「Blue 等待用户回复」分开记录，
@@ -1510,6 +1511,9 @@ function completeChatTurn({
           stamped.length,
           'messages were NOT saved'
         );
+      } else {
+        // 首条消息落盘后给占位标题的会话自动命名；只改占位，不覆盖自定义名。
+        renameSessionFromFirstMessage(sessionId, userText);
       }
 
       persistSpan.end({
