@@ -472,7 +472,7 @@ const {
 
 // Context Runtime v3：唯一上下文链路（无兼容双路径）。
 const { runContextRuntime } = require('./context/engine');
-const { resolveUserId } = require('./user-scope');
+const { resolveUserId, getInstanceUserId } = require('./user-scope');
 const {
   projectStoredMessages,
 } = require('./context/projection');
@@ -481,6 +481,9 @@ const modelCalibration = require('./model-calibration');
 
 // 情绪标签剥离：全量（/chat）与增量（/chat/stream）共用同一套规则。
 const { stripMoodTags, createMoodTagStripper } = require('./stream-strip');
+// 定时提醒标签：提取 + 隐藏 + 时间解析；到点生成走 proactive-reminders。
+const { stripRemindTags, createRemindTagStripper, parseRemindTime } = require('./remind-strip');
+const proactiveReminders = require('./proactive-reminders');
 const { stripToolProtocolText, looksLikeToolProtocol } = require('./textual-tool-calls');
 
 // 单实例守卫：必须在 listen 之前、且必须在路由注册之后调用，
@@ -1420,10 +1423,27 @@ function completeChatTurn({
   }
 
   const { reply: moodStripped, mood } = stripMoodTags(rawReply);
+  // 定时提醒标签：提取后从可见回复擦掉，注册到点任务。解析失败的时间静默丢弃，
+  // 绝不让标签出现在用户可见的气泡里。
+  const { reply: remindStripped, reminders: parsedReminders } = stripRemindTags(moodStripped);
+  if (parsedReminders.length) {
+    for (const reminder of parsedReminders) {
+      const fireAt = parseRemindTime(reminder.when, new Date(), 'Asia/Shanghai');
+      if (!fireAt) continue;
+      const outcome = proactiveReminders.schedule({
+        fireAt,
+        task: reminder.task,
+        sessionId,
+      });
+      if (!outcome.ok) {
+        console.warn(`[proactive-reminders] schedule skipped: ${outcome.reason}`);
+      }
+    }
+  }
   // 工具协议文本兜底（2026-11-22）：工具未启用（如视觉模型轮次）或模型把
   // 调用写成正文时，<tool_call>…</tool_call> 绝不能进入气泡或落盘历史。
-  const protocolMarkup = looksLikeToolProtocol(moodStripped);
-  const strippedReply = stripToolProtocolText(moodStripped);
+  const protocolMarkup = looksLikeToolProtocol(remindStripped);
+  const strippedReply = stripToolProtocolText(remindStripped);
   // 整条回复只有协议块时给一句可读的兜底，不能留空气泡。
   const cleanedReply =
     protocolMarkup && !strippedReply
@@ -2378,7 +2398,13 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
   // 追加增量；没下发过（缓冲模式、或工具回执需要先核对的轮次）就在核对完成后
   // 把权威文本作为唯一 delta 发出。
   let bodyStreamedLive = false;
-  const stripper = createMoodTagStripper();
+  // 情绪标签 + 定时提醒标签串联剥离：两个 stripper 都要经过，用户才看不到任何暗号。
+  const moodStripper = createMoodTagStripper();
+  const remindStripper = createRemindTagStripper();
+  const stripper = {
+    push: (chunk) => remindStripper.push(moodStripper.push(chunk)),
+    flush: () => remindStripper.flush() + moodStripper.flush(),
+  };
   let streamError = null;
 
   // Agent 工具调用（V1）：与 /chat 完全相同的三重门控（开关 / 模型能力 /
@@ -2797,9 +2823,81 @@ app.use((error, req, res, next) => {
   res.status(status).json({ error: message, code });
 });
 
+// ---- 定时主动提醒：到点生成消息并落盘 ----
+// 只做后端：生成一条 assistant 消息存进会话历史，App 下次打开时看到。
+// 没有推送通道，不主动通知手机（B 案后续再上）。
+const REMIND_SYSTEM_PROMPT = [
+  '你是 Bluebird，正在给主人发一条主动消息。',
+  '这是主人之前交代你在指定时间做的事。结合下面的近期上下文和长期记忆，用自然的口吻把这件事回应好。',
+  '如果从上下文看这件事已经作废（比如主人说取消了/不用了），只输出 [skip]，不要输出任何其他文字。',
+  '不要输出 [mood:] 或 [remind:] 标签。只输出要发给主人的消息正文。',
+].join('\n');
+
+proactiveReminders.setFireHandler(async (record) => {
+  const recent = (getMessages(record.sessionId) || []).slice(-12);
+  const contextLines = recent
+    .map((m) => `${m.role === 'user' ? '主人' : '你'}：${String(m.content || '').slice(0, 160)}`)
+    .join('\n');
+
+  let memoryLines = '';
+  try {
+    const memories = await getMemoriesForUser(getInstanceUserId());
+    memoryLines = (memories || [])
+      .filter((m) => m && m.status !== 'archived' && m.content)
+      .slice(-8)
+      .map((m) => `- ${String(m.content).slice(0, 120)}`)
+      .join('\n');
+  } catch (_) {
+    // 记忆不可用不影响主动消息生成
+  }
+
+  const target = resolveTarget({});
+  const response = await createChatCompletion({
+    providerId: target.providerId,
+    modelId: target.modelId,
+    messages: [
+      { role: 'system', content: REMIND_SYSTEM_PROMPT },
+      {
+        role: 'user',
+        content: [
+          `要处理的事：${record.task}`,
+          contextLines ? `\n近期对话：\n${contextLines}` : '',
+          memoryLines ? `\n长期记忆摘要：\n${memoryLines}` : '',
+        ].filter(Boolean).join('\n'),
+      },
+    ],
+    temperature: 0.8,
+    maxTokens: 600,
+    timeout: 90000,
+  });
+
+  const raw = String(response && response.choices && response.choices[0]
+    ? response.choices[0].message?.content || ''
+    : '');
+  if (/\[skip\]/i.test(raw)) return { skip: true };
+
+  // 主动消息里绝不能带标签：剥掉 mood / remind，防止递归注册新提醒。
+  const { reply } = stripRemindTags(stripMoodTags(raw).reply);
+  const text = reply.trim();
+  if (!text) return { skip: true };
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  appendMessagesDetailed(record.sessionId, [
+    { id, role: 'assistant', content: text, createdAt: now, proactive: true },
+  ]);
+  return { skip: false, id };
+});
+
 // 先抢占数据目录锁：已有实例在跑、或数据目录不可用，都直接退出，
 // 绝不带病启动造成静默覆盖（acquireSingleInstance 失败时不会返回）。
 acquireSingleInstance({ port: PORT });
+
+// 单实例守卫通过后才恢复定时器：多实例绝不能重复触发同一条提醒。
+const reminderRecovery = proactiveReminders.start();
+console.log(
+  `[proactive-reminders] armed=${reminderRecovery.armed} expired=${reminderRecovery.expired}`
+);
 
 // 检索索引初始化失败不阻止聊天服务启动：状态接口会显式返回 degraded，
 // 上下文只降级外部知识块，主链路仍可用。
@@ -2829,7 +2927,10 @@ const server = app.listen(PORT, '0.0.0.0', () => {
 });
 
 installShutdownHooks(server, {
-  onShutdown: () => monitoring.shutdownMonitoring(),
+  onShutdown: () => {
+    proactiveReminders.stop();
+    monitoring.shutdownMonitoring();
+  },
 });
 
 // 导出 app 与 server 实例：测试可用 PORT=0 拿到系统分配的空闲端口，
