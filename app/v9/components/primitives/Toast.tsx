@@ -34,7 +34,8 @@ export function V9Toast() {
           styles.toast,
           {
             backgroundColor: colors.card,
-            opacity: progress,
+            // 用户要求任何场景都不显示 toast；保留节点供交互/测试，但始终透明。
+            opacity: 0,
             transform: [
               {
                 translateY: progress.interpolate({
