@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon } from '../assets/icons';
+import type { V9FileSource } from '../backend/types';
 import { V9_WORKSPACE_FILES, type V9WorkspaceFile } from '../data/tasks-files-mock';
 import { useV9 } from '../V9Provider';
 
@@ -13,8 +14,23 @@ function FileTypeBadge({ type }: { type: V9WorkspaceFile['type'] }) {
   );
 }
 
-export function WorkspaceFilesScreen() {
+export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource }) {
   const { colors, fontScale, showToast } = useV9();
+  const [files, setFiles] = useState<V9WorkspaceFile[]>([]);
+
+  // 注入真实工作区数据源时列出真实文件；失败或未注入时回退冻结 mock。
+  useEffect(() => {
+    if (!fileSource) return;
+    let cancelled = false;
+    fileSource.list().then((live) => {
+      if (!cancelled && live.length > 0) setFiles(live);
+    }).catch(() => {
+      // 静默回退 mock。
+    });
+    return () => { cancelled = true; };
+  }, [fileSource]);
+
+  const visibleFiles = files.length > 0 ? files : V9_WORKSPACE_FILES;
 
   return (
     <View testID="files:screen" style={styles.screen}>
@@ -33,7 +49,7 @@ export function WorkspaceFilesScreen() {
           </Pressable>
         </View>
         <View testID="files:file-grid" style={styles.grid}>
-          {V9_WORKSPACE_FILES.map((file) => (
+          {visibleFiles.map((file) => (
             <Pressable
               key={file.id}
               testID={`files:file-card:${file.id}`}

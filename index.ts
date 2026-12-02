@@ -9,7 +9,7 @@ import { TasksScreen } from './app/v9/screens/TasksScreen';
 import { WorkspaceFilesScreen } from './app/v9/screens/WorkspaceFilesScreen';
 import { SettingsScreen } from './app/v9/screens/settings/SettingsScreen';
 import type { V9MainPageId } from './app/v9/navigation';
-import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView, V9ChatSource, V9ProfileSource, V9ProfileView } from './app/v9/backend/types';
+import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView, V9ChatSource, V9ProfileSource, V9ProfileView, V9FileSource } from './app/v9/backend/types';
 import type { V9Memory, V9MemoryStatus, V9MemoryType, V9Model } from './app/v9/data/settings-mock';
 import type { V9ChatMessage, V9ChatRole } from './app/v9/data/chat-mock';
 import { apiFetch } from './lib/api/client';
@@ -232,10 +232,47 @@ function createProfileSource(): V9ProfileSource | undefined {
   };
 }
 
-function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource, chatSource?: V9ChatSource, profileSource?: V9ProfileSource) {
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)} MB`;
+}
+
+function formatFileDate(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return `${date.getMonth() + 1} 月 ${date.getDate()} 日 ${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}`;
+}
+
+function createWorkspaceFileSource(): V9FileSource | undefined {
+  if (!process.env.EXPO_PUBLIC_API_URL) return undefined;
+  return {
+    async list() {
+      const response = await apiFetch(API_PATHS.workspaceFiles());
+      const payload: unknown = await response.json();
+      const rows = (payload as {
+        entries?: { path?: string; name?: string; type?: string; size?: number; mtime?: string }[];
+      })?.entries ?? [];
+      return rows
+        .filter((row) => row.type === 'file' && row.name)
+        .map((row) => {
+          const ext = (row.name ?? '').split('.').pop()?.toUpperCase() ?? 'FILE';
+          return {
+            id: row.path ?? row.name ?? '',
+            title: row.name ?? '',
+            type: (ext === 'MD' || ext === 'PNG' || ext === 'JSON' ? ext : 'FILE') as 'MD' | 'PNG' | 'JSON' | 'FILE',
+            size: formatFileSize(row.size ?? 0),
+            date: formatFileDate(row.mtime ?? ''),
+          };
+        });
+    },
+  };
+}
+
+function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource, chatSource?: V9ChatSource, profileSource?: V9ProfileSource, fileSource?: V9FileSource) {
   if (id === 'chat') return React.createElement(ChatScreen, { historySource, chatSource });
   if (id === 'tasks') return React.createElement(TasksScreen);
-  if (id === 'files') return React.createElement(WorkspaceFilesScreen);
+  if (id === 'files') return React.createElement(WorkspaceFilesScreen, { fileSource });
   if (id === 'settings') return React.createElement(SettingsScreen, { memorySource, modelSource, profileSource });
   return null;
 }
@@ -247,6 +284,7 @@ function Root() {
   const historySource = useMemo(createHistorySource, []);
   const chatSource = useMemo(createChatSource, []);
   const profileSource = useMemo(createProfileSource, []);
+  const fileSource = useMemo(createWorkspaceFileSource, []);
   return React.createElement(
     V9ErrorBoundary,
     null,
@@ -254,7 +292,7 @@ function Root() {
       SafeAreaProvider,
       null,
       React.createElement(V9Root, {
-        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource, chatSource, profileSource),
+        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource, chatSource, profileSource, fileSource),
       })
     )
   );
