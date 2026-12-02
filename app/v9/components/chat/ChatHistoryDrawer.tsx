@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
 import { V9_HISTORY_GROUPS } from '../../data/chat-mock';
@@ -21,7 +21,10 @@ export function ChatHistoryDrawer({
   const [groups, setGroups] = useState<V9HistoryGroupView[]>([]);
   const [menuId, setMenuId] = useState<string | null>(null);
   const { historyDrawerProgress } = useV9();
-  const drawerTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [-V9_SIZES.drawerWidth, 0] });
+  const { width: windowWidth } = useWindowDimensions();
+  // 窄屏上按屏宽缩放，始终留出可点击的遮罩区关闭抽屉。
+  const drawerWidth = Math.min(V9_SIZES.drawerWidth, windowWidth * 0.82);
+  const drawerTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [-drawerWidth, 0] });
 
   // 注入真实数据源时异步加载；失败或未注入时回退冻结 mock。
   useEffect(() => {
@@ -42,7 +45,7 @@ export function ChatHistoryDrawer({
   return (
     <View testID="chat:history-layer" style={styles.layer}>
       <Pressable testID="chat:history-scrim" accessibilityRole="button" accessibilityLabel="关闭历史对话" onPress={onClose} style={styles.scrim} />
-      <Animated.View testID="chat:history-drawer" accessibilityLabel="对话历史" style={[styles.drawer, { transform: [{ translateX: drawerTranslateX }] }]}>
+      <Animated.View testID="chat:history-drawer" accessibilityLabel="对话历史" style={[styles.drawer, { width: drawerWidth, transform: [{ translateX: drawerTranslateX }] }]}>
         <View testID="chat:history-search" style={styles.search}>
           <V9Icon name="search" size={18} color="#151715" />
           <Text style={styles.searchText}>搜索对话内容...</Text>
