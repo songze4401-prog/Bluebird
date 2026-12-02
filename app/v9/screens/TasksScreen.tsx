@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon } from '../assets/icons';
+import type { V9ApprovalSource, V9ApprovalView, V9TaskSource, V9TaskView } from '../backend/types';
 import { TaskDetailSheet } from '../components/tasks/TaskDetailSheet';
 import {
   V9_COMPLETED_TASK,
@@ -11,11 +12,47 @@ import {
 } from '../data/tasks-files-mock';
 import { useV9 } from '../V9Provider';
 
-export function TasksScreen() {
+export function TasksScreen({
+  taskSource,
+  approvalSource,
+}: {
+  taskSource?: V9TaskSource;
+  approvalSource?: V9ApprovalSource;
+}) {
   const { colors, fontScale, showToast, setOverlayOpen } = useV9();
   const [schedules, setSchedules] = useState<V9ScheduledTask[]>(V9_SCHEDULED_TASKS);
   const [detailOpen, setDetailOpen] = useState(false);
+  const [activeTasks, setActiveTasks] = useState<V9TaskView[]>([]);
+  const [doneTasks, setDoneTasks] = useState<V9TaskView[]>([]);
+  const [approvals, setApprovals] = useState<V9ApprovalView[]>([]);
+  const [busyId, setBusyId] = useState<string | null>(null);
   const runningTaskRef = useRef<React.ElementRef<typeof Pressable>>(null);
+
+  // 注入真实数据源时读后端任务与待审批；未注入或失败时回退冻结 mock。
+  useEffect(() => {
+    if (!taskSource && !approvalSource) return;
+    let cancelled = false;
+    Promise.all([
+      taskSource ? taskSource.listActive() : Promise.resolve([] as V9TaskView[]),
+      taskSource ? taskSource.listDone() : Promise.resolve([] as V9TaskView[]),
+      approvalSource ? approvalSource.listPending() : Promise.resolve([] as V9ApprovalView[]),
+    ])
+      .then(([active, done, pending]) => {
+        if (cancelled) return;
+        setActiveTasks(active);
+        setDoneTasks(done);
+        setApprovals(pending);
+      })
+      .catch(() => {
+        // 静默回退 mock。
+      });
+    return () => { cancelled = true; };
+  }, [taskSource, approvalSource]);
+
+  const live = Boolean(taskSource || approvalSource);
+  const runningList = live ? activeTasks : [V9_RUNNING_TASK as V9TaskView];
+  const doneList = live ? doneTasks : [V9_COMPLETED_TASK as V9TaskView];
+  const runningTask = runningList[0];
 
   function closeDetail() {
     setDetailOpen(false);
@@ -34,6 +71,36 @@ export function TasksScreen() {
     setSchedules((previous) =>
       previous.map((item) => item.id === id ? { ...item, enabled: nextEnabled } : item)
     );
+  }
+
+  async function decideApproval(id: string, action: 'approve' | 'reject') {
+    if (!approvalSource || busyId) return;
+    setBusyId(id);
+    try {
+      await approvalSource.decide(id, action);
+      setApprovals((previous) => previous.filter((item) => item.id !== id));
+      showToast(action === 'approve' ? '已同意' : '已拒绝');
+    } catch {
+      showToast('操作失败，请重试');
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function stopTask() {
+    const task = runningTask;
+    closeDetail();
+    if (!live || !taskSource || !task) {
+      showToast('任务已停止');
+      return;
+    }
+    try {
+      await taskSource.cancel(task.id);
+      setActiveTasks((previous) => previous.filter((item) => item.id !== task.id));
+      showToast('任务已停止');
+    } catch {
+      showToast('停止失败，请重试');
+    }
   }
 
   return (
@@ -62,38 +129,105 @@ export function TasksScreen() {
           </Pressable>
         </View>
 
+        {approvals.length > 0 && (
+          <View style={styles.section} testID="tasks:approval-section">
+            <View style={styles.sectionHead}>
+              <Text style={styles.sectionTitle}>待审批</Text>
+              <Text style={[styles.count, { color: colors.mut }]}>{approvals.length}</Text>
+            </View>
+            <View style={styles.card} testID="tasks:approval-list">
+              {approvals.map((item, index) => (
+                <View
+                  key={item.id}
+                  testID={`tasks:approval-row:${item.id}`}
+                  style={[styles.approvalRow, index === approvals.length - 1 && styles.approvalRowLast]}
+                >
+                  <View style={styles.agentBadge}><Text style={styles.agentBadgeText}>{item.badge}</Text></View>
+                  <View style={styles.taskMain}>
+                    <Text style={styles.taskTitle} numberOfLines={2}>{item.title}</Text>
+                    <Text style={styles.taskMeta}>{item.meta}</Text>
+                  </View>
+                  <View style={styles.approvalActions}>
+                    <Pressable
+                      testID={`tasks:approval-approve:${item.id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`同意 ${item.title}`}
+                      disabled={busyId === item.id}
+                      onPress={() => decideApproval(item.id, 'approve')}
+                      style={[styles.actionButton, busyId === item.id && styles.actionButtonBusy]}
+                    >
+                      <Text style={styles.actionButtonText}>同意</Text>
+                    </Pressable>
+                    <Pressable
+                      testID={`tasks:approval-reject:${item.id}`}
+                      accessibilityRole="button"
+                      accessibilityLabel={`拒绝 ${item.title}`}
+                      disabled={busyId === item.id}
+                      onPress={() => decideApproval(item.id, 'reject')}
+                      style={[styles.actionButton, styles.actionButtonGhost, busyId === item.id && styles.actionButtonBusy]}
+                    >
+                      <Text style={[styles.actionButtonText, styles.actionButtonGhostText]}>拒绝</Text>
+                    </Pressable>
+                  </View>
+                </View>
+              ))}
+            </View>
+          </View>
+        )}
+
         <View style={styles.section}>
           <View style={styles.sectionHead}>
             <Text style={styles.sectionTitle}>进行中</Text>
-            <Text style={[styles.count, { color: colors.mut }]}>1</Text>
+            <Text style={[styles.count, { color: colors.mut }]}>{runningList.length}</Text>
           </View>
-          <Pressable
-            ref={runningTaskRef}
-            testID="tasks:running-task"
-            accessibilityRole="button"
-            onPress={() => setDetailOpen(true)}
-            style={[styles.card, styles.taskCard]}
-          >
-            <View style={styles.agentBadge}><Text style={styles.agentBadgeText}>{V9_RUNNING_TASK.badge}</Text></View>
-            <View style={styles.taskMain}>
-              <Text style={styles.taskTitle}>{V9_RUNNING_TASK.title}</Text>
-              <Text style={styles.taskMeta}>{V9_RUNNING_TASK.agent} · {V9_RUNNING_TASK.status}</Text>
+          {runningList.length === 0 ? (
+            <View style={[styles.card, styles.emptyRow]} testID="tasks:running-empty">
+              <Text style={[styles.emptyText, { color: colors.mut }]}>暂无进行中的任务</Text>
             </View>
-          </Pressable>
+          ) : (
+            runningList.map((task, index) => (
+              <Pressable
+                key={task.id}
+                ref={index === 0 ? runningTaskRef : undefined}
+                testID={index === 0 ? 'tasks:running-task' : `tasks:running-task:${task.id}`}
+                accessibilityRole="button"
+                onPress={() => setDetailOpen(true)}
+                style={[styles.card, styles.taskCard, index > 0 && styles.cardSpaced]}
+              >
+                <View style={styles.agentBadge}><Text style={styles.agentBadgeText}>{task.badge}</Text></View>
+                <View style={styles.taskMain}>
+                  <Text style={styles.taskTitle} numberOfLines={2}>{task.title}</Text>
+                  <Text style={styles.taskMeta}>{task.agent} · {task.status}</Text>
+                </View>
+              </Pressable>
+            ))
+          )}
         </View>
 
         <View style={styles.section}>
           <View style={styles.sectionHead}>
             <Text style={styles.sectionTitle}>已完成</Text>
-            <Text style={[styles.count, { color: colors.mut }]}>1</Text>
+            <Text style={[styles.count, { color: colors.mut }]}>{doneList.length}</Text>
           </View>
-          <View testID="tasks:completed-task" style={[styles.card, styles.taskCard]}>
-            <View style={styles.agentBadge}><Text style={styles.agentBadgeText}>{V9_COMPLETED_TASK.badge}</Text></View>
-            <View style={styles.taskMain}>
-              <Text style={styles.taskTitle}>{V9_COMPLETED_TASK.title}</Text>
-              <Text style={styles.taskMeta}>{V9_COMPLETED_TASK.agent} · {V9_COMPLETED_TASK.status}</Text>
+          {doneList.length === 0 ? (
+            <View style={[styles.card, styles.emptyRow]} testID="tasks:completed-empty">
+              <Text style={[styles.emptyText, { color: colors.mut }]}>暂无已完成的任务</Text>
             </View>
-          </View>
+          ) : (
+            doneList.map((task, index) => (
+              <View
+                key={task.id}
+                testID={index === 0 ? 'tasks:completed-task' : `tasks:completed-task:${task.id}`}
+                style={[styles.card, styles.taskCard, index > 0 && styles.cardSpaced]}
+              >
+                <View style={styles.agentBadge}><Text style={styles.agentBadgeText}>{task.badge}</Text></View>
+                <View style={styles.taskMain}>
+                  <Text style={styles.taskTitle} numberOfLines={2}>{task.title}</Text>
+                  <Text style={styles.taskMeta}>{task.agent} · {task.status}</Text>
+                </View>
+              </View>
+            ))
+          )}
         </View>
 
         <View style={styles.section}>
@@ -125,14 +259,11 @@ export function TasksScreen() {
           </View>
         </View>
       </ScrollView>
-      {detailOpen && (
+      {detailOpen && runningTask && (
         <TaskDetailSheet
-          task={V9_RUNNING_TASK}
+          task={runningTask}
           onClose={closeDetail}
-          onStop={() => {
-            closeDetail();
-            showToast('任务已停止');
-          }}
+          onStop={stopTask}
         />
       )}
     </View>
@@ -211,12 +342,16 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 7 },
     elevation: 6,
   },
+  cardSpaced: {
+    marginTop: 8,
+  },
   taskCard: {
     minHeight: 62,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 11,
     paddingHorizontal: 13,
+    paddingVertical: 12,
   },
   agentBadge: {
     width: 34,
@@ -244,6 +379,56 @@ const styles = StyleSheet.create({
     marginTop: 4,
     fontSize: 10,
     color: '#151715',
+  },
+  approvalRow: {
+    minHeight: 62,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 11,
+    paddingHorizontal: 13,
+    paddingVertical: 12,
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(21,23,21,.09)',
+  },
+  approvalRowLast: {
+    borderBottomWidth: 0,
+  },
+  approvalActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  actionButton: {
+    minWidth: 44,
+    minHeight: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 10,
+    borderRadius: 10,
+    backgroundColor: '#151715',
+  },
+  actionButtonBusy: {
+    opacity: 0.5,
+  },
+  actionButtonText: {
+    fontSize: 10,
+    fontWeight: '800',
+    color: '#ffffff',
+  },
+  actionButtonGhost: {
+    backgroundColor: '#efefec',
+  },
+  actionButtonGhostText: {
+    color: '#151715',
+  },
+  emptyRow: {
+    minHeight: 56,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: 13,
+  },
+  emptyText: {
+    fontSize: 10,
   },
   scheduleRow: {
     minHeight: 56,

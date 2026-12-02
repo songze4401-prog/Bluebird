@@ -9,7 +9,7 @@ import { TasksScreen } from './app/v9/screens/TasksScreen';
 import { WorkspaceFilesScreen } from './app/v9/screens/WorkspaceFilesScreen';
 import { SettingsScreen } from './app/v9/screens/settings/SettingsScreen';
 import type { V9MainPageId } from './app/v9/navigation';
-import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView, V9ChatSource, V9ProfileSource, V9ProfileView, V9FileSource } from './app/v9/backend/types';
+import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView, V9ChatSource, V9ProfileSource, V9ProfileView, V9FileSource, V9TaskSource, V9ApprovalSource, V9TaskView, V9ApprovalView } from './app/v9/backend/types';
 import type { V9Memory, V9MemoryStatus, V9MemoryType, V9Model } from './app/v9/data/settings-mock';
 import type { V9ChatMessage, V9ChatRole } from './app/v9/data/chat-mock';
 import { apiFetch } from './lib/api/client';
@@ -275,9 +275,155 @@ function createWorkspaceFileSource(): V9FileSource | undefined {
   };
 }
 
-function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource, chatSource?: V9ChatSource, profileSource?: V9ProfileSource, fileSource?: V9FileSource) {
+// ---- 真实任务数据源（任务页：进行中 / 已完成 / 待审批）----
+const TASK_ACTIVE_STATUS = new Set(['queued', 'accepted', 'running', 'waiting_approval', 'retrying']);
+const TASK_STATUS_LABEL: Record<string, string> = {
+  queued: '排队中',
+  accepted: '已接单',
+  running: '执行中',
+  waiting_approval: '等你审批',
+  retrying: '重试中',
+  recovery: '待恢复',
+  completed: '结果已回传',
+  failed: '失败',
+  cancelled: '已取消',
+  timed_out: '超时',
+};
+const APPROVAL_LABEL: Record<string, string> = {
+  'workspace.write': '工作区写入',
+  'review.escalate': '审校升级',
+  'agent.improvement': '改进发布',
+};
+
+type LiveTask = {
+  taskId?: string;
+  goal?: string;
+  taskType?: string;
+  botId?: string;
+  status?: string;
+};
+
+type LiveApproval = {
+  approvalId?: string;
+  botId?: string;
+  taskId?: string;
+  operation?: string;
+  payload?: { path?: string; verdict?: string } | null;
+  requestedAt?: string;
+  status?: string;
+};
+
+function agentBadge(name: string): string {
+  const text = String(name || '').trim();
+  if (!text) return 'AG';
+  return /^[\x20-\x7F]+$/.test(text) ? text.slice(0, 2).toUpperCase() : text.slice(0, 2);
+}
+
+async function loadAgentNames(): Promise<Record<string, string>> {
+  try {
+    const response = await apiFetch(API_PATHS.agents);
+    const payload = (await response.json()) as { agents?: { botId?: string; displayName?: string }[] };
+    const map: Record<string, string> = {};
+    for (const row of payload.agents ?? []) {
+      if (row?.botId) map[row.botId] = row.displayName || row.botId;
+    }
+    return map;
+  } catch {
+    return {};
+  }
+}
+
+async function loadTasks(): Promise<LiveTask[]> {
+  const response = await apiFetch(API_PATHS.agentTasksAll());
+  const payload = (await response.json()) as { tasks?: LiveTask[] };
+  return payload.tasks ?? [];
+}
+
+function toTaskView(task: LiveTask, names: Record<string, string>): V9TaskView {
+  const botId = task.botId ?? '';
+  const agent = names[botId] || botId || 'Agent';
+  const goal = String(task.goal || '').split('\n')[0].trim();
+  const title = goal ? (goal.length > 42 ? `${goal.slice(0, 42)}…` : goal) : (task.taskType || '任务');
+  return {
+    id: task.taskId ?? '',
+    title,
+    agent,
+    badge: agentBadge(agent),
+    status: TASK_STATUS_LABEL[task.status ?? ''] ?? (task.status ?? ''),
+  };
+}
+
+function toApprovalView(approval: LiveApproval, names: Record<string, string>): V9ApprovalView {
+  const botId = approval.botId ?? '';
+  const agent = names[botId] || botId || 'Agent';
+  const label = APPROVAL_LABEL[approval.operation ?? ''] || approval.operation || '待审批操作';
+  const path = approval.payload && typeof approval.payload.path === 'string' ? approval.payload.path : '';
+  const time = formatChatTime(approval.requestedAt ?? '');
+  return {
+    id: approval.approvalId ?? '',
+    title: path ? `${label}：${path}` : label,
+    agent,
+    badge: agentBadge(agent),
+    meta: time ? `${agent} · ${time}` : agent,
+  };
+}
+
+function createTaskSource(): V9TaskSource | undefined {
+  if (!process.env.EXPO_PUBLIC_API_URL) return undefined;
+  return {
+    async listActive() {
+      const [names, tasks] = await Promise.all([loadAgentNames(), loadTasks()]);
+      return tasks
+        .filter((task) => TASK_ACTIVE_STATUS.has(String(task.status)))
+        .map((task) => toTaskView(task, names));
+    },
+    async listDone() {
+      const [names, tasks] = await Promise.all([loadAgentNames(), loadTasks()]);
+      return tasks
+        .filter((task) => !TASK_ACTIVE_STATUS.has(String(task.status)))
+        .map((task) => toTaskView(task, names));
+    },
+    async cancel(id) {
+      await apiFetch(API_PATHS.agentTaskCancel(id), { method: 'POST' });
+    },
+  };
+}
+
+function createApprovalSource(): V9ApprovalSource | undefined {
+  if (!process.env.EXPO_PUBLIC_API_URL) return undefined;
+  return {
+    async listPending() {
+      const names = await loadAgentNames();
+      const botIds = Object.keys(names);
+      if (botIds.length === 0) return [];
+      const groups = await Promise.all(
+        botIds.map(async (botId) => {
+          try {
+            const response = await apiFetch(API_PATHS.agentApprovals(botId, 20));
+            const payload = (await response.json()) as { approvals?: LiveApproval[] };
+            return (payload.approvals ?? [])
+              .filter((item) => item?.status === 'pending')
+              .map((item) => ({ ...item, botId: item.botId || botId }));
+          } catch {
+            return [];
+          }
+        })
+      );
+      return groups.flat().map((item) => toApprovalView(item, names));
+    },
+    async decide(id, action) {
+      const path = action === 'approve' ? API_PATHS.agentApprovalApprove(id) : API_PATHS.agentApprovalReject(id);
+      await apiFetch(path, {
+        method: 'POST',
+        body: JSON.stringify({ reason: action === 'approve' ? '在任务页同意' : '在任务页拒绝' }),
+      });
+    },
+  };
+}
+
+function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource, chatSource?: V9ChatSource, profileSource?: V9ProfileSource, fileSource?: V9FileSource, taskSource?: V9TaskSource, approvalSource?: V9ApprovalSource) {
   if (id === 'chat') return React.createElement(ChatScreen, { historySource, chatSource });
-  if (id === 'tasks') return React.createElement(TasksScreen);
+  if (id === 'tasks') return React.createElement(TasksScreen, { taskSource, approvalSource });
   if (id === 'files') return React.createElement(WorkspaceFilesScreen, { fileSource });
   if (id === 'settings') return React.createElement(SettingsScreen, { memorySource, modelSource, profileSource });
   return null;
@@ -291,6 +437,8 @@ function Root() {
   const chatSource = useMemo(createChatSource, []);
   const profileSource = useMemo(createProfileSource, []);
   const fileSource = useMemo(createWorkspaceFileSource, []);
+  const taskSource = useMemo(createTaskSource, []);
+  const approvalSource = useMemo(createApprovalSource, []);
   return React.createElement(
     V9ErrorBoundary,
     null,
@@ -298,7 +446,7 @@ function Root() {
       SafeAreaProvider,
       null,
       React.createElement(V9Root, {
-        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource, chatSource, profileSource, fileSource),
+        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource, chatSource, profileSource, fileSource, taskSource, approvalSource),
       })
     )
   );
