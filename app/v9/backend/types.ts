@@ -29,10 +29,11 @@ export interface V9HistorySource {
   list(): Promise<V9HistoryGroupView[]>;
 }
 
-/** 聊天主体数据源：加载真实历史 + 发送并拿到真实回复。 */
+/** 聊天主体数据源：加载真实历史 + 发送 + 新建独立会话。 */
 export interface V9ChatSource {
-  loadHistory(): Promise<V9ChatMessage[]>;
-  send(text: string): Promise<{ id: string; text: string }>;
+  loadHistory(sessionId: string): Promise<V9ChatMessage[]>;
+  send(sessionId: string, text: string): Promise<{ id: string; text: string }>;
+  newSession(): Promise<string>;
 }
 
 export interface V9ProfileGroupView {

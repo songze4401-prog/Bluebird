@@ -49,6 +49,7 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const streamTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const activeAssistantId = useRef<string | null>(null);
+  const sessionIdRef = useRef('default');
   const idCounter = useRef(0);
 
   function nextId(prefix: string) {
@@ -94,10 +95,11 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
   useEffect(() => {
     if (!chatSource) return;
     let cancelled = false;
-    chatSource.loadHistory().then((live) => {
-      if (!cancelled && live.length > 0) {
+    chatSource.loadHistory(sessionIdRef.current).then((live) => {
+      if (!cancelled) {
+        // 新会话返回空列表也要清空界面；只有加载失败才保留 mock。
         setMessages(live);
-        requestAnimationFrame(() => scrollToBottom());
+        if (live.length > 0) requestAnimationFrame(() => scrollToBottom());
       }
     }).catch(() => {
       // 静默回退 mock。
@@ -171,7 +173,7 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
       setSending(true);
       setTyping(true);
       scrollToBottom();
-      chatSource.send(text).then((reply) => {
+      chatSource.send(sessionIdRef.current, text).then((reply) => {
         setTyping(false);
         setMessages((previous) => [
           ...previous,
@@ -243,6 +245,18 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
   function newChat() {
     if (sending) {
       showToast('请先停止当前回复');
+      return;
+    }
+    if (chatSource) {
+      // 真数据源：服务端新建独立会话，切换 sessionId 并清空界面。
+      chatSource.newSession().then((id) => {
+        sessionIdRef.current = id;
+        setMessages([]);
+        setToolOpen(false);
+        setOverlay(null);
+        scrollRef.current?.scrollTo({ y: 0, animated: false });
+        showToast('已新建对话');
+      }).catch(() => showToast('新建对话失败'));
       return;
     }
     setMessages([

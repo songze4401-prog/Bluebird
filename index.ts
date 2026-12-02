@@ -147,8 +147,8 @@ function formatChatTime(iso: string): string {
 function createChatSource(): V9ChatSource | undefined {
   if (!process.env.EXPO_PUBLIC_API_URL) return undefined;
   return {
-    async loadHistory() {
-      const response = await apiFetch(API_PATHS.history(CHAT_SESSION_ID));
+    async loadHistory(sessionId: string) {
+      const response = await apiFetch(API_PATHS.history(sessionId));
       const payload: unknown = await response.json();
       const rows = (payload as { history?: { id?: string; role?: string; content?: string; createdAt?: string }[] })?.history ?? [];
       return rows.map((row): V9ChatMessage => ({
@@ -158,16 +158,26 @@ function createChatSource(): V9ChatSource | undefined {
         time: formatChatTime(row.createdAt ?? ''),
       })).filter((message) => message.text);
     },
-    async send(text: string) {
+    async send(sessionId: string, text: string) {
       const response = await apiFetch(API_PATHS.chat, {
         method: 'POST',
-        body: JSON.stringify({ message: text, sessionId: CHAT_SESSION_ID }),
+        body: JSON.stringify({ message: text, sessionId }),
         timeoutMs: 60_000,
       });
       const payload: unknown = await response.json();
       const result = payload as { reply?: string; assistantMessageId?: string; error?: string };
       if (result.error || !result.reply) throw new Error(result.error || 'empty reply');
       return { id: result.assistantMessageId ?? '', text: result.reply };
+    },
+    async newSession() {
+      const response = await apiFetch(API_PATHS.sessions, {
+        method: 'POST',
+        body: JSON.stringify({ title: '新对话' }),
+      });
+      const payload: unknown = await response.json();
+      const id = (payload as { session?: { id?: string } })?.session?.id;
+      if (!id) throw new Error('new session failed');
+      return id;
     },
   };
 }
