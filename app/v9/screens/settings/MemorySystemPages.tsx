@@ -129,7 +129,7 @@ const styles = { ...memorySharedStyles, ...StyleSheet.create({
   monitorToolbar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 16 },
   rangeWrap: { flex: 1, minWidth: 0 },
   metricGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 16 },
-  metricCard: { width: '48.5%', padding: 14, borderRadius: 16 },
+  metricCard: { width: '46%', padding: 14, borderRadius: 16 },
   metricHead: { flexDirection: 'row', alignItems: 'center', gap: 8, marginBottom: 12 },
   metricTitle: { fontSize: 10, fontWeight: '700', color: '#151715' },
   metricValueRow: { flexDirection: 'row', alignItems: 'baseline', gap: 5, marginBottom: 10 },

@@ -215,6 +215,7 @@ const styles = StyleSheet.create({
   },
   rowLabel: {
     flex: 1,
+    minWidth: 0,
   },
   rowValue: {
     marginLeft: 'auto',
@@ -236,6 +237,9 @@ const styles = StyleSheet.create({
     gap: 4,
     padding: 4,
     borderRadius: 10,
+    // 窄屏上不让 segment 被同行 label 挤到截断，由 label 收缩让位。
+    flexShrink: 0,
+    width: 156,
   },
   segmentButton: {
     flex: 1,

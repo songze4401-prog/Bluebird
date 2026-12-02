@@ -110,7 +110,8 @@ const styles = StyleSheet.create({
   },
   fileCard: {
     position: 'relative',
-    width: '48%',
+    // 46% 给 12px gap 留余量，窄屏上仍能稳定排成双列。
+    width: '46%',
     aspectRatio: 1,
     minWidth: 0,
     padding: 14,
