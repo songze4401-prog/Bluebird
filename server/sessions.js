@@ -610,6 +610,30 @@ function createSession({ title, userId = null } = {}) {
   return { ...meta, messageCount: 0 };
 }
 
+// 首条用户消息到达后给占位标题的会话自动命名。
+// 只改占位标题，绝不覆盖用户自定义过的名字。
+function renameSessionFromFirstMessage(sessionId, userText) {
+  if (typeof userText !== 'string') return null;
+  const clean = userText.replace(/\s+/g, ' ').trim();
+  if (!clean) return null;
+
+  const current = loadStore();
+  const meta = current.sessions.find((item) => item.id === sessionId);
+  if (!meta) return null;
+
+  const placeholders = [NEW_SESSION_TITLE, '新对话', DEFAULT_SESSION_TITLE];
+  if (!placeholders.includes(meta.title)) return meta.title;
+
+  const title = clean.slice(0, 16);
+  meta.title = title;
+  meta.updatedAt = nowIso();
+  if (!saveStore()) {
+    meta.title = NEW_SESSION_TITLE;
+    return null;
+  }
+  return title;
+}
+
 // 返回给调用方的消息副本：附件也复制，避免 /history 标注 expired 时
 // 反向修改内存缓存，再被后续 saveStore 写回文件。
 // 2026-11-22：历史里可能残留模型写成正文的工具协议块。读取时统一剥掉，
@@ -945,4 +969,5 @@ module.exports = {
   replaceMessages,
   getAllMessages,
   deleteSession,
+  renameSessionFromFirstMessage,
 };
