@@ -28,7 +28,7 @@ export function SystemPage({ onBack }: { onBack: () => void }) {
   const traceOverlay = traceId ? (
     <>
       <Pressable testID="settings:system:trace-scrim" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={() => setTraceId(null)} style={styles.scrim} />
-      <View testID="settings:system:trace-detail" accessibilityRole="dialog" style={styles.sheet}>
+      <View testID="settings:system:trace-detail" accessibilityRole="alert" style={styles.sheet}>
         <View style={styles.grab} />
         <View style={styles.sheetHead}><Text style={styles.sheetTitle}>调用链详情</Text><Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={() => setTraceId(null)} style={styles.close}><V9Icon name="close" size={16} color="#151715" /></Pressable></View>
         <View style={styles.sheetBody}>

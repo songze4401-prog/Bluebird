@@ -235,7 +235,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
       {selected && !confirmAction && (
         <>
           <Pressable testID="settings:memory:detail-scrim" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={() => setSelected(null)} style={styles.scrim} />
-          <View testID="settings:memory:detail" accessibilityRole="dialog" style={styles.sheet}>
+          <View testID="settings:memory:detail" accessibilityRole="alert" style={styles.sheet}>
             <View style={styles.grab} />
             <View style={styles.sheetHead}><Text style={styles.sheetTitle}>记忆详情</Text><Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={() => setSelected(null)} style={styles.close}><V9Icon name="close" size={16} color="#151715" /></Pressable></View>
             <ScrollView style={styles.sheetBody}>
@@ -265,7 +265,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
       {confirmAction && selected && (
         <>
           <Pressable testID="settings:memory:confirm-scrim" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={() => setConfirmAction(null)} style={styles.scrim} />
-          <View testID="settings:memory:confirm" accessibilityRole="dialog" style={styles.sheet}>
+          <View testID="settings:memory:confirm" accessibilityRole="alert" style={styles.sheet}>
             <View style={styles.grab} />
             <View style={styles.sheetHead}><Text style={styles.sheetTitle}>确认操作</Text><Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={() => setConfirmAction(null)} style={styles.close}><V9Icon name="close" size={16} color="#151715" /></Pressable></View>
             <View style={styles.sheetBody}><Text style={styles.detailContent}>{MEMORY_CONFIRM_COPY[confirmAction].title}</Text><Text style={styles.cardText}>{MEMORY_CONFIRM_COPY[confirmAction].body}</Text><View style={styles.inlineActions}><Pressable testID="settings:memory:confirm-yes" accessibilityRole="button" onPress={confirmResolve} style={styles.smallPrimary}><Text style={styles.smallPrimaryText}>{MEMORY_CONFIRM_COPY[confirmAction].confirm}</Text></Pressable><Pressable accessibilityRole="button" onPress={() => setConfirmAction(null)} style={styles.smallButton}><Text style={styles.smallButtonText}>取消</Text></Pressable></View></View>
