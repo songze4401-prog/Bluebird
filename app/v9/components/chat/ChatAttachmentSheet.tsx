@@ -59,7 +59,7 @@ export function ChatAttachmentSheet({
       />
       <View
         testID="chat:attachment-sheet"
-        accessibilityRole="dialog"
+        accessibilityRole="alert"
         accessibilityLabel="添加内容"
         style={[styles.sheet, { backgroundColor: colors.surface }]}
       >

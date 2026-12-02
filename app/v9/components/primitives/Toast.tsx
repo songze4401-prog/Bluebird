@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Animated, Platform, StyleSheet, Text } from 'react-native';
+import { Animated, Platform, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { V9_RADII } from '../../theme';
@@ -21,38 +21,48 @@ export function V9Toast() {
   if (!toast) return null;
 
   return (
-    <Animated.View
-      testID="v9-toast"
+    <View
       pointerEvents="none"
       style={[
-        styles.toast,
-        {
-          bottom: insets.bottom + (keyboardOpen ? (Platform.OS === 'web' ? 306 : keyboardHeight + 12) : 74),
-          backgroundColor: colors.card,
-          opacity: progress,
-          transform: [
-            { translateX: '-50%' },
-            {
-              translateY: progress.interpolate({
-                inputRange: [0, 1],
-                outputRange: [10, 0],
-              }),
-            },
-          ],
-        },
+        styles.layer,
+        { bottom: insets.bottom + (keyboardOpen ? (Platform.OS === 'web' ? 306 : keyboardHeight + 12) : 74) },
       ]}
     >
-      <Text style={[styles.text, { color: colors.on }]}>{toast}</Text>
-    </Animated.View>
+      <Animated.View
+        testID="v9-toast"
+        style={[
+          styles.toast,
+          {
+            backgroundColor: colors.card,
+            opacity: progress,
+            transform: [
+              {
+                translateY: progress.interpolate({
+                  inputRange: [0, 1],
+                  outputRange: [10, 0],
+                }),
+              },
+            ],
+          },
+        ]}
+      >
+        <Text style={[styles.text, { color: colors.on }]}>{toast}</Text>
+      </Animated.View>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  toast: {
+  // 居中交给外层 flex 图层：Animated.View 的 transform 里不能出现字符串
+  // （'-50%' 会被原生动画驱动按 double 解析并崩溃）。
+  layer: {
     position: 'absolute',
-    left: '50%',
+    left: 0,
+    right: 0,
     zIndex: 40,
-    alignSelf: 'center',
+    alignItems: 'center',
+  },
+  toast: {
     maxWidth: 360,
     paddingHorizontal: 13,
     paddingVertical: 10,

@@ -29,7 +29,7 @@ export function TaskDetailSheet({
   return (
     <>
       <Pressable testID="tasks:task-detail-scrim" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={onClose} style={styles.scrim} />
-      <View testID="tasks:task-detail" accessibilityRole="dialog" accessibilityLabel="任务详情" style={styles.sheet}>
+      <View testID="tasks:task-detail" accessibilityRole="alert" accessibilityLabel="任务详情" style={styles.sheet}>
         <View style={styles.grab} />
         <View style={styles.head}>
           <Text style={styles.title}>任务详情</Text>
