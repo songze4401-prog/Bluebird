@@ -28,8 +28,9 @@ type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-
 
 const TEMPLATE_KEYBOARD_SCROLL_OFFSET = 272;
 const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
-// 冻结模板 thread 顶部留白，避开状态栏和导航胶囊。
-const TEMPLATE_THREAD_TOP_PADDING = 128;
+// thread 顶部留白，避开顶部导航胶囊。
+// 假状态栏移除后从原 128 减去其 30px 高度，保持消息与导航的间距不变。
+const TEMPLATE_THREAD_TOP_PADDING = 98;
 
 export function ChatScreen({ historySource, chatSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource }) {
   const { colors, keyboardOpen, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast } = useV9();

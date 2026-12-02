@@ -89,7 +89,6 @@ describe('v9 设计令牌', () => {
       card: '0 14px 32px rgba(0, 0, 0, 0.34), 0 2px 8px rgba(0, 0, 0, 0.22)',
     });
     expect(V9_SIZES).toMatchObject({
-      statusBar: 30,
       identity: 72,
       navHeight: 48,
       avatarBubble: 68,

@@ -133,7 +133,6 @@ export const V9_SPACING = {
 } as const;
 
 export const V9_SIZES = {
-  statusBar: 30,
   identity: 72,
   navHeight: 48,
   avatarBubble: 68,
