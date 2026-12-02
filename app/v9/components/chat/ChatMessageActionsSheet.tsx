@@ -42,7 +42,7 @@ export function ChatMessageActionsSheet({
   return (
     <>
       <Pressable testID="chat:message-actions-scrim" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={onClose} style={styles.scrim} />
-      <View testID="chat:message-actions" accessibilityRole="dialog" accessibilityLabel="消息操作" style={styles.sheet}>
+      <View testID="chat:message-actions" accessibilityRole="alert" accessibilityLabel="消息操作" style={styles.sheet}>
         <View style={styles.grab} />
         <View style={styles.head}>
           <Text style={styles.title}>消息操作</Text>

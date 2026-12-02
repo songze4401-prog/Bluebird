@@ -14,7 +14,7 @@ export function ChatRecallConfirmSheet({
   return (
     <>
       <Pressable testID="chat:recall-scrim" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={onCancel} style={styles.scrim} />
-      <View testID="chat:recall-confirm" accessibilityRole="dialog" accessibilityLabel="撤回消息" style={styles.sheet}>
+      <View testID="chat:recall-confirm" accessibilityRole="alert" accessibilityLabel="撤回消息" style={styles.sheet}>
         <View style={styles.grab} />
         <View style={styles.head}>
           <Text style={styles.title}>撤回消息</Text>
