@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ConnectionDetailPage, ConnectionsPage } from './ConnectionPages';
 import { MemoryPage } from './MemoryPage';
+import type { V9MemorySource } from '../../backend/types';
 import { SystemPage } from './MemorySystemPages';
 import { CustomModelPage, ModelPage } from './ModelPages';
 import {
@@ -23,7 +24,7 @@ import { useV9 } from '../../V9Provider';
 
 type Section = V9SettingsSection | 'main';
 
-export function SettingsScreen() {
+export function SettingsScreen({ memorySource }: { memorySource?: V9MemorySource }) {
   const {
     colors,
     themePreference,
@@ -78,7 +79,7 @@ export function SettingsScreen() {
 
   if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} />;
   if (section === 'custom-model') return <CustomModelPage onBack={back} />;
-  if (section === 'memory') return <MemoryPage onBack={back} />;
+  if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} />;
   if (section === 'system') return <SystemPage onBack={back} />;
   if (section === 'skills') return <SkillsPage onBack={back} />;
   if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} />;
