@@ -34,3 +34,27 @@ export interface V9ChatSource {
   loadHistory(): Promise<V9ChatMessage[]>;
   send(text: string): Promise<{ id: string; text: string }>;
 }
+
+export interface V9ProfileGroupView {
+  type: string;
+  items: V9Memory[];
+}
+
+export interface V9ProfileFeedbackView {
+  id: string;
+  action: string;
+  reason: string;
+  time: string;
+}
+
+export interface V9ProfileView {
+  activeCount: number;
+  digest: string;
+  groups: V9ProfileGroupView[];
+  feedback: V9ProfileFeedbackView[];
+}
+
+/** 画像 tab 数据源：服务端从记忆派生的画像。 */
+export interface V9ProfileSource {
+  load(): Promise<V9ProfileView>;
+}

@@ -9,7 +9,7 @@ import { TasksScreen } from './app/v9/screens/TasksScreen';
 import { WorkspaceFilesScreen } from './app/v9/screens/WorkspaceFilesScreen';
 import { SettingsScreen } from './app/v9/screens/settings/SettingsScreen';
 import type { V9MainPageId } from './app/v9/navigation';
-import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView, V9ChatSource } from './app/v9/backend/types';
+import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView, V9ChatSource, V9ProfileSource, V9ProfileView } from './app/v9/backend/types';
 import type { V9Memory, V9MemoryStatus, V9MemoryType, V9Model } from './app/v9/data/settings-mock';
 import type { V9ChatMessage, V9ChatRole } from './app/v9/data/chat-mock';
 import { apiFetch } from './lib/api/client';
@@ -172,11 +172,61 @@ function createChatSource(): V9ChatSource | undefined {
   };
 }
 
-function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource, chatSource?: V9ChatSource) {
+// ---- 真实画像数据源（服务端从记忆派生）----
+function createProfileSource(): V9ProfileSource | undefined {
+  if (!process.env.EXPO_PUBLIC_API_URL) return undefined;
+  return {
+    async load(): Promise<V9ProfileView> {
+      const response = await apiFetch(API_PATHS.profile);
+      const payload: unknown = await response.json();
+      const profile = (payload as { profile?: Record<string, unknown> })?.profile ?? {};
+      const sections = (profile.sections ?? {}) as Record<string, {
+        memoryId?: string; content?: string; type?: string; status?: string;
+        confidence?: number; keywords?: string[]; sourceQuote?: string;
+        sourceCount?: number; updatedAt?: string; validFrom?: string;
+      }[]>;
+      const labels = (profile.sectionLabels ?? {}) as Record<string, string>;
+      const groups = Object.entries(sections)
+        .filter(([, items]) => Array.isArray(items) && items.length > 0)
+        .map(([key, items]) => ({
+          type: labels[key] ?? key,
+          items: items.map((item): V9Memory => ({
+            id: item.memoryId ?? '',
+            content: item.content ?? '',
+            type: (TYPE_LABEL[item.type ?? ''] ?? '事实') as V9MemoryType,
+            status: STATUS_LABEL[item.status ?? ''] ?? '活跃',
+            keywords: item.keywords ?? [],
+            confidence: typeof item.confidence === 'number' ? item.confidence : 0,
+            createdAt: item.validFrom ?? '',
+            updatedAt: item.updatedAt ?? '',
+            validFrom: item.validFrom ?? '',
+            sourceQuote: item.sourceQuote ?? '',
+            sourceSessionId: '',
+            sourceCount: item.sourceCount ?? 0,
+          })),
+        }));
+      const counts = (profile.counts ?? {}) as Record<string, number>;
+      const feedback = (profile.feedback ?? {}) as { recent?: { action?: string; reason?: string; at?: string }[] };
+      return {
+        activeCount: counts.active ?? 0,
+        digest: String(profile.digest ?? ''),
+        groups,
+        feedback: (feedback.recent ?? []).map((item, index) => ({
+          id: `fb-live-${index}`,
+          action: item.action ?? '',
+          reason: item.reason ?? '',
+          time: item.at ?? '',
+        })),
+      };
+    },
+  };
+}
+
+function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource, chatSource?: V9ChatSource, profileSource?: V9ProfileSource) {
   if (id === 'chat') return React.createElement(ChatScreen, { historySource, chatSource });
   if (id === 'tasks') return React.createElement(TasksScreen);
   if (id === 'files') return React.createElement(WorkspaceFilesScreen);
-  if (id === 'settings') return React.createElement(SettingsScreen, { memorySource, modelSource });
+  if (id === 'settings') return React.createElement(SettingsScreen, { memorySource, modelSource, profileSource });
   return null;
 }
 
@@ -186,6 +236,7 @@ function Root() {
   const modelSource = useMemo(createModelSource, []);
   const historySource = useMemo(createHistorySource, []);
   const chatSource = useMemo(createChatSource, []);
+  const profileSource = useMemo(createProfileSource, []);
   return React.createElement(
     V9ErrorBoundary,
     null,
@@ -193,7 +244,7 @@ function Root() {
       SafeAreaProvider,
       null,
       React.createElement(V9Root, {
-        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource, chatSource),
+        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource, chatSource, profileSource),
       })
     )
   );

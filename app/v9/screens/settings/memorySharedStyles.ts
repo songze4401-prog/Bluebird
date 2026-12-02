@@ -33,7 +33,8 @@ export const memorySharedStyles = StyleSheet.create({
   memoryTop: { flexDirection: 'row', alignItems: 'flex-start', gap: 10 },
   memoryType: { fontSize: 9, fontWeight: '700', color: '#151715' },
   profileCard: { marginBottom: 14 },
-  profileRow: { minHeight: 50, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(21,23,21,.09)' },
+  // 画像行是纵向堆叠（内容 / badges / 关键词 / 时间）；row 会让长文本被挤成竖排。
+  profileRow: { minHeight: 50, flexDirection: 'column', alignItems: 'flex-start', gap: 10, paddingVertical: 12, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(21,23,21,.09)' },
   profileText: { flex: 1, fontSize: 11, lineHeight: 17, color: '#151715' },
   refresh: { minHeight: 36, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 6 },
   refreshText: { fontSize: 11, fontWeight: '700', color: '#151715' },
