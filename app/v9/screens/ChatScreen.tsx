@@ -22,7 +22,7 @@ import {
 } from '../data/chat-mock';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
-import type { V9HistorySource } from '../backend/types';
+import type { V9HistorySource, V9ChatSource } from '../backend/types';
 
 type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-preview' | null;
 
@@ -31,7 +31,7 @@ const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
 // 冻结模板 thread 顶部留白，避开状态栏和导航胶囊。
 const TEMPLATE_THREAD_TOP_PADDING = 128;
 
-export function ChatScreen({ historySource }: { historySource?: V9HistorySource }) {
+export function ChatScreen({ historySource, chatSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource }) {
   const { colors, keyboardOpen, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast } = useV9();
   const [messages, setMessages] = useState<V9ChatMessage[]>(V9_INITIAL_MESSAGES);
   const [input, setInput] = useState('');
@@ -90,6 +90,21 @@ export function ChatScreen({ historySource }: { historySource?: V9HistorySource 
     scrollRef.current?.scrollToEnd({ animated: true });
   }, []);
 
+  // 注入真实聊天数据源时加载历史；失败时保留冻结 mock 消息。
+  useEffect(() => {
+    if (!chatSource) return;
+    let cancelled = false;
+    chatSource.loadHistory().then((live) => {
+      if (!cancelled && live.length > 0) {
+        setMessages(live);
+        requestAnimationFrame(() => scrollToBottom());
+      }
+    }).catch(() => {
+      // 静默回退 mock。
+    });
+    return () => { cancelled = true; };
+  }, [chatSource, scrollToBottom]);
+
   const scrollToBottomWithOffset = useCallback((offset: number) => {
     if (Platform.OS === 'web') {
       const scrollable = (scrollRef.current as unknown as { getScrollableNode?: () => HTMLElement | null } | null)?.getScrollableNode?.();
@@ -147,6 +162,32 @@ export function ChatScreen({ historySource }: { historySource?: V9HistorySource 
         name: attachment.name,
       })),
     };
+    // 注入真实数据源时走真 API；以下内容与 mock 分支完全隔离。
+    if (chatSource) {
+      setMessages((previous) => [...previous, userMessage]);
+      setInput('');
+      setAttachments([]);
+      setOverlay(null);
+      setSending(true);
+      setTyping(true);
+      scrollToBottom();
+      chatSource.send(text).then((reply) => {
+        setTyping(false);
+        setMessages((previous) => [
+          ...previous,
+          { id: reply.id, role: 'assistant', text: reply.text, time: v9Timestamp() },
+        ]);
+        setSending(false);
+        // 真实 API 返回晚于布局，等下一帧再滚到底，避免最后一条被输入区遮住。
+        requestAnimationFrame(() => scrollToBottom());
+      }).catch(() => {
+        setTyping(false);
+        setSending(false);
+        showToast('发送失败，请稍后重试');
+      });
+      return;
+    }
+
     const response = v9AnswerFor(text, imageAttachments.length > 0);
 
     setMessages((previous) => [...previous, userMessage]);

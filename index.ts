@@ -9,8 +9,9 @@ import { TasksScreen } from './app/v9/screens/TasksScreen';
 import { WorkspaceFilesScreen } from './app/v9/screens/WorkspaceFilesScreen';
 import { SettingsScreen } from './app/v9/screens/settings/SettingsScreen';
 import type { V9MainPageId } from './app/v9/navigation';
-import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView } from './app/v9/backend/types';
+import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView, V9ChatSource } from './app/v9/backend/types';
 import type { V9Memory, V9MemoryStatus, V9MemoryType, V9Model } from './app/v9/data/settings-mock';
+import type { V9ChatMessage, V9ChatRole } from './app/v9/data/chat-mock';
 import { apiFetch } from './lib/api/client';
 import { API_PATHS } from './lib/api/endpoints';
 
@@ -133,8 +134,46 @@ function createHistorySource(): V9HistorySource | undefined {
   };
 }
 
-function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource) {
-  if (id === 'chat') return React.createElement(ChatScreen, { historySource });
+// ---- 真实聊天数据源（历史 + 发送）----
+const CHAT_SESSION_ID = 'default';
+
+function formatChatTime(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime())
+    ? ''
+    : date.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+function createChatSource(): V9ChatSource | undefined {
+  if (!process.env.EXPO_PUBLIC_API_URL) return undefined;
+  return {
+    async loadHistory() {
+      const response = await apiFetch(API_PATHS.history(CHAT_SESSION_ID));
+      const payload: unknown = await response.json();
+      const rows = (payload as { history?: { id?: string; role?: string; content?: string; createdAt?: string }[] })?.history ?? [];
+      return rows.map((row): V9ChatMessage => ({
+        id: row.id ?? '',
+        role: (row.role === 'user' ? 'user' : 'assistant') as V9ChatRole,
+        text: row.content ?? '',
+        time: formatChatTime(row.createdAt ?? ''),
+      })).filter((message) => message.text);
+    },
+    async send(text: string) {
+      const response = await apiFetch(API_PATHS.chat, {
+        method: 'POST',
+        body: JSON.stringify({ message: text, sessionId: CHAT_SESSION_ID }),
+        timeoutMs: 60_000,
+      });
+      const payload: unknown = await response.json();
+      const result = payload as { reply?: string; assistantMessageId?: string; error?: string };
+      if (result.error || !result.reply) throw new Error(result.error || 'empty reply');
+      return { id: result.assistantMessageId ?? '', text: result.reply };
+    },
+  };
+}
+
+function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource, chatSource?: V9ChatSource) {
+  if (id === 'chat') return React.createElement(ChatScreen, { historySource, chatSource });
   if (id === 'tasks') return React.createElement(TasksScreen);
   if (id === 'files') return React.createElement(WorkspaceFilesScreen);
   if (id === 'settings') return React.createElement(SettingsScreen, { memorySource, modelSource });
@@ -146,6 +185,7 @@ function Root() {
   const memorySource = useMemo(createMemorySource, []);
   const modelSource = useMemo(createModelSource, []);
   const historySource = useMemo(createHistorySource, []);
+  const chatSource = useMemo(createChatSource, []);
   return React.createElement(
     V9ErrorBoundary,
     null,
@@ -153,7 +193,7 @@ function Root() {
       SafeAreaProvider,
       null,
       React.createElement(V9Root, {
-        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource),
+        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource, chatSource),
       })
     )
   );
