@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { Animated, Easing, Platform, useColorScheme } from 'react-native';
+import { Animated, Easing, Keyboard, Platform, useColorScheme } from 'react-native';
 
 import { V9_MAIN_PAGE_IDS, type V9MainPageId } from './navigation';
 import {
@@ -35,6 +35,8 @@ export interface V9UiSnapshot {
   transitionFrom: V9MainPageId | null;
   transitionDirection: 'next' | 'prev' | null;
   keyboardOpen: boolean;
+  /** 真机键盘真实高度；web 始终 0（web 用假键盘）。 */
+  keyboardHeight: number;
   overlayOpen: boolean;
   historyDrawerOpen: boolean;
   profileFromChat: boolean;
@@ -73,6 +75,7 @@ const INITIAL_STATE: V9UiSnapshot = {
   transitionFrom: null,
   transitionDirection: null,
   keyboardOpen: false,
+  keyboardHeight: 0,
   overlayOpen: false,
   historyDrawerOpen: false,
   profileFromChat: false,
@@ -118,6 +121,20 @@ export function V9Provider({
   useEffect(() => () => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
     historyDrawerAnimation.current?.stop();
+  }, []);
+
+  // 真机：用系统键盘事件驱动高度和开关，避免 focus/blur 猜状态导致收不回。
+  // web 不动——那边用 TextInput focus/blur + 假键盘。
+  useEffect(() => {
+    if (Platform.OS === 'web') return;
+    const show = Keyboard.addListener('keyboardDidShow', (event) => {
+      const height = event.endCoordinates.height;
+      setState((previous) => ({ ...previous, keyboardOpen: true, keyboardHeight: height }));
+    });
+    const hide = Keyboard.addListener('keyboardDidHide', () => {
+      setState((previous) => ({ ...previous, keyboardOpen: false, keyboardHeight: 0 }));
+    });
+    return () => { show.remove(); hide.remove(); };
   }, []);
 
   const setView = useCallback((view: V9MainPageId) => {

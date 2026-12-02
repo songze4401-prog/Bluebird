@@ -29,7 +29,7 @@ export function ChatComposer({
   onRemoveAttachment: (index: number) => void;
   onImagePress: (index: number) => void;
 }) {
-  const { colors, keyboardOpen, setKeyboardOpen } = useV9();
+  const { colors, keyboardOpen, keyboardHeight, setKeyboardOpen } = useV9();
   const [inputHeight, setInputHeight] = useState(36);
 
   useEffect(() => {
@@ -45,10 +45,11 @@ export function ChatComposer({
     return () => style.remove();
   }, []);
 
+  // 真机用系统键盘实际高度；web 保持冻结模板的假键盘偏移。
   const bottom = attachOpen
     ? V9_SIZES.attachmentSheet + 8
     : keyboardOpen
-      ? 300
+      ? (Platform.OS === 'web' ? 300 : keyboardHeight + 8)
       : 70;
 
   return (
@@ -115,8 +116,8 @@ export function ChatComposer({
             onChangeText(nextValue);
           }}
           onSubmitEditing={onSend}
-          onFocus={() => setKeyboardOpen(true)}
-          onBlur={() => setKeyboardOpen(false)}
+          onFocus={() => { if (Platform.OS === 'web') setKeyboardOpen(true); }}
+          onBlur={() => { if (Platform.OS === 'web') setKeyboardOpen(false); }}
           onContentSizeChange={(event) => {
             if (!value) return;
             const nextHeight = event.nativeEvent.contentSize.height + 16;

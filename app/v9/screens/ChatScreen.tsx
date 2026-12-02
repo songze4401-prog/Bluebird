@@ -33,7 +33,7 @@ const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
 const TEMPLATE_THREAD_TOP_PADDING = 98;
 
 export function ChatScreen({ historySource, chatSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource }) {
-  const { colors, keyboardOpen, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast } = useV9();
+  const { colors, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast } = useV9();
   const [messages, setMessages] = useState<V9ChatMessage[]>(V9_INITIAL_MESSAGES);
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<V9ChatAttachment[]>([]);
@@ -326,7 +326,7 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
   const threadPaddingBottom = overlay === 'attach'
     ? V9_SIZES.attachmentSheet + 92
     : keyboardOpen
-      ? 366
+      ? (Platform.OS === 'web' ? 366 : keyboardHeight + 74)
       : 124;
 
   const mainTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [0, V9_SIZES.drawerWidth] });
