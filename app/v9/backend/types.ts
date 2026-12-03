@@ -32,7 +32,9 @@ export interface V9HistorySource {
 /** 聊天主体数据源：加载真实历史 + 发送 + 新建独立会话。 */
 export interface V9ChatSource {
   loadHistory(sessionId: string): Promise<V9ChatMessage[]>;
-  send(sessionId: string, text: string): Promise<{ id: string; text: string }>;
+  /** 上传图片（base64 dataUrl），返回服务端图片 id。 */
+  uploadImage(dataUrl: string, name: string): Promise<string>;
+  send(sessionId: string, text: string, imageIds?: string[]): Promise<{ id: string; text: string }>;
   newSession(): Promise<string>;
   /** 最近更新的会话 id；无会话或失败时返回 null。 */
   latestSessionId(): Promise<string | null>;

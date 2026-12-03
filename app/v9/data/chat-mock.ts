@@ -29,6 +29,8 @@ export interface V9ChatAttachment {
   type: 'image' | 'file';
   name: string;
   source?: ImageSourcePropType;
+  /** 真机上传成功后服务端返回的图片 id；mock 图片没有这个字段。 */
+  uploadId?: string;
 }
 
 export const V9_INITIAL_MESSAGES: V9ChatMessage[] = [

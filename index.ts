@@ -158,10 +158,25 @@ function createChatSource(): V9ChatSource | undefined {
         time: formatChatTime(row.createdAt ?? ''),
       })).filter((message) => message.text);
     },
-    async send(sessionId: string, text: string) {
+    async uploadImage(dataUrl: string, name: string) {
+      const response = await apiFetch(API_PATHS.uploads, {
+        method: 'POST',
+        body: JSON.stringify({ image: dataUrl, kind: 'image', name }),
+        timeoutMs: 60_000,
+      });
+      const payload: unknown = await response.json();
+      const id = (payload as { id?: string })?.id;
+      if (!id) throw new Error((payload as { error?: string })?.error || 'image upload failed');
+      return id;
+    },
+    async send(sessionId: string, text: string, imageIds?: string[]) {
       const response = await apiFetch(API_PATHS.chat, {
         method: 'POST',
-        body: JSON.stringify({ message: text, sessionId }),
+        body: JSON.stringify({
+          message: text,
+          sessionId,
+          ...(imageIds && imageIds.length ? { attachmentIds: imageIds } : {}),
+        }),
         timeoutMs: 60_000,
       });
       const payload: unknown = await response.json();
