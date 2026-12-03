@@ -240,3 +240,38 @@ test('/voice/* 路由：鉴权、关闭状态与阈值拒绝', async () => {
     voiceConfig.updateConfig({ enabled: false, apiKey: '' });
   }
 });
+
+test('/voice/* 配置损坏时返回 500，不静默回退也不挂起', async () => {
+  const express = require('express');
+  const { createVoiceRouter } = require('../server/routes/voice');
+  voiceConfig.ensureDirs();
+  const backup = fs.existsSync(voiceConfig.CONFIG_FILE)
+    ? fs.readFileSync(voiceConfig.CONFIG_FILE, 'utf8')
+    : null;
+
+  const app = express();
+  app.use(express.json());
+  app.use(createVoiceRouter({ requireAuth: (_req, _res, next) => next() }));
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    fs.writeFileSync(voiceConfig.CONFIG_FILE, '{ broken json');
+
+    const configRes = await fetch(`${base}/voice/config`);
+    assert.equal(configRes.status, 500);
+
+    // 修复前 getConfig 在 try 外抛出，Express 5 会走默认错误页；现在应统一成 JSON。
+    const tts = await fetch(`${base}/voice/tts`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '短句' }),
+    });
+    assert.equal(tts.status, 500);
+    const payload = await tts.json();
+    assert.match(payload.error, /voice_config_corrupted/);
+  } finally {
+    server.close();
+    if (backup) fs.writeFileSync(voiceConfig.CONFIG_FILE, backup);
+    else fs.unlinkSync(voiceConfig.CONFIG_FILE);
+  }
+});

@@ -30,12 +30,13 @@ function createVoiceRouter({ requireAuth }) {
 
   router.post('/voice/tts', requireAuth, async (req, res) => {
     const text = typeof (req.body || {}).text === 'string' ? req.body.text : '';
-    const config = voiceConfig.getConfig();
-    if (!config.enabled) return res.status(409).json({ error: '语音功能未开启' });
-    if (!voiceConfig.shouldSpeak(text, config)) {
-      return res.status(409).json({ error: '当前模式不需要朗读这条消息' });
-    }
     try {
+      // 配置读取同样可能失败（voice-config.json 损坏），必须走统一错误出口。
+      const config = voiceConfig.getConfig();
+      if (!config.enabled) return res.status(409).json({ error: '语音功能未开启' });
+      if (!voiceConfig.shouldSpeak(text, config)) {
+        return res.status(409).json({ error: '当前模式不需要朗读这条消息' });
+      }
       res.json(await voiceTts.synthesize(text, config));
     } catch (error) {
       res.status(error.status || 500).json({ error: error.message, code: error.code || 'voice_failed' });
@@ -44,9 +45,9 @@ function createVoiceRouter({ requireAuth }) {
 
   // 设置页试听：忽略模式与开关，只校验 Key。
   router.post('/voice/test', requireAuth, async (req, res) => {
-    const config = voiceConfig.getConfig();
-    if (!config.apiKey) return res.status(400).json({ error: '未配置千问语音 API Key' });
     try {
+      const config = voiceConfig.getConfig();
+      if (!config.apiKey) return res.status(400).json({ error: '未配置千问语音 API Key' });
       const text = typeof (req.body || {}).text === 'string' && req.body.text.trim()
         ? req.body.text
         : '你好，这是语音试听。';

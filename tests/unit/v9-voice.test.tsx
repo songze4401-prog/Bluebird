@@ -108,6 +108,24 @@ describe('v9 语音设置页', () => {
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('http://api/voice/audio/test.wav'));
     expect(mockPlay).toHaveBeenCalled();
   });
+
+  it('同一句重复试听（缓存命中、URL 不变）仍会重新播放', async () => {
+    const source = makeSource({
+      test: jest.fn().mockImplementation(async () => ({
+        url: '/voice/audio/same.wav',
+        cached: true,
+        characters: 8,
+        model: 'qwen3-tts-flash',
+        voice: 'Cherry',
+      })),
+    });
+    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+
+    await fireEvent.press(utils.getByTestId('settings:voice:preview'));
+    await waitFor(() => expect(mockPlay).toHaveBeenCalledTimes(1));
+    await fireEvent.press(utils.getByTestId('settings:voice:preview'));
+    await waitFor(() => expect(mockPlay).toHaveBeenCalledTimes(2));
+  });
 });
 
 describe('v9 语音气泡', () => {

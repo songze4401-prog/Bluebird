@@ -2177,13 +2177,15 @@ app.post('/chat', requireAuth, async (req, res) => {
 
     // 语音基座：语言模型先出文本，再按配置把同一段文本交给 TTS；
     // 失败不阻断聊天——没有 voice 字段时前端照常显示文字气泡。
+    // 配置读取也必须包在 try 内：voice-config.json 损坏时 getConfig 会抛错，
+    // 不能让语音配置问题把已经生成的文字回复打成 500。
     let voice = null;
-    if (!clientGone && rawReply && voiceConfig.shouldSpeak(rawReply)) {
-      try {
+    try {
+      if (!clientGone && rawReply && voiceConfig.shouldSpeak(rawReply)) {
         voice = await voiceTts.synthesize(rawReply, voiceConfig.getConfig());
-      } catch (error) {
-        console.warn(`[voice] synthesis skipped: ${error.code || error.message}`);
       }
+    } catch (error) {
+      console.warn(`[voice] synthesis skipped: ${error.code || error.message}`);
     }
 
     res.json({

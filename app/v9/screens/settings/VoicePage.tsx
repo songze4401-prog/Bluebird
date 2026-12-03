@@ -39,13 +39,15 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
   const [threshold, setThreshold] = useState('80');
   const [ audio, setAudio] = useState<V9VoiceResult | null>(null);
   const player = useVoicePlayer(audio ? voiceSource?.audioUri(audio.url) ?? null : null);
-  const lastPreviewRef = useRef<string | null>(null);
+  const lastPreviewRef = useRef<V9VoiceResult | null>(null);
 
   // useAudioPlayer 会按 source 重建播放器；必须在 audio 更新后的 effect 里播放，
   // 否则 replace()+play() 作用在旧实例上，试听只响一下就被释放。
+  // 去重按对象身份而不是 URL：服务端缓存命中时同一句的 URL 不变，按 URL 去重
+  // 会让第二次点「试听」直接 return，无法重播。
   useEffect(() => {
-    if (!audio || !voiceSource || lastPreviewRef.current === audio.url) return;
-    lastPreviewRef.current = audio.url;
+    if (!audio || !voiceSource || lastPreviewRef.current === audio) return;
+    lastPreviewRef.current = audio;
     player.replace(voiceSource.audioUri(audio.url));
     player.play();
   }, [audio, voiceSource, player]);
