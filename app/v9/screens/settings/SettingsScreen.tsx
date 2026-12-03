@@ -31,6 +31,8 @@ export function SettingsScreen({ memorySource, modelSource, profileSource }: { m
     setThemePreference,
     accent,
     setAccent,
+    avatarUri,
+    setAvatarUri,
     profileFromChat,
     setProfileFromChat,
     setView,
@@ -83,10 +85,10 @@ export function SettingsScreen({ memorySource, modelSource, profileSource }: { m
   if (section === 'system') return <SystemPage onBack={back} />;
   if (section === 'skills') return <SkillsPage onBack={back} />;
   if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} />;
-  if (section === 'profile') return <ProfilePage onBack={back} onOpenAvatar={() => openSection('avatar')} onSaved={() => setSection('main')} />;
+  if (section === 'profile') return <ProfilePage onBack={back} onOpenAvatar={() => openSection('avatar')} onSaved={() => setSection('main')} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;
   if (section === 'devices') return <DevicesPage onBack={back} />;
   if (section === 'wallpaper') return <WallpaperPage onBack={back} />;
-  if (section === 'avatar') return <AvatarPage onBack={back} />;
+  if (section === 'avatar') return <AvatarPage onBack={back} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;
   if (section === 'account') return <AccountPage onBack={back} />;
   if (section === 'language') return <LanguagePage onBack={back} />;
   if (section === 'font-size') return <FontSizePage onBack={back} />;

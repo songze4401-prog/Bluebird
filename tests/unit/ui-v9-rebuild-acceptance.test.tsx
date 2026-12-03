@@ -4,6 +4,7 @@ import React from 'react';
 import fs from 'node:fs';
 import path from 'node:path';
 import { Animated, Platform } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import { act, cleanup, fireEvent, render, within } from '@testing-library/react-native';
 
 import acceptanceManifest from '../../app/v9/acceptance-manifest.json';
@@ -646,12 +647,21 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       await fireEvent.press(utils.getByLabelText('返回'));
       expect(utils.getByTestId('settings:connections:screen')).toBeTruthy();
       return;
-    case 'profile.avatar-navigation':
-      await press(utils, 'settings:profile:avatar');
-      expect(utils.getByTestId('settings:avatar:screen')).toBeTruthy();
-      await press(utils, 'settings:avatar:screen:back');
-      expect(utils.getByTestId('settings:main-screen')).toBeTruthy();
+    case 'profile.avatar-navigation': {
+      // 点编辑页头像应直接打开相册，不再跳到"更换头像"页。
+      const permission = jest.spyOn(ImagePicker, 'requestMediaLibraryPermissionsAsync').mockResolvedValue({ granted: true } as never);
+      const launch = jest.spyOn(ImagePicker, 'launchImageLibraryAsync').mockResolvedValue({ canceled: false, assets: [{ uri: 'avatar://picked' }] } as never);
+      try {
+        await press(utils, 'settings:profile:avatar');
+        expect(launch).toHaveBeenCalled();
+        expect(utils.queryByTestId('settings:avatar:screen')).toBeNull();
+        expectToast(utils, '头像已更新');
+      } finally {
+        permission.mockRestore();
+        launch.mockRestore();
+      }
       return;
+    }
     case 'profile.edit-save':
       await fireEvent.changeText(utils.getByTestId('settings:profile:name'), '新人格');
       await fireEvent.changeText(utils.getByTestId('settings:profile:prompt'), '优先结论');
@@ -683,10 +693,19 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       await press(utils, 'settings:avatar:preset-1');
       expectSelected(utils, 'settings:avatar:preset-1');
       return;
-    case 'avatar.upload':
-      await press(utils, 'settings:avatar:upload');
-      expectToast(utils, '头像已更换');
+    case 'avatar.upload': {
+      const permission = jest.spyOn(ImagePicker, 'requestMediaLibraryPermissionsAsync').mockResolvedValue({ granted: true } as never);
+      const launch = jest.spyOn(ImagePicker, 'launchImageLibraryAsync').mockResolvedValue({ canceled: false, assets: [{ uri: 'avatar://picked' }] } as never);
+      try {
+        await press(utils, 'settings:avatar:upload');
+        expect(launch).toHaveBeenCalled();
+        expectToast(utils, '头像已更新');
+      } finally {
+        permission.mockRestore();
+        launch.mockRestore();
+      }
       return;
+    }
     case 'account.switch':
       await press(utils, 'settings:account:row:workspace');
       expectSelected(utils, 'settings:account:row:workspace');

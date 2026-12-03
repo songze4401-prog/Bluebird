@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { Image, Pressable, StyleSheet, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
 import { V9_SIZES } from '../../theme';
@@ -14,7 +14,7 @@ export function ChatIdentity({
   onNewChat: () => void;
   onProfile: () => void;
 }) {
-  const { colors } = useV9();
+  const { colors, avatarUri } = useV9();
 
   return (
     <View testID="chat:header" style={styles.identity}>
@@ -48,7 +48,15 @@ export function ChatIdentity({
         style={[styles.avatarBubble, { backgroundColor: colors.surface }]}
       >
         <View style={styles.brand}>
-          <V9Icon name="plus" size={28} strokeWidth={1.8} color="#151715" />
+          {avatarUri ? (
+            <Image
+              testID="chat:avatar-image"
+              source={{ uri: avatarUri }}
+              style={styles.avatarImage}
+            />
+          ) : (
+            <V9Icon name="plus" size={28} strokeWidth={1.8} color="#151715" />
+          )}
         </View>
         <View
           testID="chat:status-dot"
@@ -107,6 +115,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: V9_SIZES.avatarBubble / 2,
     zIndex: 3,
+  },
+  avatarImage: {
+    width: V9_SIZES.avatar,
+    height: V9_SIZES.avatar,
+    borderRadius: V9_SIZES.avatar / 2,
   },
   brand: {
     width: V9_SIZES.avatar,
