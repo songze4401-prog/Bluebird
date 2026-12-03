@@ -507,6 +507,8 @@ test('Memory Bot Runtime：委派任务不向模型暴露记忆工具，知识�
   assert.ok(researcherTools.includes('knowledge_search'));
   assert.ok(!researcherTools.includes('memory_remember'), '只读角色不携带副作用载体');
   assert.ok(researcherTools.includes('web_search'));
+  assert.ok(researcherTools.includes('workspace_list'), '研究员需要能列出工作区');
+  assert.ok(researcherTools.includes('workspace_read'), '研究员需要能读取工作区文件');
 
   // 新架构：memory_remember 虽在小 agent 白名单里作为副作用判定载体保留，
   // handler 仍对 Bot 上下文硬闸拒绝，真实记忆写入由主控独占。

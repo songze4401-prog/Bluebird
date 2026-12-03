@@ -142,7 +142,14 @@ const REVIEWER_BOT_PROMPT = `
 
 // 子 Agent 不向模型暴露任何记忆工具；memory_remember 只在执行型 Agent 的
 // manifest 白名单里充当副作用判定载体，由 allowedToolsFor 从模型可见工具中过滤。
-const RESEARCHER_TOOLS = Object.freeze(['knowledge_search', 'web_search', 'web_fetch']);
+// 研究员也要能核对工作区资料（只读），与 reviewer 的只读集合一致。
+const RESEARCHER_TOOLS = Object.freeze([
+  'knowledge_search',
+  'web_search',
+  'web_fetch',
+  'workspace_list',
+  'workspace_read',
+]);
 const EXECUTOR_TOOLS = Object.freeze(['workspace_list', 'workspace_read', 'workspace_write', 'knowledge_search', 'memory_remember']);
 // 审校需要读取工作区产物才能核对文件类结果；只读，不含写入工具。
 const REVIEWER_TOOLS = Object.freeze(['knowledge_search', 'web_search', 'web_fetch', 'workspace_list', 'workspace_read']);

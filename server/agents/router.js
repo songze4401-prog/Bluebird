@@ -22,7 +22,7 @@ const PRIORITY_VALUES = Object.freeze(['high', 'normal', 'low']);
 // B-06（§25）：路由冻结的 Task Token 硬上限。
 // A 类常量：与路由 profile 的轮次/工具上限一同冻结进任务，不代表供应商真实配额，
 // 需随后续真实 usage 数据校准；显式调用方仍可通过 budget.tokenBudget 覆盖。
-const TOKEN_BUDGET_BY_PATH = Object.freeze({ fast: 12000, slow: 20000 });
+const TOKEN_BUDGET_BY_PATH = Object.freeze({ fast: 150000, slow: 150000 });
 const WRITE_TASK_TYPES = new Set(['workspace.file', 'action.execute', 'memory.write']);
 // 只认“对文件/目录/路径的写动作”；避免“记录一条待删除会话”这类目标
 // 因为出现“删除”二字就误触发写入审批。
