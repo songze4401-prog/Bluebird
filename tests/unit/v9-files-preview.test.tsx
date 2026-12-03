@@ -155,4 +155,30 @@ describe('v9 文件查看与编辑', () => {
     await waitFor(() => expect(upload).toHaveBeenCalledWith('new.txt', 'aGVsbG8='));
     expect(utils.getByText('已上传：new.txt')).toBeTruthy();
   });
+
+  it('真实列表返回前不闪 mock 卡片', async () => {
+    let resolveList: (value: typeof LIVE_FILES) => void = () => undefined;
+    const list = jest.fn(() => new Promise<typeof LIVE_FILES>((resolve) => {
+      resolveList = resolve;
+    }));
+    const utils = await renderFiles({ list });
+
+    // 首帧：真实数据还没回来，不能先闪出冻结的 mock 文件。
+    expect(utils.getByTestId('files:loading')).toBeTruthy();
+    expect(utils.queryByTestId('files:file-card:ui-polish-checklist')).toBeNull();
+    expect(utils.queryByTestId('files:file-card:notes.md')).toBeNull();
+
+    resolveList(LIVE_FILES);
+    await waitFor(() => expect(utils.getByTestId('files:file-card:notes.md')).toBeTruthy());
+    expect(utils.queryByTestId('files:file-card:ui-polish-checklist')).toBeNull();
+  });
+
+  it('真实列表为空时显示空态而不是 mock', async () => {
+    const utils = await renderFiles(makeSource({
+      list: jest.fn().mockResolvedValue([]),
+    }));
+
+    await waitFor(() => expect(utils.getByTestId('files:empty')).toBeTruthy());
+    expect(utils.queryByTestId('files:file-card:ui-polish-checklist')).toBeNull();
+  });
 });
