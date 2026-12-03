@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { V9Icon, type V9IconName } from '../../assets/icons';
@@ -32,15 +33,67 @@ export function SkillsPage({ onBack }: { onBack: () => void }) {
   );
 }
 
-export function ProfilePage({ onBack, onOpenAvatar, onSaved }: { onBack: () => void; onOpenAvatar: () => void; onSaved: () => void }) {
+/** 头像入口：直接打开系统相册，选完回调新 URI；失败给 toast，不跳转页面。 */
+async function pickAvatarImage(
+  onPicked: (uri: string) => void,
+  showToast: (message: string) => void
+) {
+  try {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      showToast('需要相册权限才能选择头像');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+    if (result.canceled) return;
+    const uri = result.assets?.[0]?.uri;
+    if (!uri) return;
+    onPicked(uri);
+    showToast('头像已更新');
+  } catch {
+    showToast('选择头像失败，请重试');
+  }
+}
+
+export function ProfilePage({
+  onBack,
+  onOpenAvatar,
+  onSaved,
+  avatarUri,
+  onAvatarPicked,
+}: {
+  onBack: () => void;
+  onOpenAvatar: () => void;
+  onSaved: () => void;
+  avatarUri?: string | null;
+  onAvatarPicked?: (uri: string) => void;
+}) {
   const { colors, showToast } = useV9();
   const [name, setName] = useState('bluebrid');
   const [prompt, setPrompt] = useState('');
   return (
     <SettingsPage testID="settings:profile:screen" title="编辑" onBack={onBack}>
       <View style={styles.avatarHero}>
-        <Pressable testID="settings:profile:avatar" accessibilityRole="button" accessibilityLabel="更换人格头像" onPress={onOpenAvatar} style={styles.avatar}>
-          <View style={styles.avatarMain}><V9Icon name="plus" size={36} color="#151715" /></View>
+        <Pressable
+          testID="settings:profile:avatar"
+          accessibilityRole="button"
+          accessibilityLabel="更换人格头像"
+          onPress={() => {
+            if (onAvatarPicked) void pickAvatarImage(onAvatarPicked, showToast);
+            else onOpenAvatar();
+          }}
+          style={styles.avatar}
+        >
+          {avatarUri ? (
+            <Image source={{ uri: avatarUri }} style={styles.avatarImage} />
+          ) : (
+            <View style={styles.avatarMain}><V9Icon name="plus" size={36} color="#151715" /></View>
+          )}
           <View testID="settings:profile:avatar-badge" style={styles.avatarBadge}><V9Icon name="image" size={16} color="#151715" /></View>
         </Pressable>
       </View>
@@ -110,20 +163,41 @@ export function WallpaperPage({ onBack }: { onBack: () => void }) {
   );
 }
 
-export function AvatarPage({ onBack }: { onBack: () => void }) {
+export function AvatarPage({
+  onBack,
+  avatarUri,
+  onAvatarPicked,
+}: {
+  onBack: () => void;
+  avatarUri?: string | null;
+  onAvatarPicked?: (uri: string) => void;
+}) {
   const { colors, showToast } = useV9();
   const presets = ['用', '蓝', '鸟', 'AI', '🌙', '☀️', '🌿', '🪶'];
   const [selected, setSelected] = useState('用');
   return (
     <SettingsPage testID="settings:avatar:screen" title="更换头像" onBack={onBack}>
       <View style={styles.avatarGrid}>
+        {avatarUri ? (
+          <View testID="settings:avatar:current" style={[styles.avatarPreset, { backgroundColor: colors.surface, borderColor: colors.ink }]}>
+            <Image source={{ uri: avatarUri }} style={styles.avatarImage} />
+          </View>
+        ) : null}
         {presets.map((preset, index) => (
           <Pressable key={preset} testID={`settings:avatar:preset-${index}`} accessibilityRole="button" accessibilityState={{ selected: selected === preset }} onPress={() => setSelected(preset)} style={[styles.avatarPreset, { backgroundColor: colors.surface, borderColor: selected === preset ? colors.ink : colors.line }]}>
             <Text style={styles.avatarPresetText}>{preset}</Text>
           </Pressable>
         ))}
       </View>
-      <Pressable testID="settings:avatar:upload" accessibilityRole="button" onPress={() => showToast('头像已更换')} style={[styles.uploadCard, styles.avatarUpload, { backgroundColor: colors.surface }]}>
+      <Pressable
+        testID="settings:avatar:upload"
+        accessibilityRole="button"
+        onPress={() => {
+          if (onAvatarPicked) void pickAvatarImage(onAvatarPicked, showToast);
+          else showToast('头像已更换');
+        }}
+        style={[styles.uploadCard, styles.avatarUpload, { backgroundColor: colors.surface }]}
+      >
         <View style={[styles.uploadIcon, { backgroundColor: colors.soft }]}><V9Icon name="upload" size={18} color={colors.ink} /></View>
         <Text style={[styles.uploadText, { color: colors.ink }]}>从本机选择图片</Text>
         <V9Icon name="chevron" size={18} color={colors.ink} />
@@ -207,6 +281,7 @@ const styles = StyleSheet.create({
   avatarHero: { alignItems: 'center', paddingTop: 10, paddingBottom: 22 },
   avatar: { width: 96, height: 96, borderRadius: 48, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(21,23,21,.09)' },
   avatarMain: { alignItems: 'center', justifyContent: 'center' },
+  avatarImage: { width: '100%', height: '100%', borderRadius: 48 },
   avatarBadge: { position: 'absolute', right: -2, bottom: -2, width: 30, height: 30, borderRadius: 10, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(21,23,21,.09)' },
   formCard: { padding: 16, marginBottom: 20, borderRadius: 20 },
   formTitle: { marginBottom: 8, fontSize: 16, fontWeight: '700' },

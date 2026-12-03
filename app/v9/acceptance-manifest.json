@@ -149,7 +149,7 @@
     { "id": "connections.toggle-list", "pageId": "connections", "label": "列表直接连接 Gmail", "handler": "connections.toggle-list" },
     { "id": "connections.open-detail", "pageId": "connections", "label": "打开连接详情页", "handler": "connections.open-detail" },
 
-    { "id": "profile.avatar-navigation", "pageId": "profile", "label": "进入头像选择页", "handler": "profile.avatar-navigation" },
+    { "id": "profile.avatar-navigation", "pageId": "profile", "label": "点头像直接打开相册", "handler": "profile.avatar-navigation" },
     { "id": "profile.edit-save", "pageId": "profile", "label": "编辑人格并保存", "handler": "profile.edit-save" },
 
     { "id": "devices.menu", "pageId": "devices", "label": "设备操作菜单", "handler": "devices.menu", "overlayId": "device-menu" },
@@ -157,7 +157,7 @@
 
     { "id": "wallpaper.select", "pageId": "wallpaper", "label": "选择蓝色光晕壁纸", "handler": "wallpaper.select" },
     { "id": "avatar.preset", "pageId": "avatar", "label": "选择预设头像", "handler": "avatar.preset" },
-    { "id": "avatar.upload", "pageId": "avatar", "label": "头像更换演示提示", "handler": "avatar.upload" },
+    { "id": "avatar.upload", "pageId": "avatar", "label": "从本机选择图片", "handler": "avatar.upload" },
     { "id": "account.switch", "pageId": "account", "label": "切换工作区账号", "handler": "account.switch" },
     { "id": "language.select", "pageId": "language", "label": "选择 English 偏好", "handler": "language.select" },
     { "id": "font-size.select", "pageId": "font-size", "label": "选择大字号", "handler": "font-size.select" },
