@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ConnectionDetailPage, ConnectionsPage } from './ConnectionPages';
 import { MemoryPage } from './MemoryPage';
-import type { V9MemorySource, V9ModelSource, V9ProfileSource } from '../../backend/types';
+import { VoicePage } from './VoicePage';
+import type { V9MemorySource, V9ModelSource, V9ProfileSource, V9VoiceSource } from '../../backend/types';
 import { SystemPage } from './MemorySystemPages';
 import { CustomModelPage, ModelPage } from './ModelPages';
 import {
@@ -24,7 +25,7 @@ import { useV9 } from '../../V9Provider';
 
 type Section = V9SettingsSection | 'main';
 
-export function SettingsScreen({ memorySource, modelSource, profileSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource }) {
+export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource }) {
   const {
     colors,
     themePreference,
@@ -79,6 +80,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource }: { m
     return <ConnectionDetailPage connection={connection} onBack={back} onToggle={() => toggleConnection(connection.id)} onAdd={() => showToast('添加连接（演示）')} />;
   }
 
+  if (section === 'voice') return <VoicePage onBack={back} voiceSource={voiceSource} />;
   if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} modelSource={modelSource} />;
   if (section === 'custom-model') return <CustomModelPage onBack={back} modelSource={modelSource} />;
   if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} profileSource={profileSource} />;
@@ -108,6 +110,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource }: { m
       </SettingsCard>
 
       <SettingsCard testID="settings:group-model" style={styles.groupCard}>
+        <SettingsRow testID="settings:voice" label="语音" icon="system" onPress={() => openSection('voice')} />
         <SettingsRow testID="settings:model" label="模型" icon="system" onPress={() => openSection('model')} />
         <SettingsRow testID="settings:memory" label="记忆" icon="memory" onPress={() => openSection('memory')} />
         <SettingsRow testID="settings:monitoring" label="系统" icon="system" onPress={() => openSection('system')} />

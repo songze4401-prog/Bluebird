@@ -1,4 +1,5 @@
 export type V9SettingsSection =
+  | 'voice'
   | 'model'
   | 'custom-model'
   | 'memory'
