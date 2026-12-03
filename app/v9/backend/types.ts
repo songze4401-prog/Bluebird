@@ -64,9 +64,10 @@ export interface V9ProfileSource {
   load(): Promise<V9ProfileView>;
 }
 
-/** 文件 tab 数据源：服务端从工作区目录列出的真实文件。 */
+/** 文件 tab 数据源：列出工作区文件，并按 id（真实数据即 path）读取文本。 */
 export interface V9FileSource {
   list(): Promise<import('../data/tasks-files-mock').V9WorkspaceFile[]>;
+  read?(id: string): Promise<string>;
 }
 
 /** 任务页展示用的任务视图（已把后端状态翻成中文）。 */

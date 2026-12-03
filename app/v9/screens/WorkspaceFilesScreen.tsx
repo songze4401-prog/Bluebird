@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon } from '../assets/icons';
 import type { V9FileSource } from '../backend/types';
@@ -17,6 +17,7 @@ function FileTypeBadge({ type }: { type: V9WorkspaceFile['type'] }) {
 export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource }) {
   const { colors, fontScale, showToast } = useV9();
   const [files, setFiles] = useState<V9WorkspaceFile[]>([]);
+  const [preview, setPreview] = useState<{ file: V9WorkspaceFile; content: string } | null>(null);
 
   // 注入真实工作区数据源时列出真实文件；失败或未注入时回退冻结 mock。
   useEffect(() => {
@@ -31,6 +32,29 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
   }, [fileSource]);
 
   const visibleFiles = files.length > 0 ? files : V9_WORKSPACE_FILES;
+
+  // Web 端 Esc 关闭预览；真机点遮罩或关闭按钮。
+  useEffect(() => {
+    if (!preview || Platform.OS !== 'web') return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPreview(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [preview]);
+
+  async function openFile(file: V9WorkspaceFile) {
+    if (!fileSource?.read) {
+      showToast(`已选择 ${file.title}`);
+      return;
+    }
+    try {
+      const content = await fileSource.read(file.id);
+      setPreview({ file, content });
+    } catch {
+      showToast('文件读取失败');
+    }
+  }
 
   return (
     <View testID="files:screen" style={styles.screen}>
@@ -54,7 +78,7 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
               key={file.id}
               testID={`files:file-card:${file.id}`}
               accessibilityRole="button"
-              onPress={() => showToast(`已选择 ${file.title}`)}
+              onPress={() => void openFile(file)}
               style={({ pressed }) => [styles.fileCard, pressed && styles.fileCardPressed]}
             >
               <FileTypeBadge type={file.type} />
@@ -67,9 +91,39 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
           ))}
         </View>
       </ScrollView>
+      {preview && (
+        <>
+          <Pressable
+            testID="files:preview-scrim"
+            accessibilityRole="button"
+            accessibilityLabel="关闭文件预览"
+            onPress={() => setPreview(null)}
+            style={styles.previewScrim}
+          />
+          <View testID="files:preview" accessibilityRole="alert" accessibilityLabel="文件预览" style={styles.previewSheet}>
+            <View style={styles.previewHead}>
+              <Text style={styles.previewTitle} numberOfLines={1}>{preview.file.title}</Text>
+              <Pressable
+                testID="files:preview-close"
+                accessibilityRole="button"
+                accessibilityLabel="关闭预览"
+                onPress={() => setPreview(null)}
+                style={styles.previewClose}
+              >
+                <V9Icon name="close" size={16} color="#151715" />
+              </Pressable>
+            </View>
+            <ScrollView testID="files:preview-content" style={styles.previewBody} showsVerticalScrollIndicator={false}>
+              <Text style={styles.previewText}>{preview.content}</Text>
+            </ScrollView>
+          </View>
+        </>
+      )}
     </View>
   );
 }
+
+const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
 
 const styles = StyleSheet.create({
   screen: {
@@ -175,6 +229,52 @@ const styles = StyleSheet.create({
   fileDate: {
     marginTop: 4,
     fontSize: 10,
+    color: '#151715',
+  },
+  previewScrim: {
+    ...FILL,
+    zIndex: 30,
+    backgroundColor: 'rgba(21,23,21,.36)',
+  },
+  previewSheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    maxHeight: '82%',
+    zIndex: 31,
+    paddingHorizontal: 18,
+    paddingTop: 16,
+    paddingBottom: 24,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
+    backgroundColor: '#ffffff',
+  },
+  previewHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  previewTitle: {
+    flex: 1,
+    fontSize: 14,
+    fontWeight: '800',
+    color: '#151715',
+  },
+  previewClose: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 10,
+    backgroundColor: '#efefec',
+  },
+  previewBody: {
+    marginTop: 14,
+  },
+  previewText: {
+    fontSize: 12,
+    lineHeight: 19,
     color: '#151715',
   },
 });

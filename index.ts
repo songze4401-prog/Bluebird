@@ -287,6 +287,12 @@ function createWorkspaceFileSource(): V9FileSource | undefined {
           };
         });
     },
+    async read(id) {
+      const response = await apiFetch(API_PATHS.workspaceFileText(id));
+      const payload = (await response.json()) as { content?: unknown };
+      if (typeof payload.content !== 'string') throw new Error('empty file content');
+      return payload.content;
+    },
   };
 }
 
