@@ -35,7 +35,7 @@ describe('v9 头像跨页同步', () => {
     expect(utils.getByTestId('chat:avatar-image')).toBeTruthy();
   });
 
-  it('编辑页与设置主页都显示同一张已选图片', async () => {
+  it('编辑页显示已选图片，设置主页的用户头像保持独立', async () => {
     const edit = await render(
       <V9Provider initialState={{ avatarUri: 'avatar://picked', profileFromChat: true }}>
         <SettingsScreen />
@@ -49,6 +49,8 @@ describe('v9 头像跨页同步', () => {
       </V9Provider>
     );
     expect(main.getByTestId('settings:profile-row')).toBeTruthy();
+    expect(main.getByText('用')).toBeTruthy();
+    expect(main.queryByTestId('settings:profile:avatar-image')).toBeNull();
   });
 
   it('未选图片时保持占位图标', async () => {

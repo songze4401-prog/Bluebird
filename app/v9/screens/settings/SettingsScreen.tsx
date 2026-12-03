@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ConnectionDetailPage, ConnectionsPage } from './ConnectionPages';
 import { MemoryPage } from './MemoryPage';
@@ -97,13 +97,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource }: { m
   return (
     <SettingsPage testID="settings:main-screen" title="设置">
       <Pressable testID="settings:profile-row" accessibilityRole="button" accessibilityLabel="更换头像" onPress={() => openSection('avatar')} style={styles.profileRow}>
-        <View style={styles.profileAvatar}>
-          {avatarUri ? (
-            <Image source={{ uri: avatarUri }} style={styles.profileAvatarImage} />
-          ) : (
-            <Text style={styles.profileAvatarText}>用</Text>
-          )}
-        </View>
+        <View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>用</Text></View>
         <Text style={[styles.profileName, { color: colors.ink }]}>用户</Text>
       </Pressable>
 
@@ -144,8 +138,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource }: { m
 
 const styles = StyleSheet.create({
   profileRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 2, paddingBottom: 18 },
-  profileAvatar: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(21,23,21,.09)', borderRadius: 15, backgroundColor: '#ffffff', overflow: 'hidden' },
-  profileAvatarImage: { width: 48, height: 48, borderRadius: 15 },
+  profileAvatar: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(21,23,21,.09)', borderRadius: 15, backgroundColor: '#ffffff' },
   profileAvatarText: { fontSize: 18, fontWeight: '800', color: '#151715' },
   profileName: { fontSize: 16, fontWeight: '700' },
   groupCard: { marginBottom: 12 },
