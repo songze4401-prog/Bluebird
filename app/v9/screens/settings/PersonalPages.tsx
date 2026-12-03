@@ -90,7 +90,7 @@ export function ProfilePage({
           style={styles.avatar}
         >
           {avatarUri ? (
-            <Image source={{ uri: avatarUri }} style={styles.avatarImage} />
+            <Image testID="settings:profile:avatar-image" source={{ uri: avatarUri }} style={styles.avatarImage} />
           ) : (
             <View style={styles.avatarMain}><V9Icon name="plus" size={36} color="#151715" /></View>
           )}
