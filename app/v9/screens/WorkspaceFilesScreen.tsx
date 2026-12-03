@@ -30,6 +30,11 @@ function FileTypeBadge({ type }: { type: V9WorkspaceFile['type'] }) {
 export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource }) {
   const { colors, fontScale, showToast } = useV9();
   const [files, setFiles] = useState<V9WorkspaceFile[]>([]);
+  // 注入数据源时首帧既不显示 mock 也不显示空态，等真实列表回来再渲染。
+  // 否则切页会先闪一下冻结的假文件，再跳成真数据。
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
+    fileSource ? 'loading' : 'ready'
+  );
   const [preview, setPreview] = useState<Preview | null>(null);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState('');
@@ -40,9 +45,10 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
     if (!fileSource) return;
     try {
       const live = await fileSource.list();
-      if (live.length > 0) setFiles(live);
+      setFiles(live);
+      setStatus('ready');
     } catch {
-      // 静默回退 mock。
+      setStatus('error');
     }
   }
 
@@ -50,14 +56,16 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
     if (!fileSource) return;
     let cancelled = false;
     fileSource.list().then((live) => {
-      if (!cancelled && live.length > 0) setFiles(live);
+      if (cancelled) return;
+      setFiles(live);
+      setStatus('ready');
     }).catch(() => {
-      // 静默回退 mock。
+      if (!cancelled) setStatus('error');
     });
     return () => { cancelled = true; };
   }, [fileSource]);
 
-  const visibleFiles = files.length > 0 ? files : V9_WORKSPACE_FILES;
+  const visibleFiles = fileSource ? files : V9_WORKSPACE_FILES;
 
   // Web 端 Esc 关闭预览；真机点遮罩或关闭按钮。
   useEffect(() => {
@@ -202,6 +210,21 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
             </Pressable>
           ))}
         </View>
+        {fileSource && status === 'loading' && (
+          <View testID="files:loading" style={styles.empty}>
+            <Text style={styles.emptyText}>正在读取文件…</Text>
+          </View>
+        )}
+        {fileSource && status === 'error' && (
+          <View testID="files:error" style={styles.empty}>
+            <Text style={styles.emptyText}>文件列表加载失败</Text>
+          </View>
+        )}
+        {fileSource && status === 'ready' && files.length === 0 && (
+          <View testID="files:empty" style={styles.empty}>
+            <Text style={styles.emptyText}>工作区里还没有文件</Text>
+          </View>
+        )}
       </ScrollView>
       {preview && (
         <>
@@ -349,6 +372,8 @@ const styles = StyleSheet.create({
   fileMain: { marginTop: 'auto' },
   fileTitle: { lineHeight: 16.8, fontWeight: '700', color: '#151715' },
   fileDate: { marginTop: 4, fontSize: 10, color: '#151715' },
+  empty: { alignItems: 'center', justifyContent: 'center', minHeight: 160, paddingHorizontal: 24 },
+  emptyText: { fontSize: 12, color: '#151715', textAlign: 'center' },
   previewScrim: { ...FILL, zIndex: 30, backgroundColor: 'rgba(21,23,21,.36)' },
   previewSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '82%', zIndex: 31, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 24, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#ffffff' },
   previewHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
