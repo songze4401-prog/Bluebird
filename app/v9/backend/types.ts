@@ -64,10 +64,22 @@ export interface V9ProfileSource {
   load(): Promise<V9ProfileView>;
 }
 
-/** 文件 tab 数据源：列出工作区文件，并按 id（真实数据即 path）读取文本。 */
+/** 文件 tab 数据源：真实数据里 id 即工作区路径。 */
+export interface V9FileReadResult {
+  content: string;
+  version: string;
+  editable: boolean;
+}
+
 export interface V9FileSource {
   list(): Promise<import('../data/tasks-files-mock').V9WorkspaceFile[]>;
-  read?(id: string): Promise<string>;
+  read?(id: string): Promise<V9FileReadResult>;
+  /** 保存文本，返回服务端新版本号（用于后续乐观并发校验）。 */
+  save?(id: string, content: string, version: string): Promise<string>;
+  remove?(id: string): Promise<void>;
+  /** 二进制文件：原生端下载到缓存并预览/分享，web 端触发浏览器下载。 */
+  open?(id: string, name: string): Promise<void>;
+  upload?(name: string, base64: string): Promise<void>;
 }
 
 /** 任务页展示用的任务视图（已把后端状态翻成中文）。 */
