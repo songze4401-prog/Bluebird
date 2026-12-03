@@ -129,7 +129,6 @@
     { "id": "memory.confirm", "pageId": "memory", "label": "确认待确认记忆", "handler": "memory.confirm", "overlayId": "memory-detail" },
     { "id": "memory.reject", "pageId": "memory", "label": "拒绝候选记忆", "handler": "memory.reject", "overlayId": "memory-confirm" },
     { "id": "memory.correct", "pageId": "memory", "label": "纠正记忆并保留历史", "handler": "memory.correct", "overlayId": "memory-detail" },
-    { "id": "memory.deny", "pageId": "memory", "label": "否认画像记忆", "handler": "memory.deny", "overlayId": "memory-confirm" },
     { "id": "memory.archive", "pageId": "memory", "label": "归档记忆", "handler": "memory.archive", "overlayId": "memory-confirm" },
     { "id": "memory.delete", "pageId": "memory", "label": "删除记忆", "handler": "memory.delete", "overlayId": "memory-confirm" },
     { "id": "memory.history-toggle", "pageId": "memory", "label": "显示历史版本", "handler": "memory.history-toggle" },

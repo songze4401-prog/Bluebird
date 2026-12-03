@@ -80,6 +80,30 @@ function createMemorySource(): V9MemorySource | undefined {
         : (payload as { memories?: unknown[] })?.memories ?? [];
       return (rows as LiveMemory[]).map(toV9Memory).filter((item) => item.content);
     },
+    async confirm(id) {
+      await apiFetch(API_PATHS.memoryConfirm, {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      });
+    },
+    async reject(id) {
+      await apiFetch(API_PATHS.memoryReject, {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      });
+    },
+    async archive(id) {
+      await apiFetch(API_PATHS.memoryArchive, {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      });
+    },
+    async remove(id) {
+      await apiFetch(API_PATHS.memoryDelete, {
+        method: 'POST',
+        body: JSON.stringify({ id }),
+      });
+    },
   };
 }
 
