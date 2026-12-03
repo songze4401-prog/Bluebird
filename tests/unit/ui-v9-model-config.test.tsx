@@ -1,0 +1,90 @@
+/**
+ * v9 模型配置：注入真实数据源时，测试/保存按钮必须走后端而不是 mock。
+ *
+ * 冻结验收（无 modelSource）的行为由 ui-v9-rebuild-* 覆盖；
+ * 本文件专测接入后的写路径——之前 CustomModelPage 的"测试"是
+ * setTimeout 假成功，"保存"只弹 toast，界面完全没接线。
+ */
+import React from 'react';
+import { act, fireEvent, render } from '@testing-library/react-native';
+
+import { CustomModelPage, ModelPage } from '../../app/v9/screens/settings/ModelPages';
+import { V9Toast } from '../../app/v9/components/primitives/Toast';
+import { V9Provider } from '../../app/v9/V9Provider';
+import type { V9ModelSource } from '../../app/v9/backend/types';
+
+jest.mock('react-native-safe-area-context', () =>
+  jest.requireActual('react-native-safe-area-context/jest/mock').default
+);
+
+async function wrap(ui: React.ReactElement) {
+  return render(<V9Provider>{ui}<V9Toast /></V9Provider>);
+}
+
+const calls: string[] = [];
+function makeSource(): V9ModelSource {
+  return {
+    async list() {
+      return [{ id: 'kimi-k3', name: 'Kimi K3', description: '工具 · 文本', providerId: 'p1' }];
+    },
+    async getDefault() {
+      return { providerId: 'p1', modelId: 'kimi-k3' };
+    },
+    async setDefault(providerId, modelId) {
+      calls.push(`setDefault:${providerId}/${modelId}`);
+    },
+    async remove(providerId) {
+      calls.push(`remove:${providerId}`);
+    },
+    async add(input) {
+      calls.push(`add:${input.modelId}:${input.baseUrl}`);
+      return { providerId: 'p2' };
+    },
+    async test(providerId) {
+      calls.push(`test:${providerId}`);
+      return true;
+    },
+  };
+}
+
+beforeEach(() => {
+  calls.length = 0;
+});
+
+test('自定义模型：测试按钮真调 add + test，保存真调 setDefault', async () => {
+  const utils = await wrap(<CustomModelPage onBack={() => {}} modelSource={makeSource()} />);
+
+  await fireEvent.press(utils.getByTestId('settings:supplier-trigger'));
+  await fireEvent.press(utils.getByTestId('settings:supplier-option:custom'));
+  await fireEvent.changeText(utils.getByTestId('settings:base-url'), 'https://example.com/v1');
+  await fireEvent.changeText(utils.getByTestId('settings:custom-model-id'), 'kimi-k3');
+  await fireEvent.changeText(utils.getByTestId('settings:api-key'), 'sk-test');
+
+  await act(async () => {
+    await fireEvent.press(utils.getByTestId('settings:test-button'));
+  });
+  expect(calls).toContain('add:kimi-k3:https://example.com/v1');
+  expect(calls).toContain('test:p2');
+  expect(utils.getByTestId('settings:test-status').props.children).toBe('连接成功');
+
+  await act(async () => {
+    await fireEvent.press(utils.getByTestId('settings:save-custom-model'));
+  });
+  expect(calls).toContain('setDefault:p2/kimi-k3');
+});
+
+test('模型列表：点选真调 setDefault，删除真调 remove', async () => {
+  const utils = await wrap(<ModelPage onBack={() => {}} onCustom={() => {}} modelSource={makeSource()} />);
+  await act(async () => {});
+
+  await act(async () => {
+    await fireEvent.press(utils.getByTestId('settings:model-card:kimi-k3'));
+  });
+  expect(calls).toContain('setDefault:p1/kimi-k3');
+
+  await fireEvent.press(utils.getByTestId('settings:model-menu-button:kimi-k3'));
+  await act(async () => {
+    await fireEvent.press(utils.getByTestId('settings:model-delete:kimi-k3'));
+  });
+  expect(calls).toContain('remove:p1');
+});
