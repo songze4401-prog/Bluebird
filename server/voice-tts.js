@@ -36,10 +36,16 @@ async function fetchWithTimeout(url, options, timeoutMs) {
 function writeBinaryAtomic(target, bytes) {
   voiceConfig.ensureDirs();
   const tmp = `${target}.${process.pid}.${Date.now()}.tmp`;
+  let fd = null;
   try {
-    fs.writeFileSync(tmp, bytes);
+    fd = fs.openSync(tmp, 'wx');
+    fs.writeFileSync(fd, bytes);
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    fd = null;
     fs.renameSync(tmp, target);
   } catch (error) {
+    if (fd !== null) { try { fs.closeSync(fd); } catch (_) { /* ignore */ } }
     try { fs.unlinkSync(tmp); } catch (_) { /* ignore */ }
     throw error;
   }

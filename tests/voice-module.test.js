@@ -161,3 +161,82 @@ test('音频下载失败按 voice_download_failed 上报，不落半截文件', 
     restoreFetch();
   }
 });
+
+test('缓存 key 也随语言设置变化', () => {
+  const base = { ...voiceConfig.getConfig(), languageType: 'Chinese' };
+  const a = voiceConfig.audioKey('同一句话', base);
+  const b = voiceConfig.audioKey('同一句话', { ...base, languageType: 'English' });
+  assert.notEqual(a, b);
+});
+
+test('配置文件损坏时停写，不静默回退默认值', () => {
+  const backup = fs.existsSync(voiceConfig.CONFIG_FILE)
+    ? fs.readFileSync(voiceConfig.CONFIG_FILE, 'utf8')
+    : null;
+  try {
+    fs.writeFileSync(voiceConfig.CONFIG_FILE, '{ broken json');
+    assert.throws(() => voiceConfig.getConfig(), /voice_config_corrupted/);
+    assert.throws(() => voiceConfig.updateConfig({ enabled: true }), /voice_config_corrupted/);
+    assert.equal(fs.readFileSync(voiceConfig.CONFIG_FILE, 'utf8'), '{ broken json');
+  } finally {
+    if (backup) fs.writeFileSync(voiceConfig.CONFIG_FILE, backup);
+    else fs.unlinkSync(voiceConfig.CONFIG_FILE);
+  }
+});
+
+test('/voice/* 路由：鉴权、关闭状态与阈值拒绝', async () => {
+  const express = require('express');
+  const { createVoiceRouter } = require('../server/routes/voice');
+  voiceConfig.updateConfig({
+    enabled: false,
+    apiKey: '',
+    mode: 'smart',
+    threshold: 80,
+    voice: 'Cherry',
+  });
+
+  const app = express();
+  app.use(express.json());
+  app.use(createVoiceRouter({
+    requireAuth: (req, res, next) => {
+      if (req.headers['x-auth'] !== 'ok') return res.status(401).json({ error: 'unauthorized' });
+      next();
+    },
+  }));
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const noAuth = await fetch(`${base}/voice/config`);
+    assert.equal(noAuth.status, 401);
+
+    const configRes = await fetch(`${base}/voice/config`, { headers: { 'x-auth': 'ok' } });
+    const config = await configRes.json();
+    assert.equal(config.config.apiKeySet, false);
+    assert.equal(config.config.apiKey, undefined);
+
+    const invalid = await fetch(`${base}/voice/config`, {
+      method: 'PUT',
+      headers: { 'x-auth': 'ok', 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'bogus' }),
+    });
+    assert.equal(invalid.status, 400);
+
+    const disabled = await fetch(`${base}/voice/tts`, {
+      method: 'POST',
+      headers: { 'x-auth': 'ok', 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '短句' }),
+    });
+    assert.equal(disabled.status, 409);
+
+    voiceConfig.updateConfig({ enabled: true, apiKey: 'sk-test' });
+    const tooLong = await fetch(`${base}/voice/tts`, {
+      method: 'POST',
+      headers: { 'x-auth': 'ok', 'content-type': 'application/json' },
+      body: JSON.stringify({ text: '字'.repeat(81) }),
+    });
+    assert.equal(tooLong.status, 409);
+  } finally {
+    server.close();
+    voiceConfig.updateConfig({ enabled: false, apiKey: '' });
+  }
+});

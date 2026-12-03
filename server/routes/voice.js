@@ -13,7 +13,11 @@ function createVoiceRouter({ requireAuth }) {
   const router = express.Router();
 
   router.get('/voice/config', requireAuth, (_req, res) => {
-    res.json({ config: voiceConfig.getPublicConfig() });
+    try {
+      res.json({ config: voiceConfig.getPublicConfig() });
+    } catch (error) {
+      res.status(500).json({ error: error.message || '配置读取失败' });
+    }
   });
 
   router.put('/voice/config', requireAuth, (req, res) => {

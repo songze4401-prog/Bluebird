@@ -50,13 +50,24 @@ function ensureDirs() {
 }
 
 function readRaw() {
+  // 与仓库其它配置文件一致：损坏时停写，不静默回退默认后覆盖坏文件。
+  if (!fs.existsSync(CONFIG_FILE)) return clone(DEFAULT_CONFIG);
+  let raw = '';
   try {
-    const parsed = JSON.parse(fs.readFileSync(CONFIG_FILE, 'utf8'));
-    if (!parsed || typeof parsed !== 'object') return clone(DEFAULT_CONFIG);
-    return { ...clone(DEFAULT_CONFIG), ...parsed };
+    raw = fs.readFileSync(CONFIG_FILE, 'utf8');
   } catch {
-    return clone(DEFAULT_CONFIG);
+    throw new Error('voice_config_unreadable');
   }
+  let parsed = null;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('voice_config_corrupted');
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('voice_config_corrupted');
+  }
+  return { ...clone(DEFAULT_CONFIG), ...parsed };
 }
 
 function getConfig() {
@@ -102,7 +113,7 @@ function updateConfig(patch = {}) {
   for (const key of ['apiKey', 'model', 'languageType']) {
     if (patch[key] !== undefined) {
       if (typeof patch[key] !== 'string') throw new Error(`invalid_${key}`);
-      next[key] = patch[key];
+      next[key] = patch[key].trim();
     }
   }
   if (patch.timeoutMs !== undefined) {
@@ -143,7 +154,7 @@ function shouldSpeak(text, config = getConfig()) {
 function audioKey(text, config = getConfig()) {
   return crypto
     .createHash('sha256')
-    .update(`${config.model}\n${config.voice}\n${config.region}\n${speakableText(text)}`)
+    .update(`${config.model}\n${config.voice}\n${config.region}\n${config.languageType || 'Auto'}\n${speakableText(text)}`)
     .digest('hex');
 }
 

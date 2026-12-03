@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { useVoicePlayer } from '../voice/useVoicePlayer';
+import { useVoicePlayer, useVoicePlayerStatus } from '../voice/useVoicePlayer';
 
 /** 社交 App 风格的语音条：时长、播放/暂停、单条关闭。 */
 export function VoiceBubble({
@@ -12,17 +12,13 @@ export function VoiceBubble({
   onMute?: () => void;
 }) {
   const player = useVoicePlayer(uri);
-  const [playing, setPlaying] = useState(false);
-  const seconds = Number.isFinite(player.duration) ? Math.max(1, Math.round(player.duration)) : 1;
+  const status = useVoicePlayerStatus(player);
+  const playing = status.playing === true;
+  const seconds = status.duration > 0 ? Math.max(1, Math.round(status.duration)) : 1;
 
   function toggle() {
-    if (playing) {
-      player.pause();
-      setPlaying(false);
-    } else {
-      player.play();
-      setPlaying(true);
-    }
+    if (playing) player.pause();
+    else player.play();
   }
 
   return (

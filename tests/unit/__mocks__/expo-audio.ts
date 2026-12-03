@@ -8,3 +8,13 @@ export function useAudioPlayer() {
     currentTime: 0,
   };
 }
+
+export function useAudioPlayerStatus() {
+  return {
+    playing: false,
+    duration: 5,
+    isLoaded: true,
+    didJustFinish: false,
+    currentTime: 0,
+  };
+}

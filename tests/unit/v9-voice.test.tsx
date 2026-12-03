@@ -4,7 +4,9 @@ import React from 'react';
 import { Animated } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
-import type { V9VoiceConfig, V9VoiceSource } from '../../app/v9/backend/types';
+import type { V9ChatSource, V9VoiceConfig, V9VoiceSource } from '../../app/v9/backend/types';
+import { parseChatReply } from '../../app/v9/backend/chat-reply';
+import { ChatScreen } from '../../app/v9/screens/ChatScreen';
 import type { V9ChatMessage } from '../../app/v9/data/chat-mock';
 import { ChatMessageBubble } from '../../app/v9/components/chat/ChatMessageBubble';
 import { VoiceBubble } from '../../app/v9/components/chat/VoiceBubble';
@@ -19,8 +21,10 @@ jest.mock('react-native-safe-area-context', () =>
 var mockPlay = jest.fn();
 var mockPause = jest.fn();
 var mockReplace = jest.fn();
+var mockStatusPlaying = false;
 jest.mock('../../app/v9/components/voice/useVoicePlayer', () => ({
   useVoicePlayer: () => ({ play: mockPlay, pause: mockPause, replace: mockReplace, duration: 5 }),
+  useVoicePlayerStatus: () => ({ playing: mockStatusPlaying, duration: 5, isLoaded: true, didJustFinish: false }),
 }));
 
 const CONFIG: V9VoiceConfig = {
@@ -65,6 +69,7 @@ beforeEach(() => {
   mockPlay.mockClear();
   mockPause.mockClear();
   mockReplace.mockClear();
+  mockStatusPlaying = false;
 });
 
 afterEach(() => jest.restoreAllMocks());
@@ -106,7 +111,7 @@ describe('v9 语音设置页', () => {
 });
 
 describe('v9 语音气泡', () => {
-  it('播放/暂停与单条关闭', async () => {
+  it('播放、单条关闭，并按状态显示暂停', async () => {
     const onMute = jest.fn();
     const utils = await wrap(<VoiceBubble uri="http://api/voice/audio/a.wav" onMute={onMute} />);
 
@@ -114,10 +119,17 @@ describe('v9 语音气泡', () => {
     expect(utils.getByText('5″')).toBeTruthy();
     await fireEvent.press(utils.getByTestId('chat:voice-play'));
     expect(mockPlay).toHaveBeenCalled();
-    await fireEvent.press(utils.getByTestId('chat:voice-play'));
-    expect(mockPause).toHaveBeenCalled();
     await fireEvent.press(utils.getByTestId('chat:voice-mute'));
     expect(onMute).toHaveBeenCalled();
+  });
+
+  it('播放中按状态调用暂停', async () => {
+    mockStatusPlaying = true;
+    const utils = await wrap(<VoiceBubble uri="http://api/voice/audio/a.wav" />);
+    expect(utils.getByLabelText('暂停语音')).toBeTruthy();
+
+    await fireEvent.press(utils.getByTestId('chat:voice-play'));
+    expect(mockPause).toHaveBeenCalled();
   });
 
   it('隐藏文字时消息只显示语音条', async () => {
@@ -140,5 +152,45 @@ describe('v9 语音气泡', () => {
 
     expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy();
     expect(utils.queryByText('短句')).toBeNull();
+  });
+});
+
+
+describe('voice 透传', () => {
+  it('parseChatReply 保留服务端 voice 字段', () => {
+    const parsed = parseChatReply({
+      reply: '短句',
+      assistantMessageId: 'm-1',
+      voice: { url: '/voice/audio/a.wav', cached: false, characters: 2, model: 'qwen3-tts-flash', voice: 'Cherry' },
+    });
+    expect(parsed.id).toBe('m-1');
+    expect(parsed.voice?.url).toBe('/voice/audio/a.wav');
+  });
+
+  it('没有 voice 时正常返回文字', () => {
+    expect(parseChatReply({ reply: '长句', assistantMessageId: 'm-2' }).voice).toBeUndefined();
+  });
+
+  it('ChatScreen 收到带 voice 的回复会渲染语音气泡', async () => {
+    const voiceSource = makeSource();
+    const chatSource: V9ChatSource = {
+      loadHistory: jest.fn().mockResolvedValue([]),
+      uploadImage: jest.fn().mockResolvedValue('img-1'),
+      send: jest.fn().mockResolvedValue({
+        id: 'm-live-voice',
+        text: '短句',
+        voice: { url: '/voice/audio/live.wav', cached: false, characters: 2, model: 'qwen3-tts-flash', voice: 'Cherry' },
+      }),
+      newSession: jest.fn().mockResolvedValue('s-live'),
+      latestSessionId: jest.fn().mockResolvedValue(null),
+    };
+    const utils = await wrap(<ChatScreen chatSource={chatSource} voiceSource={voiceSource} />);
+
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '你好');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+
+    await waitFor(() => expect(chatSource.send).toHaveBeenCalled());
+    await waitFor(() => expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy());
+    expect(voiceSource.audioUri).toHaveBeenCalledWith('/voice/audio/live.wav');
   });
 });

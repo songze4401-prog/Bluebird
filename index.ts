@@ -12,6 +12,7 @@ import { WorkspaceFilesScreen } from './app/v9/screens/WorkspaceFilesScreen';
 import { SettingsScreen } from './app/v9/screens/settings/SettingsScreen';
 import type { V9MainPageId } from './app/v9/navigation';
 import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView, V9ChatSource, V9ProfileSource, V9ProfileView, V9FileSource, V9TaskSource, V9ApprovalSource, V9TaskView, V9ApprovalView, V9VoiceSource, V9VoiceConfig, V9VoiceResult } from './app/v9/backend/types';
+import { parseChatReply } from './app/v9/backend/chat-reply';
 import type { V9Memory, V9MemoryStatus, V9MemoryType, V9Model } from './app/v9/data/settings-mock';
 import type { V9ChatMessage, V9ChatRole } from './app/v9/data/chat-mock';
 import { apiFetch, API_BASE } from './lib/api/client';
@@ -258,9 +259,7 @@ function createChatSource(): V9ChatSource | undefined {
         timeoutMs: 60_000,
       });
       const payload: unknown = await response.json();
-      const result = payload as { reply?: string; assistantMessageId?: string; error?: string };
-      if (result.error || !result.reply) throw new Error(result.error || 'empty reply');
-      return { id: result.assistantMessageId ?? '', text: result.reply };
+      return parseChatReply(payload);
     },
     async latestSessionId() {
       const response = await apiFetch(API_PATHS.sessions);

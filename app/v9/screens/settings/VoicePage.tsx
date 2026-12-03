@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import type { V9VoiceConfig, V9VoiceResult, V9VoiceSource } from '../../backend/types';
@@ -39,6 +39,17 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
   const [threshold, setThreshold] = useState('80');
   const [ audio, setAudio] = useState<V9VoiceResult | null>(null);
   const player = useVoicePlayer(audio ? voiceSource?.audioUri(audio.url) ?? null : null);
+  const lastPreviewRef = useRef<string | null>(null);
+
+  // useAudioPlayer 会按 source 重建播放器；必须在 audio 更新后的 effect 里播放，
+  // 否则 replace()+play() 作用在旧实例上，试听只响一下就被释放。
+  useEffect(() => {
+    if (!audio || !voiceSource || lastPreviewRef.current === audio.url) return;
+    lastPreviewRef.current = audio.url;
+    player.replace(voiceSource.audioUri(audio.url));
+    player.play();
+  }, [audio, voiceSource, player]);
+
 
   useEffect(() => {
     if (!voiceSource) return;
@@ -52,13 +63,14 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
     return () => { cancelled = true; };
   }, [voiceSource]);
 
-  async function apply(patch: Partial<V9VoiceConfig>) {
+  async function apply(patch: Partial<V9VoiceConfig> & { apiKey?: string }) {
     setConfig((previous) => ({ ...previous, ...patch }));
     if (!voiceSource) return;
     try {
-      const next = await voiceSource.saveConfig({ ...patch, ...(apiKey ? { apiKey } : {}) });
+      const trimmedKey = apiKey.trim();
+      const next = await voiceSource.saveConfig({ ...patch, ...(trimmedKey ? { apiKey: trimmedKey } : {}) });
       setConfig(next);
-      if (apiKey) setApiKey('');
+      if (trimmedKey) setApiKey('');
     } catch {
       showToast('语音配置保存失败');
     }
@@ -72,8 +84,6 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
     try {
       const result = await voiceSource.test();
       setAudio(result);
-      player.replace(voiceSource.audioUri(result.url));
-      player.play();
     } catch {
       showToast('试听失败，请检查 API Key');
     }
@@ -144,6 +154,16 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
             style={styles.input}
           />
         </View>
+        {config.apiKeySet && (
+          <Pressable
+            testID="settings:voice:clear-key"
+            accessibilityRole="button"
+            onPress={() => void apply({ apiKey: '' })}
+            style={styles.clearKey}
+          >
+            <Text style={styles.clearKeyText}>清除已保存的 API Key</Text>
+          </Pressable>
+        )}
         <View style={styles.row}>
           <Text style={styles.label}>模型</Text>
           <TextInput
@@ -178,5 +198,7 @@ const styles = StyleSheet.create({
   sectionTitle: { fontSize: 13, fontWeight: '800', color: '#151715', marginBottom: 10 },
   preview: { marginTop: 14, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#151715' },
   previewText: { fontSize: 12, fontWeight: '700', color: '#ffffff' },
+  clearKey: { marginTop: 10, alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1, borderColor: 'rgba(21,23,21,.2)' },
+  clearKeyText: { fontSize: 11, color: '#151715' },
   footer: { marginTop: 14, fontSize: 11, textAlign: 'center' },
 });
