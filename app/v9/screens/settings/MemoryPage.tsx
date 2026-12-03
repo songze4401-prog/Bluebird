@@ -43,7 +43,7 @@ const MEMORY_EXPIRED = Date.now() >= Date.parse('2026-11-30T00:00:00.000Z');
 
 const MEMORY_FEEDBACK = [
   { id: 'fb-pref-1', action: '确认', reason: '用户确认', time: '11月27日 22:32' },
-  { id: 'fb-archive-1', action: '否认', reason: '用户否认', time: '11月24日 16:00' },
+  { id: 'fb-archive-1', action: '删除', reason: '用户删除', time: '11月24日 16:00' },
   { id: 'fb-pref-2', action: '确认', reason: '用户确认', time: '11月13日 02:40' },
 ] as const;
 
@@ -51,7 +51,6 @@ const MEMORY_CONFIRM_COPY: Record<string, { title: string; body: string; confirm
   reject: { title: '拒绝这条候选？', body: '拒绝后这条候选不会进入记忆中心。', confirm: '拒绝' },
   archive: { title: '归档这条记忆？', body: '归档后不参与检索，可在“已归档”中查看。', confirm: '归档' },
   delete: { title: '删除这条记忆？', body: '删除不可恢复；服务端也不会保留这条记忆的完整删除事件。', confirm: '删除' },
-  deny: { title: '否认这条记忆？', body: '条目会归档并保留审计；同源异步抽取不能再复活它。', confirm: '否认' },
 };
 
 function memoryDisplayStatus(memory: V9Memory, expired: boolean) {
@@ -164,14 +163,31 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
     setItems((previous) => previous.map((memory) => memory.id === id ? update(memory) : memory));
   }
 
-  function resolveActionFor(memory: V9Memory, action: 'confirm') {
-    if (action === 'confirm') {
-      updateMemory(memory.id, (item) => ({ ...item, status: '活跃', updatedAt: new Date().toISOString() }));
-      showToast('已确认，这条记忆现在参与检索');
+  // 注入真实数据源时先落服务端；未注入时保持冻结 mock 的本地行为。
+  async function applyServerAction(
+    memory: V9Memory,
+    action: 'confirm' | 'reject' | 'archive' | 'delete'
+  ): Promise<boolean> {
+    if (!memorySource) return true;
+    try {
+      if (action === 'confirm' && memorySource.confirm) await memorySource.confirm(memory.id);
+      else if (action === 'reject' && memorySource.reject) await memorySource.reject(memory.id);
+      else if (action === 'archive' && memorySource.archive) await memorySource.archive(memory.id);
+      else if (action === 'delete' && memorySource.remove) await memorySource.remove(memory.id);
+      return true;
+    } catch {
+      showToast('操作失败，请重试');
+      return false;
     }
   }
 
-  function resolveAction(action: string) {
+  async function resolveActionFor(memory: V9Memory, action: 'confirm') {
+    if (!(await applyServerAction(memory, action))) return;
+    updateMemory(memory.id, (item) => ({ ...item, status: '活跃', updatedAt: new Date().toISOString() }));
+    showToast('已确认，这条记忆现在参与检索');
+  }
+
+  async function resolveAction(action: string) {
     if (!selected) return;
     if (action === 'correct') {
       setCorrecting(true);
@@ -179,6 +195,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
       return;
     }
     if (action === 'confirm') {
+      if (!(await applyServerAction(selected, 'confirm'))) return;
       updateMemory(selected.id, (memory) => ({ ...memory, status: '活跃', updatedAt: new Date().toISOString() }));
       setSelected(null);
       showToast('已确认，这条记忆现在参与检索');
@@ -187,9 +204,14 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
     setConfirmAction(action);
   }
 
-  function confirmResolve() {
+  async function confirmResolve() {
     if (!selected || !confirmAction) return;
-    if (confirmAction === 'delete') {
+    const action = confirmAction as 'reject' | 'archive' | 'delete';
+    if (!(await applyServerAction(selected, action))) {
+      setConfirmAction(null);
+      return;
+    }
+    if (action === 'delete') {
       setItems((previous) => previous.filter((memory) => memory.id !== selected.id));
     } else {
       updateMemory(selected.id, (memory) => ({ ...memory, status: '已归档', updatedAt: new Date().toISOString() }));
@@ -198,9 +220,8 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
       reject: '已拒绝，这条候选不会进入记忆中心',
       archive: '已归档，不再参与记忆检索',
       delete: '已删除',
-      deny: '已否认，条目归档并保留审计',
     };
-    showToast(messages[confirmAction]);
+    showToast(messages[action]);
     setConfirmAction(null);
     setSelected(null);
   }
@@ -241,7 +262,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
             <ScrollView style={styles.sheetBody}>
               <Text style={styles.detailContent}>{selected.content}</Text>
               <View style={styles.badges}><Text style={styles.badge}>{selected.type}</Text><Text style={styles.badge}>{selectedStatus}</Text><Text style={styles.badge}>置信度 {Math.round(selected.confidence * 100)}%</Text></View>
-              <Text style={styles.statusNotice}>{selectedStatus === '活跃' ? '活跃记忆，会参与相关对话的检索。' : selectedStatus === '待确认' ? '待确认候选，尚未进入检索。' : selectedStatus === '冲突待裁决' ? '冲突待裁决，暂不参与检索；请确认一方或否认。' : selectedStatus === '历史版本' ? '历史版本，已被新版本取代。' : selectedStatus === '已过期' ? '已过期，不参与检索。' : '已归档，不参与记忆检索。'}</Text>
+              <Text style={styles.statusNotice}>{selectedStatus === '活跃' ? '活跃记忆，会参与相关对话的检索。' : selectedStatus === '待确认' ? '待确认候选，尚未进入检索。' : selectedStatus === '冲突待裁决' ? '冲突待裁决，暂不参与检索；请确认一方或删除。' : selectedStatus === '历史版本' ? '历史版本，已被新版本取代。' : selectedStatus === '已过期' ? '已过期，不参与检索。' : '已归档，不参与记忆检索。'}</Text>
               {(selected.status === '待确认' || selected.status === '冲突待裁决') && <Text style={styles.memoryMeta}>{selected.status === '待确认' ? '待确认原因：置信度不足' : '冲突原因：存在冲突'}</Text>}
               <Text style={styles.settingLabel}>关键词</Text>
               <Text style={styles.keywords}>{selected.keywords.join(' · ')}</Text>
@@ -255,7 +276,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
               </SettingsCard>
               <Text style={styles.settingLabel}>来源 {selected.sourceCount} 条</Text>
               <View testID="settings:memory:source-card" style={styles.sourceCard}><Text style={styles.sourceQuote}>“{selected.sourceQuote}”</Text><Text style={styles.memoryMeta}>user · {formatMemoryDate(selected.createdAt)} · {selected.sourceSessionId.slice(0, 8)}</Text></View>
-              {selected.status !== '历史版本' && selected.status !== '已归档' && <><Text style={styles.settingLabel}>画像治理</Text><View style={styles.detailActions}><Pressable testID="settings:memory:action-confirm" accessibilityRole="button" onPress={() => resolveAction('confirm')} style={styles.smallPrimary}><Text style={styles.smallPrimaryText}>确认</Text></Pressable><Pressable testID="settings:memory:action-reject" accessibilityRole="button" onPress={() => resolveAction('reject')} style={styles.smallButton}><Text style={styles.smallButtonText}>拒绝</Text></Pressable><Pressable testID="settings:memory:action-correct" accessibilityRole="button" onPress={() => resolveAction('correct')} style={styles.smallButton}><Text style={styles.smallButtonText}>纠正</Text></Pressable><Pressable testID="settings:memory:action-deny" accessibilityRole="button" onPress={() => resolveAction('deny')} style={styles.smallButton}><Text style={styles.smallButtonText}>否认</Text></Pressable><Pressable testID="settings:memory:action-archive" accessibilityRole="button" onPress={() => resolveAction('archive')} style={styles.smallButton}><Text style={styles.smallButtonText}>归档</Text></Pressable><Pressable testID="settings:memory:action-delete" accessibilityRole="button" onPress={() => resolveAction('delete')} style={styles.smallButton}><Text style={styles.deleteText}>删除</Text></Pressable></View></>}
+              {selected.status !== '历史版本' && selected.status !== '已归档' && <><Text style={styles.settingLabel}>画像治理</Text><View style={styles.detailActions}><Pressable testID="settings:memory:action-confirm" accessibilityRole="button" onPress={() => resolveAction('confirm')} style={styles.smallPrimary}><Text style={styles.smallPrimaryText}>确认</Text></Pressable><Pressable testID="settings:memory:action-reject" accessibilityRole="button" onPress={() => resolveAction('reject')} style={styles.smallButton}><Text style={styles.smallButtonText}>拒绝</Text></Pressable><Pressable testID="settings:memory:action-correct" accessibilityRole="button" onPress={() => resolveAction('correct')} style={styles.smallButton}><Text style={styles.smallButtonText}>纠正</Text></Pressable><Pressable testID="settings:memory:action-archive" accessibilityRole="button" onPress={() => resolveAction('archive')} style={styles.smallButton}><Text style={styles.smallButtonText}>归档</Text></Pressable><Pressable testID="settings:memory:action-delete" accessibilityRole="button" onPress={() => resolveAction('delete')} style={styles.smallButton}><Text style={styles.deleteText}>删除</Text></Pressable></View></>}
               {correcting && <View style={styles.correctionWrap}><TextInput testID="settings:memory:correction" accessibilityLabel="纠正记忆" value={correction} onChangeText={setCorrection} maxLength={100} placeholder="输入纠正后的记忆" placeholderTextColor={colors.mut} style={[styles.correction, { color: colors.ink }]} /><View style={styles.inlineActions}><Pressable testID="settings:memory:save-correction" accessibilityRole="button" onPress={saveCorrection} style={styles.smallPrimary}><Text style={styles.smallPrimaryText}>保存纠正</Text></Pressable><Pressable accessibilityRole="button" onPress={() => { setCorrecting(false); setCorrection(selected.content); }} style={styles.smallButton}><Text style={styles.smallButtonText}>取消</Text></Pressable></View></View>}
               <Text style={styles.settingLabel}>生命周期</Text><Text style={styles.cardText}>创建于 {formatMemoryDate(selected.createdAt)}，更新于 {formatMemoryDate(selected.updatedAt)}。</Text>
             </ScrollView>
@@ -389,7 +410,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
                   <Text style={styles.keywords}>{memory.keywords.join(' · ')}</Text>
                   <Text style={styles.memoryMeta}>{formatMemoryDate(memory.updatedAt)} · 来源 {memory.sourceCount} 条</Text>
                   {actionable && <View style={styles.inlineActions}>
-                    <Pressable accessibilityRole="button" onPress={() => { setSelected(memory); setConfirmAction('deny'); }} style={styles.smallButton}><Text style={styles.smallButtonText}>否认</Text></Pressable>
+                    <Pressable accessibilityRole="button" onPress={() => { setSelected(memory); setConfirmAction('delete'); }} style={styles.smallButton}><Text style={styles.smallButtonText}>删除</Text></Pressable>
                     <Pressable accessibilityRole="button" onPress={() => { setSelected(memory); if (status === '活跃') setConfirmAction('correct'); else resolveActionFor(memory, 'confirm'); }} style={styles.smallPrimary}><Text style={styles.smallPrimaryText}>{status === '活跃' ? '纠正' : '确认'}</Text></Pressable>
                   </View>}
                 </View>;
