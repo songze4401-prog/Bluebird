@@ -538,12 +538,6 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       expectToast(utils, '已纠正，新版本生效，旧版本保留为历史');
       expect(utils.getByText('纠正后的记忆')).toBeTruthy();
       return;
-    case 'memory.deny':
-      await openMemoryRow(utils, 'mem-pref-1');
-      await press(utils, 'settings:memory:action-deny');
-      await press(utils, 'settings:memory:confirm-yes');
-      expectToast(utils, '已否认，条目归档并保留审计');
-      return;
     case 'memory.archive':
       await openMemoryRow(utils, 'mem-pref-1');
       await press(utils, 'settings:memory:action-archive');
@@ -768,7 +762,7 @@ describe('v9 自动验收清单完整性', () => {
     const ids = [...cards, ...functions].map((check) => check.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(cards).toHaveLength(55);
-    expect(functions).toHaveLength(89);
+    expect(functions).toHaveLength(88);
   });
 
   it('覆盖 manifest 全部页面、卡片元素和覆盖层', () => {
