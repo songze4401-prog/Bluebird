@@ -17,6 +17,9 @@ const TOOL_GROUPS = Object.freeze({
   workspace_list: { group: 'file', operation: 'list' },
   mail_send: { group: 'email', operation: 'send' },
   mail_reply: { group: 'email', operation: 'reply' },
+  mail_list: { group: 'email', operation: 'read' },
+  mail_search: { group: 'email', operation: 'read' },
+  mail_read: { group: 'email', operation: 'read' },
   memory_remember: { group: 'memory', operation: 'remember' },
   memory_search: { group: 'memory', operation: 'search' },
   delegate_to_bot: { group: 'delegation', operation: 'delegate' },
@@ -31,6 +34,9 @@ const SUCCESS_PATTERNS = Object.freeze({
   email: {
     send: /(?:已|已经)(?:成功)?(?:发送|发出|发)(?:了|出去)?|(?:邮件|消息).{0,8}(?:发送|发出)(?:成功|了)/i,
     reply: /(?:已|已经)(?:成功)?回复(?:了)?|(?:邮件|消息).{0,8}回复(?:成功|了)/i,
+    // 读邮件：模型常编造"回信22分钟前到的""05:49:50到的"这类具体数据。
+    // 带"查到/读到/收到 + 具体时刻/日期/分钟数"才算完成声明，避免误伤普通表述。
+    read: /(?:查|读|收|找)(?:到|出|完)[^\n。！？]{0,24}(?:\d{1,2}[:：]\d{2}|\d+\s*(?:分钟|小时|天)(?:前|后)|早上|上午|下午|晚上|凌晨|\d{1,2}月\d{1,2}日)|(?:邮件|回信|来信)[^\n。！？]{0,16}(?:\d{1,2}[:：]\d{2}|\d+\s*(?:分钟|小时|天)(?:前|后)|凌晨|早上|上午|下午|晚上)/i,
   },
   memory: {
     // 2026-11-23：保存/写入必须紧邻「记忆/偏好/信息」才算记忆声明；
@@ -54,6 +60,7 @@ const FAILURE_PATTERNS = Object.freeze({
   email: {
     send: /(?:(?:发送|发出|发邮件|邮件).{0,10}(?:失败|没成功|未成功|没能|无法|还没|没有|没(?:有)?发出)|(?:还没|没有|没|未能|无法|不能|没能|未).{0,8}(?:发送|发出|发))/i,
     reply: /(?:(?:回复|回信|邮件).{0,10}(?:失败|没成功|未成功|没能|无法|还没|没有|没)|(?:还没|没有|没|未能|无法|不能|没能|未).{0,8}(?:回复|回信))/i,
+    read: /(?:(?:邮箱|邮件|回信|收件箱).{0,10}(?:失败|没成功|未成功|没能|无法|还没|没有|没(?:有)?(?:查|读|收到))|(?:还没|没有|没|未能|无法|不能|没能|未).{0,8}(?:查|读|收到)(?:邮件|回信|信))/i,
   },
   memory: {
     remember: /(?:(?:记住|记录|保存|写入|记忆|更改|更新|更正|替换|修改).{0,10}(?:失败|没成功|未成功|没能|无法|还没|没有|没)|(?:还没|没有|没|未能|无法|不能|没能|未).{0,8}(?:记住|记录|保存|写入|更改|更新|更正|替换|修改))/i,
@@ -97,6 +104,14 @@ const NO_RECEIPT_PATTERNS = Object.freeze([
     operation: 'send',
     pattern:
       /(?:邮件|消息)[^\n。！？]{0,8}(?:已发送|发送成功|已发出)|(?:已|已经)[^\n。！？]{0,6}(?:发送|发出)[^\n。！？]{0,8}(?:邮件|消息)/i,
+  },
+  {
+    // 读邮件零回执：抓"回信22分钟前到的""05:49:50到的""凌晨两点多收到的"。
+    // 只有带具体时刻/相对时间/日期才算，纯"我看了邮件"不误伤。
+    group: 'email',
+    operation: 'read',
+    pattern:
+      /(?:(?:回信|邮件|来信|收件箱)[^\n。！？]{0,16}|^)(?:\d{1,2}[:：]\d{2}|\d+\s*(?:分钟|小时|天)(?:前|后)|(?:凌晨|早上|上午|下午|晚上)[一二三四五六七八九十两\d]{1,3}[点時时]|早上|上午|下午|晚上|凌晨|\d{1,2}月\d{1,2}日)[^\n。！？]{0,10}(?:到|收到|发的|来的|回的|寄的|抵达)|(?:查|读|收|找)(?:到|出|完)[^\n。！？]{0,4}(?:回信|邮件|信)?[^\n。！？]{0,16}(?:\d{1,2}[:：]\d{2}|\d+\s*(?:分钟|小时|天)(?:前|后)|(?:凌晨|早上|上午|下午|晚上)[一二三四五六七八九十两\d]{1,3}[点時时]|凌晨|早上|上午|下午|晚上)/i,
   },
   {
     group: 'delegation',
@@ -392,8 +407,31 @@ async function reconcileClaim({
   };
 }
 
+// 提醒承诺校验：正文说"X点提醒你/叫你"但本轮没有成功注册 [remind:] 标签。
+// 与工具回执类校验不同——提醒靠模型输出隐藏标签，没标签就是没设。
+const REMIND_TIME_SOURCE = '(?:\\d{1,2}[:：]\\d{2}|(?:[一二三四五六七八九十两\\d]{1,3}\\s*[点时](?:半)?))';
+const REMIND_PROMISE_RE = new RegExp(
+  `${REMIND_TIME_SOURCE}[^\\n。！？]{0,12}(?:提醒|叫)(?:你|您|我)?` +
+    `|(?:提醒|叫)(?:你|您|我)?[^\\n。！？]{0,8}${REMIND_TIME_SOURCE}` +
+    `|(?:到时|到时候|届时)[^\\n。！？]{0,8}(?:提醒|叫)(?:你|您)`,
+  'i'
+);
+
+// 返回 true 表示"声称设了提醒但没标签"，需要拦截。
+function detectUnbackedReminderClaim(reply, reminderCount) {
+  if (reminderCount > 0) return false;
+  const text = typeof reply === 'string' ? reply : '';
+  if (!text) return false;
+  return text
+    .split(/[。！？!?；;\n]+/u)
+    .map(clause => clause.trim())
+    .filter(Boolean)
+    .some(clause => REMIND_PROMISE_RE.test(clause));
+}
+
 module.exports = {
   TOOL_GROUPS,
+  detectUnbackedReminderClaim,
   claimGuardEnabled,
   toolSucceeded,
   detectMemorySuccessClaim,

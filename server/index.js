@@ -1425,7 +1425,20 @@ function completeChatTurn({
   const { reply: moodStripped, mood } = stripMoodTags(rawReply);
   // 定时提醒标签：提取后从可见回复擦掉，注册到点任务。解析失败的时间静默丢弃，
   // 绝不让标签出现在用户可见的气泡里。
-  const { reply: remindStripped, reminders: parsedReminders } = stripRemindTags(moodStripped);
+  const { reply: remindStripped0, reminders: parsedReminders } = stripRemindTags(moodStripped);
+
+  // 提醒承诺校验：正文说"13:55叫你喝水"但本轮没输出 [remind:] 标签，
+  // 就是没真正设置。替换成明确提示，不让用户以为设好了。
+  // 只改可见文本——rawReply / mood / 标签注册保持原样。
+  let remindStripped = remindStripped0;
+  if (
+    claimGuard.claimGuardEnabled() &&
+    claimGuard.detectUnbackedReminderClaim(moodStripped, parsedReminders.length)
+  ) {
+    console.warn(`[reminder-claim-guard] session=${sessionId} promised-but-no-tag`);
+    remindStripped = '本轮没有真正设置提醒（回复里没有提醒标签），不能确认到点会叫你。';
+  }
+
   if (parsedReminders.length) {
     for (const reminder of parsedReminders) {
       const fireAt = parseRemindTime(reminder.when, new Date(), 'Asia/Shanghai');
