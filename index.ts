@@ -1,5 +1,7 @@
 import React, { useMemo } from 'react';
 import { registerRootComponent } from 'expo';
+import { Platform } from 'react-native';
+import * as Sharing from 'expo-sharing';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
 import { V9Root } from './app/v9/V9Root';
@@ -14,6 +16,14 @@ import type { V9Memory, V9MemoryStatus, V9MemoryType, V9Model } from './app/v9/d
 import type { V9ChatMessage, V9ChatRole } from './app/v9/data/chat-mock';
 import { apiFetch } from './lib/api/client';
 import { API_PATHS } from './lib/api/endpoints';
+import {
+  deleteWorkspaceFile,
+  downloadWorkspaceFile,
+  downloadWorkspaceFileToCache,
+  readWorkspaceText,
+  saveWorkspaceText,
+  uploadWorkspaceFile,
+} from './lib/api/workspace-files';
 
 // v9 为默认 UI。SafeAreaProvider 必须位于最外层：
 // 原生端是官方推荐做法，web 端则是必需 —— 缺少它时 SafeAreaView 会抛
@@ -354,6 +364,45 @@ function createWorkspaceFileSource(): V9FileSource | undefined {
             date: formatFileDate(row.mtime ?? ''),
           };
         });
+    },
+    async read(id) {
+      const result = await readWorkspaceText(id);
+      return { content: result.content, version: result.version, editable: result.editable };
+    },
+    async save(id, content, version) {
+      const result = await saveWorkspaceText(id, content, version);
+      return result.version;
+    },
+    async remove(id) {
+      await deleteWorkspaceFile(id);
+    },
+    async open(id, name) {
+      if (Platform.OS === 'web') {
+        const bytes = await downloadWorkspaceFile(id);
+        if (typeof document === 'undefined') throw new Error('浏览器下载不可用');
+        const buffer = new ArrayBuffer(bytes.byteLength);
+        new Uint8Array(buffer).set(bytes);
+        const url = URL.createObjectURL(new Blob([buffer], { type: 'application/octet-stream' }));
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = name;
+        anchor.rel = 'noopener';
+        anchor.click();
+        setTimeout(() => URL.revokeObjectURL(url), 30_000);
+        return;
+      }
+      // 原生端走原生网络栈写缓存，正文不进 JS 内存。
+      const local = await downloadWorkspaceFileToCache(id, name);
+      if (await local.canPreview()) {
+        await local.preview({ title: name });
+      } else if (await Sharing.isAvailableAsync()) {
+        await Sharing.shareAsync(local.uri, { dialogTitle: name });
+      } else {
+        throw new Error('当前设备无法打开该文件');
+      }
+    },
+    async upload(name, base64) {
+      await uploadWorkspaceFile({ directory: '.', name, base64 });
     },
   };
 }
