@@ -1,16 +1,30 @@
 # Bluebird
 
-**Personal Agent Platform｜个人智能体平台**
+**Personal AI Operating System｜个人 AI 操作系统**
 
-*An Extensible Intelligence System for Personal Autonomy.*
+*A local-first personal AI operating system built around a unified agent runtime, persistent memory, and multi-agent collaboration.*
 
-> Bluebird is a personal agent platform designed to build persistent, collaborative, and extensible AI systems.
+大多数 AI 助手停留在“一问一答”的对话窗口里，关掉会话就忘了背景。Bluebird 想做的是把长期记忆、任务编排、多 Agent 协作和工具调用放进同一套运行时里，搭一个真正属于个人的本地 AI 基础设施。
 
-Bluebird 是一个以统一智能体运行时为核心的个人 AI 基础设施，融合长期记忆、专业 Agent 协作、任务编排、模型路由与工具执行，构建具有持续上下文、任务执行和能力扩展能力的个人智能系统。
+它不只负责聊天，而是尝试记住你的上下文与习惯，在需要时拆解复杂任务、调度不同的专业 Agent 和外部工具去推进工作。
 
-当前实现为单用户、本地优先架构：Expo / React Native 客户端 + 本机 Express API + 本地 JSON/图片数据目录。它没有云端多租户、数据库或微服务；会话、长期记忆、情绪、人格、在线状态、模型配置和附件都保存在运行 API 的机器上。
+## 核心方向
 
-首期专业 Agent 为 Memory Bot：独立 Manifest/Registry/配置、AES-256-GCM 加密凭证、独立 Bot 会话、直接对话与主控委派共用 Runtime、任务/事件 API 和真实工作台。实现边界与未完成项见 [`docs/memory-bot.md`](docs/memory-bot.md)。
+- Persistent Intelligence（长期记忆）：跨会话沉淀知识、经验与上下文，不用每次从头交代背景。
+- Autonomous Agents（多智能体协作）：不同专长的 Agent 拥有独立工作空间，支持任务委派与协同执行。
+- Unified Runtime（统一运行时）：集中管理 Agent 生命周期、任务调度、事件流转与执行环境。
+- Personal Identity（可配置人格）：支持自定义人设、行为规则与长期偏好，贴合个人交互习惯。
+- Multimodal Intelligence（多模态交互）：面向文本、图像、语音的统一交互框架（完整多模态能力仍在演进中）。
+- Model & Tool Ecosystem（模型与工具生态）：接入多模型并支持路由分发，通过可扩展接口调用外部工具。
+- Continuous Evolution（可观测与评测）：内置运行追踪、监控与质量评估，让系统迭代有据可依。
+
+## 当前状态
+
+项目目前处于持续开发阶段，采用单用户、本地优先（Local-first）架构：
+
+- 技术栈：Expo / React Native 客户端 + Node.js / Express API，数据暂由本地 JSON 与文件系统管理。
+- 当前进度：统一运行时的基础能力已经搭好，长期记忆、专业 Agent、任务执行、检索、模型接入、系统监控和评测模块正在推进中。
+- 已知限制：目前受限于单进程运行与本地存储，部分能力尚未完工，真实的端到端验证仍需加强。多用户、云端部署、分布式执行与完整多模态属于后续演进规划，现阶段尚未交付。
 
 ## Stack
 
