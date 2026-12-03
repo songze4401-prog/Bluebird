@@ -52,11 +52,48 @@ export interface V9HistorySource {
 }
 
 /** 聊天主体数据源：加载真实历史 + 发送 + 新建独立会话。 */
+/** 语音模块配置（对外不含 API Key 明文）。 */
+export interface V9VoiceConfig {
+  enabled: boolean;
+  mode: 'off' | 'all' | 'smart';
+  threshold: number;
+  hideText: boolean;
+  provider: string;
+  region: 'beijing' | 'singapore';
+  apiKeySet: boolean;
+  model: string;
+  voice: string;
+  languageType: string;
+  timeoutMs: number;
+  voices: { id: string; label: string }[];
+}
+
+export interface V9VoiceResult {
+  url: string;
+  cached: boolean;
+  characters: number;
+  model: string;
+  voice: string;
+}
+
+/** 语音数据源：配置读写、合成、试听、音频地址拼接。 */
+export interface V9VoiceSource {
+  loadConfig(): Promise<V9VoiceConfig>;
+  saveConfig(patch: Partial<V9VoiceConfig> & { apiKey?: string }): Promise<V9VoiceConfig>;
+  synthesize(text: string): Promise<V9VoiceResult>;
+  test(text?: string): Promise<V9VoiceResult>;
+  audioUri(path: string): string;
+}
+
 export interface V9ChatSource {
   loadHistory(sessionId: string): Promise<V9ChatMessage[]>;
   /** 上传图片（base64 dataUrl），返回服务端图片 id。 */
   uploadImage(dataUrl: string, name: string): Promise<string>;
-  send(sessionId: string, text: string, imageIds?: string[]): Promise<{ id: string; text: string }>;
+  send(sessionId: string, text: string, imageIds?: string[]): Promise<{
+    id: string;
+    text: string;
+    voice?: V9VoiceResult;
+  }>;
   newSession(): Promise<string>;
   /** 最近更新的会话 id；无会话或失败时返回 null。 */
   latestSessionId(): Promise<string | null>;

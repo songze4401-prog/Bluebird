@@ -386,6 +386,9 @@ const { createUploadsRouter } = require('./routes/uploads');
 const { createModelProvidersRouter } = require('./routes/model-providers');
 const { createMemoryRouter } = require('./routes/memory');
 const { createWorkspaceFilesRouter } = require('./routes/workspace-files');
+const { createVoiceRouter } = require('./routes/voice');
+const voiceConfig = require('./voice-config');
+const voiceTts = require('./voice-tts');
 
 // 多模态图片模块：上传校验 / 存储 / 读取 / 表情包索引
 const {
@@ -577,6 +580,7 @@ app.use(createMemoryRouter({
 }));
 // 文件管理 UI 与 Agent 工具共用同一 Bluebird 工作区根目录及路径沙箱。
 app.use('/workspace', createWorkspaceFilesRouter({ requireAuth }));
+app.use(createVoiceRouter({ requireAuth }));
 
 app.get('/', (req, res) => {
   res.json({
@@ -2171,8 +2175,22 @@ app.post('/chat', requireAuth, async (req, res) => {
       toolCount: lastAgentToolCount,
     });
 
+    // 语音基座：语言模型先出文本，再按配置把同一段文本交给 TTS；
+    // 失败不阻断聊天——没有 voice 字段时前端照常显示文字气泡。
+    // 配置读取也必须包在 try 内：voice-config.json 损坏时 getConfig 会抛错，
+    // 不能让语音配置问题把已经生成的文字回复打成 500。
+    let voice = null;
+    try {
+      if (!clientGone && rawReply && voiceConfig.shouldSpeak(rawReply)) {
+        voice = await voiceTts.synthesize(rawReply, voiceConfig.getConfig());
+      }
+    } catch (error) {
+      console.warn(`[voice] synthesis skipped: ${error.code || error.message}`);
+    }
+
     res.json({
       ...result,
+      ...(voice ? { voice } : {}),
       // model 是本次请求实际解析并按此下发的服务商模型（与设置页所选一致）；
       // upstreamModel 才是供应商响应里回显的 model 字段（部分供应商会改写，
       // 例如 DeepSeek 对 deepseek-chat 也回显 deepseek-flash，不能用来判断切换）。

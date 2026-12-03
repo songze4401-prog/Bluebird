@@ -22,6 +22,8 @@ export interface V9ChatMessage {
   imageName?: string;
   favorite?: boolean;
   hidden?: boolean;
+  /** 语音气泡：path 是服务端音频路径，muted 表示用户单条关闭了语音。 */
+  voice?: { path: string; muted?: boolean };
 }
 
 export interface V9ChatAttachment {

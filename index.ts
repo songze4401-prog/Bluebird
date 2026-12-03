@@ -11,10 +11,11 @@ import { TasksScreen } from './app/v9/screens/TasksScreen';
 import { WorkspaceFilesScreen } from './app/v9/screens/WorkspaceFilesScreen';
 import { SettingsScreen } from './app/v9/screens/settings/SettingsScreen';
 import type { V9MainPageId } from './app/v9/navigation';
-import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView, V9ChatSource, V9ProfileSource, V9ProfileView, V9FileSource, V9TaskSource, V9ApprovalSource, V9TaskView, V9ApprovalView } from './app/v9/backend/types';
+import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView, V9ChatSource, V9ProfileSource, V9ProfileView, V9FileSource, V9TaskSource, V9ApprovalSource, V9TaskView, V9ApprovalView, V9VoiceSource, V9VoiceConfig, V9VoiceResult } from './app/v9/backend/types';
+import { parseChatReply } from './app/v9/backend/chat-reply';
 import type { V9Memory, V9MemoryStatus, V9MemoryType, V9Model } from './app/v9/data/settings-mock';
 import type { V9ChatMessage, V9ChatRole } from './app/v9/data/chat-mock';
-import { apiFetch } from './lib/api/client';
+import { apiFetch, API_BASE } from './lib/api/client';
 import { API_PATHS } from './lib/api/endpoints';
 import {
   deleteWorkspaceFile,
@@ -282,9 +283,7 @@ function createChatSource(): V9ChatSource | undefined {
         timeoutMs: 60_000,
       });
       const payload: unknown = await response.json();
-      const result = payload as { reply?: string; assistantMessageId?: string; error?: string };
-      if (result.error || !result.reply) throw new Error(result.error || 'empty reply');
-      return { id: result.assistantMessageId ?? '', text: result.reply };
+      return parseChatReply(payload);
     },
     async latestSessionId() {
       const response = await apiFetch(API_PATHS.sessions);
@@ -427,6 +426,45 @@ function createWorkspaceFileSource(): V9FileSource | undefined {
     },
     async upload(name, base64) {
       await uploadWorkspaceFile({ directory: '.', name, base64 });
+    },
+  };
+}
+
+// ---- 真实语音数据源（设置页语音分区 + 聊天语音气泡）----
+function createVoiceSource(): V9VoiceSource | undefined {
+  if (!process.env.EXPO_PUBLIC_API_URL) return undefined;
+  async function request(path: string, init?: { method?: string; body?: string }) {
+    const response = await apiFetch(path, init);
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload?.error || '语音服务请求失败');
+    return payload;
+  }
+  return {
+    async loadConfig() {
+      const payload = await request('/voice/config');
+      return payload.config as V9VoiceConfig;
+    },
+    async saveConfig(patch) {
+      const payload = await request('/voice/config', {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      });
+      return payload.config as V9VoiceConfig;
+    },
+    async synthesize(text) {
+      return await request('/voice/tts', {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      }) as V9VoiceResult;
+    },
+    async test(text) {
+      return await request('/voice/test', {
+        method: 'POST',
+        body: JSON.stringify({ ...(text ? { text } : {}) }),
+      }) as V9VoiceResult;
+    },
+    audioUri(path) {
+      return `${API_BASE}${path}`;
     },
   };
 }
@@ -577,11 +615,11 @@ function createApprovalSource(): V9ApprovalSource | undefined {
   };
 }
 
-function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource, chatSource?: V9ChatSource, profileSource?: V9ProfileSource, fileSource?: V9FileSource, taskSource?: V9TaskSource, approvalSource?: V9ApprovalSource) {
-  if (id === 'chat') return React.createElement(ChatScreen, { historySource, chatSource });
+function renderPage(id: V9MainPageId, memorySource?: V9MemorySource, modelSource?: V9ModelSource, historySource?: V9HistorySource, chatSource?: V9ChatSource, profileSource?: V9ProfileSource, fileSource?: V9FileSource, taskSource?: V9TaskSource, approvalSource?: V9ApprovalSource, voiceSource?: V9VoiceSource) {
+  if (id === 'chat') return React.createElement(ChatScreen, { historySource, chatSource, voiceSource });
   if (id === 'tasks') return React.createElement(TasksScreen, { taskSource, approvalSource });
   if (id === 'files') return React.createElement(WorkspaceFilesScreen, { fileSource });
-  if (id === 'settings') return React.createElement(SettingsScreen, { memorySource, modelSource, profileSource });
+  if (id === 'settings') return React.createElement(SettingsScreen, { memorySource, modelSource, profileSource, voiceSource });
   return null;
 }
 
@@ -595,6 +633,7 @@ function Root() {
   const fileSource = useMemo(createWorkspaceFileSource, []);
   const taskSource = useMemo(createTaskSource, []);
   const approvalSource = useMemo(createApprovalSource, []);
+  const voiceSource = useMemo(createVoiceSource, []);
   return React.createElement(
     V9ErrorBoundary,
     null,
@@ -602,7 +641,7 @@ function Root() {
       SafeAreaProvider,
       null,
       React.createElement(V9Root, {
-        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource, chatSource, profileSource, fileSource, taskSource, approvalSource),
+        renderPage: (id: V9MainPageId) => renderPage(id, memorySource, modelSource, historySource, chatSource, profileSource, fileSource, taskSource, approvalSource, voiceSource),
       })
     )
   );

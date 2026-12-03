@@ -1,0 +1,71 @@
+'use strict';
+
+// 语音路由：配置读写（需鉴权）、TTS 合成、音频读取（hash 文件名不可猜，无需鉴权）。
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const voiceConfig = require('../voice-config');
+const voiceTts = require('../voice-tts');
+
+const AUDIO_NAME_RE = /^[a-f0-9]{64}\.wav$/;
+
+function createVoiceRouter({ requireAuth }) {
+  const router = express.Router();
+
+  router.get('/voice/config', requireAuth, (_req, res) => {
+    try {
+      res.json({ config: voiceConfig.getPublicConfig() });
+    } catch (error) {
+      res.status(500).json({ error: error.message || '配置读取失败' });
+    }
+  });
+
+  router.put('/voice/config', requireAuth, (req, res) => {
+    try {
+      res.json({ config: voiceConfig.updateConfig(req.body || {}) });
+    } catch (error) {
+      res.status(400).json({ error: error.message || '配置无效' });
+    }
+  });
+
+  router.post('/voice/tts', requireAuth, async (req, res) => {
+    const text = typeof (req.body || {}).text === 'string' ? req.body.text : '';
+    try {
+      // 配置读取同样可能失败（voice-config.json 损坏），必须走统一错误出口。
+      const config = voiceConfig.getConfig();
+      if (!config.enabled) return res.status(409).json({ error: '语音功能未开启' });
+      if (!voiceConfig.shouldSpeak(text, config)) {
+        return res.status(409).json({ error: '当前模式不需要朗读这条消息' });
+      }
+      res.json(await voiceTts.synthesize(text, config));
+    } catch (error) {
+      res.status(error.status || 500).json({ error: error.message, code: error.code || 'voice_failed' });
+    }
+  });
+
+  // 设置页试听：忽略模式与开关，只校验 Key。
+  router.post('/voice/test', requireAuth, async (req, res) => {
+    try {
+      const config = voiceConfig.getConfig();
+      if (!config.apiKey) return res.status(400).json({ error: '未配置千问语音 API Key' });
+      const text = typeof (req.body || {}).text === 'string' && req.body.text.trim()
+        ? req.body.text
+        : '你好，这是语音试听。';
+      res.json(await voiceTts.synthesize(text, config));
+    } catch (error) {
+      res.status(error.status || 500).json({ error: error.message, code: error.code || 'voice_failed' });
+    }
+  });
+
+  router.get('/voice/audio/:name', (req, res) => {
+    const name = String(req.params.name || '');
+    if (!AUDIO_NAME_RE.test(name)) return res.status(404).json({ error: '音频不存在' });
+    const target = path.join(voiceConfig.AUDIO_DIR, name);
+    if (!fs.existsSync(target)) return res.status(404).json({ error: '音频不存在' });
+    res.type('audio/wav').sendFile(target);
+  });
+
+  return router;
+}
+
+module.exports = { createVoiceRouter };

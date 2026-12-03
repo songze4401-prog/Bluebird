@@ -2,6 +2,7 @@ import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
+import { VoiceBubble } from './VoiceBubble';
 import type { V9ChatMessage } from '../../data/chat-mock';
 import { V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
@@ -12,12 +13,18 @@ export function ChatMessageBubble({
   onImagePress,
   toolOpen = false,
   onToolToggle,
+  voiceUri,
+  hideVoiceText = false,
+  onVoiceMute,
 }: {
   message: V9ChatMessage;
   onLongPress: () => void;
   onImagePress: () => void;
   toolOpen?: boolean;
   onToolToggle?: () => void;
+  voiceUri?: string;
+  hideVoiceText?: boolean;
+  onVoiceMute?: () => void;
 }) {
   const { colors, fontScale } = useV9();
   const fontSize = 14 * fontScale;
@@ -51,7 +58,10 @@ export function ChatMessageBubble({
           <Image source={image.source} style={styles.sentImageInner} resizeMode="cover" />
         </Pressable>
       ))}
-      {(message.text || message.numbered) && (
+      {voiceUri && !message.voice?.muted && (
+        <VoiceBubble uri={voiceUri} onMute={onVoiceMute} />
+      )}
+      {(message.text || message.numbered) && !(voiceUri && !message.voice?.muted && hideVoiceText) && (
         <View
           style={[
             styles.bubble,

@@ -24,7 +24,7 @@ import {
 } from '../data/chat-mock';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
-import type { V9HistorySource, V9ChatSource } from '../backend/types';
+import type { V9HistorySource, V9ChatSource, V9VoiceSource } from '../backend/types';
 
 type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-preview' | null;
 
@@ -34,11 +34,21 @@ const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
 // 假状态栏移除后从原 128 减去其 30px 高度，保持消息与导航的间距不变。
 const TEMPLATE_THREAD_TOP_PADDING = 98;
 
-export function ChatScreen({ historySource, chatSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource }) {
+export function ChatScreen({ historySource, chatSource, voiceSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource }) {
   const { colors, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast } = useV9();
   const [messages, setMessages] = useState<V9ChatMessage[]>(V9_INITIAL_MESSAGES);
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<V9ChatAttachment[]>([]);
+  const [hideVoiceText, setHideVoiceText] = useState(false);
+
+  useEffect(() => {
+    if (!voiceSource) return;
+    let cancelled = false;
+    voiceSource.loadConfig().then((config) => {
+      if (!cancelled) setHideVoiceText(config.hideText);
+    }).catch(() => { /* 保持默认显示文字 */ });
+    return () => { cancelled = true; };
+  }, [voiceSource]);
   const [sending, setSending] = useState(false);
   const [typing, setTyping] = useState(false);
   const [overlay, setOverlay] = useState<ChatOverlay>(null);
@@ -198,7 +208,13 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
         setTyping(false);
         setMessages((previous) => [
           ...previous,
-          { id: reply.id, role: 'assistant', text: reply.text, time: v9Timestamp() },
+          {
+            id: reply.id,
+            role: 'assistant',
+            text: reply.text,
+            time: v9Timestamp(),
+            ...(reply.voice ? { voice: { path: reply.voice.url } } : {}),
+          },
         ]);
         setSending(false);
         // 真实 API 返回晚于布局，等下一帧再滚到底，避免最后一条被输入区遮住。
@@ -428,6 +444,13 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
               }}
               toolOpen={toolOpen}
               onToolToggle={() => setToolOpen((open) => !open)}
+              voiceUri={message.voice && !message.voice.muted && voiceSource
+                ? voiceSource.audioUri(message.voice.path)
+                : undefined}
+              hideVoiceText={hideVoiceText}
+              onVoiceMute={message.voice ? () => setMessages((previous) => previous.map((item) =>
+                item.id === message.id && item.voice ? { ...item, voice: { ...item.voice, muted: true } } : item
+              )) : undefined}
             />
           );
           return (

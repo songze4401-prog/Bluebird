@@ -1,0 +1,214 @@
+/// <reference types="jest" />
+
+import React from 'react';
+import { Animated } from 'react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
+
+import type { V9ChatSource, V9VoiceConfig, V9VoiceSource } from '../../app/v9/backend/types';
+import { parseChatReply } from '../../app/v9/backend/chat-reply';
+import { ChatScreen } from '../../app/v9/screens/ChatScreen';
+import type { V9ChatMessage } from '../../app/v9/data/chat-mock';
+import { ChatMessageBubble } from '../../app/v9/components/chat/ChatMessageBubble';
+import { VoiceBubble } from '../../app/v9/components/chat/VoiceBubble';
+import { V9Toast } from '../../app/v9/components/primitives/Toast';
+import { VoicePage } from '../../app/v9/screens/settings/VoicePage';
+import { V9Provider } from '../../app/v9/V9Provider';
+
+jest.mock('react-native-safe-area-context', () =>
+  jest.requireActual('react-native-safe-area-context/jest/mock').default
+);
+
+var mockPlay = jest.fn();
+var mockPause = jest.fn();
+var mockReplace = jest.fn();
+var mockStatusPlaying = false;
+jest.mock('../../app/v9/components/voice/useVoicePlayer', () => ({
+  useVoicePlayer: () => ({ play: mockPlay, pause: mockPause, replace: mockReplace, duration: 5 }),
+  useVoicePlayerStatus: () => ({ playing: mockStatusPlaying, duration: 5, isLoaded: true, didJustFinish: false }),
+}));
+
+const CONFIG: V9VoiceConfig = {
+  enabled: false,
+  mode: 'all',
+  threshold: 80,
+  hideText: false,
+  provider: 'dashscope',
+  region: 'beijing',
+  apiKeySet: false,
+  model: 'qwen3-tts-flash',
+  voice: 'Cherry',
+  languageType: 'Chinese',
+  timeoutMs: 15000,
+  voices: [
+    { id: 'Cherry', label: 'Cherry（女声）' },
+    { id: 'Ethan', label: 'Ethan（男声）' },
+  ],
+};
+
+function makeSource(overrides: Partial<V9VoiceSource> = {}): V9VoiceSource {
+  return {
+    loadConfig: jest.fn().mockResolvedValue(CONFIG),
+    saveConfig: jest.fn().mockImplementation(async (patch) => ({ ...CONFIG, ...patch }) as V9VoiceConfig),
+    synthesize: jest.fn().mockResolvedValue({ url: '/voice/audio/a.wav', cached: false, characters: 2, model: 'qwen3-tts-flash', voice: 'Cherry' }),
+    test: jest.fn().mockResolvedValue({ url: '/voice/audio/test.wav', cached: false, characters: 8, model: 'qwen3-tts-flash', voice: 'Cherry' }),
+    audioUri: jest.fn((path: string) => `http://api${path}`),
+    ...overrides,
+  };
+}
+
+function wrap(node: React.ReactNode) {
+  return render(<V9Provider>{node}<V9Toast /></V9Provider>);
+}
+
+beforeEach(() => {
+  jest.spyOn(Animated, 'timing').mockImplementation(() => ({
+    start: (callback?: (result: { finished: boolean }) => void) => callback?.({ finished: true }),
+    stop: () => undefined,
+    reset: () => undefined,
+  }) as ReturnType<typeof Animated.timing>);
+  mockPlay.mockClear();
+  mockPause.mockClear();
+  mockReplace.mockClear();
+  mockStatusPlaying = false;
+});
+
+afterEach(() => jest.restoreAllMocks());
+
+describe('v9 语音设置页', () => {
+  it('加载真实配置并保存开关', async () => {
+    const source = makeSource();
+    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+
+    await waitFor(() => expect(source.loadConfig).toHaveBeenCalled());
+    await fireEvent.press(utils.getByTestId('settings:voice:enabled'));
+
+    await waitFor(() => expect(source.saveConfig).toHaveBeenCalledWith({ enabled: true }));
+  });
+
+  it('智能模式阈值默认 80，可改成 60', async () => {
+    const source = makeSource();
+    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+    await waitFor(() => expect(utils.getByTestId('settings:voice:mode')).toBeTruthy());
+
+    await fireEvent.press(utils.getByText('智能混合'));
+    const input = utils.getByTestId('settings:voice:threshold');
+    expect(input.props.value).toBe('80');
+    await fireEvent.changeText(input, '60');
+    await fireEvent(input, 'endEditing');
+
+    await waitFor(() => expect(source.saveConfig).toHaveBeenCalledWith({ threshold: 60 }));
+  });
+
+  it('试听调用 test 接口并播放音频', async () => {
+    const source = makeSource();
+    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+    await fireEvent.press(utils.getByTestId('settings:voice:preview'));
+
+    await waitFor(() => expect(source.test).toHaveBeenCalled());
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('http://api/voice/audio/test.wav'));
+    expect(mockPlay).toHaveBeenCalled();
+  });
+
+  it('同一句重复试听（缓存命中、URL 不变）仍会重新播放', async () => {
+    const source = makeSource({
+      test: jest.fn().mockImplementation(async () => ({
+        url: '/voice/audio/same.wav',
+        cached: true,
+        characters: 8,
+        model: 'qwen3-tts-flash',
+        voice: 'Cherry',
+      })),
+    });
+    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+
+    await fireEvent.press(utils.getByTestId('settings:voice:preview'));
+    await waitFor(() => expect(mockPlay).toHaveBeenCalledTimes(1));
+    await fireEvent.press(utils.getByTestId('settings:voice:preview'));
+    await waitFor(() => expect(mockPlay).toHaveBeenCalledTimes(2));
+  });
+});
+
+describe('v9 语音气泡', () => {
+  it('播放、单条关闭，并按状态显示暂停', async () => {
+    const onMute = jest.fn();
+    const utils = await wrap(<VoiceBubble uri="http://api/voice/audio/a.wav" onMute={onMute} />);
+
+    expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy();
+    expect(utils.getByText('5″')).toBeTruthy();
+    await fireEvent.press(utils.getByTestId('chat:voice-play'));
+    expect(mockPlay).toHaveBeenCalled();
+    await fireEvent.press(utils.getByTestId('chat:voice-mute'));
+    expect(onMute).toHaveBeenCalled();
+  });
+
+  it('播放中按状态调用暂停', async () => {
+    mockStatusPlaying = true;
+    const utils = await wrap(<VoiceBubble uri="http://api/voice/audio/a.wav" />);
+    expect(utils.getByLabelText('暂停语音')).toBeTruthy();
+
+    await fireEvent.press(utils.getByTestId('chat:voice-play'));
+    expect(mockPause).toHaveBeenCalled();
+  });
+
+  it('隐藏文字时消息只显示语音条', async () => {
+    const message: V9ChatMessage = {
+      id: 'm-voice-1',
+      role: 'assistant',
+      text: '短句',
+      time: '12:00',
+      voice: { path: '/voice/audio/a.wav' },
+    };
+    const utils = await wrap(
+      <ChatMessageBubble
+        message={message}
+        onLongPress={jest.fn()}
+        onImagePress={jest.fn()}
+        voiceUri="http://api/voice/audio/a.wav"
+        hideVoiceText
+      />
+    );
+
+    expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy();
+    expect(utils.queryByText('短句')).toBeNull();
+  });
+});
+
+
+describe('voice 透传', () => {
+  it('parseChatReply 保留服务端 voice 字段', () => {
+    const parsed = parseChatReply({
+      reply: '短句',
+      assistantMessageId: 'm-1',
+      voice: { url: '/voice/audio/a.wav', cached: false, characters: 2, model: 'qwen3-tts-flash', voice: 'Cherry' },
+    });
+    expect(parsed.id).toBe('m-1');
+    expect(parsed.voice?.url).toBe('/voice/audio/a.wav');
+  });
+
+  it('没有 voice 时正常返回文字', () => {
+    expect(parseChatReply({ reply: '长句', assistantMessageId: 'm-2' }).voice).toBeUndefined();
+  });
+
+  it('ChatScreen 收到带 voice 的回复会渲染语音气泡', async () => {
+    const voiceSource = makeSource();
+    const chatSource: V9ChatSource = {
+      loadHistory: jest.fn().mockResolvedValue([]),
+      uploadImage: jest.fn().mockResolvedValue('img-1'),
+      send: jest.fn().mockResolvedValue({
+        id: 'm-live-voice',
+        text: '短句',
+        voice: { url: '/voice/audio/live.wav', cached: false, characters: 2, model: 'qwen3-tts-flash', voice: 'Cherry' },
+      }),
+      newSession: jest.fn().mockResolvedValue('s-live'),
+      latestSessionId: jest.fn().mockResolvedValue(null),
+    };
+    const utils = await wrap(<ChatScreen chatSource={chatSource} voiceSource={voiceSource} />);
+
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '你好');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+
+    await waitFor(() => expect(chatSource.send).toHaveBeenCalled());
+    await waitFor(() => expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy());
+    expect(voiceSource.audioUri).toHaveBeenCalledWith('/voice/audio/live.wav');
+  });
+});
