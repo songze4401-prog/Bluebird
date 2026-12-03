@@ -28,6 +28,10 @@ export interface V9Model {
   id: string;
   name: string;
   description: string;
+  /** 真实数据源下所属服务商 id；mock 数据没有。 */
+  providerId?: string;
+  /** 真实数据源下是否为当前默认模型。 */
+  isDefault?: boolean;
 }
 
 export const V9_MODELS: V9Model[] = [

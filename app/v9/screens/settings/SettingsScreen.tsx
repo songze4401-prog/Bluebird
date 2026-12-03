@@ -78,7 +78,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource }: { m
   }
 
   if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} modelSource={modelSource} />;
-  if (section === 'custom-model') return <CustomModelPage onBack={back} />;
+  if (section === 'custom-model') return <CustomModelPage onBack={back} modelSource={modelSource} />;
   if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} profileSource={profileSource} />;
   if (section === 'system') return <SystemPage onBack={back} />;
   if (section === 'skills') return <SkillsPage onBack={back} />;

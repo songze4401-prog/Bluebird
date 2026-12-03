@@ -11,11 +11,26 @@ export interface V9MemorySource {
 }
 
 /**
- * 模型页的只读数据源契约。外部装配方用真实 /model-providers 实现；
- * 未注入时 ModelPage 保持冻结的 mock 数据。
+ * 模型页数据源契约。外部装配方用真实 /model-providers 实现；
+ * 未注入时 ModelPage 保持冻结的 mock 数据（只读、本地操作）。
  */
 export interface V9ModelSource {
   list(): Promise<V9Model[]>;
+  /** 设为默认模型：providerId + modelId 来自服务端返回的条目。 */
+  setDefault(providerId: string, modelId: string): Promise<void>;
+  /** 删除服务商（连同其下所有模型）。 */
+  remove(providerId: string): Promise<void>;
+  /** 新增 OpenAI 兼容服务商，返回新建条目的 providerId 供后续测试/设默认。 */
+  add(input: {
+    name: string;
+    baseUrl: string;
+    apiKey: string;
+    modelId: string;
+  }): Promise<{ providerId: string }>;
+  /** 真实连通性测试；返回是否可用。 */
+  test(providerId: string): Promise<boolean>;
+  /** 当前默认模型的 providerId/modelId。 */
+  getDefault(): Promise<{ providerId: string; modelId: string } | null>;
 }
 
 export interface V9HistoryGroupView {

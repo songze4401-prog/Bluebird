@@ -79,7 +79,7 @@ type LiveModel = {
   capabilities?: { tools?: boolean; vision?: boolean };
 };
 
-function toV9Model(raw: LiveModel): V9Model {
+function toV9Model(raw: LiveModel, providerId?: string, defaults?: { providerId: string; modelId: string }): V9Model {
   const caps = raw.capabilities ?? {};
   const modality = caps.vision ? '视觉' : '文本';
   const window = raw.contextWindow
@@ -90,18 +90,83 @@ function toV9Model(raw: LiveModel): V9Model {
     name: raw.name ?? '',
     // 描述格式与冻结 mock 一致：工具 · 视觉/文本 · 窗口声明
     description: `${caps.tools ? '工具' : '对话'} · ${modality} · ${window}`,
+    providerId,
+    isDefault: !!defaults && defaults.providerId === providerId && defaults.modelId === raw.id,
   };
+}
+
+type LiveProvider = {
+  id?: string;
+  name?: string;
+  enabled?: boolean;
+  models?: LiveModel[];
+};
+
+async function readProviderPayload() {
+  const response = await apiFetch(API_PATHS.modelProviders);
+  const payload: unknown = await response.json();
+  const providers = (payload as { providers?: LiveProvider[] })?.providers ?? [];
+  const defaults = (payload as { defaults?: { providerId: string; modelId: string } })?.defaults;
+  return { providers, defaults };
 }
 
 function createModelSource(): V9ModelSource | undefined {
   if (!process.env.EXPO_PUBLIC_API_URL) return undefined;
+  const assertOk = async (response: Response, fallback: string) => {
+    if (response.ok) return;
+    const payload: unknown = await response.json().catch(() => null);
+    const error = (payload as { error?: string })?.error || fallback;
+    throw new Error(error);
+  };
   return {
     async list() {
-      const response = await apiFetch(API_PATHS.modelProviders);
+      const { providers, defaults } = await readProviderPayload();
+      return providers.flatMap((provider) =>
+        (provider.models ?? []).map((model) => toV9Model(model, provider.id, defaults))
+      ).filter((model) => model.id && model.name);
+    },
+    async setDefault(providerId, modelId) {
+      const response = await apiFetch(API_PATHS.modelDefaults, {
+        method: 'PUT',
+        body: JSON.stringify({ providerId, modelId }),
+      });
+      await assertOk(response, '设置默认模型失败');
+    },
+    async remove(providerId) {
+      const response = await apiFetch(API_PATHS.modelProvider(providerId), { method: 'DELETE' });
+      await assertOk(response, '删除服务商失败');
+    },
+    async add({ name, baseUrl, apiKey, modelId }) {
+      const response = await apiFetch(API_PATHS.modelProviders, {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          baseUrl,
+          apiKey,
+          models: [{ id: modelId, name: modelId }],
+        }),
+      });
+      await assertOk(response, '添加服务商失败');
       const payload: unknown = await response.json();
-      const providers = (payload as { providers?: { models?: LiveModel[] }[] })?.providers ?? [];
-      return providers.flatMap((provider) => (provider.models ?? []).map(toV9Model))
-        .filter((model) => model.id && model.name);
+      const id = (payload as { provider?: { id?: string } })?.provider?.id;
+      if (!id) throw new Error('添加成功但没有返回服务商 id');
+      return { providerId: id };
+    },
+    async test(providerId) {
+      const response = await apiFetch(API_PATHS.modelProviderTest(providerId), {
+        method: 'POST',
+        body: JSON.stringify({}),
+        timeoutMs: 30_000,
+      });
+      const payload: unknown = await response.json().catch(() => null);
+      if (!response.ok) return false;
+      return (payload as { ok?: boolean })?.ok === true;
+    },
+    async getDefault() {
+      const { defaults } = await readProviderPayload();
+      return defaults && defaults.providerId && defaults.modelId
+        ? { providerId: defaults.providerId, modelId: defaults.modelId }
+        : null;
     },
   };
 }
