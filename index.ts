@@ -196,6 +196,9 @@ function createHistorySource(): V9HistorySource | undefined {
       // 最近日期在前；每组内保留服务端顺序。
       return [...byDate.values()].sort((a, b) => b.id.localeCompare(a.id));
     },
+    async delete(id) {
+      await apiFetch(API_PATHS.sessionDelete(id), { method: 'DELETE' });
+    },
   };
 }
 
