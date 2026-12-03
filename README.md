@@ -38,7 +38,7 @@ npx expo start             # Metro :8081
 
 ```bash
 npm test                    # backend: auto-discovers tests/*.test.js (147 files / 2827 checks)
-npm run test:unit -- --ci   # frontend: 31 suites / 426 cases
+npm run test:unit -- --ci   # frontend: 30 suites / 422 cases
 npx tsc --noEmit            # TypeScript
 npm run lint                # Expo ESLint
 npm run eval:context        # real-model capability eval (needs DEEPSEEK_API_KEY; not in CI)
