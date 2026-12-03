@@ -223,7 +223,7 @@ Run lint and typecheck before declaring any task done.
 
 ### Tests
 
-146 files, 2815 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
+146 files, 2818 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
 
 ```bash
 node --test --test-concurrency=1 tests/memory.test.js tests/emotion.test.js tests/sticker-markers.test.js tests/streaming-segments.test.js tests/backup.test.js tests/context-engine.test.js tests/monitoring.test.js   # node:test suites (245)
@@ -327,7 +327,7 @@ node tests/memory-lifecycle-decisions.test.js # 22
 node tests/memory-lifecycle-golden.test.js # 24 — lifecycle golden path: supersede/delete/withdraw visibility in final request and unified search, session isolation, cross-session contradicting agent write parked as pending until confirmed
 node tests/memory-lifecycle-p2.test.js     # 13
 node tests/memory-maintenance.test.js      # 5 — explicit update/merge/supersede/archive/withdraw/delete, approval lifecycle, permissions
-node tests/memory-observability.test.js    # 13 — memory retrieval funnel (candidates/returned/injected), filter reason breakdown (expired/superseded/archived/pending/low-relevance), injected token attribution vs char count, sent-content hash, provider-vs-stub usage labeling and token reconciliation
+node tests/memory-observability.test.js    # 16 — memory retrieval funnel (candidates/returned/injected), filter reason breakdown (expired/superseded/archived/pending/low-relevance), injected token attribution vs char count, sent-content hash, provider-vs-stub usage labeling and token reconciliation
 node tests/memory-observation-ledger.test.js # 12 — observation ledger (Phase 2 minimal): hash-only low-confidence observations, independent-session counting, 500-cap eviction, corruption isolation, processMemory reject integration
 node tests/memory-ownership.test.js        # 29 — memory API ownership (multi-user P0 blocker): GET /memory + /memory/pending filtered by trusted userId, foreign ids return 403 with data unchanged, clear/clear-session never touch other users, approval executor refuses foreign targets including merge sourceIds, own operations still work
 node tests/memory-pending-consolidate.test.js # 5

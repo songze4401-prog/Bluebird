@@ -287,14 +287,12 @@ function candidateValidationError(candidate, options = {}) {
     const userText = normalize(options.userText || '');
     const normalizedQuote = normalize(quote);
 
-    // 2026-11-23：不再强制用户原话——sourceQuote 可以省略，正文由模型概括。
-    // 但只要提供了原话，就必须真实出现在当前用户消息里，防止编造引文；
-    // 此时正文仍需与该原话相关（原有相似度校验保留）。
+    // sourceQuote 只作审计线索，不要求逐字出现在当前消息里：
+    // 模型重试时引用的是上一句原话，逐字匹配会把它卡在 ungrounded_source。
+    // 仅当引用确实取自当前消息时，才额外做"正文与该原话相关"的相似度校验。
     if (!userText) return 'ungrounded_source';
 
-    if (normalizedQuote) {
-      if (!userText.includes(normalizedQuote)) return 'ungrounded_source';
-
+    if (normalizedQuote && userText.includes(normalizedQuote)) {
       const anchorScore = similarity(candidate.content, quote);
       const grounding = keywordGrounding(candidate.keywords, userText);
 

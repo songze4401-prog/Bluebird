@@ -41,6 +41,12 @@ const { definition: rememberTool } = require(path.join(
   'server',
   'tool-memory-remember.js'
 ));
+const { classifyCategory, CATEGORY } = require(path.join(
+  __dirname,
+  '..',
+  'server',
+  'memory-evidence.js'
+));
 
 const MEMORY_FILE = path.join(TMP, 'memory.json');
 const USER = getInstanceUserId();
@@ -573,4 +579,72 @@ test('Agent 工具通道写入也进监控：成功与被拒都带 channel=agent
   assert.ok(skipped, '临时状态拒绝应带 reason=temporary_state');
   assert.equal(skipped.attributes.decision, 'reject');
   assert.equal(skipped.status, 'skipped');
+});
+
+test('软时间词的偏好不再被判临时状态：「我最近喜欢喝冰红茶了」', async () => {
+  const result = await rememberTool.handler(
+    {
+      content: '用户喜欢喝冰红茶',
+      type: 'preference',
+      sourceQuote: '我最近喜欢喝冰红茶了',
+      keywords: ['冰红茶', '饮品'],
+      confidence: 0.95,
+    },
+    {
+      sessionId: 'sess_iced_tea_pref',
+      userText: '记住：我最近喜欢喝冰红茶了',
+      userId: USER,
+    }
+  );
+
+  assert.equal(result.ok, true);
+  assert.equal(result.decision, 'create');
+  assert.equal(result.durable, true);
+  assert.equal(
+    classifyCategory({ content: '我最近喜欢喝冰红茶了', type: 'preference' }),
+    CATEGORY.LONG_TERM_PREFERENCE
+  );
+});
+
+test('sourceQuote 不要求逐字匹配当前消息（引用上一句也能走决策）', async () => {
+  const result = await rememberTool.handler(
+    {
+      content: '用户喜欢喝冰红茶',
+      type: 'preference',
+      // 引用的是上一句用户消息，不在当前 userText 里。
+      sourceQuote: '我最近喜欢喝冰红茶了',
+      keywords: ['冰红茶'],
+      confidence: 0.95,
+    },
+    {
+      sessionId: 'sess_iced_tea_quote',
+      userText: '哪个失败',
+      userId: USER,
+    }
+  );
+
+  assert.notEqual(result.reason, 'ungrounded_source');
+  assert.equal(result.ok, true);
+  // 没有明确保存指令，走待确认而不是直接落盘。
+  assert.equal(result.decision, 'needs_confirmation');
+});
+
+test('软时间词豁免不放松硬临时词：今天喜欢也不写', async () => {
+  const result = await rememberTool.handler(
+    {
+      content: '用户今天喜欢喝冰红茶',
+      type: 'preference',
+      sourceQuote: '我今天喜欢喝冰红茶',
+      keywords: ['冰红茶'],
+      confidence: 0.95,
+    },
+    {
+      sessionId: 'sess_iced_tea_today',
+      userText: '我今天喜欢喝冰红茶',
+      userId: USER,
+    }
+  );
+
+  assert.equal(result.ok, false);
+  assert.equal(result.reason, 'temporary_state');
 });

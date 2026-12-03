@@ -39,6 +39,14 @@ const POLICY_MODES = new Set(['compat', 'strict']);
 const TEMPORARY_RE =
   /(今天|今晚|明天|昨天|此刻|现在|目前|这周|本周|这个月|临时|暂时|短期|一次性|最近|这几天)/;
 const MOOD_RE = /(心情|情绪|有点累|累了|困了|饿了|开心|难过|生气|焦虑|无聊)/;
+// 「最近喜欢 X」是稳定偏好，不是临时状态；只有软时间词才豁免。
+// 硬临时词（今天/暂时/一次性等）和情绪状态仍然按临时处理。
+const PREFERENCE_RE = /(喜欢|喜爱|爱喝|爱吃|爱用|偏爱|偏好|不喜欢|讨厌)/;
+const SOFT_RECENCY_RE = /最近|现在/g;
+function isDurablePreference(text, type) {
+  if (type !== 'preference' || !PREFERENCE_RE.test(text)) return false;
+  return !TEMPORARY_RE.test(text.replace(SOFT_RECENCY_RE, ''));
+}
 const DECISION_RE = /(决定|采用|选择|方案|架构|迁移|上线|改用|换成)/;
 // 「好像」在 memory-confidence-candidates.md 的犹豫语气词清单里，2026-11-19 补齐：
 // 此前漏列导致 hedged 候选（如「我好像挺喜欢…」）在 compat 下被直接晋升为 active，
@@ -181,7 +189,13 @@ function classifyCategory(candidate = {}, provenance) {
     if (type === 'goal' || DECISION_RE.test(text)) return CATEGORY.PROJECT_DECISION;
     return CATEGORY.STABLE_FACT;
   }
-  if (TEMPORARY_RE.test(text) && type !== 'goal') {
+  // 「我最近喜欢喝冰红茶了」这类带软时间词的偏好是长期事实，
+  // 不能因为一个「最近」就被归成临时状态。
+  if (
+    TEMPORARY_RE.test(text) &&
+    type !== 'goal' &&
+    !isDurablePreference(text, type)
+  ) {
     return CATEGORY.TEMPORARY_STATE;
   }
   if (type === 'identity' || type === 'relationship') {
