@@ -419,7 +419,7 @@ function check(name, cond, extra = '') {
     JSON.stringify(reportedIntent.json.toolSteps)
   );
 
-  console.log('\n9) 编造原话 → 拒绝写入');
+  console.log('\n9) 原话不必逐字匹配当前消息 → 进入待确认，不直接落盘');
   resetScripted([
     {
       toolCalls: [
@@ -441,10 +441,13 @@ function check(name, cond, extra = '') {
   });
 
   check(
-    '工具返回失败且没有写入',
+    '引用不逐字匹配也不再硬拒，只进待确认',
       rejected.status === 200 &&
-      rejected.json.toolSteps[0].ok === false &&
-      !diskMemory().some(item => item.content === '用户喜欢喝摩卡咖啡'),
+      rejected.json.toolSteps[0].ok === true &&
+      rejected.json.toolSteps[0].evidence?.decision === 'needs_confirmation' &&
+      !diskMemory().some(
+        item => item.content === '用户喜欢喝摩卡咖啡' && item.status === 'active'
+      ),
     JSON.stringify(rejected.json.toolSteps)
   );
 
