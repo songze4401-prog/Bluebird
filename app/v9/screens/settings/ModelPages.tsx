@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { V9Icon, type V9IconName } from '../../assets/icons';
@@ -10,26 +10,53 @@ import type { V9ModelSource } from '../../backend/types';
 export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => void; onCustom: () => void; modelSource?: V9ModelSource }) {
   const { colors, showToast } = useV9();
   const [models, setModels] = useState<V9Model[]>(V9_MODELS);
+  const [selectedId, setSelectedId] = useState('deepseek-flash');
+  const [menuId, setMenuId] = useState<string | null>(null);
 
   // 注入真实数据源时异步加载；失败或未注入时保持冻结的 mock 值。
   useEffect(() => {
     if (!modelSource) return;
     let cancelled = false;
-    modelSource.list().then((live) => {
-      if (!cancelled && live.length > 0) setModels(live);
+    Promise.all([modelSource.list(), modelSource.getDefault()]).then(([live, def]) => {
+      if (cancelled) return;
+      if (live.length > 0) setModels(live);
+      if (def) setSelectedId(def.modelId);
+      else {
+        const current = live.find((model) => model.isDefault);
+        if (current) setSelectedId(current.id);
+      }
     }).catch(() => {
       // 真实数据不可用时静默回退到 mock，不影响冻结验收。
     });
     return () => { cancelled = true; };
   }, [modelSource]);
-  const [selectedId, setSelectedId] = useState('deepseek-flash');
-  const [menuId, setMenuId] = useState<string | null>(null);
 
-  function deleteModel(id: string) {
-    const remaining = models.filter((model) => model.id !== id);
+  async function selectModel(model: V9Model) {
+    setSelectedId(model.id);
+    if (!modelSource || !model.providerId) return;
+    try {
+      await modelSource.setDefault(model.providerId, model.id);
+      showToast('已设为默认模型');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '设置默认失败');
+    }
+  }
+
+  async function deleteModel(model: V9Model) {
+    const id = model.id;
+    setMenuId(null);
+    if (modelSource && model.providerId) {
+      // 内置服务商不允许删除，服务端会拒绝。
+      try {
+        await modelSource.remove(model.providerId);
+      } catch (error) {
+        showToast(error instanceof Error ? error.message : '删除失败');
+        return;
+      }
+    }
+    const remaining = models.filter((item) => item.id !== id);
     setModels(remaining);
     if (selectedId === id) setSelectedId(remaining[0]?.id ?? '');
-    setMenuId(null);
     showToast('模型已删除');
   }
 
@@ -47,7 +74,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
       <SettingsCard testID="settings:my-models-group">
         {models.map((model, index) => (
           <View key={model.id} style={[styles.modelWrap, index > 0 && styles.bordered, { borderTopColor: colors.line }]}>
-            <Pressable testID={`settings:model-card:${model.id}`} accessibilityRole="button" accessibilityState={{ selected: selectedId === model.id }} onPress={() => setSelectedId(model.id)} style={styles.modelRow}>
+            <Pressable testID={`settings:model-card:${model.id}`} accessibilityRole="button" accessibilityState={{ selected: selectedId === model.id }} onPress={() => selectModel(model)} style={styles.modelRow}>
               <View style={[styles.brandBox, { backgroundColor: colors.soft }]}><V9Icon name="deepseek" size={20} color={colors.ink} /></View>
               <View style={styles.modelMain}>
                 <Text style={[styles.modelTitle, { color: colors.ink }]}>{model.name}</Text>
@@ -59,7 +86,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
               <V9Icon name="menu-lines" size={20} color={colors.ink} />
             </Pressable>
             {menuId === model.id && (
-              <Pressable testID={`settings:model-delete:${model.id}`} accessibilityRole="button" onPress={() => deleteModel(model.id)} style={styles.popover}>
+              <Pressable testID={`settings:model-delete:${model.id}`} accessibilityRole="button" onPress={() => deleteModel(model)} style={styles.popover}>
                 <View style={styles.deleteWarn}><Text style={styles.deleteWarnText}>!</Text></View>
                 <Text style={styles.deleteText}>删除模型</Text>
               </Pressable>
@@ -74,7 +101,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
 
 type SupplierId = keyof typeof V9_SUPPLIER_MODELS | 'custom';
 
-export function CustomModelPage({ onBack }: { onBack: () => void }) {
+export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; modelSource?: V9ModelSource }) {
   const { colors, showToast } = useV9();
   const [supplierOpen, setSupplierOpen] = useState(false);
   const [supplier, setSupplier] = useState<SupplierId | null>(null);
@@ -82,12 +109,19 @@ export function CustomModelPage({ onBack }: { onBack: () => void }) {
   const [baseUrl, setBaseUrl] = useState('');
   const [customModelId, setCustomModelId] = useState('');
   const [apiKey, setApiKey] = useState('');
-  const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'success'>('idle');
-  const testTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'success' | 'failed'>('idle');
+  const [createdProviderId, setCreatedProviderId] = useState<string | null>(null);
 
-  useEffect(() => () => {
-    if (testTimer.current) clearTimeout(testTimer.current);
-  }, []);
+  function currentModelId() {
+    return supplier === 'custom' ? customModelId.trim() : modelId;
+  }
+
+  function baseUrlForSave() {
+    if (supplier === 'custom') return baseUrl.trim();
+    if (supplier === 'deepseek') return 'https://api.deepseek.com/v1';
+    if (supplier === 'qwen') return 'https://dashscope.aliyuncs.com/compatible-mode/v1';
+    return '';
+  }
 
   function chooseSupplier(next: SupplierId) {
     if (supplier === next) {
@@ -100,15 +134,39 @@ export function CustomModelPage({ onBack }: { onBack: () => void }) {
     setTestStatus('idle');
   }
 
-  function runTest() {
-    if (testStatus === 'testing') return;
-    const selectedModel = supplier === 'custom' ? customModelId : modelId;
-    if (!supplier || !apiKey || !selectedModel || (supplier === 'custom' && !baseUrl)) {
+  async function createAndTest() {
+    if (testStatus === 'testing') return null;
+    const selectedModel = currentModelId();
+    const url = baseUrlForSave();
+    if (!supplier || !apiKey.trim() || !selectedModel || !url) {
       showToast('请先完整填写模型配置');
-      return;
+      return null;
     }
     setTestStatus('testing');
-    testTimer.current = setTimeout(() => setTestStatus('success'), 800);
+    try {
+      // 真机：先创建服务商（服务端会做 SSRF 校验），再走真实连通性测试。
+      // 没有数据源时（冻结验收）保持原 mock 行为。
+      if (!modelSource) {
+        // 冻结验收：保持原来的定时器行为，不引入 await（fake timer 会挂起）。
+        setTimeout(() => setTestStatus('success'), 800);
+        return null;
+      }
+      const { providerId } = await modelSource.add({
+        name: supplier === 'custom' ? '自定义供应商' : V9_SUPPLIERS.find((item) => item.id === supplier)?.name || '自定义供应商',
+        baseUrl: url,
+        apiKey: apiKey.trim(),
+        modelId: selectedModel,
+      });
+      setCreatedProviderId(providerId);
+      const ok = await modelSource.test(providerId);
+      setTestStatus(ok ? 'success' : 'failed');
+      showToast(ok ? '连接成功' : '连接失败，请检查配置');
+      return ok ? providerId : null;
+    } catch (error) {
+      setTestStatus('failed');
+      showToast(error instanceof Error ? error.message : '连接失败');
+      return null;
+    }
   }
 
   const supplierName = supplier ? V9_SUPPLIERS.find((item) => item.id === supplier)?.name : '请选择供应商';
@@ -204,16 +262,34 @@ export function CustomModelPage({ onBack }: { onBack: () => void }) {
           <View style={styles.modelTestRow}>
             <View style={styles.modelTestCopy}>
               <Text style={[styles.testTitle, { color: colors.ink }]}>测试连接</Text>
-              <Text testID="settings:test-status" style={[styles.testStatus, { color: colors.ink }]}>{testStatus === 'idle' ? '尚未测试' : testStatus === 'testing' ? '测试中…' : '连接成功'}</Text>
+              <Text testID="settings:test-status" style={[styles.testStatus, { color: colors.ink }]}>{testStatus === 'idle' ? '尚未测试' : testStatus === 'testing' ? '测试中…' : testStatus === 'success' ? '连接成功' : '连接失败'}</Text>
             </View>
-            <Pressable testID="settings:test-button" accessibilityRole="button" onPress={runTest} style={[styles.testButton, { backgroundColor: colors.surface, borderColor: colors.line }]}>
+            <Pressable testID="settings:test-button" accessibilityRole="button" onPress={createAndTest} style={[styles.testButton, { backgroundColor: colors.surface, borderColor: colors.line }]}>
               <Text style={[styles.testButtonText, { color: colors.ink }]}>{testStatus === 'testing' ? '测试中…' : testStatus === 'success' ? '重新测试' : '测试'}</Text>
             </Pressable>
           </View>
         </SettingsCard>
       </View>
 
-      <Pressable testID="settings:save-custom-model" accessibilityRole="button" onPress={() => showToast('自定义模型已保存')} style={[styles.save, { backgroundColor: colors.card }]}>
+      <Pressable testID="settings:save-custom-model" accessibilityRole="button" onPress={async () => {
+        if (!modelSource) {
+          showToast('自定义模型已保存');
+          onBack();
+          return;
+        }
+        let providerId = createdProviderId;
+        if (!providerId || testStatus !== 'success') {
+          providerId = await createAndTest();
+          if (!providerId || providerId === 'mock') return;
+        }
+        try {
+          await modelSource.setDefault(providerId, currentModelId());
+          showToast('已保存并设为默认模型');
+          onBack();
+        } catch (error) {
+          showToast(error instanceof Error ? error.message : '保存失败');
+        }
+      }} style={[styles.save, { backgroundColor: colors.card }]}>
         <Text style={[styles.saveText, { color: colors.on }]}>保存自定义模型</Text>
       </Pressable>
     </SettingsPage>
