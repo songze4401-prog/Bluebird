@@ -68,3 +68,39 @@ export interface V9ProfileSource {
 export interface V9FileSource {
   list(): Promise<import('../data/tasks-files-mock').V9WorkspaceFile[]>;
 }
+
+/** 任务页展示用的任务视图（已把后端状态翻成中文）。 */
+export interface V9TaskView {
+  id: string;
+  title: string;
+  agent: string;
+  badge: string;
+  /** 展示用状态文案，例如「已运行 6 分钟」「结果已回传」。 */
+  status: string;
+}
+
+/** 任务页展示用的待审批视图。 */
+export interface V9ApprovalView {
+  id: string;
+  title: string;
+  agent: string;
+  badge: string;
+  /** 展示用补充信息，例如「工作区写入 · 3 分钟前」。 */
+  meta: string;
+}
+
+/**
+ * 任务页数据源：进行中/已完成任务 + 取消。
+ * 未注入时 TasksScreen 保持冻结 mock，verify:v9 零回归。
+ */
+export interface V9TaskSource {
+  listActive(): Promise<V9TaskView[]>;
+  listDone(): Promise<V9TaskView[]>;
+  cancel(id: string): Promise<void>;
+}
+
+/** 待审批数据源：列出所有 Agent 的 pending 审批，并支持同意/拒绝。 */
+export interface V9ApprovalSource {
+  listPending(): Promise<V9ApprovalView[]>;
+  decide(id: string, action: 'approve' | 'reject'): Promise<void>;
+}

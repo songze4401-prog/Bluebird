@@ -62,6 +62,8 @@ export const API_PATHS = {
     `/agent-approvals/${encodeURIComponent(approvalId)}/execute`,
   agentTasks: (botId: string, limit = 20) =>
     `/agent-tasks?botId=${encodeURIComponent(botId)}&limit=${limit}`,
+  /** 跨 Agent 的任务列表（任务页用）：不传 botId，取全部。 */
+  agentTasksAll: (limit = 20) => `/agent-tasks?limit=${limit}`,
   agentTaskCreate: '/agent-tasks',
   agentTask: (taskId: string) =>
     `/agent-tasks/${encodeURIComponent(taskId)}`,
