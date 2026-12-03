@@ -732,6 +732,8 @@ async function execute({
       sideEffect: sideEffectGuard,
       stream,
       onDelta,
+      // 委派任务必须有正文结论；主控直聊不要求，避免改变普通对话行为。
+      requireConclusion: mode === 'delegated_task',
       onRequest: ({ round }) => {
         lastRound = round;
         safeEvent(
@@ -1525,6 +1527,15 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
     const summary = typeof result.rawReply === 'string' ? result.rawReply.trim() : '';
     if (!summary) {
       throw emptyReplyError(result.stopReason);
+    }
+    // 跑满轮次后只拿到工具回执（如"已读取 912 字节"）不是结论。
+    // 补轮仍拿不到正文时按失败收口，绝不把任务标成 completed。
+    if (result.conclusionFallback === true) {
+      throw new AgentError(
+        'missing_final_conclusion',
+        '只有工具回执、没有正文结论，不允许标记 completed',
+        409
+      );
     }
 
     // §20 第 349 步：模型执行期间可能已换代（计划迁移 / 租约易主后新运行启动）。
