@@ -784,3 +784,43 @@ test('M8: 模型调用错误码前后端集合并集一致，且每个都有中�
   }
   assert.ok(hintCodes.includes('auth') && hintCodes.includes('model_not_found'));
 });
+
+test('委派任务：跑满轮次且只有工具回执时，强制补一轮正文结论', async () => {
+  probeSeqs.length = 0;
+  let calls = 0;
+  modelResponder = body => {
+    calls += 1;
+    // 第 1 轮真实调用工具；第 2 轮（末轮）空正文；补轮给出结论。
+    if (calls === 1) return toolCallCompletion('guard_probe', { seq: 41 });
+    if (calls === 2) return textCompletion('');
+    return textCompletion('最终结论：文件已核对完成');
+  };
+
+  const outcome = await agentRuntime.runAgentTurn({
+    messages: [{ role: 'user', content: '读文件并给结论' }],
+    sessionId: 's-conclusion-retry',
+    policy: policyWith({ maxRounds: 2 }),
+    requireConclusion: true,
+  });
+
+  assert.equal(outcome.conclusionRetry, true);
+  assert.equal(outcome.rawReply, '最终结论：文件已核对完成');
+  assert.equal(outcome.conclusionFallback, false);
+  assert.deepEqual(probeSeqs, [41]);
+});
+
+test('补轮仍无正文时标记 conclusionFallback，交给调用方拦截 completed', async () => {
+  probeSeqs.length = 0;
+  modelResponder = () => toolCallCompletion('guard_probe', { seq: 51 });
+
+  const outcome = await agentRuntime.runAgentTurn({
+    messages: [{ role: 'user', content: '读文件并给结论' }],
+    sessionId: 's-conclusion-fallback',
+    policy: policyWith({ maxRounds: 2 }),
+    requireConclusion: true,
+  });
+
+  assert.equal(outcome.conclusionRetry, true);
+  assert.equal(outcome.conclusionFallback, true);
+  assert.match(outcome.rawReply, /probe/, '最后仍是工具回执摘要');
+});

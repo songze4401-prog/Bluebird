@@ -28,14 +28,14 @@ const DEFAULT_ROUTING = Object.freeze({
   slowTaskTypes: Object.freeze([]),
   profiles: Object.freeze({
     fast: Object.freeze({
-      maxRounds: 3,
-      maxToolCalls: 6,
+      maxRounds: 4,
+      maxToolCalls: 8,
       maxReadOnlyRetries: 1,
       generatePlan: false,
     }),
     slow: Object.freeze({
       maxRounds: 4,
-      maxToolCalls: 6,
+      maxToolCalls: 8,
       maxReadOnlyRetries: 1,
       generatePlan: true,
     }),

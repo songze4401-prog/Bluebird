@@ -504,7 +504,20 @@ export function ChatScreen({ historySource, chatSource }: { historySource?: V9Hi
             }
             showToast(`打开：${title}`);
           }}
-          onDelete={(title) => showToast(`已删除对话：${title}`)}
+          onDelete={async (id, title) => {
+            if (historySource?.delete) {
+              try {
+                await historySource.delete(id);
+                showToast(`已删除对话：${title}`);
+                return true;
+              } catch {
+                showToast('删除失败，请重试');
+                return false;
+              }
+            }
+            showToast(`已删除对话：${title}`);
+            return true;
+          }}
         />
       )}
       {overlay === 'message-actions' && selectedMessage && (

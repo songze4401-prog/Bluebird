@@ -9,6 +9,7 @@
 export const API_PATHS = {
   // 会话
   sessions: '/sessions',
+  sessionDelete: (id: string) => `/sessions/${encodeURIComponent(id)}`,
   session: (id: string) => `/sessions/${encodeURIComponent(id)}`,
 
   // 历史

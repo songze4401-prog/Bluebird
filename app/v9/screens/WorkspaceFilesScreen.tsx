@@ -1,10 +1,23 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import {
+  Platform,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TextInput,
+  View,
+} from 'react-native';
+import * as DocumentPicker from 'expo-document-picker';
+import { File } from 'expo-file-system';
 
 import { V9Icon } from '../assets/icons';
-import type { V9FileSource } from '../backend/types';
+import type { V9FileReadResult, V9FileSource } from '../backend/types';
+import { V9MarkdownText } from '../components/files/V9MarkdownText';
 import { V9_WORKSPACE_FILES, type V9WorkspaceFile } from '../data/tasks-files-mock';
 import { useV9 } from '../V9Provider';
+
+type Preview = { file: V9WorkspaceFile } & V9FileReadResult;
 
 function FileTypeBadge({ type }: { type: V9WorkspaceFile['type'] }) {
   return (
@@ -17,8 +30,22 @@ function FileTypeBadge({ type }: { type: V9WorkspaceFile['type'] }) {
 export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource }) {
   const { colors, fontScale, showToast } = useV9();
   const [files, setFiles] = useState<V9WorkspaceFile[]>([]);
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  // 注入真实工作区数据源时列出真实文件；失败或未注入时回退冻结 mock。
+  async function loadFiles() {
+    if (!fileSource) return;
+    try {
+      const live = await fileSource.list();
+      if (live.length > 0) setFiles(live);
+    } catch {
+      // 静默回退 mock。
+    }
+  }
+
   useEffect(() => {
     if (!fileSource) return;
     let cancelled = false;
@@ -32,6 +59,115 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
 
   const visibleFiles = files.length > 0 ? files : V9_WORKSPACE_FILES;
 
+  // Web 端 Esc 关闭预览；真机点遮罩或关闭按钮。
+  useEffect(() => {
+    if (!preview || Platform.OS !== 'web') return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') setPreview(null);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [preview]);
+
+  function closePreview() {
+    setPreview(null);
+    setEditing(false);
+    setConfirmDelete(false);
+  }
+
+  async function openFile(file: V9WorkspaceFile) {
+    if (!fileSource?.read) {
+      showToast(`已选择 ${file.title}`);
+      return;
+    }
+    if (file.type === 'PNG' && fileSource.open) {
+      try {
+        await fileSource.open(file.id, file.title);
+        showToast(`已打开 ${file.title}`);
+      } catch {
+        showToast('文件打开失败');
+      }
+      return;
+    }
+    try {
+      const result = await fileSource.read(file.id);
+      setPreview({ file, ...result });
+      setDraft(result.content);
+      setEditing(false);
+      setConfirmDelete(false);
+    } catch {
+      showToast('文件读取失败');
+    }
+  }
+
+  async function saveFile() {
+    if (!preview || !fileSource?.save) return;
+    setBusy(true);
+    try {
+      const version = await fileSource.save(preview.file.id, draft, preview.version);
+      setPreview({ ...preview, content: draft, version });
+      setEditing(false);
+      showToast('文件已保存');
+      void loadFiles();
+    } catch {
+      showToast('保存失败，请重试');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteFile() {
+    if (!preview || !fileSource?.remove) return;
+    setBusy(true);
+    try {
+      await fileSource.remove(preview.file.id);
+      closePreview();
+      showToast('文件已删除');
+      void loadFiles();
+    } catch {
+      showToast('删除失败');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function openBinary() {
+    if (!preview || !fileSource?.open) return;
+    try {
+      await fileSource.open(preview.file.id, preview.file.title);
+      showToast(`已打开 ${preview.file.title}`);
+    } catch {
+      showToast('文件打开失败');
+    }
+  }
+
+  async function uploadFile() {
+    if (!fileSource?.upload) {
+      showToast('已模拟上传入口');
+      return;
+    }
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        copyToCacheDirectory: true,
+        multiple: false,
+        type: '*/*',
+        base64: Platform.OS === 'web',
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      const asset = result.assets[0];
+      if (asset.size != null && asset.size > 10 * 1024 * 1024) {
+        showToast('文件超过 10 MB 上传上限');
+        return;
+      }
+      const base64 = asset.base64 || await new File(asset.uri).base64();
+      await fileSource.upload(asset.name, base64);
+      showToast(`已上传：${asset.name}`);
+      void loadFiles();
+    } catch {
+      showToast('上传失败');
+    }
+  }
+
   return (
     <View testID="files:screen" style={styles.screen}>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -41,7 +177,7 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
           <Pressable
             testID="files:upload"
             accessibilityRole="button"
-            onPress={() => showToast('已模拟上传入口')}
+            onPress={() => void uploadFile()}
             style={styles.upload}
           >
             <V9Icon name="upload" size={16} color="#151715" />
@@ -54,7 +190,7 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
               key={file.id}
               testID={`files:file-card:${file.id}`}
               accessibilityRole="button"
-              onPress={() => showToast(`已选择 ${file.title}`)}
+              onPress={() => void openFile(file)}
               style={({ pressed }) => [styles.fileCard, pressed && styles.fileCardPressed]}
             >
               <FileTypeBadge type={file.type} />
@@ -67,114 +203,166 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
           ))}
         </View>
       </ScrollView>
+      {preview && (
+        <>
+          <Pressable
+            testID="files:preview-scrim"
+            accessibilityRole="button"
+            accessibilityLabel="关闭文件预览"
+            onPress={closePreview}
+            style={styles.previewScrim}
+          />
+          <View testID="files:preview" accessibilityRole="alert" accessibilityLabel="文件预览" style={styles.previewSheet}>
+            <View style={styles.previewHead}>
+              <Text style={styles.previewTitle} numberOfLines={1}>{preview.file.title}</Text>
+              <Pressable
+                testID="files:preview-close"
+                accessibilityRole="button"
+                accessibilityLabel="关闭预览"
+                onPress={closePreview}
+                style={styles.previewClose}
+              >
+                <V9Icon name="close" size={16} color="#151715" />
+              </Pressable>
+            </View>
+            <View style={styles.previewActions}>
+              {preview.editable && fileSource?.save && !editing && (
+                <Pressable
+                  testID="files:preview-edit"
+                  accessibilityRole="button"
+                  onPress={() => setEditing(true)}
+                  style={styles.actionButton}
+                >
+                  <Text style={styles.actionText}>编辑</Text>
+                </Pressable>
+              )}
+              {editing ? (
+                <>
+                  <Pressable
+                    testID="files:preview-save"
+                    accessibilityRole="button"
+                    disabled={busy}
+                    onPress={() => void saveFile()}
+                    style={styles.actionButton}
+                  >
+                    <Text style={styles.actionText}>保存</Text>
+                  </Pressable>
+                  <Pressable
+                    testID="files:preview-cancel"
+                    accessibilityRole="button"
+                    onPress={() => { setEditing(false); setDraft(preview.content); }}
+                    style={styles.actionButton}
+                  >
+                    <Text style={styles.actionText}>取消</Text>
+                  </Pressable>
+                </>
+              ) : null}
+              {fileSource?.open && (
+                <Pressable
+                  testID="files:preview-open"
+                  accessibilityRole="button"
+                  onPress={() => void openBinary()}
+                  style={styles.actionButton}
+                >
+                  <Text style={styles.actionText}>打开/下载</Text>
+                </Pressable>
+              )}
+              {fileSource?.remove && !editing && (
+                <Pressable
+                  testID="files:preview-delete"
+                  accessibilityRole="button"
+                  onPress={() => setConfirmDelete(true)}
+                  style={[styles.actionButton, styles.dangerAction]}
+                >
+                  <Text style={styles.dangerText}>删除</Text>
+                </Pressable>
+              )}
+            </View>
+            {confirmDelete && (
+              <View testID="files:preview-confirm-delete" style={styles.confirmBar}>
+                <Text style={styles.confirmText}>确认删除这个文件？不可恢复。</Text>
+                <Pressable
+                  testID="files:preview-delete-cancel"
+                  accessibilityRole="button"
+                  onPress={() => setConfirmDelete(false)}
+                  style={styles.confirmButton}
+                >
+                  <Text style={styles.actionText}>取消</Text>
+                </Pressable>
+                <Pressable
+                  testID="files:preview-delete-confirm"
+                  accessibilityRole="button"
+                  disabled={busy}
+                  onPress={() => void deleteFile()}
+                  style={[styles.confirmButton, styles.dangerAction]}
+                >
+                  <Text style={styles.dangerText}>删除</Text>
+                </Pressable>
+              </View>
+            )}
+            <ScrollView testID="files:preview-content" style={styles.previewBody} showsVerticalScrollIndicator={false}>
+              {editing ? (
+                <TextInput
+                  testID="files:preview-input"
+                  accessibilityLabel="文件内容"
+                  value={draft}
+                  onChangeText={setDraft}
+                  multiline
+                  textAlignVertical="top"
+                  style={styles.previewInput}
+                />
+              ) : preview.file.type === 'MD' ? (
+                <V9MarkdownText testID="files:preview-markdown" content={preview.content} />
+              ) : (
+                <Text testID="files:preview-text" style={styles.previewText}>{preview.content}</Text>
+              )}
+            </ScrollView>
+          </View>
+        </>
+      )}
     </View>
   );
 }
 
+const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
+
 const styles = StyleSheet.create({
-  screen: {
-    flex: 1,
-    minHeight: 0,
-  },
-  scroll: {
-    flex: 1,
-  },
-  content: {
-    paddingTop: 26,
-    paddingHorizontal: 18,
-    paddingBottom: 92,
-  },
-  head: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    marginHorizontal: 2,
-    marginTop: 2,
-    marginBottom: 18,
-  },
-  title: {
-    fontSize: 24,
-    lineHeight: 28.8,
-    fontWeight: '700',
-    letterSpacing: -0.96,
-    color: '#151715',
-  },
-  spacer: {
-    flex: 1,
-  },
+  screen: { flex: 1, minHeight: 0 },
+  scroll: { flex: 1 },
+  content: { paddingTop: 26, paddingHorizontal: 18, paddingBottom: 92 },
+  head: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2, marginBottom: 18 },
+  title: { fontSize: 24, lineHeight: 28.8, fontWeight: '800', letterSpacing: -0.96, color: '#151715' },
+  spacer: { flex: 1 },
   upload: {
-    minHeight: 36,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 11,
-    borderWidth: 1,
-    borderColor: 'rgba(21,23,21,.09)',
-    borderRadius: 10,
-    backgroundColor: '#ffffff',
+    minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 12, borderRadius: 12, backgroundColor: '#ffffff',
+    shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18,
+    shadowOffset: { width: 0, height: 7 }, elevation: 6,
   },
-  uploadText: {
-    fontSize: 11,
-    fontWeight: '800',
-    color: '#151715',
-  },
-  grid: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: 12,
-  },
-  fileCard: {
-    position: 'relative',
-    // 46% 给 12px gap 留余量，窄屏上仍能稳定排成双列。
-    width: '46%',
-    aspectRatio: 1,
-    minWidth: 0,
-    padding: 14,
-    borderRadius: 20,
-    backgroundColor: '#ffffff',
-    alignItems: 'flex-start',
-    shadowColor: '#151715',
-    shadowOpacity: 0.07,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 7 },
-    elevation: 6,
-  },
-  fileCardPressed: {
-    transform: [{ scale: 0.98 }],
-  },
-  fileType: {
-    width: 38,
-    height: 38,
-    alignItems: 'center',
-    justifyContent: 'center',
-    borderWidth: 1,
-    borderColor: 'rgba(21,23,21,.09)',
-    borderRadius: 8,
-    backgroundColor: '#f7f7f5',
-  },
-  fileTypeText: {
-    fontSize: 9,
-    fontWeight: '800',
-    color: '#151715',
-  },
-  fileSize: {
-    position: 'absolute',
-    top: 16,
-    right: 14,
-    fontSize: 9,
-  },
-  fileMain: {
-    marginTop: 'auto',
-  },
-  fileTitle: {
-    lineHeight: 16.8,
-    fontWeight: '700',
-    color: '#151715',
-  },
-  fileDate: {
-    marginTop: 4,
-    fontSize: 10,
-    color: '#151715',
-  },
+  uploadText: { fontSize: 12, fontWeight: '700', color: '#151715' },
+  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
+  fileCard: { width: '47%', minHeight: 132, padding: 14, borderRadius: 18, backgroundColor: '#ffffff', overflow: 'hidden', shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: 7 }, elevation: 6 },
+  fileCardPressed: { opacity: 0.72 },
+  fileType: { alignSelf: 'flex-start', minWidth: 34, paddingHorizontal: 7, paddingVertical: 4, borderRadius: 8, backgroundColor: '#efefec' },
+  fileTypeText: { fontSize: 9, fontWeight: '800', color: '#151715' },
+  fileSize: { position: 'absolute', top: 16, right: 14, fontSize: 9, color: '#151715' },
+  fileMain: { marginTop: 'auto' },
+  fileTitle: { lineHeight: 16.8, fontWeight: '700', color: '#151715' },
+  fileDate: { marginTop: 4, fontSize: 10, color: '#151715' },
+  previewScrim: { ...FILL, zIndex: 30, backgroundColor: 'rgba(21,23,21,.36)' },
+  previewSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '82%', zIndex: 31, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 24, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#ffffff' },
+  previewHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  previewTitle: { flex: 1, fontSize: 14, fontWeight: '800', color: '#151715' },
+  previewClose: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#efefec' },
+  previewActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
+  actionButton: { minHeight: 30, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#efefec' },
+  actionText: { fontSize: 11, fontWeight: '700', color: '#151715' },
+  dangerAction: { backgroundColor: '#fdecec' },
+  dangerText: { fontSize: 11, fontWeight: '700', color: '#d64545' },
+  confirmBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: '#fff6f6' },
+  confirmText: { flex: 1, fontSize: 10, color: '#d64545' },
+  confirmButton: { minHeight: 28, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#ffffff' },
+  previewBody: { marginTop: 14 },
+  previewText: { fontSize: 12, lineHeight: 19, color: '#151715' },
+  previewInput: { minHeight: 240, padding: 12, borderWidth: 1, borderColor: 'rgba(21,23,21,.09)', borderRadius: 12, fontSize: 12, lineHeight: 19, color: '#151715', backgroundColor: '#f7f7f5' },
 });

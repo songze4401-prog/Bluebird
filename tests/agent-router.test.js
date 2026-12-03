@@ -104,12 +104,12 @@ test('契约校验：合法输入被选中并带上默认值', () => {
   assert.equal(decision.capability, 'memory.search');
   assert.equal(decision.contractVersion, 1);
   assert.deepEqual(decision.budget, {
-    maxRounds: 3,
-    maxToolCalls: 6,
+    maxRounds: 4,
+    maxToolCalls: 8,
     maxReadOnlyRetries: 1,
     generatePlan: false,
-    // B-06：路由冻结的 Task Token 硬上限（fast=12000）。
-    tokenBudget: 12000,
+    // B-06：路由冻结的 Task Token 硬上限（fast=150000）。
+    tokenBudget: 150000,
   });
   assert.equal(decision.degraded, false);
 });
@@ -617,7 +617,7 @@ test('dispatch：真实任务存储落库 route/budget，并可按幂等键复�
   const stored = tasks.getTask(first.task.taskId);
   assert.match(stored.route.routeId, /^route_/);
   assert.equal(stored.route.policyDigest, 'digest-real');
-  assert.equal(stored.budget.maxRounds, 3);
+  assert.equal(stored.budget.maxRounds, 4);
   const second = router.dispatch({
     agentId: 'memory',
     taskType: 'memory.search',

@@ -1037,6 +1037,9 @@ async function runAgentTurn({
   credentialKey = null,
   stream = false,
   onDelta = null,
+  // 委派任务要求"正文结论"：跑满轮次却只有工具回执时，再补一轮纯文本收尾。
+  // 主控直聊不传，行为完全不变。
+  requireConclusion = false,
 }) {
   logSwitchIfChanged();
 
@@ -1553,12 +1556,53 @@ async function runAgentTurn({
   // 成功时用最后一条工具结果摘要收尾，让用户看到操作确实完成了。
   // 失败时不能用工具摘要当回复：那是内部校验文案（如「缺少必填参数 botId」），
   // 直接透传会把工具错误伪装成助手说的话。
+  let conclusionFallback = false;
+  let conclusionRetry = false;
   if (!rawReply && toolSteps.length) {
     const lastStep = toolSteps[toolSteps.length - 1];
-    rawReply =
+    const fallbackReply =
       lastStep.ok === true
         ? lastStep.summary || '工具操作已执行完成。'
         : '这次没办成，工具执行失败了。';
+
+    if (requireConclusion && reachedMaxRounds && !clientGone) {
+      // 跑满轮次 + 有工具回执 + 无正文：强制补一轮无工具收尾，让模型基于
+      // 已取回的工具结果写结论。只有拿到正文才允许委派任务标记 completed。
+      conclusionRetry = true;
+      try {
+        const forced = await createChatCompletion({
+          providerId,
+          modelId,
+          messages: [
+            ...conversation,
+            {
+              role: 'user',
+              content:
+                '上面的工具结果已取回。请不要再调用任何工具，直接用中文给出最终结论：' +
+                '做到哪一步、结果是什么、有什么限制。',
+            },
+          ],
+          temperature,
+          maxTokens,
+          timeout: Math.min(timeout, Math.max(1000, maxTotalMs - (Date.now() - startedAt))),
+          credentialKey,
+          signal: abortSignal,
+        });
+        const forcedMessage =
+          forced && forced.choices && forced.choices[0] && forced.choices[0].message;
+        const forcedText = stripToolProtocolText(
+          typeof forcedMessage?.content === 'string' ? forcedMessage.content : ''
+        ).trim();
+        if (forcedText) rawReply = forcedText;
+      } catch {
+        // 补轮失败仍走工具回执兜底，但标记 conclusionFallback 由调用方拦截。
+      }
+    }
+
+    if (!rawReply) {
+      rawReply = fallbackReply;
+      conclusionFallback = true;
+    }
   }
 
   monitoring.recordAgentRun({
@@ -1582,6 +1626,8 @@ async function runAgentTurn({
     reachedMaxRounds,
     streamed: streamedLive,
     usage: usageTotals,
+    conclusionFallback,
+    conclusionRetry,
   };
 }
 

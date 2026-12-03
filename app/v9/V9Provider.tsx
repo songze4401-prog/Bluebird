@@ -31,6 +31,8 @@ export interface V9UiSnapshot {
   fontSize: V9FontSize;
   wallpaper: V9WallpaperId;
   customWallpaperUri: string | null;
+  /** 用户选中的人格头像；null 时各页面显示占位图标。 */
+  avatarUri: string | null;
   pageTransition: V9PageTransitionMode;
   transitionFrom: V9MainPageId | null;
   transitionDirection: 'next' | 'prev' | null;
@@ -53,6 +55,7 @@ export interface V9UiStore extends V9UiSnapshot {
   setAccent: (accent: V9AccentId) => void;
   setFontSize: (fontSize: V9FontSize) => void;
   setWallpaper: (wallpaper: V9WallpaperId, customWallpaperUri?: string) => void;
+  setAvatarUri: (uri: string | null) => void;
   setPageTransition: (transition: V9PageTransitionMode) => void;
   finishTransition: () => void;
   setKeyboardOpen: (open: boolean) => void;
@@ -71,6 +74,7 @@ const INITIAL_STATE: V9UiSnapshot = {
   fontSize: 'standard',
   wallpaper: 'light',
   customWallpaperUri: null,
+  avatarUri: null,
   pageTransition: 'default',
   transitionFrom: null,
   transitionDirection: null,
@@ -191,6 +195,10 @@ export function V9Provider({
     }));
   }, []);
 
+  const setAvatarUri = useCallback((uri: string | null) => {
+    setState((previous) => ({ ...previous, avatarUri: uri }));
+  }, []);
+
   const setPageTransition = useCallback((pageTransition: V9PageTransitionMode) => {
     setState((previous) => ({ ...previous, pageTransition }));
   }, []);
@@ -243,6 +251,7 @@ export function V9Provider({
       setAccent,
       setFontSize,
       setWallpaper,
+      setAvatarUri,
       setPageTransition,
       finishTransition,
       setKeyboardOpen,
@@ -259,6 +268,7 @@ export function V9Provider({
     hideToast,
     historyDrawerProgress,
     setAccent,
+    setAvatarUri,
     setFontSize,
     setKeyboardOpen,
     setOverlayOpen,
