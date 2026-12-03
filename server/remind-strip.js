@@ -88,9 +88,11 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
   const raw = text.trim().toLowerCase();
   if (!raw) return null;
 
-  // 默认基准：按用户时区的"今天"
+  // 默认基准：按用户时区的"今天"。全程用墙上时间的数字运算，
+  // 最后一次性转 UTC——绝不能用进程本地时区构造 Date（CI 是 UTC，本机是 GMT+8，
+  // 同一串输入会算出差 8 小时的结果）。
   const zonedNow = zonedParts(now, timeZone);
-  let base = new Date(zonedNow.year, zonedNow.month - 1, zonedNow.day);
+  let base = { y: zonedNow.year, m: zonedNow.month, d: zonedNow.day };
   let dayOffset = 0;
 
   // 先把日期词剥掉再解析时刻，否则"下周一9点"的"一9"会被当成 1:09。
@@ -134,7 +136,7 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
     const month = cnNumber(mdMatch[1]);
     const day = cnNumber(mdMatch[2]);
     if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
-      base = new Date(zonedNow.year, month - 1, day);
+      base = { y: zonedNow.year, m: month, d: day };
       dayOffset = 0;
     }
   }
@@ -143,20 +145,55 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
   const weekMatch = raw.match(/下?\s*(周|星期)\s*([一二三四五六日天1-7])/);
   if (weekMatch) {
     const target = cnNumber(weekMatch[2]) ?? ({ 日: 7, 天: 7 }[weekMatch[2]]);
-    const todayDow = base.getDay() === 0 ? 7 : base.getDay();
+    // 用 UTC 构造算星期，避免进程时区干扰
+    const todayDowRaw = new Date(Date.UTC(base.y, base.m - 1, base.d)).getUTCDay();
+    const todayDow = todayDowRaw === 0 ? 7 : todayDowRaw;
     let delta = target - todayDow;
     if (/下/.test(weekMatch[0])) delta += 7;
     else if (delta <= 0) delta += 7;
     dayOffset = delta;
   }
 
-  base.setDate(base.getDate() + dayOffset);
-  base.setHours(hour, minute, 0, 0);
+  // 日期偏移：用 UTC 日历运算，得到目标时区的墙上日期
+  const shifted = new Date(Date.UTC(base.y, base.m - 1, base.d + dayOffset));
+  let y = shifted.getUTCFullYear();
+  let m = shifted.getUTCMonth() + 1;
+  let d = shifted.getUTCDate();
+
+  let result = zonedWallTimeToUtc(y, m, d, hour, minute, timeZone);
 
   // 已过去的时间默认顺延到明天同一时刻（"八点提醒我"在晚上说）
-  if (base.getTime() <= now.getTime()) base.setDate(base.getDate() + 1);
+  if (result.getTime() <= now.getTime()) {
+    const next = new Date(Date.UTC(y, m - 1, d + 1));
+    result = zonedWallTimeToUtc(next.getUTCFullYear(), next.getUTCMonth() + 1, next.getUTCDate(), hour, minute, timeZone);
+  }
 
-  return base;
+  return result;
+}
+
+// 把目标时区的"墙上时间"转成真实 UTC 时间戳。
+// 做法：先假设这组数字是 UTC，格式化出它在目标时区的墙上时间，
+// 两者之差就是目标时区相对 UTC 的偏移，再减掉它。
+function zonedWallTimeToUtc(y, m, d, hour, minute, timeZone) {
+  const utcGuess = Date.UTC(y, m - 1, d, hour, minute, 0, 0);
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone,
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+      hourCycle: 'h23',
+    }).formatToParts(new Date(utcGuess));
+    const v = Object.fromEntries(parts.filter(p => p.type !== 'literal').map(p => [p.type, p.value]));
+    const wallAsUtc = Date.UTC(
+      Number(v.year), Number(v.month) - 1, Number(v.day),
+      Number(v.hour), Number(v.minute), Number(v.second)
+    );
+    // 目标时区比 UTC 快 8 小时：墙上时间 = UTC+8，所以真实 UTC = utcGuess - 偏移
+    const offsetMs = wallAsUtc - utcGuess;
+    return new Date(utcGuess - offsetMs);
+  } catch (_) {
+    return new Date(utcGuess);
+  }
 }
 
 function zonedParts(date, timeZone) {

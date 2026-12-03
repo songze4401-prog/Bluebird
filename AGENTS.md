@@ -223,7 +223,7 @@ Run lint and typecheck before declaring any task done.
 
 ### Tests
 
-144 files, 2802 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
+144 files, 2803 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
 
 ```bash
 node --test --test-concurrency=1 tests/memory.test.js tests/emotion.test.js tests/sticker-markers.test.js tests/streaming-segments.test.js tests/backup.test.js tests/context-engine.test.js tests/monitoring.test.js   # node:test suites (245)
@@ -346,7 +346,7 @@ node tests/notion-ledger-scan.test.js      # 9 — ledger row-level tally guards
 node tests/p3-acceptance.test.js           # 10 — P3 acceptance matrix (10 rows): cross-session recall, irrelevant-injection control, message-history isolation, cross-user denial, project scope (skipped: no Project entity), agent task isolation, withdrawn/expired/superseded exclusion, distinguishable failure states, large-store budget cap, trace content hash
 node tests/persona.test.js                 # 77 — persona panel: split-reply rules (single-message default, 4000-char server reply cap, short-segment regression), /persona API, customPrompt (defaults, old-file migration, strict type/length/body-size validation with the stored file left byte-identical, reset clears it), editable systemPrompt (built-in default vs effective, 8000-char limit, saved prompt replaces the core block in /chat and /chat/stream, blank falls back to built-in), custom block in the final /chat and /chat/stream model request, empty value = legacy prompt, malicious text neutralized and tool gating unchanged, prompt injection, corruption protection
 node tests/presence.test.js                # 52 — presence V1: state rules, heartbeat expiry, dedupe/ordering, per-session wait, /chat wiring
-node tests/proactive-reminders.test.js     # 10
+node tests/proactive-reminders.test.js     # 11
 node tests/profile-audit-p6.test.js        # 9
 node tests/profile-p5.test.js              # 44
 node tests/real-model-regression.test.js   # 24

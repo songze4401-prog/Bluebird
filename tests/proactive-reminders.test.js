@@ -63,6 +63,19 @@ test('parseRemindTime 解析常见口语时间', () => {
   }
 });
 
+test('parseRemindTime 不受进程时区影响（CI 是 UTC，本机 GMT+8）', () => {
+  // 解析结果只取决于显式传入的 timeZone，不能依赖进程本地时区。
+  // 之前用 new Date(y, m, d) + setHours 构造，CI 上会差 8 小时。
+  const cases = [
+    ['明早八点', '2026-12-04T00:00:00.000Z'],
+    ['下周一9点', '2026-12-07T01:00:00.000Z'],
+  ];
+  for (const [text, expected] of cases) {
+    const d = parseRemindTime(text, NOW, 'Asia/Shanghai');
+    assert.equal(d && d.toISOString(), expected, `${text} @ ${Intl.DateTimeFormat().resolvedOptions().timeZone}`);
+  }
+});
+
 test('parseRemindTime 解析不了返回 null', () => {
   assert.equal(parseRemindTime('', NOW), null);
   assert.equal(parseRemindTime('改天吧', NOW), null);
