@@ -24,9 +24,11 @@ export interface V9HistoryGroupView {
   items: readonly { id: string; title: string }[];
 }
 
-/** 聊天历史抽屉的只读数据源契约，返回按日期分组后的会话列表。 */
+/** 聊天历史抽屉的数据源契约，返回按日期分组后的会话列表。 */
 export interface V9HistorySource {
   list(): Promise<V9HistoryGroupView[]>;
+  /** 删除会话；未实现时删除按钮退化为演示 toast。 */
+  delete?(id: string): Promise<void>;
 }
 
 /** 聊天主体数据源：加载真实历史 + 发送 + 新建独立会话。 */

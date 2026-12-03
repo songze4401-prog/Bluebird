@@ -1,5 +1,14 @@
-import React, { useEffect, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Animated,
+  PanResponder,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
 import { V9_HISTORY_GROUPS } from '../../data/chat-mock';
@@ -15,42 +24,75 @@ export function ChatHistoryDrawer({
 }: {
   onClose: () => void;
   onSelect: (id: string, title: string) => void;
-  onDelete: (title: string) => void;
+  onDelete: (id: string, title: string) => Promise<boolean> | boolean;
   historySource?: V9HistorySource;
 }) {
   const [groups, setGroups] = useState<V9HistoryGroupView[]>([]);
+  const [liveLoaded, setLiveLoaded] = useState(false);
   const [menuId, setMenuId] = useState<string | null>(null);
-  const { historyDrawerProgress } = useV9();
+  const { historyDrawerProgress, setHistoryDrawerOpen } = useV9();
   const { width: windowWidth } = useWindowDimensions();
   // 窄屏上按屏宽缩放，始终留出可点击的遮罩区关闭抽屉。
   const drawerWidth = Math.min(V9_SIZES.drawerWidth, windowWidth * 0.82);
   const drawerTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [-drawerWidth, 0] });
+
+  // 右滑关闭：只接管水平位移，避免和列表纵向滚动抢手势。
+  const panResponder = useMemo(() => PanResponder.create({
+    onMoveShouldSetPanResponder: (_event, gesture) =>
+      Math.abs(gesture.dx) > Math.abs(gesture.dy) && Math.abs(gesture.dx) > 8,
+    onPanResponderGrant: () => {
+      historyDrawerProgress.stopAnimation();
+    },
+    onPanResponderMove: (_event, gesture) => {
+      const next = Math.max(0, Math.min(1, 1 + gesture.dx / drawerWidth));
+      historyDrawerProgress.setValue(next);
+    },
+    onPanResponderRelease: (_event, gesture) => {
+      const shouldClose = gesture.dx < -drawerWidth * 0.3 || gesture.vx < -0.5;
+      setHistoryDrawerOpen(!shouldClose);
+    },
+    onPanResponderTerminate: () => {
+      setHistoryDrawerOpen(true);
+    },
+  }), [drawerWidth, historyDrawerProgress, setHistoryDrawerOpen]);
 
   // 注入真实数据源时异步加载；失败或未注入时回退冻结 mock。
   useEffect(() => {
     if (!historySource) return;
     let cancelled = false;
     historySource.list().then((live) => {
-      if (!cancelled && live.length > 0) setGroups(live);
+      if (cancelled) return;
+      setGroups(live);
+      setLiveLoaded(true);
     }).catch(() => {
       // 静默回退 mock。
     });
     return () => { cancelled = true; };
   }, [historySource]);
 
-  const visibleGroups: readonly V9HistoryGroupView[] = groups.length > 0
+  const visibleGroups: readonly V9HistoryGroupView[] = liveLoaded
     ? groups
     : V9_HISTORY_GROUPS;
 
   return (
     <View testID="chat:history-layer" style={styles.layer}>
       <Pressable testID="chat:history-scrim" accessibilityRole="button" accessibilityLabel="关闭历史对话" onPress={onClose} style={styles.scrim} />
-      <Animated.View testID="chat:history-drawer" accessibilityLabel="对话历史" style={[styles.drawer, { width: drawerWidth, transform: [{ translateX: drawerTranslateX }] }]}>
+      <Animated.View
+        testID="chat:history-drawer"
+        accessibilityLabel="对话历史"
+        {...panResponder.panHandlers}
+        style={[styles.drawer, { width: drawerWidth, transform: [{ translateX: drawerTranslateX }] }]}
+      >
         <View testID="chat:history-search" style={styles.search}>
           <V9Icon name="search" size={18} color="#151715" />
           <Text style={styles.searchText}>搜索对话内容...</Text>
         </View>
-        <View style={styles.scroll}>
+        <ScrollView
+          testID="chat:history-scroll"
+          style={styles.scroll}
+          contentContainerStyle={styles.scrollContent}
+          showsVerticalScrollIndicator={false}
+        >
           {visibleGroups.map((group) => (
             <View key={group.id} style={styles.group}>
               <Text style={styles.groupLabel}>{group.label}</Text>
@@ -81,7 +123,16 @@ export function ChatHistoryDrawer({
                           accessibilityRole="button"
                           onPress={() => {
                             setMenuId(null);
-                            onDelete(item.title);
+                            void (async () => {
+                              const ok = await onDelete(item.id, item.title);
+                              if (!ok) return;
+                              setGroups((previous) => previous
+                                .map((group) => ({
+                                  ...group,
+                                  items: group.items.filter((entry) => entry.id !== item.id),
+                                }))
+                                .filter((group) => group.items.length > 0));
+                            })();
                           }}
                           style={styles.popover}
                         >
@@ -95,7 +146,7 @@ export function ChatHistoryDrawer({
               </View>
             </View>
           ))}
-        </View>
+        </ScrollView>
       </Animated.View>
     </View>
   );
@@ -140,6 +191,9 @@ const styles = StyleSheet.create({
   },
   scroll: {
     flex: 1,
+  },
+  scrollContent: {
+    paddingBottom: 24,
   },
   group: {
     marginBottom: 18,
