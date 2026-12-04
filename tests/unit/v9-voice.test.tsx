@@ -35,6 +35,8 @@ const CONFIG: V9VoiceConfig = {
   provider: 'dashscope',
   region: 'beijing',
   apiKeySet: false,
+  endpoint: 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation',
+  savedAt: null,
   model: 'qwen3-tts-flash',
   voice: 'Cherry',
   languageType: 'Chinese',
@@ -52,6 +54,7 @@ function makeSource(overrides: Partial<V9VoiceSource> = {}): V9VoiceSource {
     synthesize: jest.fn().mockResolvedValue({ url: '/voice/audio/a.wav', cached: false, characters: 2, model: 'qwen3-tts-flash', voice: 'Cherry' }),
     test: jest.fn().mockResolvedValue({ url: '/voice/audio/test.wav', cached: false, characters: 8, model: 'qwen3-tts-flash', voice: 'Cherry' }),
     audioUri: jest.fn((path: string) => `http://api${path}`),
+    connect: jest.fn().mockResolvedValue({ ok: true, endpoint: CONFIG.endpoint, elapsedMs: 321 }),
     ...overrides,
   };
 }
@@ -210,5 +213,42 @@ describe('voice 透传', () => {
     await waitFor(() => expect(chatSource.send).toHaveBeenCalled());
     await waitFor(() => expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy());
     expect(voiceSource.audioUri).toHaveBeenCalledWith('/voice/audio/live.wav');
+  });
+});
+
+
+describe('语音 Key 与端点', () => {
+  it('显式保存 Key 和端点，并在页面上显示已保存状态', async () => {
+    const source = makeSource({
+      saveConfig: jest.fn().mockImplementation(async (patch) => ({
+        ...CONFIG,
+        ...patch,
+        apiKeySet: Boolean(patch.apiKey) || CONFIG.apiKeySet,
+        savedAt: '2026-12-04T10:00:00.000Z',
+      }) as V9VoiceConfig),
+    });
+    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+
+    await fireEvent.changeText(utils.getByTestId('settings:voice:api-key'), '  sk-test  ');
+    await fireEvent.changeText(utils.getByTestId('settings:voice:endpoint'), ' https://example.test/tts ');
+    await fireEvent.press(utils.getByTestId('settings:voice:save'));
+
+    await waitFor(() => expect(source.saveConfig).toHaveBeenCalledWith({
+      apiKey: 'sk-test',
+      endpoint: 'https://example.test/tts',
+    }));
+    await waitFor(() => expect(utils.getByText(/已保存 Key/)).toBeTruthy());
+  });
+
+  it('测试连接按钮显示连通性结果', async () => {
+    const source = makeSource({
+      connect: jest.fn().mockResolvedValue({ ok: true, endpoint: CONFIG.endpoint, elapsedMs: 456 }),
+    });
+    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+
+    await fireEvent.press(utils.getByTestId('settings:voice:connect'));
+
+    await waitFor(() => expect(source.connect).toHaveBeenCalled());
+    await waitFor(() => expect(utils.getByText(/连接正常 · 456ms/)).toBeTruthy());
   });
 });

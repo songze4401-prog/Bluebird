@@ -463,6 +463,15 @@ function createVoiceSource(): V9VoiceSource | undefined {
         body: JSON.stringify({ ...(text ? { text } : {}) }),
       }) as V9VoiceResult;
     },
+    async connect() {
+      return await request('/voice/connect', { method: 'POST' }) as {
+        ok: boolean;
+        endpoint: string;
+        elapsedMs: number;
+        error?: string;
+        code?: string;
+      };
+    },
     audioUri(path) {
       return `${API_BASE}${path}`;
     },

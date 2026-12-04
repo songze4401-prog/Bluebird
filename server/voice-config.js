@@ -13,6 +13,7 @@ const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
 const CONFIG_FILE = path.join(DATA_DIR, 'voice-config.json');
 const AUDIO_DIR = path.join(DATA_DIR, 'voice-audio');
 const SCHEMA_VERSION = 1;
+const DEFAULT_ENDPOINT = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation';
 
 const MODES = new Set(['off', 'all', 'smart']);
 const REGIONS = new Set(['beijing', 'singapore']);
@@ -34,6 +35,8 @@ const DEFAULT_CONFIG = Object.freeze({
   provider: 'dashscope',
   region: 'beijing',
   apiKey: '',
+  endpoint: DEFAULT_ENDPOINT,
+  savedAt: null,
   model: 'qwen3-tts-flash',
   voice: 'Cherry',
   languageType: 'Chinese',
@@ -110,12 +113,17 @@ function updateConfig(patch = {}) {
   if (!VOICES.some(item => item.id === patch.voice) && patch.voice !== undefined) {
     throw new Error('invalid_voice');
   }
-  for (const key of ['apiKey', 'model', 'languageType']) {
+  for (const key of ['apiKey', 'model', 'languageType', 'endpoint']) {
     if (patch[key] !== undefined) {
       if (typeof patch[key] !== 'string') throw new Error(`invalid_${key}`);
       next[key] = patch[key].trim();
     }
   }
+  if (next.endpoint && !/^https?:\/\//i.test(next.endpoint)) {
+    throw new Error('invalid_endpoint');
+  }
+  if (next.endpoint.length > 500) throw new Error('invalid_endpoint');
+  next.savedAt = new Date().toISOString();
   if (patch.timeoutMs !== undefined) {
     if (!Number.isInteger(patch.timeoutMs) || patch.timeoutMs < 1000 || patch.timeoutMs > 60000) {
       throw new Error('invalid_timeoutMs');
@@ -154,7 +162,7 @@ function shouldSpeak(text, config = getConfig()) {
 function audioKey(text, config = getConfig()) {
   return crypto
     .createHash('sha256')
-    .update(`${config.model}\n${config.voice}\n${config.region}\n${config.languageType || 'Auto'}\n${speakableText(text)}`)
+    .update(`${config.endpoint || ''}\n${config.model}\n${config.voice}\n${config.region}\n${config.languageType || 'Auto'}\n${speakableText(text)}`)
     .digest('hex');
 }
 
@@ -167,6 +175,7 @@ module.exports = {
   AUDIO_DIR,
   VOICES,
   DEFAULT_CONFIG,
+  DEFAULT_ENDPOINT,
   getConfig,
   getPublicConfig,
   updateConfig,

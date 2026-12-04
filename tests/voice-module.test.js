@@ -275,3 +275,55 @@ test('/voice/* 配置损坏时返回 500，不静默回退也不挂起', async (
     else fs.unlinkSync(voiceConfig.CONFIG_FILE);
   }
 });
+
+test('自定义端点可保存、去空格、记录保存时间；非法地址拒绝', () => {
+  assert.throws(() => voiceConfig.updateConfig({ endpoint: 'ftp://bad' }), /invalid_endpoint/);
+  const saved = voiceConfig.updateConfig({
+    endpoint: '  https://example.test/tts  ',
+    apiKey: '  sk-test  ',
+  });
+  assert.equal(saved.endpoint, 'https://example.test/tts');
+  assert.equal(saved.apiKeySet, true);
+  assert.ok(saved.savedAt);
+  assert.equal(voiceConfig.getConfig().apiKey, 'sk-test');
+  const other = voiceConfig.audioKey('同一句话', { ...voiceConfig.getConfig(), endpoint: 'https://other.test/tts' });
+  assert.notEqual(other, voiceConfig.audioKey('同一句话', voiceConfig.getConfig()));
+});
+
+test('/voice/connect 真实调用端点并返回连通性结果', async () => {
+  const express = require('express');
+  const { createVoiceRouter } = require('../server/routes/voice');
+  voiceConfig.updateConfig({
+    apiKey: 'sk-test',
+    endpoint: 'https://example.test/custom-tts',
+    enabled: false,
+  });
+
+  const calls = [];
+  global.fetch = async (url, options) => {
+    calls.push({ url, options });
+    if (String(url).includes('custom-tts')) {
+      return { ok: true, json: async () => ({ output: { audio: { data: 'UklGRg==' } } }) };
+    }
+    throw new Error('不应调用音频下载');
+  };
+
+  const app = express();
+  app.use(express.json());
+  app.use(createVoiceRouter({ requireAuth: (_req, _res, next) => next() }));
+  const server = app.listen(0);
+  const base = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const response = await originalFetch(`${base}/voice/connect`, { method: 'POST' });
+    const payload = await response.json();
+    assert.equal(response.status, 200);
+    assert.equal(payload.ok, true);
+    assert.equal(payload.endpoint, 'https://example.test/custom-tts');
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://example.test/custom-tts');
+  } finally {
+    server.close();
+    restoreFetch();
+    voiceConfig.updateConfig({ apiKey: '', endpoint: voiceConfig.DEFAULT_ENDPOINT });
+  }
+});
