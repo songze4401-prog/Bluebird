@@ -16,7 +16,6 @@ export function ChatMessageBubble({
   onToolToggle,
   voiceAudioSource,
   hideVoiceText = false,
-  onVoiceMute,
 }: {
   message: V9ChatMessage;
   onLongPress: () => void;
@@ -25,7 +24,6 @@ export function ChatMessageBubble({
   onToolToggle?: () => void;
   voiceAudioSource?: AudioSource;
   hideVoiceText?: boolean;
-  onVoiceMute?: () => void;
 }) {
   const { colors, fontScale } = useV9();
   const fontSize = 14 * fontScale;
@@ -60,7 +58,7 @@ export function ChatMessageBubble({
         </Pressable>
       ))}
       {voiceAudioSource && !message.voice?.muted && (
-        <VoiceBubble source={voiceAudioSource} onMute={onVoiceMute} />
+        <VoiceBubble source={voiceAudioSource} />
       )}
       {(message.text || message.numbered) && !(voiceAudioSource && !message.voice?.muted && hideVoiceText) && (
         <View

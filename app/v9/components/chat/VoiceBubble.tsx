@@ -57,17 +57,6 @@ export function VoiceBubble({
       <Text style={[styles.duration, status.error && styles.durationError]} numberOfLines={1}>
         {status.error ? '播放失败' : `${seconds}″`}
       </Text>
-      {onMute && (
-        <Pressable
-          testID="chat:voice-mute"
-          accessibilityRole="button"
-          accessibilityLabel="关闭这条语音"
-          onPress={onMute}
-          style={styles.mute}
-        >
-          <Text style={styles.muteText}>×</Text>
-        </Pressable>
-      )}
     </View>
   );
 }
@@ -80,6 +69,4 @@ const styles = StyleSheet.create({
   bar: { width: 2, borderRadius: 1, backgroundColor: '#151715' },
   duration: { fontSize: 11, color: '#151715', flexShrink: 1 },
   durationError: { color: '#d64545' },
-  mute: { width: 20, height: 20, alignItems: 'center', justifyContent: 'center' },
-  muteText: { fontSize: 14, color: '#6b6d68' },
 });

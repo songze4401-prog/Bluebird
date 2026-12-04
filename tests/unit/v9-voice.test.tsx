@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 import React from 'react';
-import { Animated } from 'react-native';
+import { Animated, Pressable } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import type { V9ChatSource, V9VoiceConfig, V9VoiceSource } from '../../app/v9/backend/types';
@@ -136,17 +136,15 @@ describe('v9 语音设置页', () => {
 });
 
 describe('v9 语音气泡', () => {
-  it('播放、单条关闭，并按状态显示暂停', async () => {
-    const onMute = jest.fn();
-    const utils = await wrap(<VoiceBubble source={{ uri: 'http://api/voice/audio/a.wav', headers: {} }} onMute={onMute} />);
+  it('播放并从 0 开始，气泡上不再有单条关闭按钮', async () => {
+    const utils = await wrap(<VoiceBubble source={{ uri: 'http://api/voice/audio/a.wav', headers: {} }} />);
 
     expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy();
     expect(utils.getByText('5″')).toBeTruthy();
+    expect(utils.queryByTestId('chat:voice-mute')).toBeNull();
     await fireEvent.press(utils.getByTestId('chat:voice-play'));
     expect(mockSeekTo).toHaveBeenCalledWith(0);
     expect(mockPlay).toHaveBeenCalled();
-    await fireEvent.press(utils.getByTestId('chat:voice-mute'));
-    expect(onMute).toHaveBeenCalled();
   });
 
   it('播放中按状态调用暂停', async () => {
@@ -218,6 +216,17 @@ describe('voice 透传', () => {
     await waitFor(() => expect(chatSource.send).toHaveBeenCalled());
     await waitFor(() => expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy());
     expect(voiceSource.audioSource).toHaveBeenCalledWith('/voice/audio/live.wav');
+
+    const message = utils.getByTestId('chat:message:m-live-voice');
+    await fireEvent(message, 'longPress');
+    expect(utils.getByText('转成文字')).toBeTruthy();
+    await fireEvent.press(utils.getByTestId('chat:message-action:voice-toggle'));
+    await waitFor(() => expect(utils.queryByTestId('chat:voice-bubble')).toBeNull());
+
+    await fireEvent(utils.getByTestId('chat:message:m-live-voice'), 'longPress');
+    expect(utils.getByText('转回语音')).toBeTruthy();
+    await fireEvent.press(utils.getByTestId('chat:message-action:voice-toggle'));
+    await waitFor(() => expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy());
   });
 });
 
@@ -255,5 +264,41 @@ describe('语音 Key 与端点', () => {
 
     await waitFor(() => expect(source.connect).toHaveBeenCalled());
     await waitFor(() => expect(utils.getByText(/连接正常 · 456ms/)).toBeTruthy());
+  });
+});
+
+describe('语音状态跨页面保留', () => {
+  it('切换页面后返回，语音气泡仍是语音而不是文本', async () => {
+    function Host() {
+      const [visible, setVisible] = React.useState(true);
+      return (
+        <>
+          {visible && <ChatScreen chatSource={chatSource} voiceSource={voiceSource} />}
+          <Pressable testID="host:hide" onPress={() => setVisible(false)} />
+          <Pressable testID="host:show" onPress={() => setVisible(true)} />
+        </>
+      );
+    }
+    const voiceSource = makeSource();
+    const chatSource: V9ChatSource = {
+      loadHistory: jest.fn().mockResolvedValue([]),
+      uploadImage: jest.fn().mockResolvedValue('img-1'),
+      send: jest.fn().mockResolvedValue({
+        id: 'm-persist-voice',
+        text: '短句',
+        voice: { url: '/voice/audio/persist.wav', cached: false, characters: 2, model: 'qwen3-tts-flash', voice: 'Cherry' },
+      }),
+      newSession: jest.fn().mockResolvedValue('s-live'),
+      latestSessionId: jest.fn().mockResolvedValue(null),
+    };
+    const utils = await wrap(<Host />);
+
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '你好');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+    await waitFor(() => expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy());
+
+    await fireEvent.press(utils.getByTestId('host:hide'));
+    await fireEvent.press(utils.getByTestId('host:show'));
+    await waitFor(() => expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy());
   });
 });

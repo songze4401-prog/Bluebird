@@ -16,7 +16,6 @@ import { ChatMockKeyboard } from '../components/chat/ChatMockKeyboard';
 import { ChatRecallConfirmSheet } from '../components/chat/ChatRecallConfirmSheet';
 import {
   V9_DEMO_ATTACHMENT,
-  V9_INITIAL_MESSAGES,
   v9AnswerFor,
   v9Timestamp,
   type V9ChatAttachment,
@@ -35,8 +34,9 @@ const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
 const TEMPLATE_THREAD_TOP_PADDING = 98;
 
 export function ChatScreen({ historySource, chatSource, voiceSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource }) {
-  const { colors, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast } = useV9();
-  const [messages, setMessages] = useState<V9ChatMessage[]>(V9_INITIAL_MESSAGES);
+  const { colors, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
+  const messages = chatMessages;
+  const setMessages = setChatMessages;
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<V9ChatAttachment[]>([]);
   const [hideVoiceText, setHideVoiceText] = useState(false);
@@ -108,6 +108,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   // 加载指定会话的消息；live 模式切会话和首屏共用。
   const loadSession = useCallback((id: string, isCurrent: () => boolean = () => true) => {
     if (!chatSource) return;
+    // 同一会话已从服务端加载过：切页面回来时保留本地状态（含语音气泡）。
+    if (loadedSessionId === id) return;
+    setLoadedSessionId(id);
     chatSource.loadHistory(id).then((live) => {
       if (isCurrent()) {
         // 空会话也要清空界面；只有加载失败才保留 mock。
@@ -322,6 +325,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       // 真数据源：服务端新建独立会话，切换 sessionId 并清空界面。
       chatSource.newSession().then((id) => {
         sessionIdRef.current = id;
+        setLoadedSessionId(id);
         setMessages([]);
         setToolOpen(false);
         setOverlay(null);
@@ -448,9 +452,6 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
                 ? voiceSource.audioSource(message.voice.path)
                 : undefined}
               hideVoiceText={hideVoiceText}
-              onVoiceMute={message.voice ? () => setMessages((previous) => previous.map((item) =>
-                item.id === message.id && item.voice ? { ...item, voice: { ...item.voice, muted: true } } : item
-              )) : undefined}
             />
           );
           return (
@@ -558,6 +559,15 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
             showToast('已复制回复，可粘贴分享');
           }}
           onHide={hideMessage}
+          onToggleVoice={() => {
+            const willMute = !selectedMessage.voice?.muted;
+            setMessages((previous) => previous.map((item) => item.id === selectedMessage.id && item.voice
+              ? { ...item, voice: { ...item.voice, muted: willMute } }
+              : item));
+            setOverlay(null);
+            setSelectedMessageId(null);
+            showToast(willMute ? '已转成文字' : '已转回语音');
+          }}
         />
       )}
       {overlay === 'recall' && (

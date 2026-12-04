@@ -1,4 +1,6 @@
 import React, {
+  type Dispatch,
+  type SetStateAction,
   createContext,
   useCallback,
   useContext,
@@ -10,6 +12,7 @@ import React, {
 import { Animated, Easing, Keyboard, Platform, useColorScheme } from 'react-native';
 
 import { V9_MAIN_PAGE_IDS, type V9MainPageId } from './navigation';
+import { V9_INITIAL_MESSAGES, type V9ChatMessage } from './data/chat-mock';
 import {
   V9_DURATIONS,
   V9_FONT_SCALES,
@@ -65,6 +68,12 @@ export interface V9UiStore extends V9UiSnapshot {
   historyDrawerProgress: Animated.Value;
   showToast: (message: string) => void;
   hideToast: () => void;
+  /** 聊天消息全局保留，切换页面后语音气泡/文字状态不丢失。 */
+  chatMessages: V9ChatMessage[];
+  setChatMessages: Dispatch<SetStateAction<V9ChatMessage[]>>;
+  /** 已加载过的会话 ID，避免页面切换回聊天时重复拉取空历史。 */
+  loadedSessionId: string | null;
+  setLoadedSessionId: Dispatch<SetStateAction<string | null>>;
 }
 
 const INITIAL_STATE: V9UiSnapshot = {
@@ -105,6 +114,8 @@ export function V9Provider({
   const colorScheme = useColorScheme();
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [historyDrawerProgress] = useState(() => new Animated.Value(0));
+  const [chatMessages, setChatMessages] = useState<V9ChatMessage[]>(V9_INITIAL_MESSAGES);
+  const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
   const historyDrawerAnimation = useRef<Animated.CompositeAnimation | null>(null);
 
   const hideToast = useCallback(() => {
@@ -261,9 +272,15 @@ export function V9Provider({
       historyDrawerProgress,
       showToast,
       hideToast,
+      chatMessages,
+      setChatMessages,
+      loadedSessionId,
+      setLoadedSessionId,
     };
   }, [
+    chatMessages,
     colorScheme,
+    loadedSessionId,
     finishTransition,
     hideToast,
     historyDrawerProgress,
