@@ -4,6 +4,7 @@ export function useAudioPlayer() {
     play: jest.fn(),
     pause: jest.fn(),
     replace: jest.fn(),
+    seekTo: jest.fn(),
     duration: 5,
     currentTime: 0,
   };
