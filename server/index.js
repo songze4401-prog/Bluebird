@@ -351,7 +351,6 @@ const claimGuard = require('./claim-guard');
 const {
   requiresReadBack,
   requiresDelegation,
-  hasReadBackReceipt,
 } = require('./tool-postcondition');
 
 // 回复分段：默认一条消息；只有超过单条硬上限才按语义边界分片（纯函数）。
@@ -364,11 +363,7 @@ const {
   REPLY_MAX_CHARS,
   STICKER_SYNTAX,
   STICKER_GUIDANCE,
-  orchestrationPromptAppendix,
-  withOrchestrationAppendix,
   evaluateAgentGate,
-  agentStopReply,
-  auditChatReply,
   estimateAgentToolsReserve,
   isImageAttachment,
   attachmentDataUrl,
@@ -379,6 +374,16 @@ const {
   gapSemanticLabel,
   buildPersonaPrompt,
 } = require('./chat-text');
+
+// 回合执行器：/chat 与 /chat/stream 共用的编排核心。
+// 迁移前两侧有 174 行逐字重复；现在编排只在此一处，路由层只保留传输差异。
+const {
+  prepareTurn,
+  executeTurn,
+  sanitizeReply,
+  emitContextTrace,
+  receiptStatusFor,
+} = require('./kernel/turn-runner');
 
 // ---- 路由族（健康度审计 R3b：按域拆出，deps 显式注入）----
 const { createSessionsRouter } = require('./routes/sessions');
@@ -481,7 +486,6 @@ const {
   projectStoredMessages,
 } = require('./context/projection');
 const { config: contextConfig } = require('./context/config');
-const modelCalibration = require('./model-calibration');
 
 // 情绪标签剥离：全量（/chat）与增量（/chat/stream）共用同一套规则。
 const { stripMoodTags, createMoodTagStripper } = require('./stream-strip');
@@ -1344,14 +1348,7 @@ function memoryDeliveryFromToolSteps(steps) {
   return { state, text };
 }
 
-function receiptStatusFor(agentOn, toolSteps) {
-  if (!agentOn) return null;
-  const steps = Array.isArray(toolSteps) ? toolSteps : [];
-  if (!steps.length) return 'no_tool_calls';
-  if (steps.some(step => step && step.pendingConfirmation)) return 'pending';
-  if (steps.some(step => step && step.ok !== true)) return 'failed';
-  return 'executed';
-}
+// receiptStatusFor 已迁至 turn-runner。
 
 // W4：只在“长任务最终交付”或“回复退化成一条工具摘要”时替换成账本清单，
 // 普通进度轮仍由模型自由表达，避免每轮都刷一份长清单。
@@ -1746,170 +1743,22 @@ function scheduleMemoryExtraction(
   });
 }
 
-// 非 Agent 路径（本轮工具不可用）的模型约束：明确要求不要输出工具协议，
-// 否则视觉模型等不支持工具调用的轮次会把 <tool_call> 当正文发出来。
-const NO_TOOLS_NOTICE =
-  '【本轮工具不可用】本轮没有可调用的工具。不要在正文里输出 <tool_call>、DSML 或任何工具调用标记；需要工具才能完成的事，直接说明本轮做不了，或请用户切到支持工具的纯文字轮次再试。';
+// 非 Agent 路径的模型约束与回合编排已迁至 server/kernel/turn-runner.js：
+// NO_TOOLS_NOTICE / withNoToolsNotice / recordSentForContext / recordUsageForContext
+// / ensureMemoryWriteReceipt / ensureReadBackReceipt / reconcileAgentClaim
+// / emitContextTrace / receiptStatusFor 均从该模块导入，此处不再重复实现。
 
-function withNoToolsNotice(messages) {
-  if (!Array.isArray(messages) || !messages.length) return messages;
-  const index = messages.findIndex(
-    item => item && item.role === 'system' && typeof item.content === 'string'
-  );
-  if (index >= 0) {
-    if (messages[index].content.includes('【本轮工具不可用】')) return messages;
-    const copy = messages.slice();
-    copy[index] = {
-      ...copy[index],
-      content: `${copy[index].content}\n\n${NO_TOOLS_NOTICE}`,
-    };
-    return copy;
-  }
-  return [{ role: 'system', content: NO_TOOLS_NOTICE }, ...messages];
-}
+// 每次真正调用提供方之前的 sent 证据记录已迁至 turn-runner（recordSentForContext）。
 
-// 每次真正调用提供方之前记录 sent 证据：使用与 createChatCompletion 完全
-// 相同的 messages 数组；只记录标识/角色/数量，不记录正文。
-function recordSentForContext(ctx, { round = 1, messages = ctx.requestMessages, toolsCount = 0 } = {}) {
-  if (!ctx.contextTrace) return;
-  ctx.contextTrace.recordSent({
-    round,
-    messages,
-    contextIds: ctx.contextIds || [],
-    model: {
-      providerId: ctx.providerId,
-      modelId: ctx.modelId,
-      providerKind: monitoring.providerKind(),
-    },
-    toolsCount,
-  });
+// 记忆写入回执校验已迁至 turn-runner（ensureMemoryWriteReceipt）。
 
-  const list = Array.isArray(messages) ? messages : [];
-  const nonSystem = list.filter(message => message && message.role !== 'system').length;
-  monitoring.recordSent({
-    count: nonSystem + (Array.isArray(ctx.contextIds) ? ctx.contextIds.length : 0),
-    round,
-    toolsCount,
-    contextCount: Array.isArray(ctx.contextIds) ? ctx.contextIds.length : 0,
-    messageCount: list.length,
-  });
-}
+// 读回回执校验已迁至 turn-runner（ensureReadBackReceipt）。
 
-function ensureMemoryWriteReceipt(rawReply, ctx, toolSteps) {
-  const userText = ctx && ctx.userText ? String(ctx.userText) : '';
-  const explicitWrite =
-    detectExplicitMemoryIntent(userText) || detectMemoryCorrectionIntent(userText);
-  if (!explicitWrite || !claimGuard.detectMemorySuccessClaim(rawReply, { userText })) {
-    return rawReply;
-  }
-  const receipt =
-    Array.isArray(toolSteps) &&
-    toolSteps.find(step => step && step.name === 'memory_remember');
-  if (!receipt) {
-    console.warn(`[memory-claim-guard] session=${ctx.sessionId} receipt=missing`);
-    return '本轮未执行记忆写入，不能确认已更新。';
-  }
-  if (receipt.ok !== true) {
-    return '记忆写入失败，不能确认已更新。';
-  }
-  if (!claimGuard.toolSucceeded(receipt)) {
-    return '记忆更新已提交，等待用户确认；尚未生效。';
-  }
-  return rawReply;
-}
+// Provider 返回后的声明对账已迁至 turn-runner（reconcileAgentClaim）。
 
-function ensureReadBackReceipt(rawReply, ctx, toolSteps) {
-  if (!requiresReadBack(ctx && ctx.userText)) return rawReply;
-  if (hasReadBackReceipt(toolSteps, ctx && ctx.userText)) return rawReply;
-  if (/(?:无法|不能|没有|未|没|不支持|无权|不可用)/.test(String(rawReply || ''))) {
-    return rawReply;
-  }
-  console.warn(`[readback-guard] session=${ctx.sessionId} receipt=missing`);
-  return '本轮未调用读取/核对工具，无法确认实际内容。';
-}
+// Provider usage 记账与 Token 对账已迁至 turn-runner（recordUsageForContext）。
 
-// Provider 返回后立即对账：把真实 usage 写进 trace，并与本地估算输入 Token 比对。
-// 桩返回一律标 stub，不参与校准；没有 usage 就记 missing，不猜数字。
-async function reconcileAgentClaim({ ctx, rawReply, toolSteps, abortSignal, round }) {
-  return claimGuard.reconcileClaim({
-    reply: rawReply,
-    toolSteps,
-    userText: ctx.userText,
-    sessionId: ctx.sessionId,
-    retry: async correctionInstruction => {
-      const messages = [
-        ...ctx.requestMessages,
-        { role: 'assistant', content: rawReply },
-        { role: 'system', content: correctionInstruction },
-      ];
-      const retryRound = round + 1;
-      recordSentForContext(ctx, { round: retryRound, messages, toolsCount: 0 });
-      const completion = await createChatCompletion({
-        providerId: ctx.providerId,
-        modelId: ctx.modelId,
-        wantVision: ctx.useVision,
-        temperature: 0.2,
-        maxTokens: 8192,
-        timeout: 90000,
-        messages,
-        monitoringRound: retryRound,
-        signal: abortSignal,
-      });
-      recordUsageForContext(ctx, completion, retryRound);
-      const reply = completion.choices?.[0]?.message?.content;
-      return typeof reply === 'string' ? reply : '';
-    },
-  });
-}
-
-function recordUsageForContext(ctx, completion, round = 1) {
-  if (!ctx) return null;
-
-  const usage =
-    completion && completion.usage && typeof completion.usage === 'object'
-      ? completion.usage
-      : null;
-  const kind = monitoring.providerKind();
-  const estimatedInputTokens =
-    ctx.contextMeasurement && Number.isFinite(ctx.contextMeasurement.estimatedInputTokens)
-      ? ctx.contextMeasurement.estimatedInputTokens
-      : null;
-
-  if (ctx.contextTrace) {
-    ctx.contextTrace.recordProviderUsage({ round, usage, providerKind: kind });
-  }
-
-  // 真实 usage 到手才记账校准样本：估算口径是否偏小只能由 Provider 的
-  // prompt_tokens 说话，stub 与缺 usage 一律不入库。
-  if (
-    ctx.contextMeasurement &&
-    Number.isFinite(ctx.contextMeasurement.estimatedInputTokens) &&
-    usage &&
-    Number.isFinite(usage.prompt_tokens)
-  ) {
-    modelCalibration.observe({
-      providerId: ctx.providerId,
-      modelId: ctx.modelId,
-      providerKind: kind,
-      promptTokens: usage.prompt_tokens,
-      estimatedInputTokens: ctx.contextMeasurement.estimatedInputTokens,
-    });
-  }
-
-  return monitoring.recordTokenReconciliation({
-    estimatedInputTokens,
-    promptTokens: usage && Number.isFinite(usage.prompt_tokens) ? usage.prompt_tokens : null,
-    providerKind: kind,
-  });
-}
-
-// trace 只输出一次：成功、模型错误、工具路径共用同一个出口，避免重复行；
-// 失败路径也必须留下证据，不能只在成功时记录。
-function emitContextTrace(ctx) {
-  if (!ctx || !ctx.contextTrace || ctx.contextTraceEmitted) return;
-  console.error(`[context-trace] ${JSON.stringify(ctx.contextTrace.toJSON())}`);
-  ctx.contextTraceEmitted = true;
-}
+// trace 统一出口已迁至 turn-runner（emitContextTrace）。
 
 app.post('/chat', requireAuth, async (req, res) => {
   // 客户端提前断开时标记，避免回复落盘成"幽灵消息"（用户没收到却已入库）；
@@ -1939,214 +1788,31 @@ app.post('/chat', requireAuth, async (req, res) => {
       return res.status(status).json(body);
     }
 
-    const { ctx } = prepared;
+    // 前置：路由记账 + Agent 三重门控 + 编排协议注入（与 /chat/stream 共用）。
+    const turn = prepareTurn(prepared.ctx, { path: 'chat' });
+    const { ctx, agentGate, agentOn } = turn;
     ctxForTrace = ctx;
 
-    monitoring.recordModelRoute({
-      requested: ctx.modelRoute.requested,
-      actual: ctx.modelRoute.actual,
-      auto: ctx.modelRoute.auto,
-      reason: ctx.modelRoute.reason,
+    // 执行：Agent 工具循环或直答模型调用（与 /chat/stream 共用）。
+    const outcome = await executeTurn(turn, {
+      isClientGone: () => clientGone,
+      abortSignal: disconnect.signal,
+      // /chat 的既有语义：拿不到 completion 直接抛错，而不是静默返回空回复。
+      requireCompletion: true,
     });
 
-    // 真实 API 调用流水：每次消耗密钥都在日志留痕，便于与服务商控制台
-    // 用量对账、排查意外调用来源。纯日志，不影响逻辑，绝不含密钥本身。
-    console.log(
-      `[AI call] main-reply session=${ctx.sessionId} at=${new Date().toISOString()}` +
-        ` provider=${ctx.providerId} model=${ctx.modelId}` +
-        ` attachments=${ctx.attachments.length}`
-    );
+    const toolSteps = outcome.toolSteps;
+    lastAgentRounds = outcome.rounds;
+    lastAgentToolCount = Array.isArray(toolSteps) ? toolSteps.length : 0;
 
-    // Agent 工具调用（V1）三重门控，全部在后端强制执行：
-    // ① 紧急开关 BLUEBIRD_AGENT_TOOLS=1（默认关，每请求重读）；
-    // ② 模型显式声明支持 Tool Calling（supportsTools，未知一律 false）；
-    // ③ 策略允许的工具清单非空。
-    // 2026-11-23：V4.1 Flash 实测同时支持视觉与工具，带图不再关闭工具。
-    // 任一不满足都走下方原路径，行为与改造前逐字节一致。
-    noteSwitchObservation();
-    const agentSwitchOn = agentToolsEnabled();
-    const agentToolsSupported = supportsTools(ctx.providerId, ctx.modelId);
-    const agentGate = evaluateAgentGate({
-      switchOn: agentSwitchOn,
-      toolsSupported: agentToolsSupported,
-      hasNewImage: ctx.hasNewImage,
-      policyMode: ctx.agentPolicy.mode,
-      policyToolCount: listToolSpecs(ctx.agentPolicy).length,
-    });
-    const agentOn = agentGate.allowed;
-
-    // 轮 4：编排开关开启时给模型追加计划块协议。
-    const orchestrationAppendix = agentOn
-      ? orchestrationPromptAppendix(ctx.agentPolicy)
-      : null;
-    if (orchestrationAppendix) {
-      ctx.requestMessages = withOrchestrationAppendix(ctx.requestMessages, orchestrationAppendix);
-    }
-
-    if (ctx.contextTrace) {
-      ctx.contextTrace.recordPolicy(ctx.agentPolicy, ctx.agentPolicyMeta, agentGate);
-    }
-    monitoring.recordAgentGate({
-      path: 'chat',
-      switchOn: agentSwitchOn,
-      toolsSupported: agentToolsSupported,
-      hasNewImage: ctx.hasNewImage,
-      includeHistoryImages: ctx.includeHistoryImages,
-      useVision: ctx.useVision,
-      reason: agentGate.reason,
-      allowed: agentOn,
-    });
-
-    // 只记录判定元数据：模型、开关、能力、新图/历史图、原因、是否放行。
-    // 不记录用户消息、附件内容、工具参数或记忆正文。
-    console.log(
-      `[agent-gate] path=chat provider=${ctx.providerId} model=${ctx.modelId}` +
-        ` switch=${agentSwitchOn} toolsCapability=${agentToolsSupported}` +
-        ` hasNewImage=${ctx.hasNewImage} includeHistoryImages=${ctx.includeHistoryImages}` +
-        ` hasImage=${ctx.useVision} reason=${agentGate.reason} allowed=${agentOn}` +
-        ` policyMode=${ctx.agentPolicy.mode} policyRevision=${ctx.agentPolicyMeta.revision}`
-    );
-
-    if (agentOn) {
-      console.log(
-        `[agent] tools enabled session=${ctx.sessionId} provider=${ctx.providerId}` +
-          ` model=${ctx.modelId}`
-      );
-    }
-
-    let completion;
-    let rawReply;
-    let toolSteps = null;
-    let agentOutcome = null;
-    let agentReachedMaxRounds = false;
-    // 轮 4（Orchestrator）：编排回执（agent 分支外声明，直答路径恒为 null）。
-    let orchestrationMeta = null;
-
-    if (agentOn) {
-      const outcome = await runAgentTurn({
-        providerId: ctx.providerId,
-        modelId: ctx.modelId,
-        sessionId: ctx.sessionId,
-        userId: ctx.userId,
-        userText: ctx.userText,
-        userMessageId: ctx.userMessageId,
-        getTask: getAgentTask,
-        temperature: 0.8,
-        maxTokens: 8192,
-        timeout: 90000,
-        isClientGone: () => clientGone,
-        abortSignal: disconnect.signal,
-        messages: ctx.requestMessages,
-        policy: ctx.agentPolicy,
-        forcedToolNames: ctx.ledgerForcedTools || [],
-        onRequest: requestMeta => recordSentForContext(ctx, requestMeta),
-      });
-
-      agentOutcome = outcome;
-      completion = outcome.completion;
-      rawReply = outcome.rawReply;
-      toolSteps = outcome.toolSteps.length ? outcome.toolSteps : null;
-      agentReachedMaxRounds = outcome.reachedMaxRounds === true;
-      lastAgentRounds = outcome.rounds;
-      lastAgentToolCount = outcome.toolSteps.length;
-
-      console.log(
-        `[agent] finished session=${ctx.sessionId} rounds=${outcome.rounds}` +
-          ` tools=${outcome.toolSteps.length}` +
-          ` stop=${outcome.stopReason || 'none'}`
-      );
-
-      // 轮 4（Orchestrator）：主聊天编排接线——开关开启且回复携带计划块时，
-      // 剥块 → 服务端编译 → 编排派发（父会话 = 当前聊天会话）；编译失败降级直答。
-      // 开关关闭或无块：零行为差异。（变量在 agent 分支外声明，供响应块引用）
-      {
-        const wired = orchestrationChat.wireOrchestration({
-          policy: ctx.agentPolicy,
-          reply: rawReply,
-          userText: ctx.userText,
-          userId: ctx.userId,
-          sessionId: ctx.sessionId,
-        });
-        rawReply = wired.reply;
-        orchestrationMeta = wired.orchestration;
-        if (
-          wired.reason !== 'dispatched' &&
-          wired.reason !== 'no_block' &&
-          wired.reason !== 'disabled'
-        ) {
-          console.warn(
-            `[orchestration-chat] not dispatched session=${ctx.sessionId} reason=${wired.reason}`
-          );
-        }
-      }
-
-      // W2：Claim Guard 对零工具轮也生效；有工具时最多无工具重生成一次，
-      // 绝不重跑工具。
-      {
-        const reconciled = await reconcileAgentClaim({
-          ctx,
-          rawReply,
-          toolSteps: Array.isArray(toolSteps) ? toolSteps : [],
-          abortSignal: disconnect.signal,
-          round: outcome.rounds || 1,
-        });
-        rawReply = reconciled.reply;
-        if (reconciled.retried) lastAgentRounds += 1;
-      }
-
-      // Context Engine trace 收尾：把真实工具调用结果写入 trace（结构化、可测试验证）
-      if (ctx.contextTrace) {
-        for (const step of outcome.toolSteps) {
-          ctx.contextTrace.recordTool({
-            name: step.name,
-            ok: step.ok,
-            code: step.code,
-            summary: step.summary,
-            durationMs: step.durationMs,
-          });
-        }
-        // Provider 真实 usage 必须在 emitContextTrace 之前写入，否则 trace 里没有。
-        recordUsageForContext(ctx, completion, outcome.rounds || 1);
-        ctx.contextTrace.recordAgent(outcome);
-        emitContextTrace(ctx);
-      }
-
-      if (!completion) {
-        // 客户端在首轮模型调用前就已断开：没有任何可收尾内容
-        throw new Error('模型没有返回有效内容');
-      }
-    } else {
-      // 工具本轮不可用：明确告诉模型不要输出工具协议文本。
-      // trace 必须记录真正发出去的那份 messages，否则内容指纹对不上。
-      const outgoingMessages = withNoToolsNotice(ctx.requestMessages);
-      recordSentForContext(ctx, { messages: outgoingMessages });
-      completion = await createChatCompletion({
-        providerId: ctx.providerId,
-        modelId: ctx.modelId,
-        wantVision: ctx.useVision,
-        temperature: 0.8,
-        maxTokens: 8192,
-        timeout: 90000,
-        messages: outgoingMessages,
-        // 客户端断开时中止上游调用，不让模型把额度耗在没人要的回复上
-        signal: disconnect.signal,
-      });
-
-      rawReply = completion.choices?.[0]?.message?.content;
-      recordUsageForContext(ctx, completion, 1);
-    }
-
-    if (!rawReply && agentOn && agentOutcome && agentOutcome.stopReason) {
-      rawReply = agentStopReply(agentOutcome.stopReason);
-    }
+    let rawReply = outcome.rawReply;
 
     if (typeof rawReply !== 'string' || !rawReply.trim()) {
       throw new ModelCallError('empty_response', '模型没有返回有效内容');
     }
 
-    rawReply = auditChatReply(rawReply, ctx, toolSteps);
-    rawReply = ensureMemoryWriteReceipt(rawReply, ctx, toolSteps);
-    rawReply = ensureReadBackReceipt(rawReply, ctx, toolSteps);
+    // 交付前三道服务端校验：工具审计 → 记忆写入回执 → 读回回执。
+    rawReply = sanitizeReply(ctx, rawReply, toolSteps);
 
     const result = completeChatTurn({
       ctx,
@@ -2163,12 +1829,12 @@ app.post('/chat', requireAuth, async (req, res) => {
     monitoring.recordTask({
       status: clientGone
         ? 'cancelled'
-        : agentReachedMaxRounds
+        : outcome.agentReachedMaxRounds
           ? 'partial_success'
           : 'success',
       termination: clientGone
         ? 'client_closed'
-        : agentReachedMaxRounds
+        : outcome.agentReachedMaxRounds
           ? 'max_rounds'
           : 'model_end',
       durationMs: Date.now() - userMessageReceivedAt,
@@ -2201,14 +1867,14 @@ app.post('/chat', requireAuth, async (req, res) => {
       // 例如 DeepSeek 对 deepseek-chat 也回显 deepseek-flash，不能用来判断切换）。
       model: ctx.modelId,
       providerId: ctx.providerId,
-      upstreamModel: typeof completion.model === 'string' ? completion.model : null,
+      upstreamModel: outcome.upstreamModel,
       // 结构化路由结果：requested / actual / auto / reason，与流式 done 语义一致
       modelRoute: ctx.modelRoute,
       sessionId: ctx.sessionId,
       // 新图触发了 Agent 工具互斥时给用户的提示（不落盘、不进历史）
       ...(agentGate.notice ? { agentNotice: agentGate.notice } : {}),
       // 轮 4（Orchestrator）：编排回执（additive；未派发时缺省不出现该键）
-      ...(orchestrationMeta ? { orchestration: orchestrationMeta } : {}),
+      ...(turn.orchestrationMeta ? { orchestration: turn.orchestrationMeta } : {}),
       // 记忆编排状态（阶段3 可观测性，additive）：标准契约状态 ok/empty/degraded/failed
       memoryState: ctx.contextMemoryState,
       memoryStatus: ctx.contextMemoryStatus,
@@ -2335,15 +2001,19 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
     return res.status(status).json(body);
   }
 
-  const { ctx } = prepared;
+  // 前置：路由记账 + Agent 三重门控 + 编排协议注入（与 /chat 共用）。
+  // 放在 SSE 开流之前：门控或配置异常时仍能返回 JSON 错误，而不是半截流。
+  const turn = prepareTurn(prepared.ctx, { path: 'stream' });
+  const { ctx, agentGate, agentOn } = turn;
   ctxForTrace = ctx;
 
-  monitoring.recordModelRoute({
-    requested: ctx.modelRoute.requested,
-    actual: ctx.modelRoute.actual,
-    auto: ctx.modelRoute.auto,
-    reason: ctx.modelRoute.reason,
-  });
+  // 需要服务端后置核对的意图（读回 / 记忆写入 / 显式委派）一律先缓冲：
+  // 这类回复的最终文本可能被整体改写，先把未验证内容发给用户再改口没有意义。
+  const deferVerifiedDelta =
+    requiresReadBack(ctx.userText) ||
+    detectExplicitMemoryIntent(ctx.userText) ||
+    detectMemoryCorrectionIntent(ctx.userText) ||
+    requiresDelegation(ctx.userText);
 
   const sseStartedAt = Date.now();
   let sseFirstTokenAt = null;
@@ -2415,11 +2085,6 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
     sessionId: ctx.sessionId,
   });
 
-  console.log(
-    `[AI call] main-reply session=${ctx.sessionId} (stream) at=${new Date().toISOString()}` +
-      ` provider=${ctx.providerId} model=${ctx.modelId}` +
-      ` attachments=${ctx.attachments.length}`
-  );
 
   let rawReply = '';
   // 轮 4（Orchestrator）：编排回执元数据（done 事件 additive 字段）。
@@ -2443,237 +2108,41 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
   };
   let streamError = null;
 
-  // Agent 工具调用（V1）：与 /chat 完全相同的三重门控（开关 / 模型能力 /
-  // 策略工具清单），全部后端强制。工具轮以非流式执行，经 tool_start / tool_end
-  // 事件向客户端反馈进度；最终文本仍走 stripper → delta → done，
-  // 不新增也不改变既有事件格式（旧客户端忽略新 type 即可）。
-  noteSwitchObservation();
-  const agentSwitchOn = agentToolsEnabled();
-  const agentToolsSupported = supportsTools(ctx.providerId, ctx.modelId);
-  const agentGate = evaluateAgentGate({
-    switchOn: agentSwitchOn,
-    toolsSupported: agentToolsSupported,
-    hasNewImage: ctx.hasNewImage,
-    policyMode: ctx.agentPolicy.mode,
-    policyToolCount: listToolSpecs(ctx.agentPolicy).length,
-  });
-  const agentOn = agentGate.allowed;
-  // 需要服务端后置核对的意图（读回 / 记忆写入 / 显式委派）一律先缓冲：
-  // 这类回复的最终文本可能被整体改写，先把未验证内容发给用户再改口没有意义。
-  const deferVerifiedDelta =
-    requiresReadBack(ctx.userText) ||
-    detectExplicitMemoryIntent(ctx.userText) ||
-    detectMemoryCorrectionIntent(ctx.userText) ||
-    requiresDelegation(ctx.userText);
-
-  if (ctx.contextTrace) {
-    ctx.contextTrace.recordPolicy(ctx.agentPolicy, ctx.agentPolicyMeta, agentGate);
-  }
-  monitoring.recordAgentGate({
-    path: 'stream',
-    switchOn: agentSwitchOn,
-    toolsSupported: agentToolsSupported,
-    hasNewImage: ctx.hasNewImage,
-    includeHistoryImages: ctx.includeHistoryImages,
-    useVision: ctx.useVision,
-    reason: agentGate.reason,
-    allowed: agentOn,
-  });
-
-  // 只记录判定元数据：模型、开关、能力、新图/历史图、原因、是否放行。
-  // 不记录用户消息、附件内容、工具参数或记忆正文。
-  console.log(
-    `[agent-gate] path=stream provider=${ctx.providerId} model=${ctx.modelId}` +
-      ` switch=${agentSwitchOn} toolsCapability=${agentToolsSupported}` +
-      ` hasNewImage=${ctx.hasNewImage} includeHistoryImages=${ctx.includeHistoryImages}` +
-      ` hasImage=${ctx.useVision} reason=${agentGate.reason} allowed=${agentOn}` +
-      ` policyMode=${ctx.agentPolicy.mode} policyRevision=${ctx.agentPolicyMeta.revision}`
-  );
-
-  if (agentOn) {
-    console.log(
-      `[agent] tools enabled (stream) session=${ctx.sessionId}` +
-        ` provider=${ctx.providerId} model=${ctx.modelId}`
-    );
-  }
-
-  // 轮 4：编排开关开启时给模型追加计划块协议（与 /chat 同一协议）。
-  const orchestrationAppendix =
-    agentOn ? orchestrationPromptAppendix(ctx.agentPolicy) : null;
-  if (orchestrationAppendix) {
-    ctx.requestMessages = withOrchestrationAppendix(ctx.requestMessages, orchestrationAppendix);
-  }
-
   try {
-    if (agentOn) {
-      const outcome = await runAgentTurn({
-        providerId: ctx.providerId,
-        modelId: ctx.modelId,
-        sessionId: ctx.sessionId,
-        userId: ctx.userId,
-        userText: ctx.userText,
-        userMessageId: ctx.userMessageId,
-        getTask: getAgentTask,
-        temperature: 0.8,
-        maxTokens: 8192,
-        timeout: 90000,
-        isClientGone: () => clientGone,
-        abortSignal: disconnect.signal,
-        // 最终正文轮走真实 token 流；需要核对的意图仍整段缓冲（见 deferVerifiedDelta）。
-        stream: !deferVerifiedDelta,
-        onDelta: text => {
-          const emit = stripper.push(text);
-          if (emit) {
-            bodyStreamedLive = true;
-            sendEvent({ type: 'delta', content: emit });
-          }
-        },
-        onToolEvent: event => {
-          sendEvent(event);
-        },
-        messages: ctx.requestMessages,
-        policy: ctx.agentPolicy,
-        forcedToolNames: ctx.ledgerForcedTools || [],
-        onRequest: requestMeta => recordSentForContext(ctx, requestMeta),
-      });
-
-      if (outcome.completion) {
-        rawReply = outcome.rawReply;
-        if (!rawReply && outcome.stopReason) {
-          rawReply = agentStopReply(outcome.stopReason);
+    const outcome = await executeTurn(turn, {
+      isClientGone: () => clientGone,
+      abortSignal: disconnect.signal,
+      stream: true,
+      agentStream: !deferVerifiedDelta,
+      // Agent 末轮增量：原样转发；发送失败不提前终止（与迁移前一致）。
+      onDelta: text => {
+        const emit = stripper.push(text);
+        if (emit) {
+          bodyStreamedLive = true;
+          sendEvent({ type: 'delta', content: emit });
         }
-        // model 语义与 /chat 一致：始终是本系统实际下发的 ctx.modelId；
-        // 供应商回显只写入 upstreamModel，绝不覆盖 model。
-        upstreamModel =
-          typeof outcome.completion.model === 'string'
-            ? outcome.completion.model
-            : null;
-        toolSteps = outcome.toolSteps.length ? outcome.toolSteps : null;
-        lastAgentRounds = outcome.rounds;
-        lastAgentToolCount = outcome.toolSteps.length;
-        agentReachedMaxRounds = outcome.reachedMaxRounds === true;
-
-        console.log(
-          `[agent] finished (stream) session=${ctx.sessionId}` +
-            ` rounds=${outcome.rounds} tools=${outcome.toolSteps.length}` +
-            ` stop=${outcome.stopReason || 'none'}`
-        );
-
-        // Context Engine trace 收尾（stream 路由）：写入真实工具调用结果
-        if (ctx.contextTrace) {
-          for (const step of outcome.toolSteps) {
-            ctx.contextTrace.recordTool({
-              name: step.name,
-              ok: step.ok,
-              code: step.code,
-              summary: step.summary,
-              durationMs: step.durationMs,
-            });
-          }
-          recordUsageForContext(ctx, outcome.completion, outcome.rounds || 1);
-          ctx.contextTrace.recordAgent(outcome);
-          emitContextTrace(ctx);
-        }
-
-        // 轮 4（Orchestrator）：与 /chat 同一编排接线（stream 侧剥块 + 回执）。
-        let orchestrationMeta = null;
-        {
-          const wired = orchestrationChat.wireOrchestration({
-            policy: ctx.agentPolicy,
-            reply: rawReply,
-            userText: ctx.userText,
-            userId: ctx.userId,
-            sessionId: ctx.sessionId,
-          });
-          rawReply = wired.reply;
-          orchestrationMeta = wired.orchestration;
-          if (
-            wired.reason !== 'dispatched' &&
-            wired.reason !== 'no_block' &&
-            wired.reason !== 'disabled'
-          ) {
-            console.warn(
-              `[orchestration-chat] not dispatched (stream) session=${ctx.sessionId} reason=${wired.reason}`
-            );
-          }
-        }
-
-        // 编排块处理会改写最终回复，因此核对必须位于编排之后、delta 之前。
-        // W2：零工具轮也要核对完成声明；有工具时最多无工具重生成一次。
-        {
-          const reconciled = await reconcileAgentClaim({
-            ctx,
-            rawReply,
-            toolSteps: Array.isArray(toolSteps) ? toolSteps : [],
-            abortSignal: disconnect.signal,
-            round: outcome.rounds || 1,
-          });
-          rawReply = reconciled.reply;
-          if (reconciled.retried) lastAgentRounds += 1;
-        }
-
-        // 实时模式已在 onDelta 里逐片下发；缓冲模式由核对完成后的统一分支下发，
-        // 这里都不提前推正文，避免把未核对的内容交给客户端。
-        streamOrchestrationMeta = orchestrationMeta;
-      }
-    } else {
-      // 工具本轮不可用：明确告诉模型不要输出工具协议文本。
-      // trace 必须记录真正发出去的那份 messages，否则内容指纹对不上。
-      const outgoingMessages = withNoToolsNotice(ctx.requestMessages);
-      recordSentForContext(ctx, { messages: outgoingMessages });
-      const stream = await createChatCompletion({
-        providerId: ctx.providerId,
-        modelId: ctx.modelId,
-        wantVision: ctx.useVision,
-        temperature: 0.8,
-        maxTokens: 8192,
-        timeout: 90000,
-        signal: disconnect.signal,
-        stream: true,
-        messages: outgoingMessages,
-      });
-
-      // 流式 usage 由供应商在末帧给出（不保证存在）：拿到就记，拿不到记 missing。
-      let streamUsage = null;
-
-      for await (const chunk of stream) {
-        // 客户端已断开：中止上游流，不落盘，避免幽灵消息
-        if (clientGone) {
-          try {
-            if (stream.controller) stream.controller.abort();
-          } catch (_) {
-            /* 中止失败不影响主流程 */
-          }
-          break;
-        }
-
-        if (chunk && typeof chunk.model === 'string') upstreamModel = chunk.model;
-        if (chunk && chunk.usage && typeof chunk.usage === 'object') {
-          streamUsage = chunk.usage;
-        }
-
-        const delta =
-          chunk &&
-          chunk.choices &&
-          chunk.choices[0] &&
-          chunk.choices[0].delta &&
-          typeof chunk.choices[0].delta.content === 'string'
-            ? chunk.choices[0].delta.content
-            : '';
-
-        if (!delta) continue;
-
-        rawReply += delta;
-
-        const emit = stripper.push(delta);
+      },
+      onToolEvent: event => {
+        sendEvent(event);
+      },
+      // 直答增量：发送失败即停止消费（与迁移前一致）。
+      onModelDelta: text => {
+        const emit = stripper.push(text);
         if (emit && !deferVerifiedDelta) {
           bodyStreamedLive = true;
-          if (!sendEvent({ type: 'delta', content: emit })) break;
+          if (!sendEvent({ type: 'delta', content: emit })) return false;
         }
-      }
+        return true;
+      },
+    });
 
-      recordUsageForContext(ctx, { usage: streamUsage }, 1);
-    }
+    rawReply = outcome.rawReply;
+    toolSteps = outcome.toolSteps;
+    agentReachedMaxRounds = outcome.agentReachedMaxRounds;
+    lastAgentRounds = outcome.rounds;
+    lastAgentToolCount = Array.isArray(toolSteps) ? toolSteps.length : 0;
+    upstreamModel = outcome.upstreamModel;
+    streamOrchestrationMeta = turn.orchestrationMeta || null;
   } catch (error) {
     streamError = error;
   }
@@ -2756,9 +2225,8 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
   // 缓冲里剩余的非标签内容放行（若有半截标签说明模型输出截断，
   // done 事件的权威文本仍由 stripMoodTags 全量清洗兜底）
   const beforeClaimCheck = rawReply;
-  rawReply = auditChatReply(rawReply, ctx, toolSteps);
-  rawReply = ensureMemoryWriteReceipt(rawReply, ctx, toolSteps);
-  rawReply = ensureReadBackReceipt(rawReply, ctx, toolSteps);
+  // 交付前三道服务端校验：工具审计 → 记忆写入回执 → 读回回执。
+  rawReply = sanitizeReply(ctx, rawReply, toolSteps);
   if (rawReply !== beforeClaimCheck && bodyStreamedLive) {
     // 校验说明是服务端追加的纯文本，直接作为末段 delta 让用户当场看到；
     // 已实时下发过正文时，只有「追加」这一种形状能安全地补 delta——整段改写
