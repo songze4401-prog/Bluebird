@@ -36,6 +36,9 @@ function makeSource(): V9ModelSource {
     async remove(providerId) {
       calls.push(`remove:${providerId}`);
     },
+    async removeModel(providerId, modelId) {
+      calls.push(`removeModel:${providerId}/${modelId}`);
+    },
     async add(input) {
       calls.push(`add:${input.modelId}:${input.baseUrl}`);
       return { providerId: 'p2' };
@@ -73,7 +76,7 @@ test('自定义模型：测试按钮真调 add + test，保存真调 setDefault'
   expect(calls).toContain('setDefault:p2/kimi-k3');
 });
 
-test('模型列表：点选真调 setDefault，删除真调 remove', async () => {
+test('模型列表：点选真调 setDefault，删除真调 removeModel', async () => {
   const utils = await wrap(<ModelPage onBack={() => {}} onCustom={() => {}} modelSource={makeSource()} />);
   await act(async () => {});
 
@@ -86,5 +89,23 @@ test('模型列表：点选真调 setDefault，删除真调 remove', async () =>
   await act(async () => {
     await fireEvent.press(utils.getByTestId('settings:model-delete:kimi-k3'));
   });
-  expect(calls).toContain('remove:p1');
+  expect(calls).toContain('removeModel:p1/kimi-k3');
+});
+
+
+test('内置与 mock 模型不显示删除入口', async () => {
+  const source: V9ModelSource = {
+    ...makeSource(),
+    async list() {
+      return [
+        { id: 'deepseek-chat', name: 'DeepSeek Chat', description: '', providerId: 'deepseek' },
+        { id: 'local-mock', name: 'Local Mock', description: '' },
+      ];
+    },
+  };
+  const utils = await wrap(<ModelPage onBack={() => {}} onCustom={() => {}} modelSource={source} />);
+  await act(async () => {});
+
+  expect(utils.queryByTestId('settings:model-menu-button:deepseek-chat')).toBeNull();
+  expect(utils.queryByTestId('settings:model-menu-button:local-mock')).toBeNull();
 });

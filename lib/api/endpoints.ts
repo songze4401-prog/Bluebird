@@ -105,6 +105,8 @@ export const API_PATHS = {
   modelProviders: '/model-providers',
   modelProvider: (id: string) =>
     `/model-providers/${encodeURIComponent(id)}`,
+  modelProviderModel: (providerId: string, modelId: string) =>
+    `/model-providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}`,
   modelProviderTest: (id: string) =>
     `/model-providers/${encodeURIComponent(id)}/test`,
   modelProviderEnabled: (id: string) =>

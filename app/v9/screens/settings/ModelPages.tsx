@@ -7,6 +7,8 @@ import { V9_MODELS, V9_SUPPLIERS, V9_SUPPLIER_MODELS, type V9Model } from '../..
 import { useV9 } from '../../V9Provider';
 import type { V9ModelSource } from '../../backend/types';
 
+const BUILTIN_PROVIDER_ID = 'deepseek';
+
 export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => void; onCustom: () => void; modelSource?: V9ModelSource }) {
   const { colors, showToast } = useV9();
   const [models, setModels] = useState<V9Model[]>(V9_MODELS);
@@ -14,17 +16,26 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
   const [menuId, setMenuId] = useState<string | null>(null);
 
   // 注入真实数据源时异步加载；失败或未注入时保持冻结的 mock 值。
+  function applyLoaded(live: V9Model[], def: { providerId: string; modelId: string } | null) {
+    setModels(live.length > 0 ? live : V9_MODELS);
+    if (def) setSelectedId(def.modelId);
+    else {
+      const current = live.find((model) => model.isDefault);
+      if (current) setSelectedId(current.id);
+    }
+  }
+
+  async function reload() {
+    if (!modelSource) return;
+    const [live, def] = await Promise.all([modelSource.list(), modelSource.getDefault()]);
+    applyLoaded(live, def);
+  }
+
   useEffect(() => {
     if (!modelSource) return;
     let cancelled = false;
     Promise.all([modelSource.list(), modelSource.getDefault()]).then(([live, def]) => {
-      if (cancelled) return;
-      if (live.length > 0) setModels(live);
-      if (def) setSelectedId(def.modelId);
-      else {
-        const current = live.find((model) => model.isDefault);
-        if (current) setSelectedId(current.id);
-      }
+      if (!cancelled) applyLoaded(live, def);
     }).catch(() => {
       // 真实数据不可用时静默回退到 mock，不影响冻结验收。
     });
@@ -43,21 +54,28 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
   }
 
   async function deleteModel(model: V9Model) {
-    const id = model.id;
     setMenuId(null);
-    if (modelSource && model.providerId) {
-      // 内置服务商不允许删除，服务端会拒绝。
-      try {
-        await modelSource.remove(model.providerId);
-      } catch (error) {
-        showToast(error instanceof Error ? error.message : '删除失败');
-        return;
-      }
+    // 没有真实数据源时是冻结演示模式：只做本地移除，供 UI 验收使用。
+    if (!modelSource) {
+      const remaining = models.filter((item) => item.id !== model.id);
+      setModels(remaining);
+      if (selectedId === model.id) setSelectedId(remaining[0]?.id ?? '');
+      showToast('模型已删除');
+      return;
     }
-    const remaining = models.filter((item) => item.id !== id);
-    setModels(remaining);
-    if (selectedId === id) setSelectedId(remaining[0]?.id ?? '');
-    showToast('模型已删除');
+    if (!model.providerId || model.providerId === BUILTIN_PROVIDER_ID) return;
+    try {
+      await modelSource.removeModel(model.providerId, model.id);
+      await reload();
+      showToast('模型已删除');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '删除失败');
+    }
+  }
+
+  function canDelete(model: V9Model) {
+    // 真实数据源下内置模型不可删；演示模式保留本地删除入口。
+    return Boolean(!modelSource || (model.providerId && model.providerId !== BUILTIN_PROVIDER_ID));
   }
 
   return (
@@ -82,10 +100,12 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
               </View>
               {selectedId === model.id && <V9Icon name="check" size={18} color={colors.ink} />}
             </Pressable>
-            <Pressable testID={`settings:model-menu-button:${model.id}`} accessibilityRole="button" accessibilityLabel="模型更多操作" onPress={() => setMenuId((current) => current === model.id ? null : model.id)} style={styles.more}>
-              <V9Icon name="menu-lines" size={20} color={colors.ink} />
-            </Pressable>
-            {menuId === model.id && (
+            {canDelete(model) && (
+              <Pressable testID={`settings:model-menu-button:${model.id}`} accessibilityRole="button" accessibilityLabel="模型更多操作" onPress={() => setMenuId((current) => current === model.id ? null : model.id)} style={styles.more}>
+                <V9Icon name="menu-lines" size={20} color={colors.ink} />
+              </Pressable>
+            )}
+            {canDelete(model) && menuId === model.id && (
               <Pressable testID={`settings:model-delete:${model.id}`} accessibilityRole="button" onPress={() => deleteModel(model)} style={styles.popover}>
                 <View style={styles.deleteWarn}><Text style={styles.deleteWarnText}>!</Text></View>
                 <Text style={styles.deleteText}>删除模型</Text>

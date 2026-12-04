@@ -25,6 +25,8 @@ export interface V9ModelSource {
   setDefault(providerId: string, modelId: string): Promise<void>;
   /** 删除服务商（连同其下所有模型）。 */
   remove(providerId: string): Promise<void>;
+  /** 删除某个服务商下的单个模型（内置/默认模型由服务端拒绝）。 */
+  removeModel(providerId: string, modelId: string): Promise<void>;
   /** 新增 OpenAI 兼容服务商，返回新建条目的 providerId 供后续测试/设默认。 */
   add(input: {
     name: string;
