@@ -415,6 +415,9 @@ function findPendingCandidateForPromotion(
       item.pendingReason === 'low_confidence_candidate' ||
       item.pendingReason === 'model_inference_requires_confirmation' ||
       item.pendingReason === 'user_hedged_requires_confirmation' ||
+      // 模型工具因「缺少用户保存意图」落下的待确认候选：后续用户明确要求
+      // 记住同一件事时，可被同来源（agent_observed）候选重新命中并晋升。
+      item.pendingReason === 'user_save_intent_required' ||
       (item.pendingReason === 'single_preference_candidate' &&
         policyMode === 'strict' &&
         candidate.category === CATEGORY.LONG_TERM_PREFERENCE);
@@ -753,12 +756,27 @@ async function applyCandidate(raw, options = {}) {
           .map(contribution => contribution && contribution.sessionId)
           .filter(Boolean)
       );
+      // C 方案：模型工具写入在「当前用户消息明确要求保存」且「正文确实接地」
+      // 时，也允许把匹配的待确认候选晋升为确定记忆。三项全部来自服务端在
+      // normalizeCandidate 里从可信 userText 派生的字段，不采信模型自报。
+      // 改写/合并已有记忆（mutation pending）不在 eligibleReason 内，仍需确认。
+      const explicitAgentConfirmation =
+        candidate.sourceType === 'agent' &&
+        candidate.provenance === PROVENANCE.AGENT_OBSERVED &&
+        candidate.intent === 'explicit' &&
+        candidate.explicitMemoryIntent === true &&
+        candidate.contentGrounded === true &&
+        Number(candidate.confidence) >= 0.85;
       const promote =
-        candidate.provenance === PROVENANCE.USER_ASSERTED &&
+        (candidate.provenance === PROVENANCE.USER_ASSERTED ||
+          explicitAgentConfirmation) &&
         finalDecision.decision !== DECISION.NEEDS_CONFIRMATION &&
         (candidate.persistentIntent === true ||
           sessions.size >= 2 ||
           finalDecision.decision === DECISION.CREATE);
+      const promoteReason = explicitAgentConfirmation
+        ? 'explicit_user_confirmation'
+        : 'repeated_independent_evidence';
       const pendingReason =
         finalDecision.reason === 'single_preference_candidate'
           ? finalDecision.reason
@@ -773,6 +791,9 @@ async function applyCandidate(raw, options = {}) {
         candidate.provenance === PROVENANCE.USER_ASSERTED &&
         sessions.size >= 2
           ? { consistency: 1, promotion: 'independent_support' }
+          : {}),
+        ...(promote && explicitAgentConfirmation
+          ? { promotion: 'explicit_user_confirmation' }
           : {}),
       };
 
@@ -793,9 +814,7 @@ async function applyCandidate(raw, options = {}) {
         status: promote ? STATUS_ACTIVE : STATUS_PENDING,
         lastDecision: record(
           promote ? 'reinforce' : 'needs_confirmation',
-          promote
-            ? 'repeated_independent_evidence'
-            : pendingReason
+          promote ? promoteReason : pendingReason
         ),
       };
 
