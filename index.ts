@@ -16,6 +16,7 @@ import { parseChatReply } from './app/v9/backend/chat-reply';
 import type { V9Memory, V9MemoryStatus, V9MemoryType, V9Model } from './app/v9/data/settings-mock';
 import type { V9ChatMessage, V9ChatRole } from './app/v9/data/chat-mock';
 import { apiFetch, API_BASE } from './lib/api/client';
+import { API_TOKEN } from './lib/constants';
 import { API_PATHS } from './lib/api/endpoints';
 import {
   deleteWorkspaceFile,
@@ -476,8 +477,13 @@ function createVoiceSource(): V9VoiceSource | undefined {
         code?: string;
       };
     },
-    audioUri(path) {
-      return `${API_BASE}${path}`;
+    audioSource(path) {
+      // /voice/audio 和聊天接口一样受全局 Bearer 鉴权；原生播放器不会自动
+      // 带 token，必须把 Authorization 放进音频源，否则会静默 401。
+      return {
+        uri: `${API_BASE}${path}`,
+        headers: { Authorization: `Bearer ${API_TOKEN}` },
+      };
     },
   };
 }

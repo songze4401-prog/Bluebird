@@ -1,19 +1,20 @@
 import React, { useEffect, useRef } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import type { AudioSource } from 'expo-audio';
 
 import { useV9 } from '../../V9Provider';
 import { useVoicePlayer, useVoicePlayerStatus } from '../voice/useVoicePlayer';
 
 /** 社交 App 风格的语音条：时长、播放/暂停、单条关闭。 */
 export function VoiceBubble({
-  uri,
+  source,
   onMute,
 }: {
-  uri: string;
+  source: AudioSource;
   onMute?: () => void;
 }) {
   const { showToast } = useV9();
-  const player = useVoicePlayer(uri);
+  const player = useVoicePlayer(source);
   const status = useVoicePlayerStatus(player);
   const lastError = useRef<string | null>(null);
   const playing = status.playing === true;

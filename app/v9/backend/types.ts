@@ -80,6 +80,12 @@ export interface V9VoiceResult {
   voice: string;
 }
 
+/** 远程音频源：URL + 鉴权头（expo-audio 的 AudioSource 对象形式）。 */
+export interface V9VoiceAudioSource {
+  uri: string;
+  headers: Record<string, string>;
+}
+
 /** 语音数据源：配置读写、合成、试听、音频地址拼接。 */
 export interface V9VoiceSource {
   loadConfig(): Promise<V9VoiceConfig>;
@@ -87,7 +93,8 @@ export interface V9VoiceSource {
   synthesize(text: string): Promise<V9VoiceResult>;
   test(text?: string): Promise<V9VoiceResult>;
   connect(): Promise<{ ok: boolean; endpoint: string; elapsedMs: number; error?: string; code?: string }>;
-  audioUri(path: string): string;
+  /** 播放器用的音频源；必须带鉴权头，/voice/audio 受全局鉴权保护。 */
+  audioSource(path: string): V9VoiceAudioSource;
 }
 
 export interface V9ChatSource {

@@ -444,8 +444,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
               }}
               toolOpen={toolOpen}
               onToolToggle={() => setToolOpen((open) => !open)}
-              voiceUri={message.voice && !message.voice.muted && voiceSource
-                ? voiceSource.audioUri(message.voice.path)
+              voiceAudioSource={message.voice && !message.voice.muted && voiceSource
+                ? voiceSource.audioSource(message.voice.path)
                 : undefined}
               hideVoiceText={hideVoiceText}
               onVoiceMute={message.voice ? () => setMessages((previous) => previous.map((item) =>
