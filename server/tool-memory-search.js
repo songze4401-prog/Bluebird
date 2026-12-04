@@ -21,11 +21,11 @@ const LIMITS = Object.freeze({
   totalMax: 2000, // 全部结果总字符预算（码点）
   maxTokens: 1200, // 全部结果 content 的近似 token 预算
   sourcesMax: 5,
-  statusesMax: 3,
+  statusesMax: 4,
 });
 
 const SOURCE_VALUES = Object.freeze(['user', 'agent', 'tool', 'model', 'import']);
-const STATUS_VALUES = Object.freeze(['active', 'superseded', 'archived']);
+const STATUS_VALUES = Object.freeze(['active', 'superseded', 'archived', 'pending']);
 const TIME_FIELDS = Object.freeze(['valid', 'created', 'updated']);
 
 function validateEnumList(value, allowed, label) {
@@ -98,7 +98,8 @@ const definition = Object.freeze({
         items: Object.freeze({ type: 'string', enum: STATUS_VALUES }),
         maxItems: LIMITS.statusesMax,
         description:
-          '可选：按状态过滤（active/superseded/archived）；pending 不属于可检索事实',
+          '可选：按状态过滤（active/superseded/archived/pending）。pending 是待确认候选，' +
+          '只在显式指定时返回，不会进入上下文注入；回答时须说明它尚未确认',
       }),
       timeFrom: Object.freeze({
         type: 'string',

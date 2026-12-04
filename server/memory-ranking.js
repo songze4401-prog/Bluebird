@@ -75,7 +75,10 @@ const STATUS_WEIGHTS = Object.freeze({
   [STATUS_ACTIVE]: 1,
   [STATUS_SUPERSEDED]: 0.45,
   [STATUS_ARCHIVED]: 0.3,
-  [STATUS_PENDING]: 0,
+  // pending 默认不进候选池（isEffectiveAt 先过滤）；只有 memory_search 显式
+  // statuses=['pending'] 时才会进入排序，这里给非零权重保证它能正常参与排序，
+  // 但低于 active，作为「待确认候选」呈现。
+  [STATUS_PENDING]: 0.6,
   [STATUS_CONTESTED]: 0,
 });
 const STABLE_DECAY_TYPES = new Set(['identity', 'preference', 'relationship']);
@@ -85,6 +88,9 @@ const SEARCHABLE_STATUSES = new Set([
   STATUS_SUPERSEDED,
   STATUS_ARCHIVED,
   STATUS_CONTESTED,
+  // 仅限 memory_search 显式 statuses 指定：pending 是待确认候选，不参与
+  // 默认检索与上下文注入。可见性判定见 memory-retrieval.selectSearchCandidates。
+  STATUS_PENDING,
 ]);
 const SEARCH_TOKEN_BUDGET_DEFAULT = 1200;
 const INJECT_TOKEN_BUDGET = 2400;

@@ -852,8 +852,8 @@ seed(baseStore());
     validate({ query: '咖啡', sources: ['bad'] }).ok === false
   );
   check(
-    '工具校验：pending 不可作为检索状态',
-    validate({ query: '咖啡', statuses: ['pending'] }).ok === false
+    '工具校验：pending 可作为显式检索状态',
+    validate({ query: '咖啡', statuses: ['pending'] }).ok === true
   );
   check(
     '工具校验：timeField 不能脱离时间范围单独使用',
@@ -876,7 +876,7 @@ seed(baseStore());
 
   memoryTool.definition
     .handler(toolInput.args, { sessionId: SESSION_A })
-    .then(output => {
+    .then(async output => {
       check(
         '工具处理：来源过滤生效且返回可解释字段',
         output.ok === true &&
@@ -891,6 +891,68 @@ seed(baseStore());
           output.budget.estimator === 'heuristic-cjk-ascii-v1',
         JSON.stringify(output)
       );
+
+      // pending 层：显式 statuses=['pending'] 才可检索；默认检索与上下文注入不变。
+      seed([
+        mem({
+          id: 'mem-pending-drink',
+          content: '用户喜欢喝冰红茶',
+          status: 'pending',
+          keywords: ['冰红茶'],
+          confidence: 0.95,
+        }),
+        mem({
+          id: 'mem-active-drink',
+          content: '用户喜欢喝冰美式',
+          status: 'active',
+          keywords: ['冰美式'],
+        }),
+      ]);
+
+      const pendingOnly = memory.searchMemories({
+        query: '冰红茶',
+        sessionId: SESSION_A,
+        filters: { statuses: ['pending'] },
+      });
+      check(
+        'pending 检索：显式指定 statuses 时可查到待确认候选',
+        contents(pendingOnly).includes('用户喜欢喝冰红茶'),
+        JSON.stringify(contents(pendingOnly))
+      );
+      check(
+        'pending 检索：结果保留 pending 状态供模型区分',
+        (byId(pendingOnly, 'mem-pending-drink') || {}).status === 'pending'
+      );
+
+      const normal = memory.searchMemories({
+        query: '冰红茶',
+        sessionId: SESSION_A,
+      });
+      check(
+        'pending 检索：默认查询仍不召回 pending',
+        !contents(normal).includes('用户喜欢喝冰红茶'),
+        JSON.stringify(contents(normal))
+      );
+
+      const injected = memory.buildMemoryContext('冰红茶', SESSION_A);
+      check(
+        'pending 检索：上下文注入仍不包含 pending',
+        !String(injected || '').includes('用户喜欢喝冰红茶')
+      );
+
+      const pendingInput = validate({ query: '冰红茶', statuses: ['pending'] });
+      const toolPending = await memoryTool.definition.handler(pendingInput.args, {
+        sessionId: SESSION_A,
+      });
+      check(
+        'pending 检索：工具层返回 pending 且标记状态',
+        toolPending.ok === true &&
+          toolPending.results.some(
+            item => item.status === 'pending' && item.content.includes('冰红茶')
+          ),
+        JSON.stringify(toolPending)
+      );
+
       finish();
     })
     .catch(error => {
