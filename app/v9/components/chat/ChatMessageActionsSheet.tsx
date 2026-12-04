@@ -13,6 +13,7 @@ export function ChatMessageActionsSheet({
   onRecall,
   onShare,
   onHide,
+  onToggleVoice,
 }: {
   message: V9ChatMessage;
   onClose: () => void;
@@ -21,6 +22,7 @@ export function ChatMessageActionsSheet({
   onRecall: () => void;
   onShare: () => void;
   onHide: () => void;
+  onToggleVoice?: () => void;
 }) {
   const actions: {
     id: string;
@@ -32,6 +34,14 @@ export function ChatMessageActionsSheet({
     { id: 'copy', label: '复制文字', icon: 'copy', onPress: onCopy },
     { id: 'favorite', label: message.favorite ? '取消收藏' : '收藏消息', icon: 'star', onPress: onFavorite },
   ];
+  if (message.voice && onToggleVoice) {
+    actions.push({
+      id: 'voice-toggle',
+      label: message.voice.muted ? '转回语音' : '转成文字',
+      icon: 'chat',
+      onPress: onToggleVoice,
+    });
+  }
   if (message.role === 'user') {
     actions.push({ id: 'recall', label: '撤回这条消息', icon: 'recall', onPress: onRecall, danger: true });
   } else {
