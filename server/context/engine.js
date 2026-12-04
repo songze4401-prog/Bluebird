@@ -18,6 +18,7 @@ const { buildHistorySummary } = require('./summary');
 const { retrieveMemory } = require('./retriever');
 const { retrieveKnowledge } = require('./knowledge');
 const { buildContext } = require('./builder');
+const recallLedger = require('../retrieval/recall-ledger');
 const { fitRequest, deriveBudgets } = require('./input-guard');
 const modelCalibration = require('../model-calibration');
 const { createTrace } = require('./trace');
@@ -280,6 +281,7 @@ async function runContextRuntime({
   });
 
   trace.recordRetrieval(retrieval, build.memory, retrieval.diagnostics || null);
+  if (recallLedger.ENABLED) recallLedger.record(sessionId, requestId, build.memory.accepted);
   trace.recordCoreMemory({
     selected: coreMemorySelection.items.length,
     truncated: coreMemorySelection.truncated,
