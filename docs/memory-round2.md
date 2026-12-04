@@ -68,10 +68,10 @@
 
 ### 检索
 
-`searchMemories({ query, sessionId, mode: 'current' | 'history', asOf, filters, limits })`；历史模式必须提供合法 `asOf`。当前模式只返回有效 `active` 条目；历史模式可返回当时有效的 `active/superseded/archived`，永不返回 `pending`。
+`searchMemories({ query, sessionId, mode: 'current' | 'history', asOf, filters, limits })`；历史模式必须提供合法 `asOf`。当前模式只返回有效 `active` 条目；历史模式可返回当时有效的 `active/superseded/archived`。`pending` 默认不进入候选池、也不注入上下文；仅当 `memory_search` 显式传 `statuses: ['pending']` 时才作为待确认候选返回（工具结果带 `status: 'pending'`，模型须说明尚未确认）。
 
 - `filters.sources`：`user`/`agent`/`tool`/`model`/`import`；条目贡献里没有 `sourceType` 时不算匹配。
-- `filters.statuses`：`active`/`superseded`/`archived`；`pending` 不是可检索事实。
+- `filters.statuses`：`active`/`superseded`/`archived`/`pending`。`pending` 仅在显式指定时可见（`memory_search` 的待确认候选查询），默认检索与上下文注入都不会包含它。
 - `filters.timeFrom`/`timeTo`/`timeField`：`valid`（默认，按有效期区间相交）/`created`/`updated`；缺失该字段的条目不匹配。
 - 维度之间 AND，维度内 OR；过滤与排序先于条数/长度/字符/token 截断。
 - `limits`：`maxItems`、`perItemMax`（码点）、`totalMax`（码点）、`maxTokens`（近似 token）。
@@ -110,7 +110,7 @@
 - 跨会话同内容重述仍按“同一事实多来源”合并贡献（保留既有共享语义）；跨会话冲突/更正不会跨私有权重裁。
 - 检索的“语义”部分是本地概念词典（`concept_lexicon_v1`），覆盖词典内的同义/上下位/中英跨语言；它不是神经 embedding，词典未覆盖的同义、开放域语义与上下文消歧仍未完成。
 - token 预算是启发式估算（CJK≈1、ASCII≈0.25、其他≈0.5），不是模型分词器精确计数；预算只约束记忆正文/摘要，不包含固定提示词框架。
-- 当前模式的 `statuses` 过滤只能选 `active`；查看 `superseded`/`archived` 必须显式使用 `mode=history` 与 `asOf`。来源/时间过滤时，缺失对应字段的旧条目不匹配。
+- 当前模式下 `statuses` 过滤的默认有效集仍只有 `active`；查看 `superseded`/`archived` 必须显式使用 `mode=history` 与 `asOf`。`pending` 例外：仅 `memory_search` 显式传 `statuses: ['pending']` 时作为待确认候选返回，不进入注入。来源/时间过滤时，缺失对应字段的旧条目不匹配。
 - 备份脚本存在不等于已调度或已做恢复演练；本轮只运行了备份单元测试，生产调度与恢复演练仍未验证。
 - `archived` 当前作为持久状态保存，但尚无独立批量归档 UI；历史读取需显式 `mode=history`。
 - 初始化排他创建依赖同一目录内 `link()`；不支持硬链接的文件系统会让初始化进入既有损坏兜底。该平台兼容性未验证。
