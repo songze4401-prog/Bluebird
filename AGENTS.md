@@ -223,7 +223,7 @@ Run lint and typecheck before declaring any task done.
 
 ### Tests
 
-149 files, 2842 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
+149 files, 2847 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
 
 ```bash
 node --test --test-concurrency=1 tests/memory.test.js tests/emotion.test.js tests/sticker-markers.test.js tests/streaming-segments.test.js tests/backup.test.js tests/context-engine.test.js tests/monitoring.test.js   # node:test suites (245)
@@ -333,7 +333,7 @@ node tests/memory-ownership.test.js        # 29 — memory API ownership (multi-
 node tests/memory-pending-consolidate.test.js # 5
 node tests/memory-pending-promotion.test.js # 6
 node tests/memory-restart.test.js          # 8
-node tests/memory-retrieval.test.js        # 47 — filters, hybrid scoring, budgets, explainable metadata, tool validation
+node tests/memory-retrieval.test.js        # 52 — filters, hybrid scoring, budgets, explainable metadata, tool validation
 node tests/memory-semantic.test.js         # 54 — concept synonym/cross-language recall, hybrid ranking, semantic budgets
 node tests/memory-session-isolation.test.js # 15
 node tests/memory-session-scope.test.js    # 19 — contribution list, attribution, recall scope

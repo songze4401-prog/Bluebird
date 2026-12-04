@@ -33,6 +33,7 @@ const {
 } = require('./memory-ranking');
 const {
   STATUS_ACTIVE,
+  STATUS_PENDING,
   classifyIneffective,
   isEffectiveAt,
   isHistoricalAt,
@@ -350,6 +351,12 @@ function selectSearchCandidates({
     unknown_status: 0,
   };
   const base = [];
+  // pending 层默认不可见（不注入上下文、不被普通检索召回）；只有调用方在
+  // statuses 里显式点名 pending 时才放行，供 memory_search 查询待确认候选。
+  const pendingRequested =
+    !history &&
+    Array.isArray(filters && filters.statuses) &&
+    filters.statuses.includes(STATUS_PENDING);
 
   for (const item of all) {
     if (
@@ -364,8 +371,10 @@ function selectSearchCandidates({
     const visible = history
       ? isHistoricalAt(item, asOfMs)
       : isEffectiveAt(item);
+    const pendingVisible =
+      pendingRequested && (item.status || STATUS_ACTIVE) === STATUS_PENDING;
 
-    if (!visible) {
+    if (!visible && !pendingVisible) {
       exclusions.visibility += 1;
       const reason = classifyIneffective(item, asOfMs);
       if (reason && visibilityReasons[reason] !== undefined) {
