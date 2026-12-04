@@ -389,6 +389,7 @@ const { createWorkspaceFilesRouter } = require('./routes/workspace-files');
 const { createVoiceRouter } = require('./routes/voice');
 const voiceConfig = require('./voice-config');
 const voiceTts = require('./voice-tts');
+const recallLedger = require('./retrieval/recall-ledger');
 
 // 多模态图片模块：上传校验 / 存储 / 读取 / 表情包索引
 const {
@@ -2186,6 +2187,10 @@ app.post('/chat', requireAuth, async (req, res) => {
       }
     } catch (error) {
       console.warn(`[voice] synthesis skipped: ${error.code || error.message}`);
+    }
+
+    if (recallLedger.ENABLED) {
+      recallLedger.observe(ctx.sessionId, [result.reply, JSON.stringify(toolSteps || [])].join('\n'));
     }
 
     res.json({
