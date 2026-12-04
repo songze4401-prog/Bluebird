@@ -129,9 +129,6 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
             label="隐藏文字气泡"
             right={<SettingsToggle testID="settings:voice:hide-text" label="隐藏文字气泡" value={config.hideText} onChange={() => void apply({ hideText: !config.hideText })} />}
           />
-          <View style={styles.cardBody}>
-            <Text style={[styles.hint, { color: colors.mut }]}>开启后语音消息显示为语音气泡，点击播放。</Text>
-          </View>
         </SettingsCard>
       </View>
 
@@ -200,8 +197,6 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
           </View>
         </SettingsCard>
       </View>
-
-      <Text style={[styles.footer, { color: colors.mut }]}>API Key 只保存在服务端，不会进入聊天记录。</Text>
     </SettingsPage>
   );
 }
@@ -218,5 +213,4 @@ const styles = StyleSheet.create({
   clearKeyText: { fontSize: 11 },
   preview: { minHeight: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#151715' },
   previewText: { fontSize: 12, fontWeight: '700', color: '#ffffff' },
-  footer: { marginTop: 4, fontSize: 11, textAlign: 'center' },
 });
