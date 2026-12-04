@@ -54,7 +54,7 @@ function makeSource(overrides: Partial<V9VoiceSource> = {}): V9VoiceSource {
     saveConfig: jest.fn().mockImplementation(async (patch) => ({ ...CONFIG, ...patch }) as V9VoiceConfig),
     synthesize: jest.fn().mockResolvedValue({ url: '/voice/audio/a.wav', cached: false, characters: 2, model: 'qwen3-tts-flash', voice: 'Cherry' }),
     test: jest.fn().mockResolvedValue({ url: '/voice/audio/test.wav', cached: false, characters: 8, model: 'qwen3-tts-flash', voice: 'Cherry' }),
-    audioUri: jest.fn((path: string) => `http://api${path}`),
+    audioSource: jest.fn((path: string) => ({ uri: `http://api${path}`, headers: { Authorization: 'Bearer test' } })),
     connect: jest.fn().mockResolvedValue({ ok: true, endpoint: CONFIG.endpoint, elapsedMs: 321 }),
     ...overrides,
   };
@@ -109,7 +109,10 @@ describe('v9 语音设置页', () => {
     await fireEvent.press(utils.getByTestId('settings:voice:preview'));
 
     await waitFor(() => expect(source.test).toHaveBeenCalled());
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('http://api/voice/audio/test.wav'));
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith(expect.objectContaining({
+      uri: 'http://api/voice/audio/test.wav',
+      headers: expect.any(Object),
+    })));
     expect(mockPlay).toHaveBeenCalled();
   });
 
@@ -135,7 +138,7 @@ describe('v9 语音设置页', () => {
 describe('v9 语音气泡', () => {
   it('播放、单条关闭，并按状态显示暂停', async () => {
     const onMute = jest.fn();
-    const utils = await wrap(<VoiceBubble uri="http://api/voice/audio/a.wav" onMute={onMute} />);
+    const utils = await wrap(<VoiceBubble source={{ uri: 'http://api/voice/audio/a.wav', headers: {} }} onMute={onMute} />);
 
     expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy();
     expect(utils.getByText('5″')).toBeTruthy();
@@ -148,7 +151,7 @@ describe('v9 语音气泡', () => {
 
   it('播放中按状态调用暂停', async () => {
     mockStatusPlaying = true;
-    const utils = await wrap(<VoiceBubble uri="http://api/voice/audio/a.wav" />);
+    const utils = await wrap(<VoiceBubble source={{ uri: 'http://api/voice/audio/a.wav', headers: {} }} />);
     expect(utils.getByLabelText('暂停语音')).toBeTruthy();
 
     await fireEvent.press(utils.getByTestId('chat:voice-play'));
@@ -168,7 +171,7 @@ describe('v9 语音气泡', () => {
         message={message}
         onLongPress={jest.fn()}
         onImagePress={jest.fn()}
-        voiceUri="http://api/voice/audio/a.wav"
+        voiceAudioSource={{ uri: 'http://api/voice/audio/a.wav', headers: {} }}
         hideVoiceText
       />
     );
@@ -214,7 +217,7 @@ describe('voice 透传', () => {
 
     await waitFor(() => expect(chatSource.send).toHaveBeenCalled());
     await waitFor(() => expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy());
-    expect(voiceSource.audioUri).toHaveBeenCalledWith('/voice/audio/live.wav');
+    expect(voiceSource.audioSource).toHaveBeenCalledWith('/voice/audio/live.wav');
   });
 });
 

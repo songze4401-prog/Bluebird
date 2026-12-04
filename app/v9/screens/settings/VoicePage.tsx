@@ -44,7 +44,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
   const [connection, setConnection] = useState('未测试');
   const [threshold, setThreshold] = useState('80');
   const [audio, setAudio] = useState<V9VoiceResult | null>(null);
-  const player = useVoicePlayer(audio ? voiceSource?.audioUri(audio.url) ?? null : null);
+  const player = useVoicePlayer(audio ? voiceSource?.audioSource(audio.url) ?? null : null);
   const lastPreviewRef = useRef<V9VoiceResult | null>(null);
 
   useEffect(() => {
@@ -65,7 +65,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
   useEffect(() => {
     if (!audio || !voiceSource || lastPreviewRef.current === audio) return;
     lastPreviewRef.current = audio;
-    player.replace(voiceSource.audioUri(audio.url));
+    player.replace(voiceSource.audioSource(audio.url));
     player.play();
   }, [audio, voiceSource, player]);
 

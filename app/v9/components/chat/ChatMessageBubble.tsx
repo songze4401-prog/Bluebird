@@ -1,5 +1,6 @@
 import React from 'react';
 import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import type { AudioSource } from 'expo-audio';
 
 import { V9Icon } from '../../assets/icons';
 import { VoiceBubble } from './VoiceBubble';
@@ -13,7 +14,7 @@ export function ChatMessageBubble({
   onImagePress,
   toolOpen = false,
   onToolToggle,
-  voiceUri,
+  voiceAudioSource,
   hideVoiceText = false,
   onVoiceMute,
 }: {
@@ -22,7 +23,7 @@ export function ChatMessageBubble({
   onImagePress: () => void;
   toolOpen?: boolean;
   onToolToggle?: () => void;
-  voiceUri?: string;
+  voiceAudioSource?: AudioSource;
   hideVoiceText?: boolean;
   onVoiceMute?: () => void;
 }) {
@@ -58,10 +59,10 @@ export function ChatMessageBubble({
           <Image source={image.source} style={styles.sentImageInner} resizeMode="cover" />
         </Pressable>
       ))}
-      {voiceUri && !message.voice?.muted && (
-        <VoiceBubble uri={voiceUri} onMute={onVoiceMute} />
+      {voiceAudioSource && !message.voice?.muted && (
+        <VoiceBubble source={voiceAudioSource} onMute={onVoiceMute} />
       )}
-      {(message.text || message.numbered) && !(voiceUri && !message.voice?.muted && hideVoiceText) && (
+      {(message.text || message.numbered) && !(voiceAudioSource && !message.voice?.muted && hideVoiceText) && (
         <View
           style={[
             styles.bubble,
