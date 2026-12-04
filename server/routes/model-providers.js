@@ -14,6 +14,7 @@ const {
   updateModelProvider,
   applyProviderModelMetadata,
   deleteModelProvider,
+  deleteModelFromProvider,
   setDefaultModel,
   setProviderEnabled,
 } = require('../api-configs');
@@ -135,6 +136,24 @@ router.delete('/model-providers/:id', requireAuth, (req, res) => {
   invalidateProviderCache(req.params.id);
   auditAction(req, 'model_provider.delete', {
     target: 'model_provider',
+    reason: 'configuration_changed',
+  });
+  res.json({ ok: true });
+});
+
+// 删除单个模型：内置服务商与当前默认模型不可删。
+router.delete('/model-providers/:providerId/models/:modelId', requireAuth, (req, res) => {
+  const result = deleteModelFromProvider(req.params.providerId, req.params.modelId);
+  if (result.error) {
+    const status = result.error === 'config_corrupted' ? 409
+      : result.error === 'not_found' ? 404
+        : 400;
+    return res.status(status).json({ error: result.error });
+  }
+
+  invalidateProviderCache(req.params.providerId);
+  auditAction(req, 'model.delete', {
+    target: 'model',
     reason: 'configuration_changed',
   });
   res.json({ ok: true });

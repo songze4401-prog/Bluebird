@@ -628,6 +628,33 @@ function deleteModelProvider(id) {
   return { ok: true };
 }
 
+function deleteModelFromProvider(providerId, modelId) {
+  if (configCorrupted) return { error: 'config_corrupted' };
+
+  const targetProvider = String(providerId || '');
+  const targetModel = String(modelId || '');
+  if (targetProvider === BUILTIN_PROVIDER_ID) {
+    return { error: '内置服务商的模型不可删除' };
+  }
+  const provider = findProvider(targetProvider);
+  if (!provider) return { error: 'not_found' };
+
+  const index = provider.models.findIndex(m => m.id === targetModel);
+  if (index === -1) return { error: 'not_found' };
+  const defaults = state.defaults || {};
+  if (defaults.providerId === targetProvider && defaults.modelId === targetModel) {
+    return { error: '不能删除当前默认模型，请先切换默认模型' };
+  }
+  if (provider.models.length <= 1) {
+    return { error: '不能删除服务商的最后一个模型' };
+  }
+
+  provider.models.splice(index, 1);
+  provider.updatedAt = new Date().toISOString();
+  saveConfigs();
+  return { ok: true };
+}
+
 function setDefaultModel(input) {
   if (configCorrupted) return { error: 'config_corrupted' };
 
@@ -688,6 +715,7 @@ module.exports = {
   updateModelProvider,
   applyProviderModelMetadata,
   deleteModelProvider,
+  deleteModelFromProvider,
   setDefaultModel,
   setProviderEnabled,
   keyHint,

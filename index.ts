@@ -171,6 +171,10 @@ function createModelSource(): V9ModelSource | undefined {
       const response = await apiFetch(API_PATHS.modelProvider(providerId), { method: 'DELETE' });
       await assertOk(response, '删除服务商失败');
     },
+    async removeModel(providerId: string, modelId: string) {
+      const response = await apiFetch(API_PATHS.modelProviderModel(providerId, modelId), { method: 'DELETE' });
+      await assertOk(response, '删除模型失败');
+    },
     async add({ name, baseUrl, apiKey, modelId }) {
       const response = await apiFetch(API_PATHS.modelProviders, {
         method: 'POST',
