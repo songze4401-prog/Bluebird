@@ -61,6 +61,8 @@ export interface V9VoiceConfig {
   provider: string;
   region: 'beijing' | 'singapore';
   apiKeySet: boolean;
+  endpoint: string;
+  savedAt: string | null;
   model: string;
   voice: string;
   languageType: string;
@@ -79,9 +81,10 @@ export interface V9VoiceResult {
 /** 语音数据源：配置读写、合成、试听、音频地址拼接。 */
 export interface V9VoiceSource {
   loadConfig(): Promise<V9VoiceConfig>;
-  saveConfig(patch: Partial<V9VoiceConfig> & { apiKey?: string }): Promise<V9VoiceConfig>;
+  saveConfig(patch: Partial<V9VoiceConfig> & { apiKey?: string; endpoint?: string }): Promise<V9VoiceConfig>;
   synthesize(text: string): Promise<V9VoiceResult>;
   test(text?: string): Promise<V9VoiceResult>;
+  connect(): Promise<{ ok: boolean; endpoint: string; elapsedMs: number; error?: string; code?: string }>;
   audioUri(path: string): string;
 }
 

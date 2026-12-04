@@ -51,7 +51,7 @@ function writeBinaryAtomic(target, bytes) {
   }
 }
 
-async function synthesize(text, config = voiceConfig.getConfig()) {
+async function synthesize(text, config = voiceConfig.getConfig(), { force = false } = {}) {
   const content = voiceConfig.speakableText(text);
   if (!content) throw ttsError('voice_empty_text', '没有可朗读的文本', 400);
   if (Array.from(content).length > MAX_CHARS) {
@@ -60,7 +60,7 @@ async function synthesize(text, config = voiceConfig.getConfig()) {
   if (!config.apiKey) throw ttsError('voice_key_missing', '未配置千问语音 API Key', 400);
 
   const target = voiceConfig.audioFile(text, config);
-  if (fs.existsSync(target) && fs.statSync(target).size > 0) {
+  if (!force && fs.existsSync(target) && fs.statSync(target).size > 0) {
     return {
       url: `/voice/audio/${path.basename(target)}`,
       cached: true,
@@ -70,7 +70,7 @@ async function synthesize(text, config = voiceConfig.getConfig()) {
     };
   }
 
-  const endpoint = ENDPOINTS[config.region] || ENDPOINTS.beijing;
+  const endpoint = config.endpoint || ENDPOINTS[config.region] || ENDPOINTS.beijing;
   const response = await fetchWithTimeout(endpoint, {
     method: 'POST',
     headers: {

@@ -43,6 +43,28 @@ function createVoiceRouter({ requireAuth }) {
     }
   });
 
+  // 连通性测试：忽略模式/开关与本地缓存，真实打一次合成接口。
+  router.post('/voice/connect', requireAuth, async (_req, res) => {
+    try {
+      const config = voiceConfig.getConfig();
+      if (!config.apiKey) return res.status(400).json({ ok: false, error: '未配置 API Key' });
+      const started = Date.now();
+      const result = await voiceTts.synthesize('你好', config, { force: true });
+      res.json({
+        ok: true,
+        endpoint: config.endpoint || voiceTts.ENDPOINTS[config.region || 'beijing'],
+        elapsedMs: Date.now() - started,
+        ...result,
+      });
+    } catch (error) {
+      res.status(error.status || 500).json({
+        ok: false,
+        error: error.message,
+        code: error.code || 'voice_connect_failed',
+      });
+    }
+  });
+
   // 设置页试听：忽略模式与开关，只校验 Key。
   router.post('/voice/test', requireAuth, async (req, res) => {
     try {

@@ -17,6 +17,8 @@ const REGIONS = [
   { id: 'singapore', label: '新加坡' },
 ] as const;
 
+const DEFAULT_ENDPOINT = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation';
+
 const MOCK_CONFIG: V9VoiceConfig = {
   enabled: false,
   mode: 'all',
@@ -25,6 +27,8 @@ const MOCK_CONFIG: V9VoiceConfig = {
   provider: 'dashscope',
   region: 'beijing',
   apiKeySet: false,
+  endpoint: DEFAULT_ENDPOINT,
+  savedAt: null,
   model: 'qwen3-tts-flash',
   voice: 'Cherry',
   languageType: 'Chinese',
@@ -36,6 +40,8 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
   const { colors, showToast } = useV9();
   const [config, setConfig] = useState<V9VoiceConfig>(MOCK_CONFIG);
   const [apiKey, setApiKey] = useState('');
+  const [endpoint, setEndpoint] = useState(DEFAULT_ENDPOINT);
+  const [connection, setConnection] = useState('未测试');
   const [threshold, setThreshold] = useState('80');
   const [audio, setAudio] = useState<V9VoiceResult | null>(null);
   const player = useVoicePlayer(audio ? voiceSource?.audioUri(audio.url) ?? null : null);
@@ -47,6 +53,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
     voiceSource.loadConfig().then((loaded) => {
       if (!cancelled) {
         setConfig(loaded);
+        setEndpoint(loaded.endpoint || DEFAULT_ENDPOINT);
         setThreshold(String(loaded.threshold));
       }
     }).catch(() => { /* 保持本地演示配置 */ });
@@ -62,16 +69,58 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
     player.play();
   }, [audio, voiceSource, player]);
 
-  async function apply(patch: Partial<V9VoiceConfig> & { apiKey?: string }) {
+  async function apply(patch: Partial<V9VoiceConfig>) {
     setConfig((previous) => ({ ...previous, ...patch }));
     if (!voiceSource) return;
     try {
-      const trimmedKey = apiKey.trim();
-      const next = await voiceSource.saveConfig({ ...patch, ...(trimmedKey ? { apiKey: trimmedKey } : {}) });
-      setConfig(next);
-      if (trimmedKey) setApiKey('');
+      setConfig(await voiceSource.saveConfig(patch));
     } catch {
-      showToast('语音配置保存失败');
+      showToast('设置保存失败');
+    }
+  }
+
+  async function saveCredentials() {
+    if (!voiceSource) {
+      showToast('未连接后端，无法保存');
+      return;
+    }
+    const key = apiKey.trim();
+    const url = endpoint.trim();
+    try {
+      const next = await voiceSource.saveConfig({ ...(key ? { apiKey: key } : {}), endpoint: url });
+      setConfig(next);
+      setEndpoint(next.endpoint || url);
+      setApiKey('');
+      setConnection('未测试');
+      showToast('已保存');
+    } catch (error) {
+      showToast(`保存失败：${error instanceof Error ? error.message : '未知错误'}`);
+    }
+  }
+
+  async function clearKey() {
+    if (!voiceSource) return;
+    try {
+      const next = await voiceSource.saveConfig({ apiKey: '' });
+      setConfig(next);
+      setConnection('未测试');
+      showToast('已清除 API Key');
+    } catch {
+      showToast('清除失败');
+    }
+  }
+
+  async function checkConnection() {
+    if (!voiceSource) {
+      showToast('未连接后端，无法测试');
+      return;
+    }
+    setConnection('测试中…');
+    try {
+      const result = await voiceSource.connect();
+      setConnection(result.ok ? `连接正常 · ${result.elapsedMs}ms` : `连接失败：${result.error || result.code || '未知错误'}`);
+    } catch (error) {
+      setConnection(`连接失败：${error instanceof Error ? error.message : '未知错误'}`);
     }
   }
 
@@ -136,6 +185,12 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
         <Text style={[styles.fieldLabel, { color: colors.ink }]}>千问语音（DashScope）</Text>
         <SettingsCard testID="settings:voice:provider">
           <View style={styles.cardBody}>
+            <Text style={[styles.status, { color: colors.mut }]}>
+              {config.apiKeySet ? `已保存 Key${config.savedAt ? ` · ${new Date(config.savedAt).toLocaleString('zh-CN')}` : ''}` : '未保存 Key'}
+            </Text>
+            <Text style={[styles.status, { color: colors.mut }]} numberOfLines={2}>接口：{config.endpoint}</Text>
+            <Text style={[styles.status, { color: colors.mut }]}>连通性：{connection}</Text>
+
             <Text style={[styles.label, { color: colors.ink }]}>地域</Text>
             <SettingsSegment
               testID="settings:voice:region"
@@ -143,6 +198,19 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
               options={REGIONS}
               value={config.region}
               onChange={(value) => void apply({ region: value })}
+            />
+
+            <Text style={[styles.label, { color: colors.ink }]}>TTS 接口地址</Text>
+            <TextInput
+              testID="settings:voice:endpoint"
+              accessibilityLabel="TTS 接口地址"
+              autoCapitalize="none"
+              autoCorrect={false}
+              value={endpoint}
+              onChangeText={setEndpoint}
+              placeholder={DEFAULT_ENDPOINT}
+              placeholderTextColor={colors.mut}
+              style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.surface }]}
             />
 
             <View style={styles.inputRow}>
@@ -153,17 +221,25 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
                 secureTextEntry
                 value={apiKey}
                 onChangeText={setApiKey}
-                onEndEditing={() => { if (apiKey.trim()) void apply({}); }}
                 placeholder={config.apiKeySet ? '已配置，输入可替换' : '未配置'}
                 placeholderTextColor={colors.mut}
                 style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.surface }]}
               />
             </View>
+
+            <View style={styles.actions}>
+              <Pressable testID="settings:voice:save" accessibilityRole="button" onPress={() => void saveCredentials()} style={[styles.action, styles.actionPrimary]}>
+                <Text style={styles.actionPrimaryText}>保存</Text>
+              </Pressable>
+              <Pressable testID="settings:voice:connect" accessibilityRole="button" onPress={() => void checkConnection()} style={[styles.action, { borderColor: colors.line }]}>
+                <Text style={[styles.actionText, { color: colors.ink }]}>测试连接</Text>
+              </Pressable>
+            </View>
             {config.apiKeySet && (
               <Pressable
                 testID="settings:voice:clear-key"
                 accessibilityRole="button"
-                onPress={() => void apply({ apiKey: '' })}
+                onPress={() => void clearKey()}
                 style={[styles.clearKey, { borderColor: colors.line }]}
               >
                 <Text style={[styles.clearKeyText, { color: colors.ink }]}>清除已保存的 API Key</Text>
@@ -209,6 +285,12 @@ const styles = StyleSheet.create({
   hint: { fontSize: 11, lineHeight: 17 },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   input: { flex: 1, minHeight: 38, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, fontSize: 12 },
+  status: { fontSize: 11, lineHeight: 16 },
+  actions: { flexDirection: 'row', gap: 8 },
+  action: { flex: 1, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderWidth: 1 },
+  actionPrimary: { backgroundColor: '#151715', borderColor: '#151715' },
+  actionPrimaryText: { fontSize: 12, fontWeight: '700', color: '#ffffff' },
+  actionText: { fontSize: 12, fontWeight: '700' },
   clearKey: { alignSelf: 'flex-start', paddingHorizontal: 10, paddingVertical: 6, borderRadius: 8, borderWidth: 1 },
   clearKeyText: { fontSize: 11 },
   preview: { minHeight: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#151715' },
