@@ -155,6 +155,7 @@
     "sticker-repo",
     "stream-idle-timeout",
     "time-gap",
+    "retrieval-additions",
     "voice-module",
     "workspace-files-api",
     "workspace-pending"
@@ -873,6 +874,11 @@
     "time-gap": {
       "format": "custom",
       "count": 29,
+      "runner": true
+    },
+    "retrieval-additions": {
+      "format": "node",
+      "count": 5,
       "runner": true
     },
     "voice-module": {
