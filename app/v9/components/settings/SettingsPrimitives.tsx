@@ -118,15 +118,17 @@ export function SettingsSegment<T extends string>({
   value,
   onChange,
   testID,
+  width = 156,
 }: {
   options: readonly { id: T; label: string }[];
   value: T;
   onChange: (value: T) => void;
   testID?: string;
+  width?: number | string;
 }) {
   const { colors } = useV9();
   return (
-    <View testID={testID} style={[styles.segment, { backgroundColor: colors.soft }]}>
+    <View testID={testID} style={[styles.segment, { backgroundColor: colors.soft, width }]}>
       {options.map((option) => (
         <Pressable
           key={option.id}
