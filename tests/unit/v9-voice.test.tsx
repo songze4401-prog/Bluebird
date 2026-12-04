@@ -21,9 +21,10 @@ jest.mock('react-native-safe-area-context', () =>
 var mockPlay = jest.fn();
 var mockPause = jest.fn();
 var mockReplace = jest.fn();
+var mockSeekTo = jest.fn();
 var mockStatusPlaying = false;
 jest.mock('../../app/v9/components/voice/useVoicePlayer', () => ({
-  useVoicePlayer: () => ({ play: mockPlay, pause: mockPause, replace: mockReplace, duration: 5 }),
+  useVoicePlayer: () => ({ play: mockPlay, pause: mockPause, replace: mockReplace, seekTo: mockSeekTo, duration: 5 }),
   useVoicePlayerStatus: () => ({ playing: mockStatusPlaying, duration: 5, isLoaded: true, didJustFinish: false }),
 }));
 
@@ -139,6 +140,7 @@ describe('v9 语音气泡', () => {
     expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy();
     expect(utils.getByText('5″')).toBeTruthy();
     await fireEvent.press(utils.getByTestId('chat:voice-play'));
+    expect(mockSeekTo).toHaveBeenCalledWith(0);
     expect(mockPlay).toHaveBeenCalled();
     await fireEvent.press(utils.getByTestId('chat:voice-mute'));
     expect(onMute).toHaveBeenCalled();
