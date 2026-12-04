@@ -1,3 +1,5 @@
+// @legacy-chat-stack 未接入 v9，保留待复用，请勿删除。
+// 职责、复用计划与删除条件：docs/legacy-chat-stack.md
 // 待发送附件与上传（阶段 2）。
 //
 // 重构前 pickImage / pickSticker / pendingAttachments / uploadingImage 全部散在

@@ -1,3 +1,5 @@
+// @legacy-chat-stack 未接入 v9，保留待复用，请勿删除。
+// 职责、复用计划与删除条件：docs/legacy-chat-stack.md
 // 当前所选模型（阶段 2）。
 //
 // 服务端 api-configs.json 的 defaults 是唯一数据源，前端只保留一份只读镜像，

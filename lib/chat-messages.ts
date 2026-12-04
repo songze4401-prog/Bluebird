@@ -1,3 +1,5 @@
+// @legacy-chat-stack 未接入 v9，保留待复用，请勿删除。
+// 职责、复用计划与删除条件：docs/legacy-chat-stack.md
 // 聊天消息的纯变换层。
 // 从 App.tsx 抽出：这些函数只做「服务端响应 / 流式文本 → 渲染用 Message[]」的
 // 数据变换，不依赖 React、不发请求。抽出的目的是让 App 只做组合，

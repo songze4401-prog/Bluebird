@@ -1,3 +1,5 @@
+// @legacy-chat-stack 未接入 v9，保留待复用，请勿删除。
+// 职责、复用计划与删除条件：docs/legacy-chat-stack.md
 // 会话列表的唯一数据源（阶段 2）。
 //
 // 重构前 App 与 HistoryScreen 各自 GET /sessions，导致两份列表、两套 loading、
