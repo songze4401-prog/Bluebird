@@ -11,6 +11,7 @@
 const express = require('express');
 const sessions = require('../sessions');
 const retrieval = require('./index');
+const recallLedger = require('./recall-ledger');
 const { resolveUserId } = require('../user-scope');
 
 function statusCodeFor(code) {
@@ -57,6 +58,10 @@ function sendFailure(res, result, fallbackStatus = 400) {
 function createRetrievalRouter({ requireAuth }) {
   const router = express.Router();
   router.use(requireAuth);
+
+  router.get('/recall-ledger', (_req, res) => {
+    res.json(recallLedger.stats());
+  });
 
   router.get('/status', (req, res) => {
     try {

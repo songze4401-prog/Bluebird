@@ -5,7 +5,20 @@
  * 结果只用于排序，不作为事实可信度。精确索引覆盖代码标识符、文件路径、
  * 错误码和带引号短语，避免“只押注向量相似度”。
  */
+const crypto = require('crypto');
 const { tokenize, exactTerms } = require('./text');
+const { expandAliases } = require('./aliases');
+
+// 两项都是加法开关：默认关闭，评测确认后再开。
+const ALIASES_ENABLED = String(process.env.BLUEBIRD_RETRIEVAL_ALIASES || '').trim() === '1';
+const SPAM_FOLD_ENABLED = String(process.env.BLUEBIRD_RETRIEVAL_SPAM_FOLD || '').trim() === '1';
+
+function duplicateKey(chunk) {
+  const day = String(chunk.createdAt || '').slice(0, 10) || 'unknown';
+  const sourceId = String(chunk.sourceId || 'unknown');
+  const hash = crypto.createHash('sha256').update(String(chunk.content || '').trim()).digest('hex').slice(0, 16);
+  return `${sourceId}|${day}|${hash}`;
+}
 
 const K1 = 1.2;
 const B = 0.75;
@@ -14,6 +27,7 @@ function createLexicalIndex() {
   const docs = new Map();
   const postings = new Map();
   const exactPostings = new Map();
+  const spamCounts = new Map();
   let totalLength = 0;
 
   function addPosting(term, chunkId) {
@@ -63,7 +77,10 @@ function createLexicalIndex() {
       chunk.locator,
       symbols.join(' '),
     ].join('\n');
-    const terms = tokenize(sourceText);
+    const aliasText = ALIASES_ENABLED
+      ? expandAliases(sourceText).join(' ')
+      : '';
+    const terms = tokenize(aliasText ? `${sourceText}\n${aliasText}` : sourceText);
     const termFreq = new Map();
 
     for (const term of terms) {
@@ -75,7 +92,12 @@ function createLexicalIndex() {
       chunk,
       termFreq,
       length: terms.length,
+      duplicateKey: SPAM_FOLD_ENABLED ? duplicateKey(chunk) : null,
     });
+    if (SPAM_FOLD_ENABLED) {
+      const key = duplicateKey(chunk);
+      spamCounts.set(key, (spamCounts.get(key) || 0) + 1);
+    }
     totalLength += terms.length;
 
     const exactSet = new Set([
@@ -115,6 +137,11 @@ function createLexicalIndex() {
       if (normalized) removeExact(normalized, chunkId);
     }
     totalLength -= doc.length;
+    if (doc.duplicateKey) {
+      const left = (spamCounts.get(doc.duplicateKey) || 1) - 1;
+      if (left > 0) spamCounts.set(doc.duplicateKey, left);
+      else spamCounts.delete(doc.duplicateKey);
+    }
     docs.delete(chunkId);
   }
 
@@ -122,12 +149,17 @@ function createLexicalIndex() {
     docs.clear();
     postings.clear();
     exactPostings.clear();
+    spamCounts.clear();
     totalLength = 0;
     for (const chunk of chunks || []) add(chunk);
   }
 
   function search(query, { topK = 30, allow = null } = {}) {
-    const terms = [...new Set(tokenize(query, 64))];
+    const queryTerms = tokenize(query, 64);
+    if (ALIASES_ENABLED) {
+      for (const alias of expandAliases(query)) queryTerms.push(...tokenize(alias, 16));
+    }
+    const terms = [...new Set(queryTerms)];
     if (!terms.length || !docs.size) return [];
     const totalDocs = docs.size;
     const avgLength = totalLength / totalDocs || 1;
@@ -144,7 +176,9 @@ function createLexicalIndex() {
         if (!doc) continue;
         if (allow && !allow(doc.chunk)) continue;
         const norm = tf * (K1 + 1) / (tf + K1 * (1 - B + B * (doc.length / avgLength)));
-        scores.set(chunkId, (scores.get(chunkId) || 0) + idf * norm);
+        const count = doc.duplicateKey ? (spamCounts.get(doc.duplicateKey) || 1) : 1;
+        const fold = count > 1 ? 1 / Math.log2(count + 1) : 1;
+        scores.set(chunkId, (scores.get(chunkId) || 0) + idf * norm * fold);
         let listMatched = matched.get(chunkId);
         if (!listMatched) {
           listMatched = [];
@@ -167,6 +201,9 @@ function createLexicalIndex() {
 
   function searchExact(query, { topK = 30, allow = null } = {}) {
     const terms = exactTerms(query, 16);
+    if (ALIASES_ENABLED) {
+      for (const alias of expandAliases(query)) terms.push(...exactTerms(alias, 8));
+    }
     if (!terms.length || !exactPostings.size) return [];
     const scores = new Map();
     const matched = new Map();
