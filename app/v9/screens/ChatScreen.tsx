@@ -36,6 +36,13 @@ const TEMPLATE_THREAD_TOP_PADDING = 98;
 export function ChatScreen({ historySource, chatSource, voiceSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource }) {
   const { colors, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
   const messages = chatMessages;
+  // 已加载会话的即时守卫。用 ref 而不是闭包里的 state：
+  // loadSession 被首屏 effect 依赖，若把它做成随 loadedSessionId 变化的回调，
+  // 每次加载完成都会重新触发该 effect，重复请求“最近会话”。
+  const loadedSessionIdRef = useRef<string | null>(loadedSessionId);
+  useEffect(() => {
+    loadedSessionIdRef.current = loadedSessionId;
+  }, [loadedSessionId]);
   const setMessages = setChatMessages;
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<V9ChatAttachment[]>([]);
@@ -109,7 +116,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   const loadSession = useCallback((id: string, isCurrent: () => boolean = () => true) => {
     if (!chatSource) return;
     // 同一会话已从服务端加载过：切页面回来时保留本地状态（含语音气泡）。
-    if (loadedSessionId === id) return;
+    if (loadedSessionIdRef.current === id) return;
+    // 先写 ref 再发请求：同一 tick 内重复调用不会打出两次 loadHistory。
+    loadedSessionIdRef.current = id;
     setLoadedSessionId(id);
     chatSource.loadHistory(id).then((live) => {
       if (isCurrent()) {
@@ -121,7 +130,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     }).catch(() => {
       // 静默回退 mock。
     });
-  }, [chatSource, scrollToBottom]);
+    // scrollToBottom 不在本函数体内使用，不应作为依赖；两个 setter 来自
+    // useState，引用稳定，放进依赖只为满足 exhaustive-deps 且不改变回调身份。
+  }, [chatSource, setLoadedSessionId, setMessages]);
 
   // 注入真实聊天数据源时先定位最近会话，再加载其历史；失败回退默认会话。
   useEffect(() => {
@@ -299,7 +310,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
             ...previous,
             { id: nextId('image'), type: 'image', name, source: { uri: asset.uri }, uploadId },
           ]);
-        } catch (_) {
+        } catch {
           showToast('图片上传失败');
         }
         setOverlay(null);
