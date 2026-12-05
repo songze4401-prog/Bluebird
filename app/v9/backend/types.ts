@@ -97,8 +97,28 @@ export interface V9VoiceSource {
   audioSource(path: string): V9VoiceAudioSource;
 }
 
+/**
+ * 一页聊天历史。
+ * `nextCursor` 是本页最早一条的 id，传给 `loadOlder` 可继续向前翻。
+ * `hasMore=false` 表示已经到会话开头。
+ */
+export interface V9HistoryPage {
+  messages: V9ChatMessage[];
+  hasMore: boolean;
+  nextCursor: string | null;
+}
+
 export interface V9ChatSource {
   loadHistory(sessionId: string): Promise<V9ChatMessage[]>;
+  /**
+   * 首屏历史 + 分页元数据。可选：未实现时界面按「没有更多」处理，
+   * 仍走 loadHistory，mock 数据源无需改动。
+   */
+  loadHistoryPage?(sessionId: string): Promise<V9HistoryPage>;
+  /**
+   * 加载 beforeId 之前的更早一页。可选，未实现时不显示加载入口。
+   */
+  loadOlder?(sessionId: string, beforeId: string): Promise<V9HistoryPage>;
   /** 上传图片（base64 dataUrl），返回服务端图片 id。 */
   uploadImage(dataUrl: string, name: string): Promise<string>;
   send(sessionId: string, text: string, imageIds?: string[]): Promise<{

@@ -12,6 +12,7 @@ import {
   groupSessionsByDate,
   toApprovalView,
   toFileEntry,
+  toHistoryPage,
   toProfileView,
   toTaskView,
   toV9Memory,
@@ -46,6 +47,35 @@ describe('agentBadge', () => {
     expect(agentBadge('researcher')).toBe('RE');
     expect(agentBadge('研究员')).toBe('研究');
     expect(agentBadge('AI')).toBe('AI');
+  });
+});
+
+describe('toHistoryPage', () => {
+  it('透传分页元数据并过滤空正文', () => {
+    const page = toHistoryPage({
+      history: [
+        { id: 'm2', role: 'assistant', content: '回复', createdAt: '2026-12-05T14:05:00Z' },
+        { id: 'm1', role: 'user', content: '' },
+      ],
+      hasMore: true,
+      nextCursor: 'm2',
+    });
+    expect(page.messages).toHaveLength(1);
+    expect(page.messages[0]).toMatchObject({ id: 'm2', role: 'assistant', text: '回复' });
+    expect(page.hasMore).toBe(true);
+    expect(page.nextCursor).toBe('m2');
+  });
+
+  it('空页时把 hasMore 收敛为 false，避免界面反复触发加载', () => {
+    const page = toHistoryPage({ history: [], hasMore: true, nextCursor: 'ghost' });
+    expect(page.hasMore).toBe(false);
+    expect(page.messages).toEqual([]);
+  });
+
+  it('老服务端不返回分页字段时按「没有更多」处理', () => {
+    const page = toHistoryPage({ history: [{ id: 'm1', content: 'x' }] });
+    expect(page.hasMore).toBe(false);
+    expect(page.nextCursor).toBeNull();
   });
 });
 

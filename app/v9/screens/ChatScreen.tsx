@@ -63,6 +63,13 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   const [preview, setPreview] = useState<{ source: ImageSourcePropType; name: string } | null>(null);
   const [toolOpen, setToolOpen] = useState(false);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
+  // 历史向前翻页：服务端一页最多 200 条，更早的要用 before 游标逐页取。
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const olderCursorRef = useRef<string | null>(null);
+  const loadingOlderRef = useRef(false);
+  const scrollOffsetRef = useRef(0);
+  const restoreScrollRef = useRef<{ y: number; oldHeight: number } | null>(null);
   const scrollRef = useRef<ScrollViewInstance>(null);
   const threadContentHeightRef = useRef(0);
   const threadViewportHeightRef = useRef(0);
@@ -120,19 +127,68 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     // 先写 ref 再发请求：同一 tick 内重复调用不会打出两次 loadHistory。
     loadedSessionIdRef.current = id;
     setLoadedSessionId(id);
-    chatSource.loadHistory(id).then((live) => {
+    // live 数据源实现了分页接口时取带元数据的首屏；mock 数据源仍走旧接口。
+    const pagePromise = chatSource.loadHistoryPage
+      ? chatSource.loadHistoryPage(id)
+      : chatSource.loadHistory(id).then((live) => ({
+          messages: live,
+          hasMore: false,
+          nextCursor: null,
+        }));
+    pagePromise.then((page) => {
       if (isCurrent()) {
         // 空会话也要清空界面；只有加载失败才保留 mock。
-        setMessages(live);
+        setMessages(page.messages);
+        setHasMoreHistory(page.hasMore);
+        olderCursorRef.current = page.nextCursor;
+        restoreScrollRef.current = null;
         // 真机上 requestAnimationFrame 太早，列表还没测量完；等 onContentSizeChange 再滚。
-        if (live.length > 0) pendingInitialScrollRef.current = true;
+        if (page.messages.length > 0) pendingInitialScrollRef.current = true;
       }
     }).catch(() => {
-      // 静默回退 mock。
+      // 静默回退 mock；翻页状态也要清掉，不要沿用上一个会话的游标。
+      setHasMoreHistory(false);
+      olderCursorRef.current = null;
     });
     // scrollToBottom 不在本函数体内使用，不应作为依赖；两个 setter 来自
     // useState，引用稳定，放进依赖只为满足 exhaustive-deps 且不改变回调身份。
   }, [chatSource, setLoadedSessionId, setMessages]);
+
+  // 取更早的一页并 prepend。用 ref 做并发守卫，避免滚到顶部时连续触发多次。
+  const loadOlderMessages = useCallback(() => {
+    if (!chatSource?.loadOlder || !hasMoreHistory || loadingOlderRef.current) return;
+    const beforeId = olderCursorRef.current || messages[0]?.id;
+    if (!beforeId) return;
+
+    loadingOlderRef.current = true;
+    setLoadingOlder(true);
+    // 记下 prepend 前的滚动位置；内容变高后在 onContentSizeChange 里补回去，
+    // 否则用户会被"顶"到新加载的消息处，看不到刚才在看的那一带。
+    restoreScrollRef.current = {
+      y: scrollOffsetRef.current,
+      oldHeight: threadContentHeightRef.current,
+    };
+
+    const id = sessionIdRef.current;
+    chatSource.loadOlder(id, beforeId).then((page) => {
+      if (sessionIdRef.current !== id) {
+        restoreScrollRef.current = null;
+        return;
+      }
+      setMessages((previous) => {
+        const seen = new Set(previous.map((message) => message.id));
+        const fresh = page.messages.filter((message) => !seen.has(message.id));
+        return [...fresh, ...previous];
+      });
+      setHasMoreHistory(page.hasMore);
+      olderCursorRef.current = page.nextCursor;
+    }).catch(() => {
+      restoreScrollRef.current = null;
+    }).finally(() => {
+      loadingOlderRef.current = false;
+      setLoadingOlder(false);
+    });
+  }, [chatSource, hasMoreHistory, messages, setMessages]);
 
   // 注入真实聊天数据源时先定位最近会话，再加载其历史；失败回退默认会话。
   useEffect(() => {
@@ -338,6 +394,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
         sessionIdRef.current = id;
         setLoadedSessionId(id);
         setMessages([]);
+        // 新会话没有更早历史，清掉翻页状态。
+        setHasMoreHistory(false);
+        olderCursorRef.current = null;
+        restoreScrollRef.current = null;
         setToolOpen(false);
         setOverlay(null);
         scrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -434,12 +494,29 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
         showsVerticalScrollIndicator={false}
         onScroll={(event) => {
           const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
+          scrollOffsetRef.current = contentOffset.y;
           setShowScrollBottom(contentSize.height - contentOffset.y - layoutMeasurement.height > 80);
+          // 滚到顶部附近自动取更早一页；按钮也可手动触发。
+          if (contentOffset.y <= 60 && hasMoreHistory && !loadingOlderRef.current) {
+            loadOlderMessages();
+          }
         }}
         scrollEventThrottle={16}
         onLayout={(event) => { threadViewportHeightRef.current = event.nativeEvent.layout.height; }}
         onContentSizeChange={(_width, height) => {
           threadContentHeightRef.current = height;
+          // prepend 更早消息后把视口补回原来的内容：否则用户会被推到新消息处。
+          const restore = restoreScrollRef.current;
+          if (restore && height >= restore.oldHeight) {
+            restoreScrollRef.current = null;
+            if (height > restore.oldHeight) {
+              scrollRef.current?.scrollTo({
+                y: restore.y + (height - restore.oldHeight),
+                animated: false,
+              });
+              return;
+            }
+          }
           // 真实历史加载完毕后首次布局才滚，确保真机上 50 条消息已测量完成。
           if (pendingInitialScrollRef.current && height > 0) {
             pendingInitialScrollRef.current = false;
@@ -447,6 +524,19 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
           }
         }}
       >
+        {hasMoreHistory && (
+          <Pressable
+            testID="chat:load-older"
+            accessibilityRole="button"
+            disabled={loadingOlder}
+            onPress={loadOlderMessages}
+            style={styles.loadOlder}
+          >
+            <Text style={[styles.loadOlderText, { color: colors.mut }]}>
+              {loadingOlder ? '正在加载更早消息…' : '加载更早消息'}
+            </Text>
+          </Pressable>
+        )}
         {messages.map((message) => {
           const isGreeting = message.id.startsWith('m-new-');
           const content = (
@@ -616,6 +706,16 @@ const styles = StyleSheet.create({
     marginLeft: 2,
     fontSize: 10,
     lineHeight: 16.5,
+  },
+  loadOlder: {
+    alignSelf: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+    marginTop: 4,
+    marginBottom: 8,
+  },
+  loadOlderText: {
+    fontSize: 12,
   },
   typing: {
     width: '86%',
