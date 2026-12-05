@@ -10,12 +10,16 @@ import { API_TOKEN } from '../constants';
 
 export const API_BASE = process.env.EXPO_PUBLIC_API_URL ?? '';
 
-// 各接口的超时预算（毫秒）。默认 15s，聊天/流式/上传保留原有 60s，
-// presence 保留原有 10s —— 大模型生成与 base64 上传都需要更长的窗口。
+// 各接口的超时预算（毫秒）。默认 15s，presence 10s，上传 60s。
+//
+// chat / stream 必须覆盖服务端 Agent 单轮预算：server/agent-policy.js 的
+// budgets.maxTotalMs 默认 90s、上限 120s。客户端若短于它，长工具轮会先在
+// 客户端超时——服务端仍继续执行并落盘，用户看到「发送失败」，重试后出现
+// 重复回复（幽灵消息）。这里取 120s 上限 + 30s 收尾余量。
 export const TIMEOUTS = {
   default: 15_000,
-  chat: 60_000,
-  stream: 60_000,
+  chat: 150_000,
+  stream: 150_000,
   presence: 10_000,
   upload: 60_000,
 } as const;

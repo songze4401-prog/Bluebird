@@ -15,7 +15,7 @@ import type { V9MemorySource, V9ModelSource, V9HistorySource, V9HistoryGroupView
 import { parseChatReply } from './app/v9/backend/chat-reply';
 import type { V9Memory, V9MemoryStatus, V9MemoryType, V9Model } from './app/v9/data/settings-mock';
 import type { V9ChatMessage, V9ChatRole } from './app/v9/data/chat-mock';
-import { apiFetch, API_BASE } from './lib/api/client';
+import { apiFetch, API_BASE, TIMEOUTS } from './lib/api/client';
 import { API_TOKEN } from './lib/constants';
 import { API_PATHS } from './lib/api/endpoints';
 import {
@@ -285,7 +285,9 @@ function createChatSource(): V9ChatSource | undefined {
           sessionId,
           ...(imageIds && imageIds.length ? { attachmentIds: imageIds } : {}),
         }),
-        timeoutMs: 60_000,
+        // 与服务端 Agent 预算对齐（默认 90s、上限 120s）；写死 60s 会让长工具轮
+        // 在客户端先超时，而服务端继续执行并落盘。
+        timeoutMs: TIMEOUTS.chat,
       });
       const payload: unknown = await response.json();
       return parseChatReply(payload);
