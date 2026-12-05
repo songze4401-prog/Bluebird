@@ -182,8 +182,10 @@
         {
           "name": "记忆读取 / 审计视图 / 删除 / 按会话清理 / 确认 / 驳回 / 归档 / 写入尝试",
           "probe": "API_PATHS.memory",
-          "ui": false,
-          "consumers": [],
+          "ui": true,
+          "consumers": [
+            "lib/adapters/memory.ts"
+          ],
           "note": "v7 界面移除后暂无前端消费者。"
         },
         {
@@ -203,8 +205,10 @@
         {
           "name": "画像读取 GET /profile",
           "probe": "API_PATHS.profile",
-          "ui": false,
-          "consumers": [],
+          "ui": true,
+          "consumers": [
+            "lib/adapters/profile.ts"
+          ],
           "note": "P6 Memory Center 画像页；从 memory.json 派生，includeInactive 可查看历史。 v7 界面移除后暂无前端消费者。"
         },
         {
@@ -298,8 +302,10 @@
         {
           "name": "Bot 列表",
           "probe": "API_PATHS.agents",
-          "ui": false,
-          "consumers": [],
+          "ui": true,
+          "consumers": [
+            "lib/adapters/tasks.ts"
+          ],
           "note": "旧壳 Agent 团队页删除后暂无界面消费者；Bot 结果经 /agent-results 流入会话。"
         },
         {
@@ -326,8 +332,10 @@
         {
           "name": "审批通过 / 驳回 / 执行",
           "probe": "API_PATHS.agentApprovalApprove",
-          "ui": false,
-          "consumers": [],
+          "ui": true,
+          "consumers": [
+            "lib/adapters/tasks.ts"
+          ],
           "note": "旧壳 Memory Bot 屏删除后暂无界面消费者；审批走服务端与 API。"
         }
       ]
@@ -340,15 +348,19 @@
         {
           "name": "任务列表 / 详情 / 创建",
           "probe": "API_PATHS.agentTasks",
-          "ui": false,
-          "consumers": [],
+          "ui": true,
+          "consumers": [
+            "lib/adapters/tasks.ts"
+          ],
           "note": "v7 界面移除后暂无前端消费者。"
         },
         {
           "name": "取消任务 POST /agent-tasks/:taskId/cancel",
           "probe": "API_PATHS.agentTaskCancel",
-          "ui": false,
-          "consumers": [],
+          "ui": true,
+          "consumers": [
+            "lib/adapters/tasks.ts"
+          ],
           "note": "取消能力在服务端可用；v7 任务详情对可取消状态提供「取消任务」入口（R5 接入）。 v7 界面移除后暂无前端消费者。"
         }
       ]

@@ -1,0 +1,79 @@
+/**
+ * 数据源装配层：把 9 个 live 数据源一次性组装成 v9 页面需要的 props。
+ *
+ * 这一层只做装配，不含映射规则——映射都在各自的适配器里，可单测。
+ * 未配置 `EXPO_PUBLIC_API_URL` 时每个工厂返回 `undefined`，页面回落演示数据。
+ */
+import type {
+  V9ApprovalSource,
+  V9ChatSource,
+  V9FileSource,
+  V9HistorySource,
+  V9MemorySource,
+  V9ModelSource,
+  V9ProfileSource,
+  V9TaskSource,
+  V9VoiceSource,
+} from '../../app/v9/backend/types';
+
+import { createChatSource } from './chat';
+import { createWorkspaceFileSource } from './files';
+import { createHistorySource } from './history';
+import { createMemorySource } from './memory';
+import { createModelSource } from './models';
+import { createProfileSource } from './profile';
+import { createApprovalSource, createTaskSource } from './tasks';
+import { createVoiceSource } from './voice';
+
+export type LiveSources = {
+  memorySource?: V9MemorySource;
+  modelSource?: V9ModelSource;
+  historySource?: V9HistorySource;
+  chatSource?: V9ChatSource;
+  profileSource?: V9ProfileSource;
+  fileSource?: V9FileSource;
+  taskSource?: V9TaskSource;
+  approvalSource?: V9ApprovalSource;
+  voiceSource?: V9VoiceSource;
+};
+
+export function createLiveSources(): LiveSources {
+  return {
+    memorySource: createMemorySource(),
+    modelSource: createModelSource(),
+    historySource: createHistorySource(),
+    chatSource: createChatSource(),
+    profileSource: createProfileSource(),
+    fileSource: createWorkspaceFileSource(),
+    taskSource: createTaskSource(),
+    approvalSource: createApprovalSource(),
+    voiceSource: createVoiceSource(),
+  };
+}
+
+// 纯映射函数与工厂一并导出：单测直接验证规则，不需要装配整个 Root。
+export { createChatSource } from './chat';
+export { createWorkspaceFileSource, toFileEntry } from './files';
+export { formatChatTime, formatFileDate, formatFileSize, agentBadge } from './format';
+export { createHistorySource, groupSessionsByDate } from './history';
+export { isLive } from './live';
+export {
+  createMemorySource,
+  MEMORY_STATUS_LABEL,
+  MEMORY_TYPE_LABEL,
+  toV9Memory,
+} from './memory';
+export { createModelSource, readProviderPayload, toV9Model } from './models';
+export { createProfileSource, toProfileView } from './profile';
+export {
+  APPROVAL_LABEL,
+  createApprovalSource,
+  createTaskSource,
+  loadAgentNames,
+  loadTasks,
+  TASK_ACTIVE_STATUS,
+  TASK_STATUS_LABEL,
+  toApprovalView,
+  toTaskView,
+} from './tasks';
+export { createVoiceSource } from './voice';
