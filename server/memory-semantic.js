@@ -200,6 +200,20 @@ function escapeRegExp(value) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+// P2-6：词典项固定且被 rankMemories 反复使用，按归一化 term 预编译一次，
+// 避免每条记忆 / 每次相似度都 new RegExp（N=100 时约 1.18 万次/请求）。
+const TERM_RE_CACHE = new Map();
+
+function termRegExp(normalizedTerm) {
+  let re = TERM_RE_CACHE.get(normalizedTerm);
+  if (!re) {
+    re = new RegExp(`(^|[^a-z0-9])${escapeRegExp(normalizedTerm)}($|[^a-z0-9])`);
+    if (TERM_RE_CACHE.size >= 1000) TERM_RE_CACHE.clear();
+    TERM_RE_CACHE.set(normalizedTerm, re);
+  }
+  return re;
+}
+
 function matchesTerm(text, term) {
   const normalizedTerm = normalizeText(term);
 
@@ -209,11 +223,23 @@ function matchesTerm(text, term) {
     return text.includes(normalizedTerm);
   }
 
-  const re = new RegExp(
-    `(^|[^a-z0-9])${escapeRegExp(normalizedTerm)}($|[^a-z0-9])`
-  );
+  // 预编译正则作为等价兜底；ASCII 术语用字符串扫描替代每次 test，
+  // 避免正则引擎的回溯开销（词典固定、命中率很低时收益最明显）。
+  const re = termRegExp(normalizedTerm);
+  re.lastIndex = 0;
+  if (!re.test(text)) return false;
 
-  return re.test(text);
+  let from = 0;
+  while (from <= text.length - normalizedTerm.length) {
+    const at = text.indexOf(normalizedTerm, from);
+    if (at < 0) return false;
+    const beforeOk = at === 0 || !/[a-z0-9]/.test(text[at - 1]);
+    const end = at + normalizedTerm.length;
+    const afterOk = end === text.length || !/[a-z0-9]/.test(text[end]);
+    if (beforeOk && afterOk) return true;
+    from = at + 1;
+  }
+  return false;
 }
 
 /**

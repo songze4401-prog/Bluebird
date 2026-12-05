@@ -8,7 +8,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { writeFileAtomicSync } = require('./atomic-write');
+const stateCache = require('./agents/state-cache');
 const { logDataEvent } = require('./data-events');
 
 const { DATA_DIR } = require('./data-dir');
@@ -76,9 +76,10 @@ function load() {
   return cache;
 }
 
+// P2-7：账本状态已有内存缓存，落盘改异步合并写；写失败降级为只内存。
+// MAX_SESSIONS / MAX_STEPS 的淘汰仍在 ensureLedger 内完成，不受影响。
 function save() {
-  fs.mkdirSync(DATA_DIR, { recursive: true });
-  writeFileAtomicSync(LEDGER_FILE, JSON.stringify(cache, null, 2));
+  stateCache.write(LEDGER_FILE, cache);
 }
 
 function clone(value) {
@@ -377,6 +378,7 @@ function buildDeliverySummary(sessionId) {
 
 function reloadForTests() {
   cache = null;
+  stateCache.invalidate(LEDGER_FILE);
 }
 
 module.exports = {

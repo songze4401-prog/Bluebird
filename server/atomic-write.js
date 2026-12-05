@@ -151,6 +151,29 @@ function writeFileExclusiveSync(target, data) {
   }
 }
 
+// P2-3：异步版父目录 fsync。与同步版同口径：Windows 只认 'r+'，POSIX 只认 'r'，
+// 任一成功即返回；都失败则放弃（尽力而为，不改变文件本身的 fsync 保证）。
+async function fsyncParentDirAsync(dir) {
+  for (const flags of ['r+', 'r']) {
+    let handle = null;
+    try {
+      handle = await fs.promises.open(dir, flags);
+      await handle.sync();
+      return;
+    } catch (_) {
+      // 换下一个 flags
+    } finally {
+      if (handle !== null) {
+        try {
+          await handle.close();
+        } catch (_) {
+          // 关闭失败无可挽回，忽略
+        }
+      }
+    }
+  }
+}
+
 /** 异步原子写。失败时 reject（与原先 fs.promises 的错误语义一致，不静默）。 */
 async function writeFileAtomic(target, data) {
   const tmpPath = tempPathFor(target);
@@ -181,7 +204,7 @@ async function writeFileAtomic(target, data) {
     throw error;
   }
 
-  fsyncParentDirSync(path.dirname(target));
+  await fsyncParentDirAsync(path.dirname(target));
 }
 
 module.exports = { writeFileAtomic, writeFileAtomicSync, writeFileExclusiveSync };

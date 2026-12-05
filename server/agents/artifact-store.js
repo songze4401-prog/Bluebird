@@ -175,9 +175,33 @@ function sha256(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
 }
 
+// P2-8：产物库读缓存。verifyRefsReadable 对每个 ref 都要读一次全量 store，
+// 启动期 O(任务数×引用数) 的全量读盘靠这里收敛为 O(1)。mtime 复核保证外部
+// 进程改写仍被读到；写盘后同步刷新缓存，调用方拿到的始终是独立副本。
+let artifactsCache = null;
+let artifactsCacheMtime = null;
+
+function artifactsFileMtime() {
+  try {
+    return fs.statSync(ARTIFACTS_FILE).mtimeMs;
+  } catch (_) {
+    return null;
+  }
+}
+
+function cloneStore(value) {
+  return JSON.parse(JSON.stringify(value));
+}
+
 function readArtifacts() {
   ensureDir();
-  if (!fs.existsSync(ARTIFACTS_FILE)) return empty();
+  const mtime = artifactsFileMtime();
+  if (artifactsCache && artifactsCacheMtime === mtime) return cloneStore(artifactsCache);
+  if (!fs.existsSync(ARTIFACTS_FILE)) {
+    artifactsCache = empty();
+    artifactsCacheMtime = mtime;
+    return cloneStore(artifactsCache);
+  }
   let parsed;
   try {
     parsed = JSON.parse(fs.readFileSync(ARTIFACTS_FILE, 'utf8'));
@@ -193,12 +217,21 @@ function readArtifacts() {
   ) {
     throw new AgentError('artifact_store_corrupted', '产物存储结构无效', 500);
   }
-  return parsed;
+  artifactsCache = cloneStore(parsed);
+  artifactsCacheMtime = mtime;
+  return cloneStore(artifactsCache);
 }
 
 function writeArtifacts(store) {
   ensureDir();
   writeFileAtomicSync(ARTIFACTS_FILE, JSON.stringify(store, null, 2));
+  artifactsCache = cloneStore(store);
+  artifactsCacheMtime = artifactsFileMtime();
+}
+
+function reloadArtifactsCacheForTests() {
+  artifactsCache = null;
+  artifactsCacheMtime = null;
 }
 
 function readAudit() {
@@ -1358,6 +1391,7 @@ function resolveProvenance(
 }
 
 module.exports = {
+  reloadArtifactsCacheForTests,
   ARTIFACTS_FILE,
   AUDIT_FILE,
   CONTENTS_DIR,

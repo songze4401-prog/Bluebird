@@ -137,13 +137,23 @@ function summarizeKeyData(dir) {
     store && store.messages && typeof store.messages === 'object'
       ? store.messages
       : {};
-  const bucketKeys = Object.keys(buckets);
+  let bucketKeys = Object.keys(buckets);
   let messageCount = 0;
 
-  for (const key of bucketKeys) {
-    const list = buckets[key];
-
-    if (Array.isArray(list)) messageCount += list.length;
+  // P2-2：大库索引里 messages 为空，真实消息在 sessions/<hash>.json。
+  if (store && store.storage === 'split' && store.messageFiles) {
+    bucketKeys = sessionList.map(item => item.id);
+    for (const id of bucketKeys) {
+      const file = store.messageFiles[id];
+      if (!file) continue;
+      const part = readJson(dir, path.join('sessions', file));
+      if (part && Array.isArray(part.messages)) messageCount += part.messages.length;
+    }
+  } else {
+    for (const key of bucketKeys) {
+      const list = buckets[key];
+      if (Array.isArray(list)) messageCount += list.length;
+    }
   }
 
   return {

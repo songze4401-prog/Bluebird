@@ -572,3 +572,15 @@ test('p. 确认执行抛错 → 500 workspace_confirm_failed，连接不挂起',
     toolWorkspace.executeConfirmedWrite = original;
   }
 });
+
+test('q. P2-5：工作区文件数上限独立于字节上限生效', () => {
+  assert.equal(typeof toolWorkspace.LIMITS.totalMaxFiles, 'number');
+  assert.throws(
+    () => toolWorkspace.assertQuota(1, toolWorkspace.LIMITS.totalMaxFiles + 1),
+    error =>
+      error &&
+      error.code === 'workspace_quota_exceeded' &&
+      /文件数上限/.test(error.error)
+  );
+  assert.doesNotThrow(() => toolWorkspace.assertQuota(1, toolWorkspace.LIMITS.totalMaxFiles));
+});

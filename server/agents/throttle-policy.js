@@ -24,7 +24,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { writeFileAtomicSync } = require('../atomic-write');
+const stateCache = require('./state-cache');
 
 const LIMIT_POLICY_VERSION = 'p5b-throttle-v1';
 const SCHEMA_VERSION = 1;
@@ -122,8 +122,7 @@ function effectiveThresholds(overrides = {}) {
   return { policyVersion: LIMIT_POLICY_VERSION, thresholds: base };
 }
 
-function load(filePath = THROTTLE_FILE) {
-  const target = String(filePath || THROTTLE_FILE);
+function readFresh(target) {
   if (!fs.existsSync(target)) {
     return { version: SCHEMA_VERSION, policyVersion: LIMIT_POLICY_VERSION, slots: {}, buckets: {}, queues: {}, updatedAt: null };
   }
@@ -146,11 +145,17 @@ function load(filePath = THROTTLE_FILE) {
   };
 }
 
+// P2-1：进程内缓存 + 异步落盘；mtime 复核保证外部进程改写仍被读到。
+function load(filePath = THROTTLE_FILE) {
+  const target = String(filePath || THROTTLE_FILE);
+  return stateCache.load(target, readFresh);
+}
+
 function save(state, filePath = THROTTLE_FILE) {
   const target = String(filePath || THROTTLE_FILE);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  state.updatedAt = new Date().toISOString();
-  writeFileAtomicSync(target, JSON.stringify(state, null, 2));
+  const next = JSON.parse(JSON.stringify(state));
+  next.updatedAt = new Date().toISOString();
+  stateCache.write(target, next);
   return target;
 }
 
@@ -424,6 +429,7 @@ function policySnapshot(overrides = {}) {
 }
 
 function resetForTests(filePath = THROTTLE_FILE) {
+  stateCache.invalidate(String(filePath || THROTTLE_FILE));
   try {
     fs.rmSync(filePath, { force: true });
   } catch (error) {

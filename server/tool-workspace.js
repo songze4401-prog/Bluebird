@@ -29,6 +29,8 @@ const LIMITS = Object.freeze({
   readMaxBytes: 64 * 1024,
   writeMaxBytes: 256 * 1024,
   totalMaxBytes: 50 * 1024 * 1024,
+  // P2-5：总量之外补文件数硬顶，防止海量小文件把递归统计拖垮。
+  totalMaxFiles: 20000,
   backupKeep: 10,
   pathMax: 512,
 });
@@ -170,9 +172,28 @@ function assertTextExtension(absolutePath) {
   }
 }
 
-/** 递归汇总工作区内所有普通文件的字节数（含 .history 备份）。 */
-function workspaceUsage() {
+// P2-5：usage 结果缓存。写路径显式失效；目录项 mtime 变化（外部新增/删除）
+// 也让缓存失效，避免其他进程改了文件而配额仍按旧值放行。
+let usageCache = null;
+let usageCacheDirMtime = null;
+
+function workspaceDirMtime() {
+  try {
+    return fs.statSync(WORKSPACE_ROOT).mtimeMs;
+  } catch (_) {
+    return null;
+  }
+}
+
+function invalidateUsageCache() {
+  usageCache = null;
+  usageCacheDirMtime = null;
+}
+
+/** 递归汇总工作区内所有普通文件的字节数与文件数（含 .history 备份）。 */
+function scanWorkspaceUsage() {
   let total = 0;
+  let files = 0;
   const walk = dir => {
     let entries;
     try {
@@ -187,30 +208,50 @@ function workspaceUsage() {
       } else if (entry.isFile()) {
         try {
           total += fs.statSync(full).size;
+          files += 1;
         } catch (_) {
           // 统计失败的文件不计入，不能让一次 stat 异常炸掉整个调用。
         }
       }
     }
   };
+  walk(WORKSPACE_ROOT);
+  return { bytes: total, files };
+}
+
+function workspaceUsageSnapshot() {
   try {
     ensureWorkspaceRoot();
   } catch (error) {
     throw toolError('workspace_io_failed', `工作区根目录不可用：${error && error.code || 'io_error'}`);
   }
-  walk(WORKSPACE_ROOT);
-  return total;
+  const mtime = workspaceDirMtime();
+  if (usageCache && usageCacheDirMtime === mtime) return usageCache;
+  usageCache = scanWorkspaceUsage();
+  usageCacheDirMtime = mtime;
+  return usageCache;
+}
+
+/** 递归汇总工作区内所有普通文件的字节数（含 .history 备份）。 */
+function workspaceUsage() {
+  return workspaceUsageSnapshot().bytes;
 }
 
 /**
  * 总量闸：projectedUsage 必须 ≤ totalMaxBytes。纯计算 + 真实 usage，
  * 供单测直接断言（不必真写 50MB）。
  */
-function assertQuota(projectedUsage) {
+function assertQuota(projectedUsage, projectedFiles = 0) {
   if (projectedUsage > LIMITS.totalMaxBytes) {
     throw toolError(
       'workspace_quota_exceeded',
       `超过工作区总量上限：预计 ${projectedUsage} 字节 > 上限 ${LIMITS.totalMaxBytes} 字节`
+    );
+  }
+  if (projectedFiles > LIMITS.totalMaxFiles) {
+    throw toolError(
+      'workspace_quota_exceeded',
+      `超过工作区文件数上限：预计 ${projectedFiles} 个 > 上限 ${LIMITS.totalMaxFiles} 个`
     );
   }
 }
@@ -641,9 +682,13 @@ async function executeWrite(args, { confirmed = false } = {}) {
 
       // 配额投影按「写入后最坏情况」计：overwrite 还会往 .history 复制一份旧
       // 文件（净增量 = incoming，旧内容转存备份仍在总量内），三种模式一致。
-      const usageBefore = workspaceUsage();
-      const projected = usageBefore + incoming;
-      assertQuota(projected);
+      const backupNamePending = args.mode === 'overwrite' && !!stat;
+      const usageBefore = workspaceUsageSnapshot();
+      const projected = usageBefore.bytes + incoming;
+      // overwrite 备份仍在总量内但会多一个文件；create 新增一个文件。
+      const projectedFiles =
+        usageBefore.files + (args.mode === 'create' ? 1 : 0) + (backupNamePending ? 1 : 0);
+      assertQuota(projected, projectedFiles);
 
       fs.mkdirSync(path.dirname(absolutePath), { recursive: true });
       let backupName = null;
@@ -662,6 +707,9 @@ async function executeWrite(args, { confirmed = false } = {}) {
         recordOp({ tool: 'workspace_write', relPath: relativePath, mode: args.mode, status: 'failed', code: result.code, confirmed });
         return result;
       }
+
+      // 写成功后失效缓存：下一次配额校验必须看到最新字节数与文件数。
+      invalidateUsageCache();
 
       recordOp({
         tool: 'workspace_write',

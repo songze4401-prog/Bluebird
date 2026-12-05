@@ -219,7 +219,7 @@ Run lint and typecheck before declaring any task done.
 
 ### Tests
 
-153 files, 2897 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
+153 files, 2899 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
 
 ```bash
 node --test --test-concurrency=1 tests/memory.test.js tests/emotion.test.js tests/sticker-markers.test.js tests/streaming-segments.test.js tests/backup.test.js tests/context-engine.test.js tests/monitoring.test.js   # node:test suites (247)
@@ -360,7 +360,7 @@ node tests/retrieval-api.test.js           # 14 — live HTTP: auth/405, documen
 node tests/retrieval-embeddings.test.js    # 10 — vector namespace reset, batch backfill, incremental embedding, reranker HTTP contract/fallback, engine rerank order, vector/reranker deadline downgrade
 node tests/session-ownership.test.js       # 28 — session ownership (multi-user P0 blocker): /sessions list filtered by userId, foreign session ids return 404 on /sessions/:id, /history, /presence, /chat, /chat/stream, /retrieval/search, /history/clear, /history/recall and DELETE with data unchanged, legacy sessions migrated to instance user, own operations still work
 node tests/session-scope-e2e.test.js       # 19 — live HTTP end-to-end for E2/E3
-node tests/sessions.test.js                # 64 — sessions: legacy migration, CRUD/isolation, 1000-message retention, /history cursor pagination, trim metadata
+node tests/sessions.test.js                # 65 — sessions: legacy migration, CRUD/isolation, 1000-message retention, /history cursor pagination, trim metadata
 node tests/sessions-recovery.test.js       # 37
 node tests/skills.test.js                  # 16
 node tests/sticker-repo.test.js            # 58 — sticker repo: sha256 dedupe, magic-byte validation, physical delete, legacy stickers.json migration, keyword/semantic search, candidate injection & [sticker:ID] reply validation
@@ -368,7 +368,7 @@ node tests/stream-idle-timeout.test.js     # 5
 node tests/time-gap.test.js                # 29 — chat time-gap context: minute/hour/day gaps, user-vs-Blue gap split, session isolation, missing-time honesty
 node tests/voice-module.test.js            # 17
 node tests/workspace-files-api.test.js     # 8
-node tests/workspace-pending.test.js       # 16
+node tests/workspace-pending.test.js       # 17
 ```
 
 - Seven `node:test` suites plus 146 direct-runner entries. `memory` / `emotion` declare `{ concurrency: 1 }` on every `describe` because suites within a file share one data file (the corruption-recovery case renames it to `.corrupt`); `sticker-markers` and `streaming-segments` are pure functions with no shared state; `context-engine.test.js` keeps its own breaker state clean via `beforeEach` reset. The 146 direct-runner entries consist of 42 custom-`check()` scripts plus 104 `node:test` files invoked one file at a time; exit codes are authoritative, and there is no single TAP aggregate across all 146 (each `node:test` file emits its own `ℹ tests/pass/fail`). `context-engine-e2e.test.js` proves the context runtime is always-on (setting `BLUEBIRD_CONTEXT_ENGINE=0` changes nothing), flips `BLUEBIRD_AGENT_TOOLS` per group, and exits at the end (no cross-file state).

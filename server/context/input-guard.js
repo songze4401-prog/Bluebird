@@ -162,12 +162,12 @@ function fitRequest({
   let history = historyMessages.slice();
   const dropped = [];
 
-  const evaluate = () => {
+  const evaluate = (candidateHistory = history) => {
     const blocks = [...baseBlocks, ...extraBlocks].filter(block => block && block.text);
     const systemPrompt = renderSystem(blocks);
     const measurement = measureRequest({
       systemBlocks: blocks,
-      historyMessages: history,
+      historyMessages: candidateHistory,
       currentMessage,
       toolsReserveTokens,
       model,
@@ -215,15 +215,37 @@ function fitRequest({
   }
 
   // 仍超限：从最旧历史开始丢弃，保留最近 minHistoryMessages 条完整消息。
-  while (!state.measurement.fits && history.length > guard.minHistoryMessages) {
-    const removed = history.shift();
-    dropped.push({
-      id: modelMessageId(removed),
-      kind: 'history',
-      stage: 'injected',
-      reason: 'input_guard_trim_oldest_history',
-    });
-    state = evaluate();
+  // P2-4：fits 对"保留条数"单调，改二分找最小可容纳条数，
+  // 避免每丢一条就全量 evaluate（dropped=451 时 O(n²)）。
+  const minKeep = Math.min(guard.minHistoryMessages || 0, history.length);
+  if (!state.measurement.fits && history.length > minKeep) {
+    let lo = minKeep;
+    let hi = history.length;
+    let bestKeep = null;
+    let bestState = null;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      const candidate = evaluate(history.slice(history.length - mid));
+      if (candidate.measurement.fits) {
+        bestKeep = mid;
+        bestState = candidate;
+        hi = mid - 1;
+      } else {
+        lo = mid + 1;
+      }
+    }
+    const keep = bestKeep === null ? minKeep : bestKeep;
+    const removed = history.slice(0, history.length - keep);
+    for (const item of removed) {
+      dropped.push({
+        id: modelMessageId(item),
+        kind: 'history',
+        stage: 'injected',
+        reason: 'input_guard_trim_oldest_history',
+      });
+    }
+    history = history.slice(history.length - keep);
+    state = bestState || evaluate();
   }
 
   if (!state.measurement.fits) {

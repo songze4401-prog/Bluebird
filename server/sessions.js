@@ -13,6 +13,10 @@ const { sanitizeToolEvidence } = require('./tool-step');
 const { DATA_DIR } = require('./data-dir');
 
 const STORE_FILE = path.join(DATA_DIR, 'sessions.json');
+// P2-2：大库按会话拆文件，sessions.json 退化为索引（元数据 + messageFiles 指针）。
+// 小库仍写完整单文件，保持既有测试与备份格式零变化。
+const SESSION_DIR = path.join(DATA_DIR, 'sessions');
+const SPLIT_THRESHOLD_BYTES = 1024 * 1024;
 // 多会话改造前的唯一历史文件：只读取与备份，永不删除或覆盖。
 const LEGACY_HISTORY_FILE = path.join(DATA_DIR, 'chat-history.json');
 
@@ -199,6 +203,53 @@ function enterReadOnly(reason) {
   console.error('==================================================');
 }
 
+// ---- P2-2 按会话分文件的存储辅助 ----
+function sessionFileName(sessionId) {
+  return `${crypto.createHash('sha256').update(String(sessionId)).digest('hex')}.json`;
+}
+
+function sessionFilePath(sessionId) {
+  return path.join(SESSION_DIR, sessionFileName(sessionId));
+}
+
+function isSessionFileShape(value) {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    !Array.isArray(value) &&
+    value.version === STORE_VERSION &&
+    Array.isArray(value.messages)
+  );
+}
+
+function readSessionMessages(sessionId) {
+  const file = sessionFilePath(sessionId);
+  if (!fs.existsSync(file)) return [];
+  let text = null;
+  let error = null;
+  try {
+    text = fs.readFileSync(file, 'utf8');
+  } catch (readError) {
+    error = readError;
+  }
+  const outcome = handleCorruption(
+    'sessions.session',
+    { text, error },
+    { file, module: 'sessions' }
+  );
+  if (outcome.corrupt) return [];
+  return outcome.parsed.messages.slice(-SESSION_MESSAGE_MAX);
+}
+
+function estimatedStoreBytes(current) {
+  let bytes = 0;
+  for (const meta of current.sessions) {
+    const list = current.messages[meta.id] || [];
+    for (const item of list) bytes += (item && item.content ? item.content.length : 0) + 200;
+  }
+  return bytes;
+}
+
 // 损坏处理契约：本模块只负责判定"为什么坏了 / 是不是会话库形状"（detect），
 // 恢复动作固定为"原地只读保护"（recover：不搬迁、不覆盖原始文件）。
 // 统一入口 handleCorruption 会在恢复后记录一行结构化损坏事件。
@@ -233,6 +284,25 @@ registerCorruptionHandler('sessions', {
   },
 });
 
+// 单会话分文件的损坏处理：同样进入只读保护，不搬迁、不覆盖原文件。
+registerCorruptionHandler('sessions.session', {
+  detect(data) {
+    if (data.error) return { corrupt: true, reason: 'read_error', error: data.error };
+    let parsed;
+    try {
+      parsed = JSON.parse(data.text);
+    } catch (error) {
+      return { corrupt: true, reason: 'json_parse_error', error };
+    }
+    if (!isSessionFileShape(parsed)) return { corrupt: true, reason: 'invalid_shape' };
+    return { corrupt: false, parsed };
+  },
+  recover(context) {
+    enterReadOnly(context.reason);
+    return { action: 'read_only_protection' };
+  },
+});
+
 function tryReadStore() {
   let text = null;
   let error = null;
@@ -251,7 +321,14 @@ function tryReadStore() {
 
   if (outcome.corrupt) return null;
 
-  return sanitizeStore(outcome.parsed);
+  const result = sanitizeStore(outcome.parsed);
+  if (outcome.parsed.storage === 'split') {
+    result.storage = 'split';
+    for (const meta of result.sessions) {
+      result.messages[meta.id] = readSessionMessages(meta.id);
+    }
+  }
+  return result;
 }
 
 // 旧 chat-history.json 的损坏处理：跳过迁移、原文件保留（不搬迁、不删除）。
@@ -412,7 +489,7 @@ function loadStore() {
 
 // 落盘。返回是否成功——调用方据此回滚内存并向上报错，
 // 绝不允许"写失败了还当成功"这种静默丢数据的行为。
-function saveStore() {
+function saveStore(options = {}) {
   if (storeReadOnly) {
     console.error(
       'Session store write refused: read-only protection is active ->',
@@ -421,19 +498,75 @@ function saveStore() {
     return false;
   }
 
+  const dirtySessionId = options && options.dirtySessionId;
+
   try {
     fs.mkdirSync(DATA_DIR, { recursive: true });
 
-    const payload = JSON.stringify(store, null, 2);
+    // 小库保持单文件；大库（或已经迁移过的库）按会话拆文件，索引只存元数据，
+    // 每次 /chat 只重写当前会话的那一个文件。
+    const split =
+      store.storage === 'split' || estimatedStoreBytes(store) > SPLIT_THRESHOLD_BYTES;
 
-    // 走 server/atomic-write.js 的统一原子写：临时文件以 'wx' 独占创建
-    // （多实例不会互踩同一路径）、写完 fsync、再 rename 覆盖、最后尽力
-    // fsync 父目录。此前这里自己拼 `${STORE_FILE}.tmp.${pid}` 并用 'w'
-    // 打开，临时文件不独占、也没有父目录 fsync，与 memory/emotion 的
-    // 实际保证并不对等。
-    writeFileAtomicSync(STORE_FILE, payload);
+    if (!split) {
+      writeFileAtomicSync(STORE_FILE, JSON.stringify(store, null, 2));
+      console.log('Session store saved:', store.sessions.length, 'sessions');
+      return true;
+    }
 
-    console.log('Session store saved:', store.sessions.length, 'sessions');
+    fs.mkdirSync(SESSION_DIR, { recursive: true });
+    const messageFiles = {};
+    for (const meta of store.sessions) messageFiles[meta.id] = sessionFileName(meta.id);
+
+    // 首次迁移写全部；之后只写脏会话。先写会话文件再写索引：
+    // 索引是权威，中途失败时旧索引仍指向旧文件，不会丢消息。
+    const targets =
+      store.storage === 'split'
+        ? dirtySessionId && messageFiles[dirtySessionId]
+          ? [dirtySessionId]
+          : []
+        : store.sessions.map(meta => meta.id);
+    for (const id of targets) {
+      writeFileAtomicSync(
+        sessionFilePath(id),
+        JSON.stringify({
+          version: STORE_VERSION,
+          sessionId: id,
+          messages: store.messages[id] || [],
+        })
+      );
+    }
+
+    // 纯消息追加不改元数据：索引无需重写，省掉一次全索引 fsync。
+    const messageOnly = store.storage === 'split' && targets.length === 1;
+    if (!messageOnly) {
+      const index = {
+        version: STORE_VERSION,
+        storage: 'split',
+        sessions: store.sessions,
+        messages: {},
+        messageFiles,
+      };
+      writeFileAtomicSync(STORE_FILE, JSON.stringify(index, null, 2));
+    }
+    store.storage = 'split';
+
+    // 删除会话后留下的文件不作为事实来源；清理失败不影响本次写入结论。
+    // 纯消息追加时跳过目录扫描，避免随会话数线性劣化。
+    if (!messageOnly) {
+      try {
+        const keep = new Set(Object.values(messageFiles));
+        for (const name of fs.readdirSync(SESSION_DIR)) {
+          if (!keep.has(name)) fs.rmSync(path.join(SESSION_DIR, name), { force: true });
+        }
+      } catch (_) {
+        /* 孤儿分文件留待下次清理 */
+      }
+    }
+
+    console.log(
+      `Session store saved (split): ${store.sessions.length} sessions, wrote ${targets.length} message file(s)`
+    );
     return true;
   } catch (error) {
     console.error(
@@ -581,7 +714,7 @@ function createSession({ title, userId = null } = {}) {
   current.sessions.push(meta);
   current.messages[meta.id] = [];
 
-  if (!saveStore()) {
+  if (!saveStore({ dirtySessionId: meta.id })) {
     // 落盘失败：回滚内存，保证内存视图与磁盘事实一致
     current.sessions.pop();
     delete current.messages[meta.id];
@@ -865,7 +998,7 @@ function appendMessagesDetailed(sessionId, messages) {
   current.messages[sessionId] = combined.slice(-SESSION_MESSAGE_MAX);
   meta.updatedAt = createdAt;
 
-  if (!saveStore()) {
+  if (!saveStore({ dirtySessionId: sessionId })) {
     // 落盘失败：回滚内存，避免内存里多出磁盘上不存在的消息
     current.messages[sessionId] = existing;
     meta.updatedAt = prevUpdatedAt;
@@ -891,7 +1024,7 @@ function replaceMessages(sessionId, messages) {
 
   current.messages[sessionId] = messages.slice(-SESSION_MESSAGE_MAX);
 
-  if (!saveStore()) {
+  if (!saveStore({ dirtySessionId: sessionId })) {
     // 落盘失败：回滚内存，避免撤回/清空只在内存里生效
     current.messages[sessionId] = prev;
     return false;
