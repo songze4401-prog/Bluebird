@@ -83,10 +83,10 @@ export function ChatAttachmentSheet({
               style={styles.pickerBack}
             >
               <V9Icon name="chevron" size={18} strokeWidth={1.8} color={colors.ink} />
-              <Text style={[styles.pickerBackText, { color: colors.ink }]}>表情包</Text>
+              <Text style={[styles.pickerBackText, { color: colors.ink }]}>表情</Text>
             </Pressable>
             {stickers.length === 0 ? (
-              <Text style={[styles.empty, { color: colors.sec }]}>表情包仓库还是空的</Text>
+              <Text style={[styles.empty, { color: colors.sec }]}>表情仓库还是空的</Text>
             ) : (
               <View style={styles.grid}>
                 {stickers.map((sticker) => (
@@ -127,12 +127,12 @@ export function ChatAttachmentSheet({
                 <Pressable
                   testID="chat:sticker-entry"
                   accessibilityRole="button"
-                  accessibilityLabel="表情包"
+                  accessibilityLabel="表情"
                   onPress={onSticker}
                   style={[styles.gridCell, styles.stickerCell, { backgroundColor: colors.soft }]}
                 >
                   <V9Icon name="sticker" size={28} strokeWidth={1.7} color={colors.ink} />
-                  <Text style={[styles.stickerLabel, { color: colors.ink }]}>表情包</Text>
+                  <Text style={[styles.stickerLabel, { color: colors.ink }]}>表情</Text>
                 </Pressable>
                 {THUMBS.map((thumb) => (
                   <Pressable

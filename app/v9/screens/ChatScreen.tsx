@@ -308,7 +308,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     setShowStickers(true);
     chatSource.listStickers().then(setStickers).catch(() => {
       setStickers([]);
-      showToast('表情包仓库读取失败');
+      showToast('表情仓库读取失败');
     });
   }
 
