@@ -78,13 +78,15 @@ export function createChatSource(): V9ChatSource | undefined {
       if (!id) throw new Error((payload as { error?: string })?.error || 'image upload failed');
       return id;
     },
-    async send(sessionId: string, text: string, imageIds?: string[]) {
+    async send(sessionId: string, text: string, imageIds?: string[], clientMessageId?: string) {
       const response = await apiFetch(API_PATHS.chat, {
         method: 'POST',
         body: JSON.stringify({
           message: text,
           sessionId,
           ...(imageIds && imageIds.length ? { attachmentIds: imageIds } : {}),
+          // 幂等键：重试时复用同一个值，服务端据此返回首次响应而不是再生成一次。
+          ...(clientMessageId ? { clientMessageId } : {}),
         }),
         // 与服务端 Agent 预算对齐（默认 90s、上限 120s）。
         timeoutMs: TIMEOUTS.chat,

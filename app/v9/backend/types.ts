@@ -121,7 +121,11 @@ export interface V9ChatSource {
   loadOlder?(sessionId: string, beforeId: string): Promise<V9HistoryPage>;
   /** 上传图片（base64 dataUrl），返回服务端图片 id。 */
   uploadImage(dataUrl: string, name: string): Promise<string>;
-  send(sessionId: string, text: string, imageIds?: string[]): Promise<{
+  /**
+   * 发送消息。clientMessageId 是发送那一刻生成的幂等键；重试必须复用原值。
+   * 老数据源不接收该参数时，服务端按无幂等键处理，行为不变。
+   */
+  send(sessionId: string, text: string, imageIds?: string[], clientMessageId?: string): Promise<{
     id: string;
     text: string;
     voice?: V9VoiceResult;

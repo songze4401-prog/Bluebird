@@ -385,6 +385,9 @@ const {
   receiptStatusFor,
 } = require('./kernel/turn-runner');
 
+// 聊天请求幂等：/chat 与 /chat/stream 共用同一份键→响应缓存。
+const idempotency = require('./idempotency');
+
 // ---- 路由族（健康度审计 R3b：按域拆出，deps 显式注入）----
 const { createSessionsRouter } = require('./routes/sessions');
 const { createUploadsRouter } = require('./routes/uploads');
@@ -880,7 +883,15 @@ async function prepareChatRequest(req) {
   // 用户消息 id 在模型回合之前生成：Agent 工具（tasks.createTask 的
   // parentMessageId、memory_remember 的 messageId）要引用这条消息，
   // id 必须先于工具调用存在。落盘时复用同一个 id（completeChatTurn）。
-  const userMessageId = crypto.randomUUID();
+  // 幂等键由客户端在发送那一刻生成；重试复用同一个键。老客户端不带该字段时
+  // 回退到服务端随机 id，行为与改造前完全一致。
+  const clientMessageId = idempotency.normalizeKey(req.body && req.body.clientMessageId);
+  const userMessageId = clientMessageId || crypto.randomUUID();
+  const idemFingerprint = idempotency.fingerprint({
+    sessionId,
+    userText,
+    attachmentIds: attachments.map((item) => item.id),
+  });
 
   // 上下文历史以服务端存储为准：不同会话严格隔离，客户端就算传来别的
   // 会话的历史也不会串进来。图片消息在这里转成模型可用的形态。
@@ -1277,6 +1288,8 @@ async function prepareChatRequest(req) {
       userId,
       userText,
       userMessageId,
+      clientMessageId,
+      idemFingerprint,
       attachments,
       hasNewImage,
       includeHistoryImages,
@@ -1779,6 +1792,8 @@ app.post('/chat', requireAuth, async (req, res) => {
   // 失败路径也要记录真实的 Agent 轮数/工具数；这些变量必须在 try 外声明。
   let lastAgentRounds = 0;
   let lastAgentToolCount = 0;
+  // 幂等事务句柄：成功时 settle，失败时 reject 让并发的重复请求一起失败。
+  let idemTx = null;
 
   try {
     const prepared = await prepareChatRequest(req);
@@ -1787,6 +1802,24 @@ app.post('/chat', requireAuth, async (req, res) => {
       const [status, body] = prepared.error;
       return res.status(status).json(body);
     }
+
+    // 幂等：同键同内容返回首次完整响应；同键不同内容报冲突；
+    // 首次请求仍在进行时，重复请求等待同一个结果，不再调模型。
+    const { clientMessageId, idemFingerprint, sessionId } = prepared.ctx;
+    const idem = idempotency.check(clientMessageId, idemFingerprint);
+    if (idem.state === 'conflict') {
+      return res.status(409).json({
+        error: '幂等键与请求内容不一致',
+        code: 'idempotency_conflict',
+      });
+    }
+    if (idem.state === 'hit') {
+      return res.json(idem.body);
+    }
+    if (idem.state === 'in_flight') {
+      return res.json(await idem.promise);
+    }
+    idemTx = idempotency.begin(clientMessageId);
 
     // 前置：路由记账 + Agent 三重门控 + 编排协议注入（与 /chat/stream 共用）。
     const turn = prepareTurn(prepared.ctx, { path: 'chat' });
@@ -1859,7 +1892,8 @@ app.post('/chat', requireAuth, async (req, res) => {
       recallLedger.observe(ctx.sessionId, [result.reply, JSON.stringify(toolSteps || [])].join('\n'));
     }
 
-    res.json({
+    // 先构造完整响应体，再写幂等缓存并放行在途等待方；缓存失败不影响本次回复。
+    const responseBody = {
       ...result,
       ...(voice ? { voice } : {}),
       // model 是本次请求实际解析并按此下发的服务商模型（与设置页所选一致）；
@@ -1880,7 +1914,11 @@ app.post('/chat', requireAuth, async (req, res) => {
       memoryStatus: ctx.contextMemoryStatus,
       // 请求级追踪标识：贯穿上下文 trace 与记忆提取日志
       requestId: ctx.requestId,
-    });
+    };
+
+    idempotency.complete(clientMessageId, idemFingerprint, responseBody, { sessionId });
+    idemTx.settle(responseBody);
+    res.json(responseBody);
 
     scheduleMemoryExtraction(ctx.userText, ctx.sessionId, ctx.attachments, {
       providerId: ctx.providerId,
@@ -1891,6 +1929,8 @@ app.post('/chat', requireAuth, async (req, res) => {
       userId: ctx.userId,
     });
   } catch (error) {
+    // 失败不写缓存：允许用同一个键重试；并发等待方一起收到失败。
+    if (idemTx) idemTx.reject(error);
     emitContextTrace(ctxForTrace);
     // 客户端已断开：不再往已关闭的连接写响应（会抛 ERR_STREAM_WRITE_AFTER_END），
     // 只按取消记账，不落盘。
@@ -2001,6 +2041,21 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
     return res.status(status).json(body);
   }
 
+  const { clientMessageId, idemFingerprint, sessionId } = prepared.ctx;
+  const idem = idempotency.check(clientMessageId, idemFingerprint);
+  if (idem.state === 'conflict') {
+    monitoring.recordSseCompleted({
+      status: 'rejected',
+      durationMs: Date.now() - userMessageReceivedAt,
+      errorCode: 'idempotency_conflict',
+    });
+    return res.status(409).json({
+      error: '幂等键与请求内容不一致',
+      code: 'idempotency_conflict',
+    });
+  }
+  let idemTx = null;
+
   // 前置：路由记账 + Agent 三重门控 + 编排协议注入（与 /chat 共用）。
   // 放在 SSE 开流之前：门控或配置异常时仍能返回 JSON 错误，而不是半截流。
   const turn = prepareTurn(prepared.ctx, { path: 'stream' });
@@ -2085,6 +2140,21 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
     sessionId: ctx.sessionId,
   });
 
+  // 幂等命中：把首次响应按 SSE 协议回放（delta + done），不再调模型。
+  if (idem.state === 'hit' || idem.state === 'in_flight') {
+    const cached = idem.state === 'hit' ? idem.body : await idem.promise;
+    if (cached && typeof cached.reply === 'string' && cached.reply) {
+      sendEvent({ type: 'delta', content: cached.reply });
+    }
+    finishSse('completed');
+    sendEvent({ type: 'done', ...(cached || {}) });
+    res.end();
+    return;
+  }
+  idemTx = idempotency.begin(clientMessageId);
+  const rejectIdem = (error) => {
+    if (idemTx) idemTx.reject(error);
+  };
 
   let rawReply = '';
   // 轮 4（Orchestrator）：编排回执元数据（done 事件 additive 字段）。
@@ -2149,6 +2219,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
 
   // 客户端断开：直接结束，不落盘、不发 done
   if (clientGone) {
+    rejectIdem(new ModelCallError('cancelled', '客户端已断开'));
     finishSse('aborted', 'client_closed');
     monitoring.recordTask({
       status: 'cancelled',
@@ -2167,6 +2238,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
   }
 
   if (streamError) {
+    rejectIdem(streamError);
     emitContextTrace(ctxForTrace);
     finishSse(
       streamError instanceof ModelCallError && streamError.kind === 'cancelled'
@@ -2208,6 +2280,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
   }
 
   if (typeof rawReply !== 'string' || !rawReply.trim()) {
+    rejectIdem(new ModelCallError('empty_response', '模型没有返回有效内容'));
     finishSse('failed', 'empty_response');
     monitoring.recordTask({
       status: 'failed',
@@ -2256,6 +2329,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
       receiptStatus: receiptStatusFor(agentOn, toolSteps),
     });
   } catch (error) {
+    rejectIdem(error);
     console.error('AI stream finalize error:', error);
     emitContextTrace(ctxForTrace);
     finishSse('failed', 'finalize_error');
@@ -2284,7 +2358,22 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
   });
   finishSse('completed');
 
-  sendEvent({ type: 'done', ...result, ...(agentGate.notice ? { agentNotice: agentGate.notice } : {}), ...(streamOrchestrationMeta ? { orchestration: streamOrchestrationMeta } : {}), model, providerId: ctx.providerId, upstreamModel, modelRoute: ctx.modelRoute, sessionId: ctx.sessionId, memoryState: ctx.contextMemoryState, memoryStatus: ctx.contextMemoryStatus, requestId: ctx.requestId });
+  const doneBody = {
+    ...result,
+    ...(agentGate.notice ? { agentNotice: agentGate.notice } : {}),
+    ...(streamOrchestrationMeta ? { orchestration: streamOrchestrationMeta } : {}),
+    model,
+    providerId: ctx.providerId,
+    upstreamModel,
+    modelRoute: ctx.modelRoute,
+    sessionId: ctx.sessionId,
+    memoryState: ctx.contextMemoryState,
+    memoryStatus: ctx.contextMemoryStatus,
+    requestId: ctx.requestId,
+  };
+  idempotency.complete(clientMessageId, idemFingerprint, doneBody, { sessionId });
+  idemTx.settle(doneBody);
+  sendEvent({ type: 'done', ...doneBody });
   res.end();
 
   scheduleMemoryExtraction(ctx.userText, ctx.sessionId, ctx.attachments, {

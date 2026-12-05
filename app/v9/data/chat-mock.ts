@@ -10,6 +10,17 @@ export interface V9ChatTool {
   detail: string;
 }
 
+/**
+ * 聊天请求的幂等键：发送那一刻生成，重试必须复用同一个值。
+ * 优先用平台 crypto.randomUUID；不支持时退化为时间戳 + 随机数（仍满足
+ * 服务端 120 字符上限与「同一次发送内稳定」的要求）。
+ */
+export function makeClientMessageId(): string {
+  const c = globalThis.crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export interface V9ChatMessage {
   id: string;
   role: V9ChatRole;
@@ -24,6 +35,12 @@ export interface V9ChatMessage {
   hidden?: boolean;
   /** 语音气泡：path 是服务端音频路径，muted 表示用户单条关闭了语音。 */
   voice?: { path: string; muted?: boolean };
+  /** 发送时生成的幂等键；重试复用同一个键，避免服务端重复生成回复。 */
+  clientMessageId?: string;
+  /** 已上传的图片 id；重试时随同一个幂等键原样重发。 */
+  attachmentIds?: string[];
+  /** 服务端未确认这条消息；界面显示「重试」。 */
+  failed?: boolean;
 }
 
 export interface V9ChatAttachment {

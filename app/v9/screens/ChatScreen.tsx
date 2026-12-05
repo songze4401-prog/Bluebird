@@ -16,6 +16,7 @@ import { ChatMockKeyboard } from '../components/chat/ChatMockKeyboard';
 import { ChatRecallConfirmSheet } from '../components/chat/ChatRecallConfirmSheet';
 import {
   V9_DEMO_ATTACHMENT,
+  makeClientMessageId,
   v9AnswerFor,
   v9Timestamp,
   type V9ChatAttachment,
@@ -233,6 +234,67 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     showToast('已停止');
   }
 
+  // 真实发送：成功则清除失败标记并追加回复；失败只标记原消息，保留幂等键供重试。
+  function performSend(options: {
+    messageId: string;
+    text: string;
+    imageIds: string[];
+    clientMessageId: string;
+  }) {
+    if (!chatSource) return;
+    const { messageId, text, imageIds, clientMessageId } = options;
+    setSending(true);
+    setTyping(true);
+    setMessages((previous) =>
+      previous.map((message) =>
+        message.id === messageId
+          ? { ...message, failed: false, clientMessageId, attachmentIds: imageIds }
+          : message
+      )
+    );
+    chatSource
+      .send(sessionIdRef.current, text, imageIds, clientMessageId)
+      .then((reply) => {
+        setTyping(false);
+        setMessages((previous) => [
+          ...previous.map((message) =>
+            message.id === messageId ? { ...message, failed: false } : message
+          ),
+          {
+            id: reply.id,
+            role: 'assistant',
+            text: reply.text,
+            time: v9Timestamp(),
+            ...(reply.voice ? { voice: { path: reply.voice.url } } : {}),
+          },
+        ]);
+        setSending(false);
+        // 真实 API 返回晚于布局，等下一帧再滚到底，避免最后一条被输入区遮住。
+        requestAnimationFrame(() => scrollToBottom());
+      })
+      .catch(() => {
+        setTyping(false);
+        setSending(false);
+        setMessages((previous) =>
+          previous.map((message) =>
+            message.id === messageId ? { ...message, failed: true, clientMessageId } : message
+          )
+        );
+        showToast('发送失败，点消息下方的「重试」再试一次');
+      });
+  }
+
+  // 用同一个幂等键重发；服务端命中缓存时返回第一次的回复，不会产生第二条。
+  function retryMessage(message: V9ChatMessage) {
+    if (!chatSource || sending || !message.clientMessageId) return;
+    performSend({
+      messageId: message.id,
+      text: message.text,
+      imageIds: message.attachmentIds ?? [],
+      clientMessageId: message.clientMessageId,
+    });
+  }
+
   function sendMessage() {
     if (sending) {
       stopGeneration();
@@ -252,6 +314,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
 
     const userId = nextId('m-user');
     const assistantId = nextId('m-assistant');
+    const imageIds = attachments
+      .filter((attachment) => attachment.type === 'image' && !!attachment.uploadId)
+      .map((attachment) => attachment.uploadId as string);
+    // 幂等键在发送那一刻生成；失败重试时必须复用同一个值。
+    const clientMessageId = makeClientMessageId();
     const userMessage: V9ChatMessage = {
       id: userId,
       role: 'user',
@@ -261,6 +328,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
         source: attachment.source,
         name: attachment.name,
       })),
+      attachmentIds: imageIds,
+      clientMessageId,
     };
     // 注入真实数据源时走真 API；以下内容与 mock 分支完全隔离。
     if (chatSource) {
@@ -268,32 +337,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       setInput('');
       setAttachments([]);
       setOverlay(null);
-      setSending(true);
-      setTyping(true);
       scrollToBottom();
-      const imageIds = attachments
-        .filter((attachment) => attachment.type === 'image' && !!attachment.uploadId)
-        .map((attachment) => attachment.uploadId as string);
-      chatSource.send(sessionIdRef.current, text, imageIds).then((reply) => {
-        setTyping(false);
-        setMessages((previous) => [
-          ...previous,
-          {
-            id: reply.id,
-            role: 'assistant',
-            text: reply.text,
-            time: v9Timestamp(),
-            ...(reply.voice ? { voice: { path: reply.voice.url } } : {}),
-          },
-        ]);
-        setSending(false);
-        // 真实 API 返回晚于布局，等下一帧再滚到底，避免最后一条被输入区遮住。
-        requestAnimationFrame(() => scrollToBottom());
-      }).catch(() => {
-        setTyping(false);
-        setSending(false);
-        showToast('发送失败，请稍后重试');
-      });
+      performSend({ messageId: userId, text, imageIds, clientMessageId });
       return;
     }
 
@@ -558,6 +603,16 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
           return (
             <Fragment key={message.id}>
               {isGreeting ? <View testID="chat:greeting">{content}</View> : content}
+              {message.failed && (
+                <Pressable
+                  testID={`chat:retry:${message.id}`}
+                  accessibilityRole="button"
+                  onPress={() => retryMessage(message)}
+                  style={styles.retryRow}
+                >
+                  <Text style={[styles.retryText, { color: colors.mut }]}>发送失败 · 点击重试</Text>
+                </Pressable>
+              )}
               {message.id === 'm-assistant-1' && toolOpen && (
                 <Text testID="chat:tool-detail:toolDetail" style={[styles.toolDetail, { color: colors.mut }]}>
                   {message.tool?.detail}
@@ -715,6 +770,15 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   loadOlderText: {
+    fontSize: 12,
+  },
+  retryRow: {
+    alignSelf: 'flex-end',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginTop: 4,
+  },
+  retryText: {
     fontSize: 12,
   },
   typing: {
