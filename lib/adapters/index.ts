@@ -71,6 +71,7 @@ export {
   createTaskSource,
   loadAgentNames,
   loadTasks,
+  parseResultFrame,
   TASK_ACTIVE_STATUS,
   TASK_STATUS_LABEL,
   toApprovalView,

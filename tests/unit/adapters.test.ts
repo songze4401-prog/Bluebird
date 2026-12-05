@@ -10,6 +10,7 @@ import {
   formatFileDate,
   formatFileSize,
   groupSessionsByDate,
+  parseResultFrame,
   toApprovalView,
   toFileEntry,
   toHistoryPage,
@@ -76,6 +77,52 @@ describe('toHistoryPage', () => {
     const page = toHistoryPage({ history: [{ id: 'm1', content: 'x' }] });
     expect(page.hasMore).toBe(false);
     expect(page.nextCursor).toBeNull();
+  });
+
+  it('过滤 bot-result-* 消息：结果只在任务页显示，不进聊天页', () => {
+    const page = toHistoryPage({
+      history: [
+        { id: 'm1', role: 'user', content: '帮我查一下' },
+        { id: 'bot-result-task-1', role: 'assistant', content: '【研究员任务完成】摘要' },
+        { id: 'm2', role: 'assistant', content: '正常回复' },
+      ],
+    });
+    expect(page.messages.map((item) => item.id)).toEqual(['m1', 'm2']);
+  });
+});
+
+describe('parseResultFrame', () => {
+  it('解析 result 事件，取 result.summary 作为摘要', () => {
+    const events = parseResultFrame({
+      type: 'result',
+      taskId: 'task-1',
+      status: 'completed',
+      result: { summary: '调研完成' },
+    });
+    expect(events).toEqual([
+      { type: 'result', taskId: 'task-1', status: 'completed', summary: '调研完成' },
+    ]);
+  });
+
+  it('snapshot 展开为多条，忽略无 taskId 的项', () => {
+    const events = parseResultFrame({
+      type: 'snapshot',
+      sessionId: 's1',
+      results: [
+        { type: 'result', taskId: 't1', status: 'completed', result: { summary: '完成' } },
+        { type: 'delivery_failed', taskId: 't2', errorCode: 'parent_session_missing' },
+        { type: 'result', status: 'completed' },
+      ],
+    });
+    expect(events).toHaveLength(2);
+    expect(events[0].summary).toBe('完成');
+    expect(events[1]).toMatchObject({ type: 'delivery_failed', taskId: 't2', errorCode: 'parent_session_missing' });
+  });
+
+  it('心跳帧与坏帧返回空数组', () => {
+    expect(parseResultFrame(null)).toEqual([]);
+    expect(parseResultFrame({ type: 'ping' })).toEqual([]);
+    expect(parseResultFrame({ type: 'result', taskId: '' })).toEqual([]);
   });
 });
 

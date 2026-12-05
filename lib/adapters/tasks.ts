@@ -5,13 +5,15 @@
  * 名称表拉取失败时回退 botId，不影响列表渲染。
  */
 import type {
+  V9AgentResultEvent,
   V9ApprovalSource,
   V9ApprovalView,
   V9TaskSource,
   V9TaskView,
 } from '../../app/v9/backend/types';
-import { apiFetch } from '../api/client';
+import { API_BASE, apiFetch } from '../api/client';
 import { API_PATHS } from '../api/endpoints';
+import { API_TOKEN } from '../constants';
 
 import { agentBadge, formatChatTime } from './format';
 import { isLive } from './live';
@@ -122,6 +124,121 @@ export function toApprovalView(
   };
 }
 
+type RawResultEvent = {
+  type?: string;
+  taskId?: string;
+  status?: string;
+  errorCode?: string;
+  result?: { summary?: unknown } | null;
+};
+
+/**
+ * 把 /agent-results/stream 的一帧解析成任务页事件（纯函数，可单测）。
+ * 服务端在首次建连时先发 snapshot（results 数组），之后逐条发 result /
+ * delivery_failed。snapshot 展开成多条；`: ping` 心跳与坏帧返回空数组。
+ */
+export function parseResultFrame(payload: unknown): V9AgentResultEvent[] {
+  const data = payload as {
+    type?: string;
+    results?: RawResultEvent[];
+    taskId?: string;
+    status?: string;
+    errorCode?: string;
+    result?: { summary?: unknown } | null;
+  } | null;
+  if (!data || typeof data !== 'object') return [];
+
+  const fromRaw = (item: RawResultEvent): V9AgentResultEvent | null => {
+    if (!item || typeof item.taskId !== 'string' || !item.taskId) return null;
+    if (item.type === 'delivery_failed') {
+      return {
+        type: 'delivery_failed',
+        taskId: item.taskId,
+        ...(typeof item.errorCode === 'string' ? { errorCode: item.errorCode } : {}),
+      };
+    }
+    if (item.type === 'result') {
+      const summary = item.result && typeof item.result.summary === 'string'
+        ? item.result.summary
+        : undefined;
+      return {
+        type: 'result',
+        taskId: item.taskId,
+        ...(typeof item.status === 'string' ? { status: item.status } : {}),
+        ...(summary ? { summary } : {}),
+      };
+    }
+    return null;
+  };
+
+  if (data.type === 'snapshot') {
+    return (data.results ?? [])
+      .map(fromRaw)
+      .filter((event): event is V9AgentResultEvent => event !== null);
+  }
+
+  const single = fromRaw(data as RawResultEvent);
+  return single ? [single] : [];
+}
+
+/**
+ * 订阅子 Agent 结果 SSE。
+ *
+ * 用 fetch + ReadableStream 而非 EventSource：/agent-results/stream 需要
+ * Bearer 鉴权头，EventSource 无法自定义 header。
+ * 断线后指数退避重连（1s → 2s → 4s → 上限 15s）；重连时服务端会重发 snapshot，
+ * 由任务页按 taskId 覆盖，天然幂等。signal abort 后彻底停止。
+ */
+export async function subscribeAgentResults(
+  sessionId: string,
+  onEvent: (events: V9AgentResultEvent[]) => void,
+  signal: AbortSignal
+): Promise<void> {
+  let delay = 1000;
+
+  while (!signal.aborted) {
+    try {
+      const response = await fetch(`${API_BASE}${API_PATHS.agentResultsStream(sessionId)}`, {
+        headers: { Authorization: `Bearer ${API_TOKEN ?? ''}` },
+        signal,
+      });
+      if (!response.ok || !response.body) throw new Error('结果流连接失败');
+
+      delay = 1000; // 连上后重置退避
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+
+      while (!signal.aborted) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+
+        // SSE 帧以空行分隔；只处理 data: 行。
+        let boundary: number;
+        while ((boundary = buffer.indexOf('\n\n')) !== -1) {
+          const frame = buffer.slice(0, boundary);
+          buffer = buffer.slice(boundary + 2);
+          const line = frame.split('\n').find((part) => part.startsWith('data: '));
+          if (!line) continue; // ': ping' 心跳
+          try {
+            const events = parseResultFrame(JSON.parse(line.slice(6)));
+            if (events.length) onEvent(events);
+          } catch (_) {
+            /* 坏帧跳过，不影响后续 */
+          }
+        }
+      }
+    } catch (_) {
+      if (signal.aborted) return;
+    }
+
+    if (signal.aborted) return;
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    delay = Math.min(delay * 2, 15_000);
+  }
+}
+
 export function createTaskSource(): V9TaskSource | undefined {
   if (!isLive()) return undefined;
   return {
@@ -139,6 +256,15 @@ export function createTaskSource(): V9TaskSource | undefined {
     },
     async cancel(id) {
       await apiFetch(API_PATHS.agentTaskCancel(id), { method: 'POST' });
+    },
+    // 任务页订阅结果流：sessionId 取服务端最近会话，与聊天页一致。
+    async subscribeResults(onEvent, signal) {
+      const response = await apiFetch(API_PATHS.sessions);
+      const payload: unknown = await response.json();
+      const rows = (payload as { sessions?: { id?: string }[] })?.sessions ?? [];
+      const sessionId = rows.find((row) => typeof row.id === 'string' && row.id)?.id;
+      if (!sessionId || signal.aborted) return;
+      await subscribeAgentResults(sessionId, onEvent, signal);
     },
   };
 }

@@ -49,6 +49,50 @@ export function TasksScreen({
     return () => { cancelled = true; };
   }, [taskSource, approvalSource]);
 
+  // 子 Agent 结果实时推送：结果一到就把对应任务从「进行中」移到「已完成」，
+  // 并带上结果摘要。聊天页不显示这些消息，任务页是唯一展示位置。
+  // 用 ref 持有最新列表，避免 activeTasks 变化导致 SSE 反复重连。
+  const activeTasksRef = useRef<V9TaskView[]>([]);
+  useEffect(() => { activeTasksRef.current = activeTasks; }, [activeTasks]);
+
+  useEffect(() => {
+    if (!taskSource?.subscribeResults) return;
+    const controller = new AbortController();
+    let disposed = false;
+
+    taskSource.subscribeResults((events) => {
+      if (disposed) return;
+      for (const event of events) {
+        const known = activeTasksRef.current.find((task) => task.id === event.taskId);
+        const summary = event.summary
+          ?? (event.type === 'delivery_failed' ? '结果投递失败' : '结果已回传');
+        setActiveTasks((previous) => previous.filter((task) => task.id !== event.taskId));
+        setDoneTasks((previous) => {
+          const existing = previous.find((task) => task.id === event.taskId);
+          const base = existing ?? known;
+          return [
+            {
+              id: event.taskId,
+              title: base?.title ?? '子 Agent 任务',
+              agent: base?.agent ?? 'Agent',
+              badge: base?.badge ?? 'AG',
+              status: event.type === 'delivery_failed' ? '投递失败' : '结果已回传',
+              result: summary,
+            },
+            ...previous.filter((task) => task.id !== event.taskId),
+          ];
+        });
+      }
+    }, controller.signal).catch(() => {
+      // 订阅失败时保持静态列表；不影响任务页其它功能。
+    });
+
+    return () => {
+      disposed = true;
+      controller.abort();
+    };
+  }, [taskSource]);
+
   const live = Boolean(taskSource || approvalSource);
   const runningList = live ? activeTasks : [V9_RUNNING_TASK as V9TaskView];
   const doneList = live ? doneTasks : [V9_COMPLETED_TASK as V9TaskView];
@@ -224,6 +268,15 @@ export function TasksScreen({
                 <View style={styles.taskMain}>
                   <Text style={styles.taskTitle} numberOfLines={2}>{task.title}</Text>
                   <Text style={styles.taskMeta}>{task.agent} · {task.status}</Text>
+                  {task.result ? (
+                    <Text
+                      testID={`tasks:result:${task.id}`}
+                      style={[styles.taskResult, { color: colors.sec }]}
+                      numberOfLines={3}
+                    >
+                      {task.result}
+                    </Text>
+                  ) : null}
                 </View>
               </View>
             ))
@@ -379,6 +432,11 @@ const styles = StyleSheet.create({
     marginTop: 4,
     fontSize: 10,
     color: '#151715',
+  },
+  taskResult: {
+    marginTop: 6,
+    fontSize: 11,
+    lineHeight: 15,
   },
   approvalRow: {
     minHeight: 62,

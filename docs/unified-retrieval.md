@@ -285,7 +285,7 @@ curl -X POST "$BASE/retrieval/search" \
 | `node tests/retrieval-embeddings.test.js` | 10/10（元数据隔离、批量回填、增量、reranker 契约/回退、引擎顺序、向量/重排 deadline 降级） |
 | `node tests/embedding-open-domain-eval.js`（真实服务） | 21 查询；overall Recall@5 1.0、跨语言 Recall@5 1.0；`EMBEDDING ACCEPTANCE PASSED` |
 | `npm test` | 153 个后端测试文件 / 2873 项全部通过 |
-| `node scripts/verify-test-coverage.js` | backend 2873/2873；nodeSuite 245/245；runner 2628/2628；frontend 459/459；CI 153/153 |
+| `node scripts/verify-test-coverage.js` | backend 2873/2873；nodeSuite 245/245；runner 2628/2628；frontend 463/463；CI 153/153 |
 | `npx tsc --noEmit` | 通过（0 错误） |
 | `npm run lint` | 通过（0 错误） |
 

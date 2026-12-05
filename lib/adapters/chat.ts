@@ -41,7 +41,9 @@ export function toHistoryPage(payload: unknown): V9HistoryPage {
         time: formatChatTime(row.createdAt ?? ''),
       })
     )
-    .filter((message) => message.text);
+    // 子 Agent 结果消息由任务页的 SSE 展示，聊天页不显示。
+    // 服务端仍落盘（保留审计 / 历史 / 其它客户端），只在前端过滤。
+    .filter((message) => message.text && !message.id.startsWith('bot-result-'));
 
   return {
     messages,

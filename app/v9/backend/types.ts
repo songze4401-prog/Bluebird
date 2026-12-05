@@ -204,6 +204,17 @@ export interface V9TaskView {
   badge: string;
   /** 展示用状态文案，例如「已运行 6 分钟」「结果已回传」。 */
   status: string;
+  /** 子 Agent 完成后的结果摘要；由结果 SSE 推送填入。 */
+  result?: string;
+}
+
+/** 子 Agent 结果推送事件（来自 /agent-results/stream）。 */
+export interface V9AgentResultEvent {
+  type: 'result' | 'delivery_failed';
+  taskId: string;
+  status?: string;
+  summary?: string;
+  errorCode?: string;
 }
 
 /** 任务页展示用的待审批视图。 */
@@ -224,6 +235,15 @@ export interface V9TaskSource {
   listActive(): Promise<V9TaskView[]>;
   listDone(): Promise<V9TaskView[]>;
   cancel(id: string): Promise<void>;
+  /**
+   * 订阅子 Agent 结果推送（SSE）。可选：未实现时任务页保持静态列表。
+   * 实现一个 long-lived 连接，事件到达即回调；调用方负责在卸载时 abort。
+   * 返回取消订阅函数。
+   */
+  subscribeResults?(
+    onEvent: (events: V9AgentResultEvent[]) => void,
+    signal: AbortSignal
+  ): Promise<void>;
 }
 
 /** 待审批数据源：列出所有 Agent 的 pending 审批，并支持同意/拒绝。 */
