@@ -17,10 +17,6 @@ class AgentError extends Error {
   }
 }
 
-function agentError(code, message, status) {
-  return new AgentError(code, message, status);
-}
-
 /**
  * ② CAS 冲突错误契约（§23）：七个字段。
  * code / retryable / errorFingerprint / failedAt / taskId / runId / 可选 causeRef。
@@ -381,7 +377,6 @@ function failureModeDisposition(mode) {
 
 module.exports = {
   AgentError,
-  agentError,
   conflictError,
   budgetExceededError,
   ERROR_RETRYABLE,

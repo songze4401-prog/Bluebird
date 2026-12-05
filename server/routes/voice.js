@@ -1,6 +1,7 @@
 'use strict';
 
-// 语音路由：配置读写（需鉴权）、TTS 合成、音频读取（hash 文件名不可猜，无需鉴权）。
+// 语音路由：配置读写/TTS 合成挂 requireAuth；音频读取虽未单独挂 requireAuth，
+// 但仍受 index.js 全局鉴权保护（hash 文件名不可猜只是额外纵深）。
 const express = require('express');
 const fs = require('fs');
 const path = require('path');

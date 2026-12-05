@@ -27,12 +27,16 @@ process.env.DEEPSEEK_API_KEY = '';
 
 const MEMORY_FILE = path.join(TMP, 'memory.json');
 const memory = require(path.join(__dirname, '..', 'server', 'memory.js'));
-const { detectExplicitMemoryIntent } = require(path.join(
-  __dirname,
-  '..',
-  'server',
-  'memory-evidence.js'
-));
+const {
+  CATEGORY,
+  classifyCategory,
+  detectExplicitMemoryIntent,
+  TEMPORARY_RE: EVIDENCE_TEMPORARY_RE,
+} = require(path.join(__dirname, '..', 'server', 'memory-evidence.js'));
+const {
+  isTemporaryCandidate,
+  TEMPORARY_RE: DECISION_TEMPORARY_RE,
+} = require(path.join(__dirname, '..', 'server', 'memory-decision.js'));
 
 function seed(items) {
   fs.writeFileSync(MEMORY_FILE, JSON.stringify(items, null, 2), 'utf8');
@@ -669,4 +673,25 @@ test('证据向量是分量，且决策记录带策略版本', async () => {
   assert.ok(saved.observedAt);
   assert.equal(saved.lastDecision.policyVersion, 'p2.0');
   assert.ok(saved.lastDecision.evidence);
+});
+
+test('P0-2：两条裁决路径共用 TEMPORARY_RE，判定一致', () => {
+  assert.equal(EVIDENCE_TEMPORARY_RE, DECISION_TEMPORARY_RE);
+  const cases = [
+    ['我最近喜欢喝冰红茶', 'preference', false, CATEGORY.LONG_TERM_PREFERENCE],
+    ['我现在喜欢喝冰红茶', 'preference', false, CATEGORY.LONG_TERM_PREFERENCE],
+    ['最近在学做饭', 'preference', true, CATEGORY.TEMPORARY_STATE],
+    ['今天喜欢喝冰红茶', 'preference', true, CATEGORY.TEMPORARY_STATE],
+    ['这几天喜欢喝冰红茶', 'preference', true, CATEGORY.TEMPORARY_STATE],
+  ];
+  for (const [content, type, temporary, category] of cases) {
+    const item = { content, type };
+    assert.equal(isTemporaryCandidate(item), temporary, content);
+    assert.equal(
+      classifyCategory(item) === CATEGORY.TEMPORARY_STATE,
+      temporary,
+      content
+    );
+    if (!temporary) assert.equal(classifyCategory(item), category, content);
+  }
 });

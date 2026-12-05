@@ -72,6 +72,15 @@ function readService() {
 function readStore() {
   try {
     const result = taskStore.read();
+    // 损坏文件已被 taskStore 隔离并回退空库，但 watchdog 必须继续报降级，
+    // 不能把"空库"当成健康状态。
+    if (result.corrupted) {
+      return {
+        store: { ok: false, errorCode: 'agent_tasks_corrupted' },
+        tasks: [],
+        delivery: { failed: 0 },
+      };
+    }
     const tasks = Object.values(result.store.tasks);
     return {
       store: { ok: true, schemaVersion: result.store.version },

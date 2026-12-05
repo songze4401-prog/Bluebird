@@ -364,15 +364,20 @@ test('Watchdog：队列积压触发暂停，恢复后自动解除', () => {
   fs.rmSync(path.join(TMP, '.bluebird.lock'), { force: true });
 });
 
-test('Watchdog：存储损坏升级人工，不触碰任务文件', () => {
+test('Watchdog：存储损坏升级人工，损坏原件被隔离留证', () => {
   reset();
   fs.mkdirSync(AGENTS_DIR, { recursive: true });
   const file = path.join(AGENTS_DIR, 'agent-tasks.json');
   fs.writeFileSync(file, '{broken');
-  const before = fs.readFileSync(file, 'utf8');
   const result = watchdog.runOnce({ now: Date.now() });
   assert.ok(result.executed.some(item => item.action === 'escalate_manual'));
-  assert.equal(fs.readFileSync(file, 'utf8'), before);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(
+    fs
+      .readdirSync(AGENTS_DIR)
+      .filter(name => name.startsWith('agent-tasks.json.corrupt-')).length,
+    1
+  );
   assert.ok(auditLines(watchdog.ESCALATION_FILE).length >= 1);
 });
 

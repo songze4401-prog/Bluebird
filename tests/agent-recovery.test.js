@@ -146,20 +146,26 @@ test('Store：迁移幂等，二次读取不再改写', () => {
   assert.equal(second.store.version, 2);
 });
 
-test('Store：未知版本与损坏 JSON 都明确报错', () => {
+test('Store：未知版本与损坏 JSON 都隔离原文件并返回空库', () => {
   resetStore();
   fs.mkdirSync(AGENTS_DIR, { recursive: true });
   const file = path.join(AGENTS_DIR, 'agent-tasks.json');
   fs.writeFileSync(file, JSON.stringify({ version: 99, tasks: {} }));
-  assert.throws(
-    () => taskStore.read(),
-    error => error && error.code === 'agent_tasks_corrupted'
-  );
+  const first = taskStore.read();
+  assert.equal(first.corrupted, true);
+  assert.equal(first.store.version, 2);
+  assert.deepEqual(first.store.tasks, {});
   fs.writeFileSync(file, '{not-json');
-  assert.throws(
-    () => taskStore.read(),
-    error => error && error.code === 'agent_tasks_corrupted'
-  );
+  const second = taskStore.read();
+  assert.equal(second.corrupted, true);
+  assert.equal(second.store.version, 2);
+  assert.deepEqual(second.store.tasks, {});
+  // 与 memory.json 同策略：原件改名留证，绝不静默销毁。
+  const isolated = fs
+    .readdirSync(AGENTS_DIR)
+    .filter(name => name.startsWith('agent-tasks.json.corrupt-'));
+  assert.equal(isolated.length, 2);
+  assert.equal(fs.existsSync(file), false);
 });
 
 // ---- C. 租约 ----
@@ -477,14 +483,19 @@ test('存储：写入失败向调用方抛出受控错误，不伪装成功', ()
   }
 });
 
-test('存储：损坏的任务文件在读取时明确报错', () => {
+test('存储：损坏的任务文件在读取时隔离并返回空库', () => {
   resetStore();
   fs.mkdirSync(AGENTS_DIR, { recursive: true });
-  fs.writeFileSync(path.join(AGENTS_DIR, 'agent-tasks.json'), '{broken');
+  const file = path.join(AGENTS_DIR, 'agent-tasks.json');
+  fs.writeFileSync(file, '{broken');
   tasks.reloadForTests();
-  assert.throws(
-    () => tasks.getTask('task_any'),
-    error => error && error.code === 'agent_tasks_corrupted'
+  assert.equal(tasks.getTask('task_any'), null);
+  assert.equal(fs.existsSync(file), false);
+  assert.equal(
+    fs
+      .readdirSync(AGENTS_DIR)
+      .filter(name => name.startsWith('agent-tasks.json.corrupt-')).length,
+    1
   );
 });
 

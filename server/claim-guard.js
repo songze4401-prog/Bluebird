@@ -11,6 +11,26 @@ const {
 const MEMORY_UPDATE_CLAIM_RE =
   /(?:已|已经)(?:成功)?(?:更改|更新|更正|替换|修改).{0,12}|(?:已|已经)?(?:改成|改为|更新为|更正为|替换为).{0,20}/i;
 
+// P0-3：检索/抓取/技能/任务状态四组声明。同一批正则同时供「回执对账」与
+// 「零回执检测」使用，避免两处判定再次漂移。历史未登记这 5 个工具不是
+// 有意豁免（git log 无豁免说明），而是 TOOL_GROUPS 漏登。
+const SEARCH_SUCCESS_RE =
+  /(?:已|已经)(?:成功)?(?:检索|搜索|搜查)(?:了|过|完成)?(?:资料|信息|网页|知识库|内容|结果|新闻)?|(?:已|已经)(?:成功)?查询(?:了|过|完成)?(?:资料|信息|网页|知识库|内容|结果|新闻|记录)|(?:检索|搜索|查询)(?:了|过)(?:资料|信息|网页|知识库|内容|结果|新闻)|(?:搜|查)(?:了|过)(?:资料|信息|网页|知识库|内容|结果|新闻)?|(?:资料|信息|网页|知识库|结果)[^\n。！？]{0,8}(?:已检索|已搜索|检索成功|搜索成功)/i;
+const FETCH_SUCCESS_RE =
+  /(?:已|已经)(?:成功)?(?:抓取|获取|打开|读取|下载)(?:了|过|完成)?(?:网页|页面|内容|文章|链接|URL|文档)|(?:已|已经)(?:成功)?(?:抓取|获取)(?:了|过|完成)|(?:网页|页面|文章|链接)[^\n。！？]{0,8}(?:已抓取|已获取|抓取成功|获取成功)/i;
+const SKILL_READ_SUCCESS_RE =
+  /(?:已|已经)(?:成功)?(?:加载|读取|查阅|查看)(?:了|过|完成)?(?:技能|说明|SKILL\.md|文档)|(?:技能|说明)[^\n。！？]{0,8}(?:已加载|已读取|加载成功|读取成功)/i;
+const TASK_STATUS_SUCCESS_RE =
+  /(?:已|已经)(?:成功)?(?:查询|查看|检查)(?:了|过|完成)?(?:任务|Bot|机器人|状态|进度)|(?:任务|Bot|机器人)[^\n。！？]{0,10}(?:状态|进度)[^\n。！？]{0,6}(?:已查询|已查|查询成功|显示)/i;
+const SEARCH_FAILURE_RE =
+  /(?:检索|搜索|搜查|查询|搜|查)[^\n。！？]{0,10}(?:失败|没成功|未成功|没能|无法)|(?:没有|没|未)(?:检索|搜索|查询|搜|查)(?:到|过|成功)?/i;
+const FETCH_FAILURE_RE =
+  /(?:抓取|获取|打开|读取|下载)[^\n。！？]{0,10}(?:失败|没成功|未成功|没能|无法)|(?:没有|没|未)(?:抓取|获取|读取)(?:到|过|成功)?/i;
+const SKILL_READ_FAILURE_RE =
+  /(?:技能|说明|SKILL\.md)[^\n。！？]{0,10}(?:加载|读取|查阅|查看)?(?:失败|没成功|未成功|没能|无法)|(?:加载|读取|查阅)[^\n。！？]{0,10}(?:技能|说明)[^\n。！？]{0,6}(?:失败|没成功|未成功|没能|无法)/i;
+const TASK_STATUS_FAILURE_RE =
+  /(?:任务|Bot|机器人)[^\n。！？]{0,10}(?:状态|进度)[^\n。！？]{0,10}(?:失败|没成功|未成功|没能|无法|查不到)|(?:查询|查看|检查)[^\n。！？]{0,10}(?:任务|状态|进度)[^\n。！？]{0,8}(?:失败|没成功|未成功|没能|无法)/i;
+
 const TOOL_GROUPS = Object.freeze({
   workspace_write: { group: 'file', operation: 'write' },
   workspace_read: { group: 'file', operation: 'read' },
@@ -22,6 +42,11 @@ const TOOL_GROUPS = Object.freeze({
   mail_read: { group: 'email', operation: 'read' },
   memory_remember: { group: 'memory', operation: 'remember' },
   memory_search: { group: 'memory', operation: 'search' },
+  knowledge_search: { group: 'search', operation: 'search' },
+  web_search: { group: 'search', operation: 'search' },
+  web_fetch: { group: 'search', operation: 'fetch' },
+  load_skill: { group: 'skill', operation: 'read' },
+  get_bot_task_status: { group: 'task', operation: 'status' },
   delegate_to_bot: { group: 'delegation', operation: 'delegate' },
 });
 
@@ -44,6 +69,9 @@ const SUCCESS_PATTERNS = Object.freeze({
     remember: /(?:已|已经).{0,4}(?:记住|记下)(?:了)?|(?:记忆|偏好|信息|画像).{0,10}(?:已保存|已写入|保存成功|写入成功|更新成功)|(?:已|已经)(?:成功)?(?:保存|写入|记录)(?:了)?.{0,4}(?:记忆|偏好|信息)/i,
     search: /(?:记忆|信息|记录).{0,6}(?:检索|查询|搜索)(?:已)?成功|(?:检索|查询|搜索)(?:记忆|信息|记录).{0,4}(?:已)?成功/i,
   },
+  search: { search: SEARCH_SUCCESS_RE, fetch: FETCH_SUCCESS_RE },
+  skill: { read: SKILL_READ_SUCCESS_RE },
+  task: { status: TASK_STATUS_SUCCESS_RE },
   delegation: {
     // 2026-11-23：派发/提交必须指向任务、请求或 Bot，避免「表单已提交」
     // 在委派失败时被当成成功声明。
@@ -66,6 +94,9 @@ const FAILURE_PATTERNS = Object.freeze({
     remember: /(?:(?:记住|记录|保存|写入|记忆|更改|更新|更正|替换|修改).{0,10}(?:失败|没成功|未成功|没能|无法|还没|没有|没)|(?:还没|没有|没|未能|无法|不能|没能|未).{0,8}(?:记住|记录|保存|写入|更改|更新|更正|替换|修改))/i,
     search: /(?:记忆|信息|记录).{0,6}(?:检索|查询|搜索)(?:失败|没成功|未成功)|(?:检索|查询|搜索)(?:记忆|信息|记录).{0,4}(?:失败|没成功|未成功)/i,
   },
+  search: { search: SEARCH_FAILURE_RE, fetch: FETCH_FAILURE_RE },
+  skill: { read: SKILL_READ_FAILURE_RE },
+  task: { status: TASK_STATUS_FAILURE_RE },
   delegation: { delegate: /(?:(?:派发|委派|提交|任务|请求).{0,10}(?:失败|没成功|未成功|没能|无法|还没|没有|没)|(?:还没|没有|没|未能|无法|不能|没能|未).{0,8}(?:派发|委派|提交))/i },
 });
 
@@ -125,6 +156,11 @@ const NO_RECEIPT_PATTERNS = Object.freeze([
     pattern:
       /(?:已|已经)[^\n。！？]{0,4}(?:记住|记下)|(?:记忆|偏好|信息)[^\n。！？]{0,8}(?:已保存|已写入|更新成功)/i,
   },
+  // P0-3：放在最后，先让原有文件/邮件/委派/记忆判定保持既有优先级。
+  { group: 'search', operation: 'search', pattern: SEARCH_SUCCESS_RE },
+  { group: 'search', operation: 'fetch', pattern: FETCH_SUCCESS_RE },
+  { group: 'skill', operation: 'read', pattern: SKILL_READ_SUCCESS_RE },
+  { group: 'task', operation: 'status', pattern: TASK_STATUS_SUCCESS_RE },
 ]);
 
 function detectNoReceiptClaim(reply, { userText = '' } = {}) {
@@ -202,7 +238,10 @@ function isNegatedOutcome(text, operation) {
     send: '(?:发送|发出|发)',
     reply: '(?:回复|回信)',
     remember: '(?:记住|记下|记录|保存|写入|更改|更新|更正|替换|修改)',
-    search: '(?:检索|查询|搜索)',
+    search: '(?:检索|查询|搜索|搜|查)',
+    fetch: '(?:抓取|获取|打开|读取|下载)',
+    skill: '(?:加载|读取|查阅|查看)',
+    status: '(?:查询|查看|检查)',
     delegate: '(?:派发|委派|提交)',
   }[operation];
   return new RegExp(`(?:不会|不打算|不准备|不需要|无需|不必|不想).{0,8}${action}`, 'i').test(text);

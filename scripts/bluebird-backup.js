@@ -6,6 +6,8 @@
  *   node scripts/bluebird-backup.js                     # 备份到 $HOME/bluebird-backups
  *   node scripts/bluebird-backup.js --out-dir /mnt/usb  # 指定备份根（建议换盘 = 换故障域）
  *   node scripts/bluebird-backup.js --keep 14           # 保留最近 14 个快照
+ *   BLUEBIRD_BACKUP_KEY=<高熵口令> node scripts/bluebird-backup.js --encrypt-secrets
+ *                                                       # 密钥文件 AES-256-GCM 加密入库
  *   node scripts/bluebird-backup.js --check             # 只查状态：陈旧/失败则退出码 2
  *   node scripts/bluebird-backup.js --json              # 机器可读输出
  *
@@ -24,6 +26,7 @@ function parseArgs(argv) {
     keep: null,
     staleHours: null,
     check: false,
+    encryptSecrets: false,
     json: false,
     help: false,
   };
@@ -52,6 +55,9 @@ function parseArgs(argv) {
         break;
       case '--check':
         args.check = true;
+        break;
+      case '--encrypt-secrets':
+        args.encryptSecrets = true;
         break;
       case '--json':
         args.json = true;
@@ -83,6 +89,8 @@ function usage() {
       '  --keep <n>           保留最近 n 个快照（默认 7）',
       '  --stale-hours <h>    超过 h 小时没有成功备份即判定陈旧（默认 24）',
       '  --check              只检查状态，不执行备份；陈旧或上次失败退出码 2',
+      '  --encrypt-secrets    用 BLUEBIRD_BACKUP_KEY 把密钥文件加密为 .enc 后入库',
+      '                       （口令必须是高熵随机值；低熵口令抗暴力破解弱）',
       '  --json               输出 JSON',
     ].join('\n')
   );
@@ -145,6 +153,7 @@ function main() {
   const result = backup.createBackup({
     dataDir: args.dataDir || undefined,
     outRoot,
+    encryptSecrets: args.encryptSecrets,
     keep: args.keep === null ? undefined : args.keep,
     staleHours: args.staleHours === null ? undefined : args.staleHours,
   });
@@ -177,6 +186,9 @@ function main() {
   console.log(`  耗时:   ${result.durationMs} ms（复制轮次 ${result.attempts}）`);
   console.log('  校验:   非空 + JSON 结构 + SHA-256（源与副本双向一致）');
   console.log('  一致性: 采集期间源文件未被改写');
+  if (args.encryptSecrets) {
+    console.log('  密钥:   BLUEBIRD_BACKUP_KEY 已用于 AES-256-GCM 加密；明文密钥不入库');
+  }
 
   if (result.sameVolumeAsSource) {
     console.log(

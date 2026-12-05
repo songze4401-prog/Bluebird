@@ -120,6 +120,30 @@ function migrate(raw) {
   return { store: raw, migrated: changed, fromVersion };
 }
 
+// 与 memory.json 同一损坏契约：隔离原文件 + 回退空库，绝不让单张任务表
+// 在 app.listen 之前把整个聊天服务带崩。
+// 刻意不 require data-events：data-events 在 SCC 内，tasks.js 又依赖本文件，
+// 新增顶层边会把 task-store 拖进循环依赖圈（违反 scc-baseline 冻结门禁）。
+// 这里只打受控字段的 stderr 行（不记可能夹带任务正文的 error.message），
+// 并通过 corrupted 标志让 watchdog 等调用方判定降级。
+function isolateCorruptedTasksFile(reason) {
+  let isolatedPath = null;
+  try {
+    isolatedPath = `${TASKS_FILE}.corrupt-${Date.now()}`;
+    fs.renameSync(TASKS_FILE, isolatedPath);
+  } catch (_) {
+    // 隔离失败时原文件保留原地，但本次仍以空库启动；下一次写入会覆盖它，
+    // 这里的 stderr 行是唯一取证入口。
+    isolatedPath = null;
+  }
+  console.error(
+    `[agent-tasks] data_file_corruption module=agents file=${TASKS_FILE} reason=${reason} action=${
+      isolatedPath ? 'isolated_file' : 'isolation_failed'
+    }${isolatedPath ? ` isolatedPath=${isolatedPath}` : ''}`
+  );
+  return { store: empty(), migrated: false, fromVersion: null, corrupted: true };
+}
+
 function read() {
   ensureDir();
   if (!fs.existsSync(TASKS_FILE)) {
@@ -128,10 +152,19 @@ function read() {
   let parsed;
   try {
     parsed = JSON.parse(fs.readFileSync(TASKS_FILE, 'utf8'));
-  } catch (_) {
-    throw new AgentError('agent_tasks_corrupted', 'Bot 任务数据文件无法解析', 500);
+  } catch (error) {
+    return isolateCorruptedTasksFile(
+      error && error.name === 'SyntaxError' ? 'json_parse_error' : 'io_error'
+    );
   }
-  return migrate(parsed);
+  try {
+    return migrate(parsed);
+  } catch (error) {
+    if (error && error.code === 'agent_tasks_corrupted') {
+      return isolateCorruptedTasksFile('invalid_shape');
+    }
+    throw error;
+  }
 }
 
 function write(store) {
