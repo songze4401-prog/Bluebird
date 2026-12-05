@@ -18,17 +18,9 @@ const LOCK_NAME = '.bluebird.lock';
 let heldLockPath = null;
 let released = false;
 
-// 数据目录的取值规则必须与 memory.js / sessions.js / emotion.js 完全一致：
-// BLUEBIRD_DATA_DIR 优先，否则 server/data。
-function resolveDataDir() {
-  const raw = process.env.BLUEBIRD_DATA_DIR;
-
-  if (typeof raw === 'string' && raw.trim()) {
-    return path.resolve(raw.trim());
-  }
-
-  return path.join(__dirname, 'data');
-}
+// 数据目录取值统一走 server/data-dir.js：锁保护的和各存储模块写入的必须是
+// 同一个目录，否则锁形同虚设（历史上 taint-policy 的默认值就漂移到了 .data/）。
+const { DATA_DIR } = require('./data-dir');
 
 function readLock(lockPath) {
   try {
@@ -190,7 +182,7 @@ function installShutdownHooks(server, options = {}) {
 // 直接打印拒绝原因并退出进程，不会返回；只有拿到锁、或显式开了
 // BLUEBIRD_ALLOW_MULTI 逃生口时才会返回。
 function acquireSingleInstance({ port } = {}) {
-  const dataDir = resolveDataDir();
+  const dataDir = DATA_DIR;
   const lockPath = path.join(dataDir, LOCK_NAME);
 
   // 逃生口：明确知道自己要干什么时才开，且绝不删别人的锁文件

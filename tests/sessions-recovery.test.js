@@ -92,6 +92,8 @@ function backupCount(dir) {
 function freshSessions(dataDir) {
   const target = require.resolve(path.join(SERVER, 'sessions.js'));
   delete require.cache[target];
+  // 数据目录解析结果缓存在 data-dir 模块里，改 env 后必须一并清掉。
+  delete require.cache[require.resolve(path.join(SERVER, 'data-dir.js'))];
   process.env.BLUEBIRD_DATA_DIR = dataDir;
   return require(target);
 }
@@ -300,6 +302,8 @@ async function main() {
   const indexTarget = require.resolve(path.join(SERVER, 'index.js'));
   delete require.cache[sessionsTarget];
   delete require.cache[indexTarget];
+  // 数据目录解析结果缓存在 data-dir 模块里，改 env 后必须一并清掉。
+  delete require.cache[require.resolve(path.join(SERVER, 'data-dir.js'))];
 
   process.env.BLUEBIRD_DATA_DIR = dirE;
   // 端口交给操作系统分配：固定端口被占用时轮询会连上占用者的服务，

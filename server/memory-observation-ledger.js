@@ -18,9 +18,7 @@ const { writeFileAtomic } = require('./atomic-write');
 const { handleCorruption, registerCorruptionHandler } = require('./corruption');
 const { logDataEvent } = require('./data-events');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 const LEDGER_FILE = path.join(DATA_DIR, 'memory-observation-ledger.json');
 const LEDGER_VERSION = 1;
 const LEDGER_MAX_ENTRIES = 500;

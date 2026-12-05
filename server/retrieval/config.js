@@ -39,9 +39,7 @@ function readRawString(raw, fallback) {
   return typeof raw === 'string' ? raw : fallback;
 }
 
-const DATA_ROOT = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR: DATA_ROOT } = require('../data-dir');
 
 const DATA_DIR = process.env.BLUEBIRD_RETRIEVAL_DIR
   ? path.resolve(process.env.BLUEBIRD_RETRIEVAL_DIR)

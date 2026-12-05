@@ -41,16 +41,12 @@ const DRILL_LOG_NAME = 'drills.jsonl';
 const MANIFEST_JSON = 'MANIFEST.json';
 const MANIFEST_TXT = 'MANIFEST.txt';
 
-const DEFAULT_DATA_DIR = path.join(__dirname, 'data');
+const { DATA_DIR: DEFAULT_DATA_DIR } = require('./data-dir');
 
 // ---------------------------------------------------------------- 基础工具
 
 function resolveDataDir(explicit) {
   if (explicit) return path.resolve(explicit);
-  if (process.env.BLUEBIRD_DATA_DIR) {
-    return path.resolve(process.env.BLUEBIRD_DATA_DIR);
-  }
-
   return DEFAULT_DATA_DIR;
 }
 

@@ -16,6 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 
 const { normalizeEvent, maskSensitive } = require('./schema');
+const { DATA_DIR } = require('../data-dir');
 
 const STATE = {
   config: null,
@@ -70,10 +71,7 @@ function nowIso() {
 }
 
 function resolveDataDir(config) {
-  const base = process.env.BLUEBIRD_DATA_DIR
-    ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-    : path.join(__dirname, '..', 'data');
-  return path.join(base, config.dataSubdir);
+  return path.join(DATA_DIR, config.dataSubdir);
 }
 
 function fileStamp() {

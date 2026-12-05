@@ -22,9 +22,7 @@ const SCHEMA_VERSION = 1;
 const TARGET_KINDS = Object.freeze(['provider', 'tool', 'worker']);
 const STATES = Object.freeze(['closed', 'open', 'half_open']);
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const BREAKER_FILE = path.join(AGENTS_DIR, 'circuit-breaker.json');
 

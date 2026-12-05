@@ -32,9 +32,7 @@ const LIMITS = Object.freeze({
 
 const MODES = Object.freeze(['create', 'overwrite', 'append']);
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 const STORE_FILE = path.join(DATA_DIR, 'workspace-pending.json');
 
 function nowIso() {

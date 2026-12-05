@@ -31,9 +31,7 @@ const SCHEMA_VERSION = 1;
 
 const agentLimits = require('./agent-limits');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const THROTTLE_FILE = path.join(AGENTS_DIR, 'agent-throttle.json');
 

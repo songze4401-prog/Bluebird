@@ -121,6 +121,8 @@ Expo ships breaking changes every SDK release. APIs you remember are likely rena
 
 Everything the user owns lives in one directory: `server/data/`, or `BLUEBIRD_DATA_DIR` when set. `.gitignore` excludes it, so **user data is never in git** — a fresh clone starts with zero data, and nothing in the repo restores it. There is no automatic backup; `scripts/blue-backup.sh` / `scripts/blue-backup.ps1` are the tool for that.
 
+The path is resolved in exactly one place: `server/data-dir.js`. Do not re-implement `BLUEBIRD_DATA_DIR || server/data` inside a module — `tests/data-dir.test.js` fails on a second copy. Each git worktree gets its own `server/data`, so two worktrees can run two isolated instances; `npm run check:data` prints which directory each worktree will actually use, plus any duplicate/legacy dirs. See `docs/data-isolation.md`.
+
 | File in the data directory | Role |
 | --- | --- |
 | `sessions.json` | **Authoritative store** — every session and message; subsumes the legacy history after migration. |
@@ -223,7 +225,7 @@ Run lint and typecheck before declaring any task done.
 
 ### Tests
 
-150 files, 2852 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
+151 files, 2856 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
 
 ```bash
 node --test --test-concurrency=1 tests/memory.test.js tests/emotion.test.js tests/sticker-markers.test.js tests/streaming-segments.test.js tests/backup.test.js tests/context-engine.test.js tests/monitoring.test.js   # node:test suites (245)
@@ -305,6 +307,7 @@ node tests/context-engine-e2e.test.js      # 42 — Context Runtime real HTTP in
 node tests/context-orchestrator-p3.test.js # 11
 node tests/context-trace-verify.test.js    # 9 — end-to-end context trace: sent content hash recomputed from what the stub provider actually received, and stub usage labeled usage_source=stub (never counted as real provider usage)
 node tests/corruption-contract.test.js     # 26 — detect/recover contract + all three modules routed through handleCorruption
+node tests/data-dir.test.js                # 4
 node tests/data-events.test.js             # 34 — corruption + anomaly event logging & protection behaviour
 node tests/delete-semantics.test.js        # 55
 node tests/doc-layout.test.js              # 3
@@ -334,13 +337,13 @@ node tests/memory-pending-consolidate.test.js # 5
 node tests/memory-pending-promotion.test.js # 6
 node tests/memory-restart.test.js          # 8
 node tests/memory-retrieval.test.js        # 52 — filters, hybrid scoring, budgets, explainable metadata, tool validation
-node tests/model-delete.test.js            # 3
 node tests/memory-semantic.test.js         # 54 — concept synonym/cross-language recall, hybrid ranking, semantic budgets
 node tests/memory-session-isolation.test.js # 15
 node tests/memory-session-scope.test.js    # 19 — contribution list, attribution, recall scope
 node tests/memory-startup-lock.test.js     # 34 — incl. the refusal path when the data dir is unusable (no listening, explicit reason)
 node tests/memory-state-units.test.js      # 26 — normalizeMemoryState mapping, breaker/exception/timeout degradation without blocking, requestId in engine/trace, time budget
 node tests/memory-user-scope.test.js       # 14 — user-level memory scope (P1): cross-session recall for the same user, strict cross-user denial, fail-closed without trusted identity, index scope visibility=user, write side on the same scope (cross-session correction/merge allowed, cross-user and no-identity writes rejected, withdrawal stays contribution-scoped)
+node tests/model-delete.test.js            # 3
 node tests/model-providers.test.js         # 129 — multi-provider layer: config CRUD/enable-disable/defaults, key masking & leak scans, connection test (auth/429/500/404/timeout/oversize), stream & non-stream calls, error classification, model switching & vision capability, legacy DeepSeek compatibility, SSRF (loopback/private/link-local/metadata/credentials/protocol), persistence & restart, corruption protection
 node tests/model-routing.test.js           # 21 — request-level provider/model selection (A→A, B→B, no-ids default fallback, never writes the global default, invalid model = error + zero upstream calls), image vision routing (direct / auto-routed with modelRoute, no-vision provider = capability error), SSE done routing parity
 node tests/monitoring-api.test.js          # 38 — monitoring API + real HTTP/context/agent/SSE/persistence instrumentation (model SDK stubbed)
@@ -356,6 +359,7 @@ node tests/profile-p5.test.js              # 44
 node tests/real-model-regression.test.js   # 24
 node tests/reply-segmentation.test.js      # 10 — single-message default with a 400-char configurable hard limit, semantic split order (paragraph/newline/sentence), code-block and Markdown-link protection, English word boundaries
 node tests/retrieval.test.js               # 30 — unified retrieval: contract/store lifecycle, five source connectors, hybrid fusion, policy gate, vector provider, context/Agent integration
+node tests/retrieval-additions.test.js     # 5
 node tests/retrieval-api.test.js           # 14 — live HTTP: auth/405, document/code/web ingest -> search -> delete, knowledge_search neutralization, session isolation, rebuild/consistency, vector backfill 401/409
 node tests/retrieval-embeddings.test.js    # 10 — vector namespace reset, batch backfill, incremental embedding, reranker HTTP contract/fallback, engine rerank order, vector/reranker deadline downgrade
 node tests/session-ownership.test.js       # 28 — session ownership (multi-user P0 blocker): /sessions list filtered by userId, foreign session ids return 404 on /sessions/:id, /history, /presence, /chat, /chat/stream, /retrieval/search, /history/clear, /history/recall and DELETE with data unchanged, legacy sessions migrated to instance user, own operations still work
@@ -366,13 +370,12 @@ node tests/skills.test.js                  # 16
 node tests/sticker-repo.test.js            # 58 — sticker repo: sha256 dedupe, magic-byte validation, physical delete, legacy stickers.json migration, keyword/semantic search, candidate injection & [sticker:ID] reply validation
 node tests/stream-idle-timeout.test.js     # 5
 node tests/time-gap.test.js                # 29 — chat time-gap context: minute/hour/day gaps, user-vs-Blue gap split, session isolation, missing-time honesty
-node tests/retrieval-additions.test.js     # 5
 node tests/voice-module.test.js            # 15
 node tests/workspace-files-api.test.js     # 8
 node tests/workspace-pending.test.js       # 15
 ```
 
-- Seven `node:test` suites plus 143 direct-runner entries. `memory` / `emotion` declare `{ concurrency: 1 }` on every `describe` because suites within a file share one data file (the corruption-recovery case renames it to `.corrupt`); `sticker-markers` and `streaming-segments` are pure functions with no shared state; `context-engine.test.js` keeps its own breaker state clean via `beforeEach` reset. The 143 direct-runner entries consist of 41 custom-`check()` scripts plus 102 `node:test` files invoked one file at a time; exit codes are authoritative, and there is no single TAP aggregate across all 143 (each `node:test` file emits its own `ℹ tests/pass/fail`). `context-engine-e2e.test.js` proves the context runtime is always-on (setting `BLUEBIRD_CONTEXT_ENGINE=0` changes nothing), flips `BLUEBIRD_AGENT_TOOLS` per group, and exits at the end (no cross-file state).
+- Seven `node:test` suites plus 144 direct-runner entries. `memory` / `emotion` declare `{ concurrency: 1 }` on every `describe` because suites within a file share one data file (the corruption-recovery case renames it to `.corrupt`); `sticker-markers` and `streaming-segments` are pure functions with no shared state; `context-engine.test.js` keeps its own breaker state clean via `beforeEach` reset. The 144 direct-runner entries consist of 41 custom-`check()` scripts plus 103 `node:test` files invoked one file at a time; exit codes are authoritative, and there is no single TAP aggregate across all 144 (each `node:test` file emits its own `ℹ tests/pass/fail`). `context-engine-e2e.test.js` proves the context runtime is always-on (setting `BLUEBIRD_CONTEXT_ENGINE=0` changes nothing), flips `BLUEBIRD_AGENT_TOOLS` per group, and exits at the end (no cross-file state).
 - `tests/data-events.test.js` covers the corruption events end to end: it corrupts each of the three data files in its own temp directory and asserts the structured stderr line has every field (`ts` / `module` / `file` / `reason` / `action`) and that the original protection behaviour is unchanged (`sessions.json` left byte-identical with writes refused, `memory.json` / `emotion-state.json` renamed aside). It also seeds a sentinel string into each corrupt file and asserts it never appears in the log, guarding the "no chat / memory content in logs" rule. The `isolation_failed` case is forced with `Object.defineProperty(fs, 'renameSync', …)` — a plain assignment does not work because Node's `fs` exports some functions as lazy getters. It also covers the non-corruption anomalies: a corrupt `chat-history.json` (`legacy_import_skipped`, asserting the file's chat text never reaches the log), orphan `messages` keys (`orphan_messages_detected`, keeping the old human warning), a refused `sessions.json` write (`store_write_failed`), and failed memory / emotion writes (`write_queue_error`, with `fs.promises.rename` forced to fail the same way).
 - `tests/atomic-write.test.js` proves the atomic write helper: `writeFileAtomicSync` / `writeFileAtomic` create, overwrite, and keep the target intact when the `rename` fails (old content preserved, temp file cleaned up). Its crash case spawns a child process that writes the old value, makes `fs.promises.rename` kill itself with `SIGKILL` **before** the rename, then writes the new value — after the child dies, the parent asserts the target still holds a complete, parseable old (or new) value and is never empty or truncated, and that any leftover temp file matches the `.tmp-<pid>-<ts>-<rand>` naming.
 - `tests/corruption-contract.test.js` guards the unified contract: section 1 unit-tests the dispatcher (registration rejects a handler missing `detect` / `recover`, an unregistered module throws, healthy data skips `recover` and logs nothing, corrupt data calls `recover` with the reason / error injected and logs exactly one event); section 2 replaces `handleCorruption` with a recording spy **before** requiring the modules (they destructure it, so the spy wins) and asserts each module reaches it — `sessions`, `sessions.legacy` (corrupt `chat-history.json`), `memory`, `emotion` — while each strategy still behaves as documented; section 3 asserts `emotion` still does not treat a wrong shape as corruption; section 4 asserts healthy files never trigger recovery. The spy wraps the real implementation so the event assertions still hold.

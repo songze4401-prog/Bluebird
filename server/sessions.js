@@ -9,11 +9,8 @@ const { truncateText } = require('./text-utils');
 const { getInstanceUserId } = require('./user-scope');
 const { sanitizeToolEvidence } = require('./tool-step');
 
-// 数据目录可通过 BLUEBIRD_DATA_DIR 覆盖：测试用临时目录，避免碰到真实数据。
-// 未设置时与 memory.js / emotion.js 保持一致，落在 server/data/。
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+// 数据目录统一由 server/data-dir.js 解析：BLUEBIRD_DATA_DIR 优先，否则 server/data。
+const { DATA_DIR } = require('./data-dir');
 
 const STORE_FILE = path.join(DATA_DIR, 'sessions.json');
 // 多会话改造前的唯一历史文件：只读取与备份，永不删除或覆盖。

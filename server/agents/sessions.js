@@ -18,9 +18,7 @@ const { AgentError } = require('./errors');
 const { LEGACY_ALIASES } = require('./status-vocabulary');
 const { sanitizeToolEvidence } = require('../tool-step');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const STORE_FILE = path.join(AGENTS_DIR, 'agent-sessions.json');
 const STORE_VERSION = 1;

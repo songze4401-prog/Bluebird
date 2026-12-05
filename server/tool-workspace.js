@@ -48,9 +48,7 @@ const TEXT_EXTENSIONS = Object.freeze([
   '.css',
 ]);
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 // 工作区根目录可独立指定（BLUEBIRD_WORKSPACE_DIR，便于放到用户可见目录如桌面）；
 // 未设置时沿用旧口径 BLUEBIRD_DATA_DIR/workspace/。
 const WORKSPACE_ROOT = process.env.BLUEBIRD_WORKSPACE_DIR
