@@ -24,7 +24,7 @@ import {
 } from '../data/chat-mock';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
-import type { V9HistorySource, V9ChatSource, V9VoiceSource } from '../backend/types';
+import type { V9HistorySource, V9ChatSource, V9VoiceSource, V9Sticker } from '../backend/types';
 
 type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-preview' | null;
 
@@ -47,6 +47,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   const setMessages = setChatMessages;
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<V9ChatAttachment[]>([]);
+  // 表情包面板：仓库列表由 live 数据源提供；未配置后端时入口不显示。
+  const [stickers, setStickers] = useState<V9Sticker[]>([]);
+  const [showStickers, setShowStickers] = useState(false);
   const [hideVoiceText, setHideVoiceText] = useState(false);
 
   useEffect(() => {
@@ -240,9 +243,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     text: string;
     imageIds: string[];
     clientMessageId: string;
+    stickerId?: string;
   }) {
     if (!chatSource) return;
-    const { messageId, text, imageIds, clientMessageId } = options;
+    const { messageId, text, imageIds, clientMessageId, stickerId } = options;
     setSending(true);
     setTyping(true);
     setMessages((previous) =>
@@ -252,8 +256,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
           : message
       )
     );
-    chatSource
-      .send(sessionIdRef.current, text, imageIds, clientMessageId)
+    // 表情包走 /chat 的 stickerIds；普通图片走 attachmentIds。
+    const sendPromise = stickerId && chatSource.sendSticker
+      ? chatSource.sendSticker(sessionIdRef.current, stickerId, clientMessageId)
+      : chatSource.send(sessionIdRef.current, text, imageIds, clientMessageId);
+    sendPromise
       .then((reply) => {
         setTyping(false);
         setMessages((previous) => [
@@ -293,6 +300,37 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       imageIds: message.attachmentIds ?? [],
       clientMessageId: message.clientMessageId,
     });
+  }
+
+  // 表情包：第二排第一格进入仓库列表；选中后用 stickerIds 发送。
+  function openStickers() {
+    if (!chatSource?.listStickers) return;
+    setShowStickers(true);
+    chatSource.listStickers().then(setStickers).catch(() => {
+      setStickers([]);
+      showToast('表情包仓库读取失败');
+    });
+  }
+
+  function selectSticker(sticker: V9Sticker) {
+    if (!chatSource?.sendSticker || sending) return;
+    const userId = nextId('m-user');
+    const key = makeClientMessageId();
+    setMessages((previous) => [
+      ...previous,
+      {
+        id: userId,
+        role: 'user',
+        text: '',
+        time: v9Timestamp(),
+        images: [{ source: { uri: sticker.imageUrl }, name: sticker.name }],
+        clientMessageId: key,
+      },
+    ]);
+    setOverlay(null);
+    setShowStickers(false);
+    scrollToBottom();
+    performSend({ messageId: userId, text: '', imageIds: [], clientMessageId: key, stickerId: sticker.id });
   }
 
   function sendMessage() {
@@ -667,9 +705,14 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       )}
       {overlay === 'attach' && (
         <ChatAttachmentSheet
-          onClose={() => setOverlay(null)}
+          onClose={() => { setOverlay(null); setShowStickers(false); }}
           onAttach={addAttachment}
           onRecent={(label) => showToast(`已选择 ${label}`)}
+          stickers={stickers}
+          showStickers={showStickers}
+          onSticker={openStickers}
+          onStickerBack={() => setShowStickers(false)}
+          onStickerSelect={selectSticker}
         />
       )}
       {historyDrawerOpen && (

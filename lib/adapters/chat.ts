@@ -7,7 +7,7 @@
 import { parseChatReply } from '../../app/v9/backend/chat-reply';
 import type { V9ChatSource, V9HistoryPage } from '../../app/v9/backend/types';
 import type { V9ChatMessage, V9ChatRole } from '../../app/v9/data/chat-mock';
-import { apiFetch, TIMEOUTS } from '../api/client';
+import { apiFetch, API_BASE, TIMEOUTS } from '../api/client';
 import { API_PATHS } from '../api/endpoints';
 
 import { formatChatTime } from './format';
@@ -66,6 +66,32 @@ export function createChatSource(): V9ChatSource | undefined {
     },
     async loadOlder(sessionId: string, beforeId: string) {
       return fetchHistoryPage(sessionId, beforeId);
+    },
+    async listStickers() {
+      const response = await apiFetch(API_PATHS.stickerRepo);
+      const payload: unknown = await response.json();
+      const rows = (payload as { stickers?: { id?: string; name?: string }[] })?.stickers ?? [];
+      return rows
+        .filter((row) => typeof row.id === 'string' && !!row.id)
+        .map((row) => ({
+          id: row.id as string,
+          name: row.name || '表情包',
+          // 表情包图片走独立路由，不能复用 uploads 的图片地址。
+          imageUrl: `${API_BASE}${API_PATHS.stickerImage(row.id as string)}`,
+        }));
+    },
+    async sendSticker(sessionId: string, stickerId: string, clientMessageId: string) {
+      const response = await apiFetch(API_PATHS.chat, {
+        method: 'POST',
+        body: JSON.stringify({
+          message: '',
+          sessionId,
+          stickerIds: [stickerId],
+          clientMessageId,
+        }),
+        timeoutMs: TIMEOUTS.chat,
+      });
+      return parseChatReply(await response.json());
     },
     async uploadImage(dataUrl: string, name: string) {
       const response = await apiFetch(API_PATHS.uploads, {

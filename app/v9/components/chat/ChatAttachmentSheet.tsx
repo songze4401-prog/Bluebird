@@ -1,9 +1,10 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { V9Icon } from '../../assets/icons';
-import { V9_RADII, V9_SIZES } from '../../theme';
+import { V9_RADII } from '../../theme';
+import type { V9Sticker } from '../../backend/types';
 import { useV9 } from '../../V9Provider';
 
 const QUICK_ACTIONS = [
@@ -41,10 +42,20 @@ export function ChatAttachmentSheet({
   onClose,
   onAttach,
   onRecent,
+  stickers = [],
+  showStickers = false,
+  onSticker,
+  onStickerBack,
+  onStickerSelect,
 }: {
   onClose: () => void;
   onAttach: (value: '拍照' | '图片' | '文件') => void;
   onRecent: (label: string) => void;
+  stickers?: V9Sticker[];
+  showStickers?: boolean;
+  onSticker?: () => void;
+  onStickerBack?: () => void;
+  onStickerSelect?: (sticker: V9Sticker) => void;
 }) {
   const { colors } = useV9();
 
@@ -63,38 +74,82 @@ export function ChatAttachmentSheet({
         accessibilityLabel="添加内容"
         style={[styles.sheet, { backgroundColor: colors.surface }]}
       >
-        <View style={styles.quick}>
-          {QUICK_ACTIONS.map((action) => (
+        {showStickers ? (
+          <View style={styles.pickerBody}>
             <Pressable
-              key={action.id}
-              testID={`chat:attach-action:${action.id}`}
+              testID="chat:sticker-back"
               accessibilityRole="button"
-              accessibilityLabel={action.label}
-              onPress={() => onAttach(action.label)}
-              style={[styles.quickCard, { backgroundColor: colors.soft }]}
+              onPress={onStickerBack}
+              style={styles.pickerBack}
             >
-              <V9Icon name={action.icon} size={26} strokeWidth={1.7} color={colors.ink} />
-              <Text style={[styles.quickText, { color: colors.ink }]}>{action.label}</Text>
+              <V9Icon name="chevron" size={18} strokeWidth={1.8} color={colors.ink} />
+              <Text style={[styles.pickerBackText, { color: colors.ink }]}>表情包</Text>
             </Pressable>
-          ))}
-        </View>
-        <View style={styles.recent}>
-          <Text style={[styles.recentTitle, { color: colors.sec }]}>图片</Text>
-          <View style={styles.grid}>
-            {THUMBS.map((thumb) => (
-              <Pressable
-                key={thumb.id}
-                testID={`chat:recent-image:${thumb.id}`}
-                accessibilityRole="button"
-                accessibilityLabel={`图片 ${thumb.id}`}
-                onPress={() => onRecent(`图片 ${thumb.id}`)}
-                style={styles.thumbButton}
-              >
-                <GradientThumb id={thumb.id} from={thumb.from} to={thumb.to} />
-              </Pressable>
-            ))}
+            {stickers.length === 0 ? (
+              <Text style={[styles.empty, { color: colors.sec }]}>表情包仓库还是空的</Text>
+            ) : (
+              <View style={styles.grid}>
+                {stickers.map((sticker) => (
+                  <Pressable
+                    key={sticker.id}
+                    testID={`chat:sticker:${sticker.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={sticker.name}
+                    onPress={() => onStickerSelect?.(sticker)}
+                    style={[styles.gridCell, styles.stickerCell, { backgroundColor: colors.soft }]}
+                  >
+                    <Image source={{ uri: sticker.imageUrl }} style={styles.stickerImage} resizeMode="contain" />
+                  </Pressable>
+                ))}
+              </View>
+            )}
           </View>
-        </View>
+        ) : (
+          <>
+            <View style={styles.quick}>
+              {QUICK_ACTIONS.map((action) => (
+                <Pressable
+                  key={action.id}
+                  testID={`chat:attach-action:${action.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={action.label}
+                  onPress={() => onAttach(action.label)}
+                  style={[styles.quickCard, { backgroundColor: colors.soft }]}
+                >
+                  <V9Icon name={action.icon} size={26} strokeWidth={1.7} color={colors.ink} />
+                  <Text style={[styles.quickText, { color: colors.ink }]}>{action.label}</Text>
+                </Pressable>
+              ))}
+            </View>
+            <View style={styles.recent}>
+              {/* 第二排第一格：表情包。原「图片」标题已删除，避免与第一排的图片入口重复。 */}
+              <View style={styles.grid}>
+                <Pressable
+                  testID="chat:sticker-entry"
+                  accessibilityRole="button"
+                  accessibilityLabel="表情包"
+                  onPress={onSticker}
+                  style={[styles.gridCell, styles.stickerCell, { backgroundColor: colors.soft }]}
+                >
+                  <V9Icon name="sticker" size={28} strokeWidth={1.7} color={colors.ink} />
+                  <Text style={[styles.stickerLabel, { color: colors.ink }]}>表情包</Text>
+                </Pressable>
+                {THUMBS.map((thumb) => (
+                  <Pressable
+                    key={thumb.id}
+                    testID={`chat:recent-image:${thumb.id}`}
+                    accessibilityRole="button"
+                    accessibilityLabel={`图片 ${thumb.id}`}
+                    onPress={() => onRecent(`图片 ${thumb.id}`)}
+                    style={styles.gridCell}
+                  >
+                    <GradientThumb id={thumb.id} from={thumb.from} to={thumb.to} />
+                  </Pressable>
+                ))}
+              </View>
+            </View>
+          </>
+        )}
       </View>
     </>
   );
@@ -112,7 +167,9 @@ const styles = StyleSheet.create({
     left: 18,
     right: 18,
     bottom: 0,
-    height: V9_SIZES.attachmentSheet,
+    // 不写死高度：内容增减时面板自适应，最多占屏幕四分之三。
+    maxHeight: '75%',
+    paddingBottom: 16,
     zIndex: 19,
     overflow: 'hidden',
     borderTopLeftRadius: V9_RADII.attachment,
@@ -127,7 +184,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingTop: 10,
+    paddingBottom: 4,
   },
   quickCard: {
     flex: 1,
@@ -142,25 +200,54 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   recent: {
-    flex: 1,
-    minHeight: 0,
     paddingHorizontal: 16,
     paddingTop: 2,
   },
-  recentTitle: {
-    marginBottom: 8,
-    fontSize: 12,
-    fontWeight: '700',
-  },
+  // 自适应栅格：每个格子最少 64px，窄屏自动换行，不挤压内容。
   grid: {
     flexDirection: 'row',
+    flexWrap: 'wrap',
     gap: 8,
   },
-  thumbButton: {
-    flex: 1,
+  gridCell: {
+    flexGrow: 1,
+    flexBasis: 64,
     aspectRatio: 1,
     borderRadius: 12,
     overflow: 'hidden',
+  },
+  stickerCell: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 4,
+  },
+  stickerLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+  },
+  stickerImage: {
+    width: '82%',
+    height: '82%',
+  },
+  pickerBody: {
+    paddingHorizontal: 16,
+    paddingTop: 10,
+  },
+  pickerBack: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingVertical: 4,
+    marginBottom: 8,
+  },
+  pickerBackText: {
+    fontSize: 13,
+    fontWeight: '800',
+  },
+  empty: {
+    fontSize: 13,
+    paddingVertical: 24,
+    textAlign: 'center',
   },
   thumb: {
     flex: 1,

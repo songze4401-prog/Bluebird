@@ -102,6 +102,13 @@ export interface V9VoiceSource {
  * `nextCursor` 是本页最早一条的 id，传给 `loadOlder` 可继续向前翻。
  * `hasMore=false` 表示已经到会话开头。
  */
+/** 表情包仓库条目；图片走 /sticker-repo/:id/image，不是普通上传图片。 */
+export interface V9Sticker {
+  id: string;
+  name: string;
+  imageUrl: string;
+}
+
 export interface V9HistoryPage {
   messages: V9ChatMessage[];
   hasMore: boolean;
@@ -121,6 +128,14 @@ export interface V9ChatSource {
   loadOlder?(sessionId: string, beforeId: string): Promise<V9HistoryPage>;
   /** 上传图片（base64 dataUrl），返回服务端图片 id。 */
   uploadImage(dataUrl: string, name: string): Promise<string>;
+  /** 表情包仓库；未实现时加号面板不显示表情包入口。 */
+  listStickers?(): Promise<V9Sticker[]>;
+  /** 发送表情包：走 /chat 的 stickerIds，不是 attachmentIds。 */
+  sendSticker?(sessionId: string, stickerId: string, clientMessageId: string): Promise<{
+    id: string;
+    text: string;
+    voice?: V9VoiceResult;
+  }>;
   /**
    * 发送消息。clientMessageId 是发送那一刻生成的幂等键；重试必须复用原值。
    * 老数据源不接收该参数时，服务端按无幂等键处理，行为不变。
