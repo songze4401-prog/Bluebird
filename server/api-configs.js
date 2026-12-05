@@ -26,9 +26,7 @@ const { logDataEvent } = require('./data-events');
 
 // 数据目录规则与 sessions.js / presence.js / persona.js 保持一致：
 // 设了 BLUEBIRD_DATA_DIR 就用它（测试隔离），否则落 server/data/。
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 
 const CONFIG_FILE = path.join(DATA_DIR, 'api-configs.json');
 const KEYS_FILE = path.join(DATA_DIR, 'api-keys.json');

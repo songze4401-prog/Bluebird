@@ -25,9 +25,7 @@ const path = require('path');
 const crypto = require('crypto');
 const monitoring = require('./monitoring');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 
 const REPO_DIR = path.join(DATA_DIR, 'sticker-repo');
 const FILES_DIR = path.join(REPO_DIR, 'files');

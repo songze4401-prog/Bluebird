@@ -32,9 +32,7 @@ const crashHook = require('./crash-hook');
 const { createSideEffectGuard } = require('./side-effect-guard');
 const { getInstanceUserId } = require('../user-scope');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const APPROVALS_FILE = path.join(AGENTS_DIR, 'agent-approvals.json');
 const SCHEMA_VERSION = 1;

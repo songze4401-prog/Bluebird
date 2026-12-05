@@ -38,9 +38,7 @@ const opLedger = require('./op-ledger');
 const fencing = require('./fencing');
 const crashHook = require('./crash-hook');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const WORKFLOW_FILE = path.join(AGENTS_DIR, 'agent-workflows.json');
 const AUDIT_FILE = path.join(AGENTS_DIR, 'agent-workflow-audit.json');

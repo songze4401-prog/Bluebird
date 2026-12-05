@@ -29,9 +29,7 @@ const comparators = require('./eval-comparators');
 const STORM_POLICY_VERSION = 'p5b-storm-v1';
 const SCHEMA_VERSION = 1;
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const STORM_FILE = path.join(AGENTS_DIR, 'replan-storm.json');
 

@@ -11,9 +11,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AUDIT_DIR = path.join(DATA_DIR, 'monitoring');
 const KEY_FILE = path.join(AUDIT_DIR, '.audit-key');
 const REPLAY_FILE = path.join(AUDIT_DIR, 'audit-replay.jsonl');

@@ -10,9 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { writeFileAtomicSync } = require('./atomic-write');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 const LEDGER_FILE = path.join(DATA_DIR, 'agent-ledgers.json');
 const MAX_SESSIONS = 200;
 const MAX_STEPS = 100;
