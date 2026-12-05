@@ -1,3 +1,5 @@
+// @legacy-chat-stack 未接入 v9，保留待复用，请勿删除。
+// 职责、复用计划与删除条件：docs/legacy-chat-stack.md
 // 主控结果 SSE 客户端：任务完成后由服务端 push 到当前主控会话。
 // 与任务页轮询解耦；snapshot 用于断线重连，客户端按消息 id 去重。
 import { API_BASE } from './api/client';

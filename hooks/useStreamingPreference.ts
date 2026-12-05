@@ -1,3 +1,5 @@
+// @legacy-chat-stack 未接入 v9，保留待复用，请勿删除。
+// 职责、复用计划与删除条件：docs/legacy-chat-stack.md
 // 「流式输出」开关（阶段 2）：纯前端本地偏好（AsyncStorage 持久化），默认开启。
 // 开启走 /chat/stream（逐字显示），关闭走 /chat（一次性显示）。
 // 与服务端 persona 配置无关，不进 /persona。
