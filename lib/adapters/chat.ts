@@ -1,0 +1,79 @@
+/**
+ * 聊天数据源：历史读取、图片上传、发送、会话定位与新建。
+ *
+ * 发送超时使用 TIMEOUTS.chat（150s），必须覆盖服务端 Agent 预算：
+ * 写死 60s 会让长工具轮在客户端先超时，而服务端继续执行并落盘。
+ */
+import { parseChatReply } from '../../app/v9/backend/chat-reply';
+import type { V9ChatSource } from '../../app/v9/backend/types';
+import type { V9ChatMessage, V9ChatRole } from '../../app/v9/data/chat-mock';
+import { apiFetch, TIMEOUTS } from '../api/client';
+import { API_PATHS } from '../api/endpoints';
+
+import { formatChatTime } from './format';
+import { isLive } from './live';
+
+export function createChatSource(): V9ChatSource | undefined {
+  if (!isLive()) return undefined;
+  return {
+    async loadHistory(sessionId: string) {
+      const response = await apiFetch(API_PATHS.history(sessionId));
+      const payload: unknown = await response.json();
+      const rows =
+        (payload as {
+          history?: { id?: string; role?: string; content?: string; createdAt?: string }[];
+        })?.history ?? [];
+      return rows
+        .map(
+          (row): V9ChatMessage => ({
+            id: row.id ?? '',
+            role: (row.role === 'user' ? 'user' : 'assistant') as V9ChatRole,
+            text: row.content ?? '',
+            time: formatChatTime(row.createdAt ?? ''),
+          })
+        )
+        .filter((message) => message.text);
+    },
+    async uploadImage(dataUrl: string, name: string) {
+      const response = await apiFetch(API_PATHS.uploads, {
+        method: 'POST',
+        body: JSON.stringify({ image: dataUrl, kind: 'image', name }),
+        timeoutMs: 60_000,
+      });
+      const payload: unknown = await response.json();
+      const id = (payload as { id?: string })?.id;
+      if (!id) throw new Error((payload as { error?: string })?.error || 'image upload failed');
+      return id;
+    },
+    async send(sessionId: string, text: string, imageIds?: string[]) {
+      const response = await apiFetch(API_PATHS.chat, {
+        method: 'POST',
+        body: JSON.stringify({
+          message: text,
+          sessionId,
+          ...(imageIds && imageIds.length ? { attachmentIds: imageIds } : {}),
+        }),
+        // 与服务端 Agent 预算对齐（默认 90s、上限 120s）。
+        timeoutMs: TIMEOUTS.chat,
+      });
+      const payload: unknown = await response.json();
+      return parseChatReply(payload);
+    },
+    async latestSessionId() {
+      const response = await apiFetch(API_PATHS.sessions);
+      const payload: unknown = await response.json();
+      const rows = (payload as { sessions?: { id?: string }[] })?.sessions ?? [];
+      return rows.find((row) => typeof row.id === 'string' && row.id)?.id ?? null;
+    },
+    async newSession() {
+      const response = await apiFetch(API_PATHS.sessions, {
+        method: 'POST',
+        body: JSON.stringify({ title: '新对话' }),
+      });
+      const payload: unknown = await response.json();
+      const id = (payload as { session?: { id?: string } })?.session?.id;
+      if (!id) throw new Error('new session failed');
+      return id;
+    },
+  };
+}

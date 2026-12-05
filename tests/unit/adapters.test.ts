@@ -1,0 +1,199 @@
+/**
+ * 数据源适配层（lib/adapters）纯映射测试。
+ *
+ * 只测「后端字段 → 界面文案」的规则，不碰网络与 React。
+ * 这些规则此前埋在 index.ts 里，无法单独验证；抽出的目的就是让它们可被固定。
+ */
+import {
+  agentBadge,
+  formatChatTime,
+  formatFileDate,
+  formatFileSize,
+  groupSessionsByDate,
+  toApprovalView,
+  toFileEntry,
+  toProfileView,
+  toTaskView,
+  toV9Memory,
+  toV9Model,
+} from '../../lib/adapters';
+
+describe('formatFileSize', () => {
+  it('按 B / KB / MB 分段并保留一位小数', () => {
+    expect(formatFileSize(0)).toBe('0 B');
+    expect(formatFileSize(1023)).toBe('1023 B');
+    expect(formatFileSize(1024)).toBe('1.0 KB');
+    expect(formatFileSize(1536)).toBe('1.5 KB');
+    expect(formatFileSize(1024 * 1024)).toBe('1.0 MB');
+  });
+});
+
+describe('时间格式化', () => {
+  it('解析失败返回空串，界面据此不渲染时间', () => {
+    expect(formatChatTime('not-a-date')).toBe('');
+    expect(formatFileDate('not-a-date')).toBe('');
+  });
+
+  it('合法 ISO 输出可读文本', () => {
+    expect(formatChatTime('2026-12-05T14:05:00.000Z')).toMatch(/^\d{2}:\d{2}$/);
+    expect(formatFileDate('2026-12-05T14:05:00.000Z')).toContain('月');
+  });
+});
+
+describe('agentBadge', () => {
+  it('英文取前两位大写，中文取前两字，空值回退 AG', () => {
+    expect(agentBadge('')).toBe('AG');
+    expect(agentBadge('researcher')).toBe('RE');
+    expect(agentBadge('研究员')).toBe('研究');
+    expect(agentBadge('AI')).toBe('AI');
+  });
+});
+
+describe('toV9Memory', () => {
+  it('英文枚举映射为中文标签', () => {
+    const view = toV9Memory({ id: 'm1', content: '喜欢安静', type: 'preference', status: 'pending' });
+    expect(view.type).toBe('偏好');
+    expect(view.status).toBe('待确认');
+  });
+
+  it('未知枚举与缺失字段给安全默认值', () => {
+    const view = toV9Memory({ content: 'x' });
+    expect(view.type).toBe('事实');
+    expect(view.status).toBe('活跃');
+    expect(view.confidence).toBe(0);
+    expect(view.keywords).toEqual([]);
+    expect(view.sourceCount).toBe(0);
+  });
+
+  it('来源取第一条 contribution，validTo 为空时不出现该键', () => {
+    const view = toV9Memory({
+      content: 'x',
+      contributions: [
+        { sessionId: 's1', sourceQuote: '原话一' },
+        { sessionId: 's2', sourceQuote: '原话二' },
+      ],
+    });
+    expect(view.sourceQuote).toBe('原话一');
+    expect(view.sourceSessionId).toBe('s1');
+    expect(view.sourceCount).toBe(2);
+    expect('validTo' in view).toBe(false);
+  });
+});
+
+describe('toV9Model', () => {
+  it('描述由「工具/对话 · 视觉/文本 · 窗口」组成', () => {
+    const view = toV9Model(
+      { id: 'm', name: 'M', contextWindow: 128000, capabilities: { tools: true, vision: true } },
+      'p1'
+    );
+    expect(view.description).toBe('工具 · 视觉 · 128K 窗口声明');
+    expect(view.providerId).toBe('p1');
+  });
+
+  it('未声明窗口与能力时给保守文案', () => {
+    const view = toV9Model({ id: 'm', name: 'M' }, 'p1');
+    expect(view.description).toBe('对话 · 文本 · 窗口未声明');
+    expect(view.isDefault).toBe(false);
+  });
+
+  it('与默认模型匹配时标记 isDefault', () => {
+    const view = toV9Model({ id: 'm', name: 'M' }, 'p1', { providerId: 'p1', modelId: 'm' });
+    expect(view.isDefault).toBe(true);
+  });
+});
+
+describe('groupSessionsByDate', () => {
+  it('按日期分组、最近日期在前、组内保持原顺序', () => {
+    const groups = groupSessionsByDate([
+      { id: 'a', title: '旧', updatedAt: '2026-12-01T10:00:00Z' },
+      { id: 'b', title: '新一', updatedAt: '2026-12-03T10:00:00Z' },
+      { id: 'c', title: '新二', updatedAt: '2026-12-03T09:00:00Z' },
+    ]);
+    expect(groups.map((g) => g.id)).toEqual(['2026-12-03', '2026-12-01']);
+    expect(groups[0].label).toBe('12月3日');
+    expect(groups[0].items.map((i) => i.id)).toEqual(['b', 'c']);
+  });
+
+  it('缺少 updatedAt 的行被跳过，空标题回退「新会话」', () => {
+    const groups = groupSessionsByDate([
+      { id: 'x' },
+      { id: 'y', updatedAt: '2026-12-02T00:00:00Z' },
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].items[0]).toEqual({ id: 'y', title: '新会话' });
+  });
+});
+
+describe('toTaskView', () => {
+  it('标题取目标首行，超过 42 字截断加省略号', () => {
+    const longGoal = '甲'.repeat(60);
+    const view = toTaskView({ taskId: 't1', goal: longGoal, botId: 'bot' }, {});
+    expect(view.title).toHaveLength(43);
+    expect(view.title.endsWith('…')).toBe(true);
+  });
+
+  it('状态映射为中文，未知状态原样保留', () => {
+    expect(toTaskView({ status: 'running' }, {}).status).toBe('执行中');
+    expect(toTaskView({ status: 'weird' }, {}).status).toBe('weird');
+  });
+
+  it('Agent 名称优先取名称表，缺失回退 botId', () => {
+    expect(toTaskView({ botId: 'b1' }, { b1: '研究员' }).agent).toBe('研究员');
+    expect(toTaskView({ botId: 'b2' }, {}).agent).toBe('b2');
+  });
+});
+
+describe('toApprovalView', () => {
+  it('有路径时拼在操作名后面', () => {
+    const view = toApprovalView(
+      { approvalId: 'a1', operation: 'workspace.write', payload: { path: 'notes.md' } },
+      {}
+    );
+    expect(view.title).toBe('工作区写入：notes.md');
+  });
+
+  it('无路径时只显示操作名，meta 含 Agent 名', () => {
+    const view = toApprovalView({ operation: 'unknown.op' }, { b: '研究员' });
+    expect(view.title).toBe('unknown.op');
+    expect(view.meta).toContain('Agent');
+  });
+});
+
+describe('toProfileView', () => {
+  it('过滤空分组，标签缺失时回退分组键', () => {
+    const view = toProfileView({
+      sections: { identity: [{ memoryId: 'm1', content: 'x' }], empty: [] },
+      sectionLabels: {},
+      counts: { active: 1 },
+      digest: 'd1',
+    });
+    expect(view.groups).toHaveLength(1);
+    expect(view.groups[0].type).toBe('identity');
+    expect(view.activeCount).toBe(1);
+    expect(view.digest).toBe('d1');
+  });
+
+  it('反馈列表补稳定 id', () => {
+    const view = toProfileView({
+      sections: {},
+      feedback: { recent: [{ action: 'confirm', reason: 'ok', at: '2026-12-05' }] },
+    });
+    expect(view.feedback[0].id).toBe('fb-live-0');
+    expect(view.feedback[0].action).toBe('confirm');
+  });
+});
+
+describe('toFileEntry', () => {
+  it('扩展名只认 MD / PNG / JSON，其余归 FILE', () => {
+    expect(toFileEntry({ name: 'a.md' }).type).toBe('MD');
+    expect(toFileEntry({ name: 'b.png' }).type).toBe('PNG');
+    expect(toFileEntry({ name: 'c.json' }).type).toBe('JSON');
+    expect(toFileEntry({ name: 'd.zip' }).type).toBe('FILE');
+    expect(toFileEntry({ name: 'noext' }).type).toBe('FILE');
+  });
+
+  it('id 优先取 path，缺失回退 name', () => {
+    expect(toFileEntry({ path: 'dir/a.md', name: 'a.md' }).id).toBe('dir/a.md');
+    expect(toFileEntry({ name: 'a.md' }).id).toBe('a.md');
+  });
+});
