@@ -26,9 +26,7 @@ const approvalDeadline = require('./approval-deadline');
 const crashHook = require('./crash-hook');
 const { sanitizeToolEvidence } = require('../tool-step');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const TASKS_FILE = taskStore.TASKS_FILE;
 const EVENTS_FILE = path.join(AGENTS_DIR, 'agent-events.json');

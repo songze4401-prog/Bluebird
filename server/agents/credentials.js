@@ -17,9 +17,7 @@ const { testProviderConnection } = require('../model-adapter');
 const { isKnownBot } = require('./manifest');
 const { AgentError } = require('./errors');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const VAULT_FILE = path.join(AGENTS_DIR, 'agent-credentials.json');
 const KEY_FILE = path.join(AGENTS_DIR, 'agent-vault.key');

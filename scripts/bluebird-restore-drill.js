@@ -407,6 +407,17 @@ function main() {
 
   process.env.BLUEBIRD_DATA_DIR = target;
 
+  // 数据目录的解析结果缓存在 server/data-dir.js，且本脚本在顶部已经通过
+  // require('../server/backup') 间接加载过它。改 env 后必须清掉，否则下面的
+  // sessions / memory / emotion / persona 会读到旧目录（演练会误判为恢复失败）。
+  for (const name of ['data-dir', 'sessions', 'memory', 'emotion', 'persona']) {
+    try {
+      delete require.cache[require.resolve(`../server/${name}`)];
+    } catch (_) {
+      /* 模块尚未加载时无需清理 */
+    }
+  }
+
   const appStartedAt = Date.now();
 
   try {

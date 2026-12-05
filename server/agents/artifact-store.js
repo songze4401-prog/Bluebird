@@ -30,9 +30,7 @@ const cycleDetection = require('./cycle-detection');
 const taintPolicy = require('./taint-policy');
 const conflictRecord = require('./conflict-record');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const ARTIFACTS_FILE = path.join(AGENTS_DIR, 'agent-artifacts.json');
 const AUDIT_FILE = path.join(AGENTS_DIR, 'agent-artifact-audit.json');

@@ -7,9 +7,7 @@ const { registerCorruptionHandler, handleCorruption } = require('./corruption');
 
 // 人格面板配置：与聊天历史 / 记忆 / 情绪 / 在线状态完全分文件存放。
 // 数据目录规则与 sessions.js / presence.js 保持一致（测试用临时目录隔离）。
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 
 const PERSONA_FILE = path.join(DATA_DIR, 'persona.json');
 

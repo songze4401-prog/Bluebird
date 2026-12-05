@@ -16,9 +16,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { writeFileAtomicSync } = require('../atomic-write');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const POLICIES_FILE = path.join(AGENTS_DIR, 'agent-failopen-policies.json');
 const AUDIT_FILE = path.join(AGENTS_DIR, 'agent-failopen-audit.json');

@@ -25,9 +25,7 @@ const crypto = require('crypto');
 
 // 与 memory/emotion/sessions 保持一致的目录解析：测试用 BLUEBIRD_DATA_DIR
 // 隔离，未设置时落在 server/data/。
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 
 const UPLOAD_ROOT = path.join(DATA_DIR, 'uploads');
 const STICKERS_FILE = path.join(DATA_DIR, 'stickers.json');

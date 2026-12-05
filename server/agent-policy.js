@@ -19,9 +19,7 @@ const { writeFileAtomicSync } = require('./atomic-write');
 const { logDataEvent } = require('./data-events');
 const { registerCorruptionHandler, handleCorruption } = require('./corruption');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 
 const POLICY_FILE = path.join(DATA_DIR, 'agent-policy.json');
 const SCHEMA_VERSION = 1;

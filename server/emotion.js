@@ -7,9 +7,7 @@ const { registerCorruptionHandler, handleCorruption } = require('./corruption');
 
 // 数据目录可通过 BLUEBIRD_DATA_DIR 覆盖：测试用临时目录，避免碰到真实数据。
 // 未设置时与 sessions.js / memory.js 保持一致，落在 server/data/。
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 
 const EMOTION_FILE = path.join(DATA_DIR, 'emotion-state.json');
 

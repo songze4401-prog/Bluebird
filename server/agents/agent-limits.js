@@ -26,9 +26,7 @@ const MAX_DELEGATION_DEPTH = 2;
 const MAX_REPLANS_PER_RUN = 2;
 const MAX_RUN_RETRIES = 3;
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, '..', 'data');
+const { DATA_DIR } = require('../data-dir');
 const AGENTS_DIR = path.join(DATA_DIR, 'agents');
 const LIMITS_FILE = path.join(AGENTS_DIR, 'agent-run-limits.json');
 const SCHEMA_VERSION = 1;
