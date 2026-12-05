@@ -23,18 +23,12 @@ Expo ships breaking changes every SDK release. APIs you remember are likely rena
 | `GET / 返回版本与状态` | 服务元信息 | 无 | 只读探针，供部署方与监控使用；应用本身不调用。 |
 | `GET /stickers 旧表情包列表` | 表情包库（旧接口） | 无 | 前端改用 /sticker-repo；此接口保留给旧客户端，无界面消费者。 |
 | `启停单个服务商 POST /model-providers/:id/enabled` | 模型服务商 | 无 | 接口可用但界面没有开关；启停只能通过接口调用。 |
-| `记忆读取 / 审计视图 / 删除 / 按会话清理 / 确认 / 驳回 / 归档 / 写入尝试` | 记忆 | 无 | v7 界面移除后暂无前端消费者。 |
 | `待确认候选 GET /memory/pending` | 记忆 | 无 | 待确认候选有界面入口（Memory Center 的确认动作走 /memory/confirm），但没有独立的待确认列表界面。 |
-| `画像读取 GET /profile` | 画像与反馈 | 无 | P6 Memory Center 画像页；从 memory.json 派生，includeInactive 可查看历史。 v7 界面移除后暂无前端消费者。 |
 | `画像反馈 POST /profile/feedback` | 画像与反馈 | 无 | Memory Center 画像页的确认/否认/纠正；feedbackId 幂等，结果写审计。 v7 界面移除后暂无前端消费者。 |
 | `读取 / 保存人格` | 人格设定 | 无 | 旧壳控制面板删除后暂无界面消费者；v7 编辑页的人设输入目前只落本机（ui-state），不写 /persona。 |
 | `读取 / 保存 / 重置策略` | Agent 策略 | 无 | 旧壳控制面板/工具页删除后暂无界面消费者；策略由服务端与 Agent 工具层使用。 |
-| `Bot 列表` | Memory Bot | 无 | 旧壳 Agent 团队页删除后暂无界面消费者；Bot 结果经 /agent-results 流入会话。 |
 | `Bot 配置 / 凭证 / 会话 / 事件 / 审批 / 对话` | Memory Bot | 无 | 旧壳 Memory Bot 屏删除后暂无界面消费者；Bot 对话暂无界面入口。 |
 | `Bot 权限查看 GET /agents/:botId/permissions` | Memory Bot | 无 | 权限模型目前是单用户 local-owner，界面不展示权限详情。 |
-| `审批通过 / 驳回 / 执行` | 审批 | 无 | 旧壳 Memory Bot 屏删除后暂无界面消费者；审批走服务端与 API。 |
-| `任务列表 / 详情 / 创建` | Agent 任务 | 无 | v7 界面移除后暂无前端消费者。 |
-| `取消任务 POST /agent-tasks/:taskId/cancel` | Agent 任务 | 无 | 取消能力在服务端可用；v7 任务详情对可取消状态提供「取消任务」入口（R5 接入）。 v7 界面移除后暂无前端消费者。 |
 | `索引状态 / 来源 / 检索 / 摄取 / 同步 / 重建 / 向量回填` | 统一检索 | 无 | 统一检索由 Agent 的 knowledge_search 工具在后台使用，没有独立的检索界面。 |
 | `总览 / Trace / 事件 / 审计 / 工具 / 模型 / 告警 / 健康` | 系统监控 | 无 | v7 界面移除后暂无前端消费者。 |
 | `监控元信息 GET /monitoring/meta` | 系统监控 | 无 | 元信息只供排查使用，监控页不展示。 |
