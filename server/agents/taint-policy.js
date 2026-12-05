@@ -16,9 +16,7 @@ const path = require('path');
 const { writeFileAtomicSync } = require('../atomic-write');
 
 const DEFAULT_POLICY_VERSION = 'taint-policy-v1';
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.resolve(__dirname, '../../.data');
+const { DATA_DIR } = require('../data-dir');
 const POLICY_FILE = String(
   process.env.BLUEBIRD_TAINT_POLICY_FILE || path.join(DATA_DIR, 'agent-taint-policies.json')
 ).trim();

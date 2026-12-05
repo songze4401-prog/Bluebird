@@ -16,9 +16,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 const CALIBRATION_FILE = path.join(DATA_DIR, 'model-calibration.json');
 
 const SCHEMA_VERSION = 1;

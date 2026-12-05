@@ -7,9 +7,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { writeFileAtomicSync } = require('./atomic-write');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 const CONFIG_FILE = path.join(DATA_DIR, 'voice-config.json');
 const AUDIO_DIR = path.join(DATA_DIR, 'voice-audio');
 const SCHEMA_VERSION = 1;

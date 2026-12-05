@@ -13,9 +13,7 @@ const crypto = require('crypto');
 const { logDataEvent } = require('./data-events');
 const { writeFileAtomicSync } = require('./atomic-write');
 
-const DATA_DIR = process.env.BLUEBIRD_DATA_DIR
-  ? path.resolve(process.env.BLUEBIRD_DATA_DIR)
-  : path.join(__dirname, 'data');
+const { DATA_DIR } = require('./data-dir');
 const STORE_FILE = path.join(DATA_DIR, 'proactive-reminders.json');
 
 const MAX_PENDING = 50;
