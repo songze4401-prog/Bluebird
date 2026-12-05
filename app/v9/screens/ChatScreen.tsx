@@ -16,6 +16,7 @@ import { ChatMockKeyboard } from '../components/chat/ChatMockKeyboard';
 import { ChatRecallConfirmSheet } from '../components/chat/ChatRecallConfirmSheet';
 import {
   V9_DEMO_ATTACHMENT,
+  makeClientMessageId,
   v9AnswerFor,
   v9Timestamp,
   type V9ChatAttachment,
@@ -23,7 +24,7 @@ import {
 } from '../data/chat-mock';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
-import type { V9HistorySource, V9ChatSource, V9VoiceSource } from '../backend/types';
+import type { V9HistorySource, V9ChatSource, V9VoiceSource, V9Sticker } from '../backend/types';
 
 type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-preview' | null;
 
@@ -46,6 +47,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   const setMessages = setChatMessages;
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<V9ChatAttachment[]>([]);
+  // 表情包面板：仓库列表由 live 数据源提供；未配置后端时入口不显示。
+  const [stickers, setStickers] = useState<V9Sticker[]>([]);
+  const [showStickers, setShowStickers] = useState(false);
   const [hideVoiceText, setHideVoiceText] = useState(false);
 
   useEffect(() => {
@@ -233,6 +237,102 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     showToast('已停止');
   }
 
+  // 真实发送：成功则清除失败标记并追加回复；失败只标记原消息，保留幂等键供重试。
+  function performSend(options: {
+    messageId: string;
+    text: string;
+    imageIds: string[];
+    clientMessageId: string;
+    stickerId?: string;
+  }) {
+    if (!chatSource) return;
+    const { messageId, text, imageIds, clientMessageId, stickerId } = options;
+    setSending(true);
+    setTyping(true);
+    setMessages((previous) =>
+      previous.map((message) =>
+        message.id === messageId
+          ? { ...message, failed: false, clientMessageId, attachmentIds: imageIds }
+          : message
+      )
+    );
+    // 表情包走 /chat 的 stickerIds；普通图片走 attachmentIds。
+    const sendPromise = stickerId && chatSource.sendSticker
+      ? chatSource.sendSticker(sessionIdRef.current, stickerId, clientMessageId)
+      : chatSource.send(sessionIdRef.current, text, imageIds, clientMessageId);
+    sendPromise
+      .then((reply) => {
+        setTyping(false);
+        setMessages((previous) => [
+          ...previous.map((message) =>
+            message.id === messageId ? { ...message, failed: false } : message
+          ),
+          {
+            id: reply.id,
+            role: 'assistant',
+            text: reply.text,
+            time: v9Timestamp(),
+            ...(reply.voice ? { voice: { path: reply.voice.url } } : {}),
+          },
+        ]);
+        setSending(false);
+        // 真实 API 返回晚于布局，等下一帧再滚到底，避免最后一条被输入区遮住。
+        requestAnimationFrame(() => scrollToBottom());
+      })
+      .catch(() => {
+        setTyping(false);
+        setSending(false);
+        setMessages((previous) =>
+          previous.map((message) =>
+            message.id === messageId ? { ...message, failed: true, clientMessageId } : message
+          )
+        );
+        showToast('发送失败，点消息下方的「重试」再试一次');
+      });
+  }
+
+  // 用同一个幂等键重发；服务端命中缓存时返回第一次的回复，不会产生第二条。
+  function retryMessage(message: V9ChatMessage) {
+    if (!chatSource || sending || !message.clientMessageId) return;
+    performSend({
+      messageId: message.id,
+      text: message.text,
+      imageIds: message.attachmentIds ?? [],
+      clientMessageId: message.clientMessageId,
+    });
+  }
+
+  // 表情包：第二排第一格进入仓库列表；选中后用 stickerIds 发送。
+  function openStickers() {
+    if (!chatSource?.listStickers) return;
+    setShowStickers(true);
+    chatSource.listStickers().then(setStickers).catch(() => {
+      setStickers([]);
+      showToast('表情仓库读取失败');
+    });
+  }
+
+  function selectSticker(sticker: V9Sticker) {
+    if (!chatSource?.sendSticker || sending) return;
+    const userId = nextId('m-user');
+    const key = makeClientMessageId();
+    setMessages((previous) => [
+      ...previous,
+      {
+        id: userId,
+        role: 'user',
+        text: '',
+        time: v9Timestamp(),
+        images: [{ source: { uri: sticker.imageUrl }, name: sticker.name }],
+        clientMessageId: key,
+      },
+    ]);
+    setOverlay(null);
+    setShowStickers(false);
+    scrollToBottom();
+    performSend({ messageId: userId, text: '', imageIds: [], clientMessageId: key, stickerId: sticker.id });
+  }
+
   function sendMessage() {
     if (sending) {
       stopGeneration();
@@ -252,6 +352,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
 
     const userId = nextId('m-user');
     const assistantId = nextId('m-assistant');
+    const imageIds = attachments
+      .filter((attachment) => attachment.type === 'image' && !!attachment.uploadId)
+      .map((attachment) => attachment.uploadId as string);
+    // 幂等键在发送那一刻生成；失败重试时必须复用同一个值。
+    const clientMessageId = makeClientMessageId();
     const userMessage: V9ChatMessage = {
       id: userId,
       role: 'user',
@@ -261,6 +366,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
         source: attachment.source,
         name: attachment.name,
       })),
+      attachmentIds: imageIds,
+      clientMessageId,
     };
     // 注入真实数据源时走真 API；以下内容与 mock 分支完全隔离。
     if (chatSource) {
@@ -268,32 +375,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       setInput('');
       setAttachments([]);
       setOverlay(null);
-      setSending(true);
-      setTyping(true);
       scrollToBottom();
-      const imageIds = attachments
-        .filter((attachment) => attachment.type === 'image' && !!attachment.uploadId)
-        .map((attachment) => attachment.uploadId as string);
-      chatSource.send(sessionIdRef.current, text, imageIds).then((reply) => {
-        setTyping(false);
-        setMessages((previous) => [
-          ...previous,
-          {
-            id: reply.id,
-            role: 'assistant',
-            text: reply.text,
-            time: v9Timestamp(),
-            ...(reply.voice ? { voice: { path: reply.voice.url } } : {}),
-          },
-        ]);
-        setSending(false);
-        // 真实 API 返回晚于布局，等下一帧再滚到底，避免最后一条被输入区遮住。
-        requestAnimationFrame(() => scrollToBottom());
-      }).catch(() => {
-        setTyping(false);
-        setSending(false);
-        showToast('发送失败，请稍后重试');
-      });
+      performSend({ messageId: userId, text, imageIds, clientMessageId });
       return;
     }
 
@@ -558,6 +641,16 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
           return (
             <Fragment key={message.id}>
               {isGreeting ? <View testID="chat:greeting">{content}</View> : content}
+              {message.failed && (
+                <Pressable
+                  testID={`chat:retry:${message.id}`}
+                  accessibilityRole="button"
+                  onPress={() => retryMessage(message)}
+                  style={styles.retryRow}
+                >
+                  <Text style={[styles.retryText, { color: colors.mut }]}>发送失败 · 点击重试</Text>
+                </Pressable>
+              )}
               {message.id === 'm-assistant-1' && toolOpen && (
                 <Text testID="chat:tool-detail:toolDetail" style={[styles.toolDetail, { color: colors.mut }]}>
                   {message.tool?.detail}
@@ -612,9 +705,14 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       )}
       {overlay === 'attach' && (
         <ChatAttachmentSheet
-          onClose={() => setOverlay(null)}
+          onClose={() => { setOverlay(null); setShowStickers(false); }}
           onAttach={addAttachment}
           onRecent={(label) => showToast(`已选择 ${label}`)}
+          stickers={stickers}
+          showStickers={showStickers}
+          onSticker={openStickers}
+          onStickerBack={() => setShowStickers(false)}
+          onStickerSelect={selectSticker}
         />
       )}
       {historyDrawerOpen && (
@@ -715,6 +813,15 @@ const styles = StyleSheet.create({
     marginBottom: 8,
   },
   loadOlderText: {
+    fontSize: 12,
+  },
+  retryRow: {
+    alignSelf: 'flex-end',
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    marginTop: 4,
+  },
+  retryText: {
     fontSize: 12,
   },
   typing: {

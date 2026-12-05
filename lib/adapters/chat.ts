@@ -7,7 +7,7 @@
 import { parseChatReply } from '../../app/v9/backend/chat-reply';
 import type { V9ChatSource, V9HistoryPage } from '../../app/v9/backend/types';
 import type { V9ChatMessage, V9ChatRole } from '../../app/v9/data/chat-mock';
-import { apiFetch, TIMEOUTS } from '../api/client';
+import { apiFetch, API_BASE, TIMEOUTS } from '../api/client';
 import { API_PATHS } from '../api/endpoints';
 
 import { formatChatTime } from './format';
@@ -67,6 +67,32 @@ export function createChatSource(): V9ChatSource | undefined {
     async loadOlder(sessionId: string, beforeId: string) {
       return fetchHistoryPage(sessionId, beforeId);
     },
+    async listStickers() {
+      const response = await apiFetch(API_PATHS.stickerRepo);
+      const payload: unknown = await response.json();
+      const rows = (payload as { stickers?: { id?: string; name?: string }[] })?.stickers ?? [];
+      return rows
+        .filter((row) => typeof row.id === 'string' && !!row.id)
+        .map((row) => ({
+          id: row.id as string,
+          name: row.name || '表情包',
+          // 表情包图片走独立路由，不能复用 uploads 的图片地址。
+          imageUrl: `${API_BASE}${API_PATHS.stickerImage(row.id as string)}`,
+        }));
+    },
+    async sendSticker(sessionId: string, stickerId: string, clientMessageId: string) {
+      const response = await apiFetch(API_PATHS.chat, {
+        method: 'POST',
+        body: JSON.stringify({
+          message: '',
+          sessionId,
+          stickerIds: [stickerId],
+          clientMessageId,
+        }),
+        timeoutMs: TIMEOUTS.chat,
+      });
+      return parseChatReply(await response.json());
+    },
     async uploadImage(dataUrl: string, name: string) {
       const response = await apiFetch(API_PATHS.uploads, {
         method: 'POST',
@@ -78,13 +104,22 @@ export function createChatSource(): V9ChatSource | undefined {
       if (!id) throw new Error((payload as { error?: string })?.error || 'image upload failed');
       return id;
     },
-    async send(sessionId: string, text: string, imageIds?: string[]) {
+    async send(sessionId: string, text: string, imageIds?: string[], clientMessageId?: string) {
+      // DEFERRED(F2b-请求级模型, 2026-12-05)：这里刻意不传 providerId / modelId。
+      // 服务端 /chat 已支持请求级模型（见 server/index.js 的 requestedProviderId /
+      // requestedModelId：请求级优先、缺省回退全局默认、非法明确报错、不写回默认），
+      // 但当前产品决定不做灵活切换，所有请求统一走服务端全局默认模型。
+      // 后续若恢复：在本接口与 V9ChatSource.send 增加两个参数，并在聊天页加选择器；
+      // 若要做会话级记忆，还需给 sessions 增加 modelId 字段。
+      // 此能力只归档、不删除，服务器侧实现保持可用。
       const response = await apiFetch(API_PATHS.chat, {
         method: 'POST',
         body: JSON.stringify({
           message: text,
           sessionId,
           ...(imageIds && imageIds.length ? { attachmentIds: imageIds } : {}),
+          // 幂等键：重试时复用同一个值，服务端据此返回首次响应而不是再生成一次。
+          ...(clientMessageId ? { clientMessageId } : {}),
         }),
         // 与服务端 Agent 预算对齐（默认 90s、上限 120s）。
         timeoutMs: TIMEOUTS.chat,
