@@ -118,6 +118,13 @@ function makeFixture(options = {}) {
     })
   );
 
+  // 恢复演练的关键文件门禁要求这四个文件存在；fixture 必须代表真实数据目录。
+  writeFile(
+    path.join(dataDir, 'agent-tasks.json'),
+    JSON.stringify({ version: 2, tasks: {}, tokenRuns: {} })
+  );
+  writeFile(path.join(dataDir, 'api-configs.json'), JSON.stringify({ version: 1 }));
+
   writeFile(
     path.join(dataDir, 'uploads/2026-10/a.png'),
     'fake-image-bytes'
@@ -991,6 +998,36 @@ describe('恢复演练 CLI（端到端）', { concurrency: 1 }, () => {
     const record = JSON.parse(out.stdout);
 
     assert.ok(record.problems.some(p => p.code === 'no_snapshot'));
+  });
+
+  test('关键数据文件缺失 → 退出码 1，明确报关键文件缺失', () => {
+    const { dataDir, outRoot } = makeFixture({ name: 'drill-missing-key' });
+    fs.rmSync(path.join(dataDir, 'sessions.json'), { force: true });
+    fs.rmSync(path.join(dataDir, 'memory.json'), { force: true });
+
+    const made = backup.createBackup({ dataDir, outRoot });
+
+    assert.strictEqual(made.ok, true, JSON.stringify(made.error));
+
+    const out = runCli([
+      'bluebird-restore-drill.js',
+      '--data-dir',
+      dataDir,
+      '--out-dir',
+      outRoot,
+      '--json',
+    ]);
+
+    assert.strictEqual(out.status, 1, out.stdout + out.stderr);
+    const record = JSON.parse(out.stdout);
+    assert.strictEqual(record.ok, false);
+    const problem = record.problems.find(p => p.code === 'key_files_missing');
+    assert.ok(problem, JSON.stringify(record.problems));
+    assert.ok(problem.message.includes('sessions.json'));
+    assert.ok(problem.message.includes('memory.json'));
+    assert.match(record.conclusion, /关键文件缺失/);
+    assert.strictEqual(record.keyData.sessions, null);
+    assert.strictEqual(record.keyData.memories, null);
   });
 });
 

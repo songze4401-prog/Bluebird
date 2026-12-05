@@ -4,6 +4,7 @@
 // API Key 只在服务端使用；对外读取时只暴露 apiKeySet，不回传明文。
 const fs = require('fs');
 const path = require('path');
+const { assertPublicUrl } = require('./model-adapter');
 const crypto = require('crypto');
 const { writeFileAtomicSync } = require('./atomic-write');
 
@@ -168,6 +169,20 @@ function audioFile(text, config = getConfig()) {
   return path.join(AUDIO_DIR, `${audioKey(text, config)}.wav`);
 }
 
+// SSRF：保存端点前复用 model-adapter 的公网地址校验（含 DNS pinning 用的地址清单）。
+// updateConfig 保持同步以兼容现有调用方；路由在做 IO 前先 await 本函数。
+async function validateEndpoint(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string' || !/^https?:\/\//i.test(raw) || raw.length > 500) {
+    throw new Error('invalid_endpoint');
+  }
+  try {
+    return await assertPublicUrl(raw);
+  } catch (error) {
+    throw new Error('invalid_endpoint');
+  }
+}
+
 module.exports = {
   CONFIG_FILE,
   AUDIO_DIR,
@@ -177,6 +192,7 @@ module.exports = {
   getConfig,
   getPublicConfig,
   updateConfig,
+  validateEndpoint,
   shouldSpeak,
   countChars,
   speakableText,

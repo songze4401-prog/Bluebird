@@ -170,6 +170,43 @@ async function main() {
   check('E 目标文件仍是旧内容（未被截断/清空）', fs.readFileSync(targetE, 'utf8') === OLD);
   check('E 临时文件已被清理', tempLeftovers(dirE).length === 0, tempLeftovers(dirE).join(', '));
 
+  // ---- E2. 同步 rename 瞬时 EPERM 两次后成功（Windows 杀毒/索引器占用） ----
+  ORIG_LOG('\nE2. 同步 rename 前两次 EPERM、第三次成功');
+  const dirE2 = newDir('e2');
+  const targetE2 = path.join(dirE2, 'retry-sync.json');
+  fs.writeFileSync(targetE2, OLD, 'utf8');
+
+  const realRenameSync = fs.renameSync;
+  const retryRenameDesc = Object.getOwnPropertyDescriptor(fs, 'renameSync');
+  let renameAttempts = 0;
+  Object.defineProperty(fs, 'renameSync', {
+    configurable: true,
+    writable: true,
+    value: (...args) => {
+      renameAttempts += 1;
+      if (renameAttempts <= 2) {
+        const forced = new Error('transient EPERM');
+        forced.code = 'EPERM';
+        throw forced;
+      }
+      return realRenameSync(...args);
+    },
+  });
+
+  let retryErr = null;
+  try {
+    writeFileAtomicSync(targetE2, NEW);
+  } catch (error) {
+    retryErr = error;
+  } finally {
+    if (retryRenameDesc) Object.defineProperty(fs, 'renameSync', retryRenameDesc);
+  }
+
+  check('E2 第三次成功，整体不抛错', retryErr === null, retryErr && retryErr.message);
+  check('E2 rename 实际尝试 3 次', renameAttempts === 3, String(renameAttempts));
+  check('E2 目标文件已更新', fs.readFileSync(targetE2, 'utf8') === NEW);
+  check('E2 临时文件已被清理', tempLeftovers(dirE2).length === 0, tempLeftovers(dirE2).join(', '));
+
   // ---- F. 真实崩溃模拟：子进程在 rename 前被 SIGKILL ----
   ORIG_LOG('\nF. 子进程在 rename 前被 SIGKILL -> 重新读取得到旧数据');
   const dirF = newDir('f');

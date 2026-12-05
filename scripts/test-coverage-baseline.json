@@ -1,11 +1,11 @@
 {
   "version": 1,
   "updateRule": "新增/删除 tests/*.test.js 或改变用例数时，必须在同一变更中更新 files、backendTotal、nodeTestSuiteTotal、runnerTotal、frontend；不得只改总数或删除条目。nodeTestSuiteFiles 只包含由 node --test 七套命令执行的文件；runnerFiles 包含 CI 自定义 runner 逐文件执行的 135 个条目（format 为 node 的 94 个走 node --test 单文件、custom 的 41 个直接执行脚本，两者都按单文件退出码判定）。CI 清单必须覆盖所有 files 条目，verify-test-coverage.js 会检查。文档里的所有计数由 scripts/sync-doc-counts.js 从本文件生成，不要手工改数字。",
-  "backendTotal": 2878,
-  "nodeTestSuiteTotal": 246,
+  "backendTotal": 2897,
+  "nodeTestSuiteTotal": 247,
   "frontend": {
     "suites": 32,
-    "tests": 463
+    "tests": 464
   },
   "nodeTestSuiteFiles": [
     "memory",
@@ -297,7 +297,7 @@
     },
     "agent-failure-modes": {
       "format": "node",
-      "count": 10,
+      "count": 11,
       "runner": true
     },
     "agent-failure-modes-p5d": {
@@ -322,7 +322,7 @@
     },
     "agent-ledger": {
       "format": "node",
-      "count": 8,
+      "count": 9,
       "runner": true
     },
     "agent-op-ledger": {
@@ -382,7 +382,7 @@
     },
     "agent-recovery": {
       "format": "node",
-      "count": 31,
+      "count": 32,
       "runner": true
     },
     "agent-recovery-evidence": {
@@ -507,12 +507,12 @@
     },
     "atomic-write": {
       "format": "custom",
-      "count": 16,
+      "count": 20,
       "runner": true
     },
     "backup": {
       "format": "node",
-      "count": 51,
+      "count": 52,
       "runner": false
     },
     "chat-abort": {
@@ -602,12 +602,12 @@
     },
     "idempotency": {
       "format": "node",
-      "count": 8,
+      "count": 9,
       "runner": true
     },
     "idempotency-e2e": {
       "format": "custom",
-      "count": 9,
+      "count": 16,
       "runner": true
     },
     "ledger-evidence-modules": {
@@ -917,7 +917,7 @@
     },
     "voice-module": {
       "format": "node",
-      "count": 15,
+      "count": 17,
       "runner": true
     },
     "workspace-files-api": {
@@ -927,9 +927,9 @@
     },
     "workspace-pending": {
       "format": "node",
-      "count": 15,
+      "count": 16,
       "runner": true
     }
   },
-  "runnerTotal": 2632
+  "runnerTotal": 2650
 }

@@ -276,6 +276,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
           },
         ]);
         setSending(false);
+        // 服务端明确 persisted:false 说明回复没写进历史：气泡先显示，
+        // 但必须提示用户，否则刷新后消息会凭空消失。
+        if (reply.persisted === false) {
+          showToast('回复未保存，请检查存储后重试');
+        }
         // 真实 API 返回晚于布局，等下一帧再滚到底，避免最后一条被输入区遮住。
         requestAnimationFrame(() => scrollToBottom());
       })

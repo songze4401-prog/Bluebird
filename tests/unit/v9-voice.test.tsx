@@ -195,6 +195,12 @@ describe('voice 透传', () => {
     expect(parseChatReply({ reply: '长句', assistantMessageId: 'm-2' }).voice).toBeUndefined();
   });
 
+  it('parseChatReply 读取 persisted：false 原样透传，缺省按已落盘', () => {
+    expect(parseChatReply({ reply: '未保存', persisted: false }).persisted).toBe(false);
+    expect(parseChatReply({ reply: '已保存', persisted: true }).persisted).toBe(true);
+    expect(parseChatReply({ reply: '老服务端' }).persisted).toBe(true);
+  });
+
   it('ChatScreen 收到带 voice 的回复会渲染语音气泡', async () => {
     const voiceSource = makeSource();
     const chatSource: V9ChatSource = {

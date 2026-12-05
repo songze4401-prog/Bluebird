@@ -677,3 +677,34 @@ test('A-03 跨 Store：正常重启不误报（引用可读仍按原语义收敛
     );
   assert.strictEqual(wrong.length, 0);
 });
+
+test('P1-7：未捕获异常与 unhandledRejection 留栈并退出 1', () => {
+  const childDataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluebird-p1-7-'));
+  const probes = [
+    ['uncaughtException', "setImmediate(() => { throw new Error('P1-7 uncaught probe'); });"],
+    ['unhandledRejection', "Promise.reject(new Error('P1-7 rejection probe'));"],
+  ];
+  try {
+    for (const [kind, trigger] of probes) {
+      const script = [
+        `process.env.BLUEBIRD_DATA_DIR = ${JSON.stringify(childDataDir)};`,
+        "process.env.BLUEBIRD_MONITORING = '0';",
+        "process.env.PORT = '0';",
+        "process.env.DEEPSEEK_API_KEY = '';",
+        `require(${JSON.stringify(path.join(ROOT, 'server', 'index.js'))});`,
+        trigger,
+      ].join('\n');
+      const out = spawnSync(process.execPath, ['-e', script], {
+        cwd: ROOT,
+        encoding: 'utf8',
+        timeout: 15000,
+      });
+      const text = `${out.stdout || ''}${out.stderr || ''}`;
+      assert.equal(out.status, 1, `${kind}: ${text.slice(-800)}`);
+      assert.match(text, new RegExp(`P1-7 ${kind === 'uncaughtException' ? 'uncaught' : 'rejection'} probe`));
+      assert.match(text, /\[process\]/);
+    }
+  } finally {
+    fs.rmSync(childDataDir, { recursive: true, force: true });
+  }
+});

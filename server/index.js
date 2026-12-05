@@ -1919,18 +1919,28 @@ app.post('/chat', requireAuth, async (req, res) => {
       requestId: ctx.requestId,
     };
 
-    idempotency.complete(clientMessageId, idemFingerprint, responseBody, { sessionId });
+    // 客户端已断开或落盘失败时绝不写幂等缓存：重试必须能真正重做并落盘，
+    // 不能命中"用户没看到、磁盘里也没有"的幽灵回复。
+    const cacheable = !clientGone && result.persisted === true;
+    idempotency.complete(clientMessageId, idemFingerprint, responseBody, {
+      sessionId,
+      skipCache: !cacheable,
+    });
     idemTx.settle(responseBody);
     res.json(responseBody);
 
-    scheduleMemoryExtraction(ctx.userText, ctx.sessionId, ctx.attachments, {
-      providerId: ctx.providerId,
-      modelId: ctx.modelId,
-      messageId: result.userMessageId || null,
-      requestId: ctx.requestId,
-      // 自动抽取的更正同样按用户级作用域判定可见性：新会话里改口要能覆盖旧记忆。
-      userId: ctx.userId,
-    });
+    // 没有落盘的消息不得进入记忆抽取：否则记忆库有事实、sessions.json 里
+    // 却没有对应消息，/history/recall 的 sourceQuote 撤回找不到锚点。
+    if (cacheable) {
+      scheduleMemoryExtraction(ctx.userText, ctx.sessionId, ctx.attachments, {
+        providerId: ctx.providerId,
+        modelId: ctx.modelId,
+        messageId: result.userMessageId || null,
+        requestId: ctx.requestId,
+        // 自动抽取的更正同样按用户级作用域判定可见性：新会话里改口要能覆盖旧记忆。
+        userId: ctx.userId,
+      });
+    }
   } catch (error) {
     // 失败不写缓存：允许用同一个键重试；并发等待方一起收到失败。
     if (idemTx) idemTx.reject(error);
@@ -2145,7 +2155,18 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
 
   // 幂等命中：把首次响应按 SSE 协议回放（delta + done），不再调模型。
   if (idem.state === 'hit' || idem.state === 'in_flight') {
-    const cached = idem.state === 'hit' ? idem.body : await idem.promise;
+    let cached;
+    try {
+      cached = idem.state === 'hit' ? idem.body : await idem.promise;
+    } catch (error) {
+      // 首个同键请求失败时，等待方不能让 SSE 半开着一直等。
+      // Express 5 会捕获 async rejection，但连接不关闭——必须自己收口。
+      const code = (error && error.code) || 'in_flight_failed';
+      finishSse('failed', code);
+      sendEvent({ type: 'error', error: '前序请求失败', code });
+      res.end();
+      return;
+    }
     if (cached && typeof cached.reply === 'string' && cached.reply) {
       sendEvent({ type: 'delta', content: cached.reply });
     }
@@ -2374,19 +2395,26 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
     memoryStatus: ctx.contextMemoryStatus,
     requestId: ctx.requestId,
   };
-  idempotency.complete(clientMessageId, idemFingerprint, doneBody, { sessionId });
+  // 与 /chat 同一幂等语义：未落盘/客户端断开不缓存、不抽取记忆。
+  const streamCacheable = !clientGone && result && result.persisted === true;
+  idempotency.complete(clientMessageId, idemFingerprint, doneBody, {
+    sessionId,
+    skipCache: !streamCacheable,
+  });
   idemTx.settle(doneBody);
   sendEvent({ type: 'done', ...doneBody });
   res.end();
 
-  scheduleMemoryExtraction(ctx.userText, ctx.sessionId, ctx.attachments, {
-    providerId: ctx.providerId,
-    modelId: ctx.modelId,
-    messageId: result && result.userMessageId ? result.userMessageId : null,
-    requestId: ctx.requestId,
-    // 与 /chat 一致：更正按用户级作用域判定，新会话改口能覆盖旧记忆。
-    userId: ctx.userId,
-  });
+  if (streamCacheable) {
+    scheduleMemoryExtraction(ctx.userText, ctx.sessionId, ctx.attachments, {
+      providerId: ctx.providerId,
+      modelId: ctx.modelId,
+      messageId: result && result.userMessageId ? result.userMessageId : null,
+      requestId: ctx.requestId,
+      // 与 /chat 一致：更正按用户级作用域判定，新会话改口能覆盖旧记忆。
+      userId: ctx.userId,
+    });
+  }
 });
 
 // 未匹配的路由统一回 JSON 404：不再落回 Express 默认的 HTML 页面，
@@ -2558,6 +2586,47 @@ installShutdownHooks(server, {
     monitoring.shutdownMonitoring();
   },
 });
+
+// P1-7：进程级兜底。只把"静默退出"变成"留栈 + 结构化事件 + 优雅退出(1)"，
+// 绝不吞异常、绝不继续运行——带病存活比退出更危险。
+let processFailureHandled = false;
+function installProcessFailureGuards() {
+  const handleFatal = (kind, error) => {
+    if (processFailureHandled) return;
+    processFailureHandled = true;
+    const stack = error && error.stack ? error.stack : String(error);
+    console.error(`[process] ${kind}: ${stack}`);
+    logDataEvent({
+      module: 'process',
+      file: kind,
+      event: 'process_failure',
+      level: 'error',
+      reason: (error && error.code) || kind,
+      error,
+      action: 'graceful_exit',
+      extra: { kind },
+    });
+    try {
+      if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
+    } catch (_) {
+      /* ignore */
+    }
+    const hardStop = setTimeout(() => process.exit(1), 3000);
+    if (hardStop.unref) hardStop.unref();
+    try {
+      server.close(() => {
+        clearTimeout(hardStop);
+        process.exit(1);
+      });
+    } catch (_) {
+      clearTimeout(hardStop);
+      process.exit(1);
+    }
+  };
+  process.on('unhandledRejection', reason => handleFatal('unhandledRejection', reason));
+  process.on('uncaughtException', error => handleFatal('uncaughtException', error));
+}
+installProcessFailureGuards();
 
 // 导出 app 与 server 实例：测试可用 PORT=0 拿到系统分配的空闲端口，
 // 避免固定端口被占用时误连到别的服务（会读写对方的真实数据目录）。

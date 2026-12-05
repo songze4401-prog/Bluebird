@@ -181,9 +181,13 @@ function begin(key) {
   };
 }
 
-/** 成功响应落盘；失败不调用本函数，因此失败可重试。 */
-function complete(key, fp, body, { sessionId = '' } = {}) {
-  if (!key) return;
+/**
+ * 成功响应落盘；失败不调用本函数，因此失败可重试。
+ * skipCache：客户端已断开或本轮未真正落盘（persisted!==true）时必须跳过，
+ * 否则重试会命中"用户没收到/磁盘里也没有"的幽灵回复（红线 6/7）。
+ */
+function complete(key, fp, body, { sessionId = '', skipCache = false } = {}) {
+  if (!key || skipCache) return;
   try {
     store.entries[key] = {
       fingerprint: fp,

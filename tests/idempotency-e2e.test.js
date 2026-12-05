@@ -63,6 +63,7 @@ function check(name, cond, extra = '') {
 }
 
 const capturedParams = [];
+let failNextCompletion = false;
 const openaiTarget = require.resolve('openai', { paths: [SERVER] });
 require.cache[openaiTarget] = {
   id: openaiTarget,
@@ -73,6 +74,14 @@ require.cache[openaiTarget] = {
       this.chat = {
         completions: {
           create: async params => {
+            if (failNextCompletion) {
+              failNextCompletion = false;
+              // 故意慢一拍，确保第二个同键请求落在 in_flight 窗口里。
+              await new Promise(resolve => setTimeout(resolve, 200));
+              const error = new Error('forced first stream failure');
+              error.code = 'forced_failure';
+              throw error;
+            }
             capturedParams.push(params);
             return {
               model: 'stub-model',
@@ -186,6 +195,12 @@ async function main() {
       .find(item => item.startsWith('data: ') && item.includes('"type":"done"'));
     return line ? JSON.parse(line.slice(6)) : null;
   };
+  const errorOf = raw => {
+    const line = raw
+      .split('\n')
+      .find(item => item.startsWith('data: ') && item.includes('"type":"error"'));
+    return line ? JSON.parse(line.slice(6)) : null;
+  };
 
   const stream1 = doneOf(await postStream({
     message: '流式幂等测试', sessionId: 'default', clientMessageId: key2,
@@ -198,6 +213,59 @@ async function main() {
   check('流式重复返回同一条回复', !!stream2 && stream2.reply === stream1.reply);
   check('流式场景模型总共只调用两次（非流式 1 + 流式 1）',
     capturedParams.length === 2, `实际 ${capturedParams.length} 次`);
+
+  // P1-2：落盘失败时不能写幂等缓存，否则重试会命中幽灵回复。
+  const key3 = 'e2e-ghost-reply';
+  const STORE_FILE = path.join(DATA_DIR, 'sessions.json');
+  const realOpenSync = fs.openSync;
+  const openSyncDesc = Object.getOwnPropertyDescriptor(fs, 'openSync');
+  Object.defineProperty(fs, 'openSync', {
+    configurable: true,
+    writable: true,
+    value: (filePath, ...rest) => {
+      if (typeof filePath === 'string' && filePath.startsWith(`${STORE_FILE}.tmp-`)) {
+        const error = new Error('forced temp file failure');
+        error.code = 'EACCES';
+        throw error;
+      }
+      return realOpenSync.call(fs, filePath, ...rest);
+    },
+  });
+  const ghost = await postChat({
+    message: '幽灵回复测试', sessionId: 'default', clientMessageId: key3,
+  });
+  if (openSyncDesc) Object.defineProperty(fs, 'openSync', openSyncDesc);
+
+  check('落盘失败仍返回回复但 persisted:false',
+    ghost.status === 200 && ghost.body.persisted === false, JSON.stringify(ghost).slice(0, 200));
+  check('落盘失败后模型被调用（第 3 次）',
+    capturedParams.length === 3, `实际 ${capturedParams.length} 次`);
+
+  const ghostRetry = await postChat({
+    message: '幽灵回复测试', sessionId: 'default', clientMessageId: key3,
+  });
+  check('同键重试未命中幽灵缓存，重新落盘',
+    ghostRetry.status === 200 && ghostRetry.body.persisted === true,
+    JSON.stringify(ghostRetry).slice(0, 200));
+  check('重试真的重新调用了模型（第 4 次）',
+    capturedParams.length === 4, `实际 ${capturedParams.length} 次`);
+
+  // P1-5：同键并发，首个请求失败时等待方必须收到 error 且连接正常关闭。
+  const key4 = 'e2e-stream-first-fails';
+  failNextCompletion = true;
+  const [failedStream, followerStream] = await Promise.all([
+    postStream({ message: '并发失败测试', sessionId: 'default', clientMessageId: key4 }),
+    postStream({ message: '并发失败测试', sessionId: 'default', clientMessageId: key4 }),
+  ]);
+  const firstError = errorOf(failedStream);
+  const followerError = errorOf(followerStream);
+  check('首个流式请求收到 error 事件',
+    !!firstError && ['forced_failure', 'connection'].includes(firstError.code),
+    failedStream.slice(-300));
+  check('in_flight 等待方也收到 error 事件（SSE 不半开）',
+    !!followerError && ['forced_failure', 'connection', 'in_flight_failed'].includes(followerError.code),
+    followerStream.slice(-300));
+  check('两路都没有伪 done', !doneOf(failedStream) && !doneOf(followerStream));
 
   await finish();
 }

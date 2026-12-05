@@ -107,6 +107,25 @@ test('W4: BLUEBIRD_TASK_LEDGER=0 时完全不建账', () => {
   }
 });
 
+test('W4: 损坏账本隔离留证，不静默销毁原文件', () => {
+  for (const name of fs.readdirSync(dataDir)) {
+    if (name.startsWith('agent-ledgers.json.corrupt-')) {
+      fs.rmSync(path.join(dataDir, name), { force: true });
+    }
+  }
+  fs.writeFileSync(ledger.LEDGER_FILE, '{broken', 'utf8');
+  ledger.reloadForTests();
+
+  assert.equal(ledger.getLedger('s-corrupt'), null);
+  assert.equal(fs.existsSync(ledger.LEDGER_FILE), false);
+  assert.equal(
+    fs
+      .readdirSync(dataDir)
+      .filter(name => name.startsWith('agent-ledgers.json.corrupt-')).length,
+    1
+  );
+});
+
 test.after(() => {
   try {
     fs.rmSync(dataDir, { recursive: true, force: true });

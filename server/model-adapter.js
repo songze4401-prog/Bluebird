@@ -1395,6 +1395,8 @@ module.exports = {
   ModelCallError,
   ERROR_STATUS,
   assertPublicUrl,
+  createPinnedFetch,
+  pinnedLookup,
   isPrivateAddress,
   resolveTarget,
   resolveVisionTarget,

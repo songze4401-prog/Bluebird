@@ -7,12 +7,14 @@ import type { V9VoiceResult } from './types';
 export function parseChatReply(payload: unknown): {
   id: string;
   text: string;
+  persisted: boolean;
   voice?: V9VoiceResult;
 } {
   const result = payload as {
     reply?: string;
     assistantMessageId?: string;
     error?: string;
+    persisted?: boolean;
     voice?: { url?: unknown };
   };
   if (result.error || !result.reply) throw new Error(result.error || 'empty reply');
@@ -24,6 +26,8 @@ export function parseChatReply(payload: unknown): {
   return {
     id: result.assistantMessageId ?? '',
     text: result.reply,
+    // 老服务端/测试 fixture 没这个字段时按"已落盘"处理，避免误报。
+    persisted: result.persisted !== false,
     ...(voice ? { voice } : {}),
   };
 }

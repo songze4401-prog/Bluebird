@@ -134,6 +134,8 @@ export interface V9ChatSource {
   sendSticker?(sessionId: string, stickerId: string, clientMessageId: string): Promise<{
     id: string;
     text: string;
+    /** 与 send 一致，老数据源缺省按 true 处理。 */
+    persisted?: boolean;
     voice?: V9VoiceResult;
   }>;
   /**
@@ -147,6 +149,8 @@ export interface V9ChatSource {
   send(sessionId: string, text: string, imageIds?: string[], clientMessageId?: string): Promise<{
     id: string;
     text: string;
+    /** 服务端是否真正落盘；老数据源缺省，前端按 true 处理。 */
+    persisted?: boolean;
     voice?: V9VoiceResult;
   }>;
   newSession(): Promise<string>;
