@@ -79,6 +79,13 @@ export function createChatSource(): V9ChatSource | undefined {
       return id;
     },
     async send(sessionId: string, text: string, imageIds?: string[], clientMessageId?: string) {
+      // DEFERRED(F2b-请求级模型, 2026-12-05)：这里刻意不传 providerId / modelId。
+      // 服务端 /chat 已支持请求级模型（见 server/index.js 的 requestedProviderId /
+      // requestedModelId：请求级优先、缺省回退全局默认、非法明确报错、不写回默认），
+      // 但当前产品决定不做灵活切换，所有请求统一走服务端全局默认模型。
+      // 后续若恢复：在本接口与 V9ChatSource.send 增加两个参数，并在聊天页加选择器；
+      // 若要做会话级记忆，还需给 sessions 增加 modelId 字段。
+      // 此能力只归档、不删除，服务器侧实现保持可用。
       const response = await apiFetch(API_PATHS.chat, {
         method: 'POST',
         body: JSON.stringify({

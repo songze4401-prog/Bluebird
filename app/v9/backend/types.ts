@@ -124,6 +124,10 @@ export interface V9ChatSource {
   /**
    * 发送消息。clientMessageId 是发送那一刻生成的幂等键；重试必须复用原值。
    * 老数据源不接收该参数时，服务端按无幂等键处理，行为不变。
+   *
+   * DEFERRED(F2b-请求级模型)：providerId / modelId 目前刻意不传，所有请求走
+   * 服务端全局默认。服务端已支持请求级选择，恢复时在本接口加参数即可；
+   * 详见 lib/adapters/chat.ts 的同名标记。此能力归档保留，不删除。
    */
   send(sessionId: string, text: string, imageIds?: string[], clientMessageId?: string): Promise<{
     id: string;
