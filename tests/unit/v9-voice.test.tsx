@@ -13,6 +13,7 @@ import { VoiceBubble } from '../../app/v9/components/chat/VoiceBubble';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { VoicePage } from '../../app/v9/screens/settings/VoicePage';
 import { V9Provider } from '../../app/v9/V9Provider';
+import { ApiError } from '../../app/v9/backend/errors';
 
 jest.mock('react-native-safe-area-context', () =>
   jest.requireActual('react-native-safe-area-context/jest/mock').default
@@ -306,5 +307,77 @@ describe('语音状态跨页面保留', () => {
     await fireEvent.press(utils.getByTestId('host:hide'));
     await fireEvent.press(utils.getByTestId('host:show'));
     await waitFor(() => expect(utils.getByTestId('chat:voice-bubble')).toBeTruthy());
+  });
+});
+
+describe('v9 契约修复（P3-2 / P3-3 / P3-4）', () => {
+  it('parseChatReply 把 429 的 code/status 保留为 ApiError', () => {
+    let caught: unknown = null;
+    try {
+      parseChatReply({ error: '请求太频繁', code: 'rate_limit', status: 429 });
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(ApiError);
+    expect(caught).toMatchObject({ status: 429, code: 'rate_limit', message: '请求太频繁' });
+  });
+
+  it('parseChatReply 消费服务端分段 replies', () => {
+    const parsed = parseChatReply({
+      reply: '整段文本',
+      assistantMessageId: 'm-root',
+      persisted: true,
+      replies: [
+        { id: 'seg-1', content: '第一段' },
+        { id: 'seg-2', content: '第二段' },
+      ],
+    });
+    expect(parsed.replies?.map(item => item.id)).toEqual(['seg-1', 'seg-2']);
+    expect(parsed.replies?.map(item => item.text)).toEqual(['第一段', '第二段']);
+  });
+
+  it('ChatScreen 把 replies 渲染为多个气泡，语音只在最后一格', async () => {
+    const voiceSource = makeSource();
+    const chatSource: V9ChatSource = {
+      loadHistory: jest.fn().mockResolvedValue([]),
+      uploadImage: jest.fn().mockResolvedValue('img-1'),
+      send: jest.fn().mockResolvedValue({
+        id: 'm-root',
+        text: '整段文本',
+        replies: [
+          { id: 'seg-1', text: '第一段' },
+          { id: 'seg-2', text: '第二段' },
+        ],
+        voice: { url: '/voice/audio/multi.wav', cached: false, characters: 2, model: 'qwen3-tts-flash', voice: 'Cherry' },
+      }),
+      newSession: jest.fn().mockResolvedValue('s-live'),
+      latestSessionId: jest.fn().mockResolvedValue(null),
+    };
+    const utils = await wrap(<ChatScreen chatSource={chatSource} voiceSource={voiceSource} />);
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '你好');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+
+    await waitFor(() => expect(utils.getByTestId('chat:message:seg-1')).toBeTruthy());
+    expect(utils.getByTestId('chat:message:seg-2')).toBeTruthy();
+    expect(utils.queryByTestId('chat:message:m-root')).toBeNull();
+    expect(voiceSource.audioSource).toHaveBeenCalledWith('/voice/audio/multi.wav');
+  });
+
+  it('ChatScreen 429 显示可执行提示而不是固定文案', async () => {
+    const voiceSource = makeSource();
+    const chatSource: V9ChatSource = {
+      loadHistory: jest.fn().mockResolvedValue([]),
+      uploadImage: jest.fn().mockResolvedValue('img-1'),
+      send: jest.fn().mockRejectedValue(
+        new ApiError('请求太频繁', { status: 429, code: 'rate_limit' })
+      ),
+      newSession: jest.fn().mockResolvedValue('s-live'),
+      latestSessionId: jest.fn().mockResolvedValue(null),
+    };
+    const utils = await wrap(<ChatScreen chatSource={chatSource} voiceSource={voiceSource} />);
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '你好');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+
+    await waitFor(() => expect(utils.getByText(/服务商侧限流了/)).toBeTruthy());
   });
 });

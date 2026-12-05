@@ -932,3 +932,16 @@ test('结果投递失败不伪造完成：主控会话被删除时记录 deliver
   assert.ok(finished.deliveryErrorCode);
   assert.equal(finished.result.summary.startsWith('已处理：'), true);
 });
+
+test('P3-9：结果流拒绝不属于当前用户的会话', async () => {
+  const foreign = mainSessions.createSession({
+    title: '跨用户结果流对照',
+    userId: 'p3-foreign-user',
+  });
+  const response = await fetch(
+    `${apiBase}/agent-results/stream?sessionId=${encodeURIComponent(foreign.id)}`
+  );
+  assert.equal(response.status, 404);
+  const payload = await response.json();
+  assert.equal(payload.code, 'session_missing');
+});

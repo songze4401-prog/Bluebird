@@ -1,7 +1,7 @@
 /**
  * 聊天数据源：历史读取、图片上传、发送、会话定位与新建。
  *
- * 发送超时使用 TIMEOUTS.chat（150s），必须覆盖服务端 Agent 预算：
+ * 发送超时使用 TIMEOUTS.chat（200s），必须覆盖服务端 Agent 预算：
  * 写死 60s 会让长工具轮在客户端先超时，而服务端继续执行并落盘。
  */
 import { parseChatReply } from '../../app/v9/backend/chat-reply';
@@ -9,6 +9,7 @@ import type { V9ChatSource, V9HistoryPage } from '../../app/v9/backend/types';
 import type { V9ChatMessage, V9ChatRole } from '../../app/v9/data/chat-mock';
 import { apiFetch, API_BASE, TIMEOUTS } from '../api/client';
 import { API_PATHS } from '../api/endpoints';
+import { API_TOKEN } from '../constants';
 
 import { formatChatTime } from './format';
 import { isLive } from './live';
@@ -79,7 +80,9 @@ export function createChatSource(): V9ChatSource | undefined {
           id: row.id as string,
           name: row.name || '表情包',
           // 表情包图片走独立路由，不能复用 uploads 的图片地址。
-          imageUrl: `${API_BASE}${API_PATHS.stickerImage(row.id as string)}`,
+          // <Image> 无法设 Authorization Header；实测不带鉴权会 401，
+          // 这里只对这一条只读图片路径附加同名 token（服务端仅在该路由接受）。
+          imageUrl: `${API_BASE}${API_PATHS.stickerImage(row.id as string)}?token=${encodeURIComponent(API_TOKEN ?? '')}`,
         }));
     },
     async sendSticker(sessionId: string, stickerId: string, clientMessageId: string) {

@@ -136,6 +136,8 @@ export interface V9ChatSource {
     text: string;
     /** 与 send 一致，老数据源缺省按 true 处理。 */
     persisted?: boolean;
+    /** 服务端已按 REPLY_MAX_CHARS 切好的独立气泡；缺省时前端按单气泡处理。 */
+    replies?: Array<{ id: string; text: string }>;
     voice?: V9VoiceResult;
   }>;
   /**
@@ -151,6 +153,8 @@ export interface V9ChatSource {
     text: string;
     /** 服务端是否真正落盘；老数据源缺省，前端按 true 处理。 */
     persisted?: boolean;
+    /** 多段回复气泡；老数据源缺省，前端按单气泡处理。 */
+    replies?: Array<{ id: string; text: string }>;
     voice?: V9VoiceResult;
   }>;
   newSession(): Promise<string>;

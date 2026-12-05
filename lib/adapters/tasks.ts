@@ -11,9 +11,9 @@ import type {
   V9TaskSource,
   V9TaskView,
 } from '../../app/v9/backend/types';
-import { API_BASE, apiFetch } from '../api/client';
+import { apiFetch } from '../api/client';
+import { subscribeAgentResults as subscribeLegacyResults } from '../agent-results-stream';
 import { API_PATHS } from '../api/endpoints';
-import { API_TOKEN } from '../constants';
 
 import { agentBadge, formatChatTime } from './format';
 import { isLive } from './live';
@@ -190,50 +190,56 @@ export function parseResultFrame(payload: unknown): V9AgentResultEvent[] {
  * 由任务页按 taskId 覆盖，天然幂等。signal abort 后彻底停止。
  */
 export async function subscribeAgentResults(
-  sessionId: string,
+  sessionIdOrResolver: string | (() => Promise<string | null>),
   onEvent: (events: V9AgentResultEvent[]) => void,
   signal: AbortSignal
 ): Promise<void> {
   let delay = 1000;
 
   while (!signal.aborted) {
-    try {
-      const response = await fetch(`${API_BASE}${API_PATHS.agentResultsStream(sessionId)}`, {
-        headers: { Authorization: `Bearer ${API_TOKEN ?? ''}` },
-        signal,
-      });
-      if (!response.ok || !response.body) throw new Error('结果流连接失败');
-
-      delay = 1000; // 连上后重置退避
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-
-      while (!signal.aborted) {
-        const { done, value } = await reader.read();
-        if (done) break;
-        buffer += decoder.decode(value, { stream: true });
-
-        // SSE 帧以空行分隔；只处理 data: 行。
-        let boundary: number;
-        while ((boundary = buffer.indexOf('\n\n')) !== -1) {
-          const frame = buffer.slice(0, boundary);
-          buffer = buffer.slice(boundary + 2);
-          const line = frame.split('\n').find((part) => part.startsWith('data: '));
-          if (!line) continue; // ': ping' 心跳
-          try {
-            const events = parseResultFrame(JSON.parse(line.slice(6)));
-            if (events.length) onEvent(events);
-          } catch (_) {
-            /* 坏帧跳过，不影响后续 */
-          }
-        }
-      }
-    } catch (_) {
-      if (signal.aborted) return;
+    // P3-6：sessionId 在每次重连前重新获取。一次抖动导致会话换掉时，
+    // 下一次连接不会永远盯着旧 id。
+    const sessionId =
+      typeof sessionIdOrResolver === 'function'
+        ? await sessionIdOrResolver()
+        : sessionIdOrResolver;
+    if (signal.aborted) return;
+    if (!sessionId) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      delay = Math.min(delay * 2, 15_000);
+      continue;
     }
 
-    if (signal.aborted) return;
+    // P3-5：复用 legacy 的 XHR 订阅实现，它明确区分永久/瞬时失败：
+    // 401/403/404 不再无限重连。
+    const outcome = await subscribeLegacyResults(sessionId, {
+      signal,
+      onOpen: () => {
+        delay = 1000;
+      },
+      onResult: (result) => {
+        const events = parseResultFrame({
+          type: 'result',
+          taskId: result.taskId,
+          status: result.status,
+          errorCode: result.errorCode,
+          result: result.result,
+        });
+        if (events.length) onEvent(events);
+      },
+      onDeliveryFailed: (event) => {
+        const events = parseResultFrame({
+          type: 'delivery_failed',
+          taskId: event.taskId,
+          errorCode: event.errorCode,
+        });
+        if (events.length) onEvent(events);
+      },
+    });
+
+    if (signal.aborted || outcome.kind === 'closed') return;
+    // 永久失败（401/403/404 等）立即停止；只有瞬时错误才退避重连。
+    if (outcome.retryable !== true) return;
     await new Promise((resolve) => setTimeout(resolve, delay));
     delay = Math.min(delay * 2, 15_000);
   }
@@ -259,12 +265,13 @@ export function createTaskSource(): V9TaskSource | undefined {
     },
     // 任务页订阅结果流：sessionId 取服务端最近会话，与聊天页一致。
     async subscribeResults(onEvent, signal) {
-      const response = await apiFetch(API_PATHS.sessions);
-      const payload: unknown = await response.json();
-      const rows = (payload as { sessions?: { id?: string }[] })?.sessions ?? [];
-      const sessionId = rows.find((row) => typeof row.id === 'string' && row.id)?.id;
-      if (!sessionId || signal.aborted) return;
-      await subscribeAgentResults(sessionId, onEvent, signal);
+      const resolveSessionId = async (): Promise<string | null> => {
+        const response = await apiFetch(API_PATHS.sessions, { signal });
+        const payload: unknown = await response.json();
+        const rows = (payload as { sessions?: { id?: string }[] })?.sessions ?? [];
+        return rows.find((row) => typeof row.id === 'string' && row.id)?.id ?? null;
+      };
+      await subscribeAgentResults(resolveSessionId, onEvent, signal);
     },
   };
 }
