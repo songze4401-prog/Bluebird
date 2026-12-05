@@ -5,7 +5,7 @@
  * 写死 60s 会让长工具轮在客户端先超时，而服务端继续执行并落盘。
  */
 import { parseChatReply } from '../../app/v9/backend/chat-reply';
-import type { V9ChatSource } from '../../app/v9/backend/types';
+import type { V9ChatSource, V9HistoryPage } from '../../app/v9/backend/types';
 import type { V9ChatMessage, V9ChatRole } from '../../app/v9/data/chat-mock';
 import { apiFetch, TIMEOUTS } from '../api/client';
 import { API_PATHS } from '../api/endpoints';
@@ -13,26 +13,59 @@ import { API_PATHS } from '../api/endpoints';
 import { formatChatTime } from './format';
 import { isLive } from './live';
 
+type HistoryRow = {
+  id?: string;
+  role?: string;
+  content?: string;
+  createdAt?: string;
+};
+
+/**
+ * `/history` 响应 → 一页历史（纯函数）。
+ *
+ * 服务端分页契约：`{ history, hasMore, nextCursor }`，其中 nextCursor 是
+ * 本页最早一条的 id。空页时一律把 hasMore 收敛为 false，避免界面反复触发加载。
+ */
+export function toHistoryPage(payload: unknown): V9HistoryPage {
+  const data = (payload ?? {}) as {
+    history?: HistoryRow[];
+    hasMore?: boolean;
+    nextCursor?: string | null;
+  };
+  const messages = (data.history ?? [])
+    .map(
+      (row): V9ChatMessage => ({
+        id: row.id ?? '',
+        role: (row.role === 'user' ? 'user' : 'assistant') as V9ChatRole,
+        text: row.content ?? '',
+        time: formatChatTime(row.createdAt ?? ''),
+      })
+    )
+    .filter((message) => message.text);
+
+  return {
+    messages,
+    hasMore: data.hasMore === true && messages.length > 0,
+    nextCursor: data.nextCursor ?? null,
+  };
+}
+
+async function fetchHistoryPage(sessionId: string, before?: string): Promise<V9HistoryPage> {
+  const response = await apiFetch(API_PATHS.history(sessionId, 200, before));
+  return toHistoryPage(await response.json());
+}
+
 export function createChatSource(): V9ChatSource | undefined {
   if (!isLive()) return undefined;
   return {
     async loadHistory(sessionId: string) {
-      const response = await apiFetch(API_PATHS.history(sessionId));
-      const payload: unknown = await response.json();
-      const rows =
-        (payload as {
-          history?: { id?: string; role?: string; content?: string; createdAt?: string }[];
-        })?.history ?? [];
-      return rows
-        .map(
-          (row): V9ChatMessage => ({
-            id: row.id ?? '',
-            role: (row.role === 'user' ? 'user' : 'assistant') as V9ChatRole,
-            text: row.content ?? '',
-            time: formatChatTime(row.createdAt ?? ''),
-          })
-        )
-        .filter((message) => message.text);
+      return (await fetchHistoryPage(sessionId)).messages;
+    },
+    async loadHistoryPage(sessionId: string) {
+      return fetchHistoryPage(sessionId);
+    },
+    async loadOlder(sessionId: string, beforeId: string) {
+      return fetchHistoryPage(sessionId, beforeId);
     },
     async uploadImage(dataUrl: string, name: string) {
       const response = await apiFetch(API_PATHS.uploads, {

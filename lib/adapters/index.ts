@@ -52,7 +52,7 @@ export function createLiveSources(): LiveSources {
 }
 
 // 纯映射函数与工厂一并导出：单测直接验证规则，不需要装配整个 Root。
-export { createChatSource } from './chat';
+export { createChatSource, toHistoryPage } from './chat';
 export { createWorkspaceFileSource, toFileEntry } from './files';
 export { formatChatTime, formatFileDate, formatFileSize, agentBadge } from './format';
 export { createHistorySource, groupSessionsByDate } from './history';
