@@ -9,6 +9,7 @@
 const fs = require('fs');
 const path = require('path');
 const { writeFileAtomicSync } = require('./atomic-write');
+const { logDataEvent } = require('./data-events');
 
 const { DATA_DIR } = require('./data-dir');
 const LEDGER_FILE = path.join(DATA_DIR, 'agent-ledgers.json');
@@ -24,6 +25,33 @@ function enabled() {
 
 let cache = null;
 
+// 与 memory.json 同一损坏契约：隔离改名留证 + 回退空库。
+// 绝不让唯一销毁损坏原文件的策略继续存在（下一次写入会覆盖原件）。
+function isolateCorruptedLedger(reason, error) {
+  let isolatedPath = null;
+  try {
+    isolatedPath = `${LEDGER_FILE}.corrupt-${Date.now()}`;
+    fs.renameSync(LEDGER_FILE, isolatedPath);
+  } catch (_) {
+    isolatedPath = null;
+  }
+  logDataEvent({
+    module: 'agent-ledger',
+    file: LEDGER_FILE,
+    event: 'data_file_corruption',
+    reason,
+    error,
+    action: isolatedPath ? 'isolated_file' : 'isolation_failed',
+    isolatedPath,
+  });
+  console.error(
+    `[agent-ledger] 数据文件损坏，${
+      isolatedPath ? `已隔离到 ${isolatedPath}` : '隔离失败，原文件保留'
+    }，本次以空账本启动`
+  );
+  return { version: 1, sessions: {} };
+}
+
 function load() {
   if (cache) return cache;
   if (!fs.existsSync(LEDGER_FILE)) {
@@ -33,12 +61,15 @@ function load() {
   let parsed;
   try {
     parsed = JSON.parse(fs.readFileSync(LEDGER_FILE, 'utf8'));
-  } catch (_) {
-    cache = { version: 1, sessions: {} };
+  } catch (error) {
+    cache = isolateCorruptedLedger(
+      error && error.name === 'SyntaxError' ? 'json_parse_error' : 'io_error',
+      error
+    );
     return cache;
   }
   if (!parsed || parsed.version !== 1 || !parsed.sessions || typeof parsed.sessions !== 'object') {
-    cache = { version: 1, sessions: {} };
+    cache = isolateCorruptedLedger('invalid_shape');
   } else {
     cache = parsed;
   }

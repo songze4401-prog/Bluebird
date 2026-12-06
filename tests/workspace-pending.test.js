@@ -545,3 +545,30 @@ test('o. 缺 sessionId → 400 bad_request（统一错误形状）', async () =>
   assert.equal(res.status, 400);
   assert.equal(res.json.code, 'bad_request');
 });
+
+test('p. 确认执行抛错 → 500 workspace_confirm_failed，连接不挂起', async () => {
+  const rec = workspacePending.createPendingWrite({
+    sessionId: 'default',
+    userId: null,
+    path: 'throw-on-confirm.md',
+    mode: 'create',
+    content: 'x',
+  });
+  const original = toolWorkspace.executeConfirmedWrite;
+  toolWorkspace.executeConfirmedWrite = async () => {
+    const error = new Error('forced execute failure');
+    error.code = 'EACCES';
+    throw error;
+  };
+  try {
+    const res = await req(`/workspace/pending/${rec.id}/confirm`, {
+      method: 'POST',
+      body: { sessionId: 'default' },
+    });
+    assert.equal(res.status, 500);
+    assert.equal(res.json.code, 'workspace_confirm_failed');
+    assert.equal(res.json.ok, false);
+  } finally {
+    toolWorkspace.executeConfirmedWrite = original;
+  }
+});

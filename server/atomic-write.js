@@ -47,6 +47,29 @@ function fsyncParentDirSync(dir) {
   }
 }
 
+// Windows 上杀毒/索引器可能短暂占用目标文件，rename 覆盖会瞬时抛 EPERM/EBUSY。
+// 只对这两个错误码退避重试；其余错误立即抛，绝不吞掉真实故障。
+// 重试仍复用同一个已 fsync 的临时文件，不破坏"wx + fsync + rename + 父目录 fsync"语义。
+const RENAME_RETRY_DELAYS_MS = Object.freeze([10, 50, 200]);
+
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+}
+
+function renameSyncWithRetry(src, target) {
+  for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt += 1) {
+    try {
+      fs.renameSync(src, target);
+      return;
+    } catch (error) {
+      const retryable =
+        error && (error.code === 'EPERM' || error.code === 'EBUSY');
+      if (!retryable || attempt === RENAME_RETRY_DELAYS_MS.length) throw error;
+      sleepSync(RENAME_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+}
+
 /** 同步原子写。失败时抛错（与原先 writeFileSync 的错误语义一致，不静默）。 */
 function writeFileAtomicSync(target, data) {
   const tmpPath = tempPathFor(target);
@@ -58,7 +81,7 @@ function writeFileAtomicSync(target, data) {
     fs.fsyncSync(fd);
     fs.closeSync(fd);
     fd = null;
-    fs.renameSync(tmpPath, target);
+    renameSyncWithRetry(tmpPath, target);
   } catch (error) {
     if (fd !== null) {
       try {

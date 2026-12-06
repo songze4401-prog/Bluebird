@@ -24,6 +24,15 @@ const path = require('path');
 
 const backup = require('../server/backup');
 
+// 关键文件：缺任何一个都不能宣称"恢复成功"。空文件（存在但 0 条）是合法
+// 边界，与"文件不存在/读不出来"必须区分。
+const CRITICAL_FILES = Object.freeze([
+  'sessions.json',
+  'memory.json',
+  'agent-tasks.json',
+  'api-configs.json',
+]);
+
 function parseArgs(argv) {
   const args = {
     dataDir: '',
@@ -114,8 +123,11 @@ function countFiles(dir) {
 
 /** 关键数据：不只看文件在不在，还要看内容抽得出来、条数对得上。 */
 function summarizeKeyData(dir) {
+  const missing = CRITICAL_FILES.filter(
+    name => !fs.existsSync(path.join(dir, name))
+  );
   const store = readJson(dir, 'sessions.json');
-  const memories = readJson(dir, 'memory.json');
+  const memoriesRaw = readJson(dir, 'memory.json');
   const emotion = readJson(dir, 'emotion-state.json');
 
   // 真实存储约定（server/sessions.js）：sessions 是数组，messages 是
@@ -135,13 +147,23 @@ function summarizeKeyData(dir) {
   }
 
   return {
-    sessions: sessionList.length,
-    messageBuckets: bucketKeys.length,
-    messages: messageCount,
-    memories: Array.isArray(memories) ? memories.length : null,
+    // 文件缺失 → null（不可与"空库=0"混为一谈）；文件存在但结构异常 → 0
+    // 由 verifySnapshot / appRead 负责判失败。
+    sessions: missing.includes('sessions.json') ? null : sessionList.length,
+    sessionsHasDefault: missing.includes('sessions.json')
+      ? null
+      : sessionList.some(item => item && item.id === 'default'),
+    messageBuckets: missing.includes('sessions.json') ? null : bucketKeys.length,
+    messages: missing.includes('sessions.json') ? null : messageCount,
+    memories: missing.includes('memory.json')
+      ? null
+      : Array.isArray(memoriesRaw)
+        ? memoriesRaw.length
+        : 0,
     emotion: emotion ? emotion.emotion || null : null,
     uploadFiles: countFiles(path.join(dir, 'uploads')),
     stickerFiles: countFiles(path.join(dir, 'sticker-repo')),
+    missing,
   };
 }
 
@@ -213,6 +235,14 @@ function runAppReadCheck(restoredDir, expected) {
   ];
 
   const notes = [];
+  // 应用读取可能按既有不变量补建 default 会话并写回隔离副本。只有读回的文件
+  // 确实新增了 default，才允许 atLeast 分支的 got > want。
+  const afterStore = readJson(restoredDir, 'sessions.json');
+  const defaultPresentAfter = Boolean(
+    afterStore &&
+      Array.isArray(afterStore.sessions) &&
+      afterStore.sessions.some(item => item && item.id === 'default')
+  );
 
   for (const [name, want, label, mode] of compare) {
     if (typeof want !== 'number') continue;
@@ -222,9 +252,23 @@ function runAppReadCheck(restoredDir, expected) {
     if (typeof got !== 'number') continue;
 
     if (mode === 'atLeast' && got > want) {
-      notes.push(
-        `${label}：模块补建了默认会话（读出 ${got}，文件 ${want}）——既有不变量，非数据丢失`
-      );
+      // 白名单只有一种：文件里 0 个会话，模块按既有不变量补建 1 个默认会话。
+      // 其它"读出更多"一律告警，不能再用宽松的 atLeast 把真丢失洗绿。
+      const defaultRecreated =
+        name === 'sessions.listSessions' &&
+        got === want + 1 &&
+        expected.sessionsHasDefault === false &&
+        defaultPresentAfter;
+      if (defaultRecreated) {
+        notes.push(
+          `${label}：模块补建了默认会话（读出 ${got}，文件 ${want}）——既有不变量，非数据丢失`
+        );
+        continue;
+      }
+      const message = `${label}异常增加：模块读出 ${got}，数据文件实际 ${want}（非默认会话补建）`;
+
+      mismatches.push(message);
+      errors.push(`${name}: ${message}`);
       continue;
     }
 
@@ -390,6 +434,12 @@ function main() {
   try {
     record.keyData = summarizeKeyData(target);
     record.stages['关键数据解析'] = { ms: Date.now() - keyStartedAt, ok: true };
+    if (record.keyData.missing.length) {
+      record.problems.push({
+        code: 'key_files_missing',
+        message: `关键文件缺失: ${record.keyData.missing.join(', ')}`,
+      });
+    }
   } catch (error) {
     record.stages['关键数据解析'] = {
       ms: Date.now() - keyStartedAt,
@@ -487,9 +537,13 @@ function main() {
   }
 
   record.ok = record.problems.length === 0;
+  const missingKeyFiles = record.problems.find(item => item.code === 'key_files_missing');
+
   record.conclusion = record.ok
     ? `恢复成功：${restore.restored} 个文件、${record.keyData.sessions} 个会话、${record.keyData.messages} 条消息可读；生产数据未被修改`
-    : '演练未通过，见 problems';
+    : missingKeyFiles
+      ? `演练未通过：关键文件缺失（${missingKeyFiles.message}）`
+      : '演练未通过，见 problems';
 
   return finish(record, args);
 }

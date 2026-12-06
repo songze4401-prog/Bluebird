@@ -9,10 +9,12 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('node:assert/strict');
-const test = require('node:test');
+const { test, beforeEach, afterEach } = require('node:test');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'bluebird-voice-'));
 process.env.BLUEBIRD_DATA_DIR = TMP;
+// 本地 stub 端点走 127.0.0.1；SSRF 专项用例会临时关闭这个测试旁路。
+process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL = '1';
 
 const voiceConfig = require('../server/voice-config');
 const voiceTts = require('../server/voice-tts');
@@ -22,6 +24,15 @@ const originalFetch = global.fetch;
 function restoreFetch() {
   global.fetch = originalFetch;
 }
+
+// SSRF 校验始终执行；这里只替换"校验通过后怎么发请求"，让现有 fetch 桩继续生效。
+beforeEach(() => {
+  voiceTts.setPinnedFetchFactoryForTests(async () => global.fetch);
+});
+afterEach(() => {
+  voiceTts.setPinnedFetchFactoryForTests(null);
+  restoreFetch();
+});
 
 test('默认配置：关闭、80 字阈值、音色白名单', () => {
   const config = voiceConfig.getConfig();
@@ -105,6 +116,7 @@ test('DashScope 调用正确并把 URL 音频下载落盘', async () => {
     ...voiceConfig.getConfig(),
     apiKey: 'sk-test',
     region: 'beijing',
+    endpoint: 'http://127.0.0.1:9/multimodal-generation',
     model: 'qwen3-tts-flash',
     voice: 'Cherry',
     languageType: 'Chinese',
@@ -117,7 +129,7 @@ test('DashScope 调用正确并把 URL 音频下载落盘', async () => {
         ok: true,
         json: async () => ({
           status_code: 200,
-          output: { audio: { url: 'https://example.test/audio.wav', expires_at: 9999999999 } },
+          output: { audio: { url: 'http://127.0.0.1:9/audio.wav', expires_at: 9999999999 } },
           usage: { characters: 2 },
         }),
       };
@@ -130,7 +142,7 @@ test('DashScope 调用正确并把 URL 音频下载落盘', async () => {
     assert.equal(result.cached, false);
     assert.equal(result.characters, 2);
     assert.equal(calls.length, 2);
-    assert.equal(calls[0].url, voiceTts.ENDPOINTS.beijing);
+    assert.equal(calls[0].url, 'http://127.0.0.1:9/multimodal-generation');
     assert.equal(calls[0].options.headers.Authorization, 'Bearer sk-test');
     const body = JSON.parse(calls[0].options.body);
     assert.equal(body.model, 'qwen3-tts-flash');
@@ -144,10 +156,14 @@ test('DashScope 调用正确并把 URL 音频下载落盘', async () => {
 });
 
 test('音频下载失败按 voice_download_failed 上报，不落半截文件', async () => {
-  const config = { ...voiceConfig.getConfig(), apiKey: 'sk-test' };
+  const config = {
+    ...voiceConfig.getConfig(),
+    apiKey: 'sk-test',
+    endpoint: 'http://127.0.0.1:9/multimodal-generation',
+  };
   global.fetch = async (url) => {
     if (String(url).includes('multimodal-generation')) {
-      return { ok: true, json: async () => ({ output: { audio: { url: 'https://example.test/x.wav' } } }) };
+      return { ok: true, json: async () => ({ output: { audio: { url: 'http://127.0.0.1:9/x.wav' } } }) };
     }
     return { ok: false, status: 502 };
   };
@@ -295,7 +311,7 @@ test('/voice/connect 真实调用端点并返回连通性结果', async () => {
   const { createVoiceRouter } = require('../server/routes/voice');
   voiceConfig.updateConfig({
     apiKey: 'sk-test',
-    endpoint: 'https://example.test/custom-tts',
+    endpoint: 'http://127.0.0.1:9/custom-tts',
     enabled: false,
   });
 
@@ -318,12 +334,59 @@ test('/voice/connect 真实调用端点并返回连通性结果', async () => {
     const payload = await response.json();
     assert.equal(response.status, 200);
     assert.equal(payload.ok, true);
-    assert.equal(payload.endpoint, 'https://example.test/custom-tts');
+    assert.equal(payload.endpoint, 'http://127.0.0.1:9/custom-tts');
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, 'https://example.test/custom-tts');
+    assert.equal(calls[0].url, 'http://127.0.0.1:9/custom-tts');
   } finally {
     server.close();
     restoreFetch();
     voiceConfig.updateConfig({ apiKey: '', endpoint: voiceConfig.DEFAULT_ENDPOINT });
+  }
+});
+
+test('P1-8：配置端点拒绝私网/云元数据地址', async () => {
+  const previous = process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL;
+  delete process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL;
+  try {
+    await assert.rejects(
+      () => voiceConfig.validateEndpoint('http://169.254.169.254/'),
+      /invalid_endpoint/
+    );
+    await assert.rejects(
+      () => voiceConfig.validateEndpoint('http://127.0.0.1:8080'),
+      /invalid_endpoint/
+    );
+    await assert.rejects(
+      () => voiceConfig.validateEndpoint('http://10.0.0.1/'),
+      /invalid_endpoint/
+    );
+  } finally {
+    if (previous === undefined) delete process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL;
+    else process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL = previous;
+  }
+});
+
+test('P1-8：TTS 拒绝危险端点，API Key 不出网', async () => {
+  const previous = process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL;
+  delete process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL;
+  let called = false;
+  global.fetch = async () => {
+    called = true;
+    throw new Error('不应发出请求');
+  };
+  try {
+    await assert.rejects(
+      () =>
+        voiceTts.synthesize('你好', {
+          ...voiceConfig.getConfig(),
+          apiKey: 'sk-test',
+          endpoint: 'http://169.254.169.254/latest/meta-data/',
+        }),
+      error => error && error.code === 'voice_unsafe_endpoint'
+    );
+    assert.equal(called, false);
+  } finally {
+    if (previous === undefined) delete process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL;
+    else process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL = previous;
   }
 });

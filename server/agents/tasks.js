@@ -2644,6 +2644,23 @@ function healthSnapshot(now = Date.now()) {
 // 因此按 queued → accepted → failed 两步收敛，并在 result 与事件里写
 // neverStarted=true，明确「该任务从未进入 running」。
 // 返回已收敛的 [taskId, errorCode, blockedBy] 列表，供调度与探针核对。
+// P1-9：单任务结算失败只记受控错误，不能中断整轮依赖收敛，更不能让
+// setImmediate 回调抛出未捕获异常（配合 P1-7 才不会直接 exit(1)）。
+function logDependencySettleError(taskId, phase, error) {
+  console.error(
+    JSON.stringify({
+      ts: nowIso(),
+      level: 'error',
+      event: 'agent_dependency_settle_failed',
+      module: 'agents',
+      taskId,
+      phase,
+      reason: (error && error.code) || 'settle_error',
+      errorName: (error && error.name) || null,
+    })
+  );
+}
+
 function settleDependencies() {
   const state = loadTasks();
   const settled = [];
@@ -2658,56 +2675,65 @@ function settleDependencies() {
       // 还有依赖在跑 → 继续排队，不判死。
       if (!blocked.failed.length && !blocked.missing.length) continue;
 
-      const cancelledOnly =
-        blocked.failed.length > 0 &&
-        blocked.failed.every(item => item.status === 'cancelled');
-      const errorCode = cancelledOnly ? 'dependency_cancelled' : 'dependency_failed';
-      const blockedBy = [
-        ...blocked.failed.map(item => item.taskId),
-        ...blocked.missing,
-      ];
-      const finishedAt = nowIso();
-      const result = normalizeWorkerResult({
-        status: 'failed',
-        summary: `依赖未成功完成，任务未开始执行：${blockedBy.join(', ')}`.slice(0, 500),
-        errorCode,
-        finishedAt,
-        neverStarted: true,
-        blockedBy,
-      });
-      transitionTask(task.taskId, { to: 'accepted' });
-      transitionTask(task.taskId, {
-        to: 'failed',
-        completedAt: finishedAt,
-        errorCode,
-        lastErrorCode: errorCode,
-        result,
-      });
-      settled.push({ taskId: task.taskId, errorCode, blockedBy });
-      appendEvent({
-        botId: task.agentId || task.botId,
-        taskId: task.taskId,
-        eventType: 'task.dependency_failed',
-        payload: {
+      try {
+        const cancelledOnly =
+          blocked.failed.length > 0 &&
+          blocked.failed.every(item => item.status === 'cancelled');
+        const errorCode = cancelledOnly ? 'dependency_cancelled' : 'dependency_failed';
+        const blockedBy = [
+          ...blocked.failed.map(item => item.taskId),
+          ...blocked.missing,
+        ];
+        const finishedAt = nowIso();
+        const result = normalizeWorkerResult({
           status: 'failed',
+          summary: `依赖未成功完成，任务未开始执行：${blockedBy.join(', ')}`.slice(0, 500),
           errorCode,
+          finishedAt,
           neverStarted: true,
-          blockedBy: blockedBy.join(','),
-          dependencyTaskId: blockedBy[0] || '',
-        },
-      });
-      settled.push({ taskId: task.taskId, errorCode, blockedBy });
-      progressed = true;
-      // 轮 3（Orchestrator）：被依赖判死的编译器产物图节点同样进编排收口
-      //（归约要等它终态才能结算 partial）。fail-safe，异步 fire-and-forget。
-      if (task.planId && String(task.planId).startsWith('plan_pc_')) {
+          blockedBy,
+        });
+        transitionTask(task.taskId, { to: 'accepted' });
+        transitionTask(task.taskId, {
+          to: 'failed',
+          completedAt: finishedAt,
+          errorCode,
+          lastErrorCode: errorCode,
+          result,
+        });
+        settled.push({ taskId: task.taskId, errorCode, blockedBy });
+        // 状态已经终态：即使审计事件写失败，本轮也必须继续推进。
+        progressed = true;
         try {
-          require('./orchestration-engine')
-            .onPlanTaskSettled({ taskId: task.taskId, status: 'failed' })
-            .catch(() => {});
-        } catch (_) {
-          // 引擎不可用不影响依赖收敛。
+          appendEvent({
+            botId: task.agentId || task.botId,
+            taskId: task.taskId,
+            eventType: 'task.dependency_failed',
+            payload: {
+              status: 'failed',
+              errorCode,
+              neverStarted: true,
+              blockedBy: blockedBy.join(','),
+              dependencyTaskId: blockedBy[0] || '',
+            },
+          });
+        } catch (eventError) {
+          logDependencySettleError(task.taskId, 'appendEvent', eventError);
         }
+        settled.push({ taskId: task.taskId, errorCode, blockedBy });
+        // 轮 3（Orchestrator）：被依赖判死的编译器产物图节点同样进编排收口
+        //（归约要等它终态才能结算 partial）。fail-safe，异步 fire-and-forget。
+        if (task.planId && String(task.planId).startsWith('plan_pc_')) {
+          try {
+            require('./orchestration-engine')
+              .onPlanTaskSettled({ taskId: task.taskId, status: 'failed' })
+              .catch(() => {});
+          } catch (_) {
+            // 引擎不可用不影响依赖收敛。
+          }
+        }
+      } catch (error) {
+        logDependencySettleError(task.taskId, 'transitionTask', error);
       }
     }
   }
@@ -2730,28 +2756,36 @@ function settleDependencies() {
       neverStarted: true,
       blockedBy: cycle,
     });
-    transitionTask(task.taskId, { to: 'accepted' });
-    transitionTask(task.taskId, {
-      to: 'failed',
-      completedAt: finishedAt,
-      errorCode: 'dependency_deadlock',
-      lastErrorCode: 'dependency_deadlock',
-      result,
-    });
-    appendEvent({
-      botId: task.agentId || task.botId,
-      taskId: task.taskId,
-      eventType: 'task.dependency_failed',
-      payload: {
-        status: 'failed',
+    try {
+      transitionTask(task.taskId, { to: 'accepted' });
+      transitionTask(task.taskId, {
+        to: 'failed',
+        completedAt: finishedAt,
         errorCode: 'dependency_deadlock',
-        failureMode: 'dependency_deadlock',
-        neverStarted: true,
-        blockedBy: cycle.join(','),
-        dependencyTaskId: cycle[0] || '',
-      },
-    });
-    settled.push({ taskId: task.taskId, errorCode: 'dependency_deadlock', blockedBy: cycle });
+        lastErrorCode: 'dependency_deadlock',
+        result,
+      });
+      try {
+        appendEvent({
+          botId: task.agentId || task.botId,
+          taskId: task.taskId,
+          eventType: 'task.dependency_failed',
+          payload: {
+            status: 'failed',
+            errorCode: 'dependency_deadlock',
+            failureMode: 'dependency_deadlock',
+            neverStarted: true,
+            blockedBy: cycle.join(','),
+            dependencyTaskId: cycle[0] || '',
+          },
+        });
+      } catch (eventError) {
+        logDependencySettleError(task.taskId, 'appendEvent.deadlock', eventError);
+      }
+      settled.push({ taskId: task.taskId, errorCode: 'dependency_deadlock', blockedBy: cycle });
+    } catch (error) {
+      logDependencySettleError(task.taskId, 'transitionTask.deadlock', error);
+    }
   }
   return settled;
 }

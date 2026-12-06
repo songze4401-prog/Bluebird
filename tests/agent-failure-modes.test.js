@@ -374,3 +374,48 @@ test('A-10 approval_stall：真实 SLA 到期 → 升级审批并留痕', () => 
   const disposition = assertModeAndAction('approval_expired', 'approval_stall', 'escalate');
   assert.strictEqual(disposition.escalationOperation, 'review.escalate');
 });
+
+test('P1-9：saveOutbox 抛错时依赖结算继续处理其余任务', () => {
+  resetStore();
+  const a = makeTask('outbox 失败 A');
+  const b = makeTask('outbox 失败 B');
+  const raw = tasks.rawTasksById();
+  raw[a.taskId].dependsOn = [b.taskId];
+  raw[b.taskId].dependsOn = [a.taskId];
+
+  const realOpenSync = fs.openSync;
+  const openSyncDesc = Object.getOwnPropertyDescriptor(fs, 'openSync');
+  Object.defineProperty(fs, 'openSync', {
+    configurable: true,
+    writable: true,
+    value: (filePath, ...rest) => {
+      if (
+        typeof filePath === 'string' &&
+        filePath.startsWith(`${tasks.OUTBOX_FILE}.tmp-`)
+      ) {
+        const error = new Error('forced outbox failure');
+        error.code = 'EACCES';
+        throw error;
+      }
+      return realOpenSync.call(fs, filePath, ...rest);
+    },
+  });
+
+  let settled = [];
+  let thrown = null;
+  try {
+    settled = tasks.settleDependencies();
+  } catch (error) {
+    thrown = error;
+  } finally {
+    if (openSyncDesc) Object.defineProperty(fs, 'openSync', openSyncDesc);
+  }
+
+  assert.strictEqual(thrown, null, thrown && thrown.stack);
+  const byTask = new Map(settled.map(item => [item.taskId, item]));
+  assert.strictEqual(byTask.has(a.taskId), true);
+  assert.strictEqual(byTask.has(b.taskId), true);
+  for (const taskId of [a.taskId, b.taskId]) {
+    assert.strictEqual(tasks.getTask(taskId).status, 'failed');
+  }
+});

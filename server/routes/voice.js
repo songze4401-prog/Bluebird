@@ -21,8 +21,11 @@ function createVoiceRouter({ requireAuth }) {
     }
   });
 
-  router.put('/voice/config', requireAuth, (req, res) => {
+  router.put('/voice/config', requireAuth, async (req, res) => {
     try {
+      // 保存前先做 SSRF 校验：endpoint 指向私网/元数据地址时直接 400，
+      // 不会把危险地址写进配置、更不会在 TTS 时把 API Key 发出去。
+      await voiceConfig.validateEndpoint((req.body || {}).endpoint);
       res.json({ config: voiceConfig.updateConfig(req.body || {}) });
     } catch (error) {
       res.status(400).json({ error: error.message || '配置无效' });

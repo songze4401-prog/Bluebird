@@ -116,6 +116,29 @@ test('失败不缓存：同一个键可以重试', () => {
   assert.equal(idem.check(key, fp).state, 'hit');
 });
 
+test('未落盘/客户端断开（skipCache）不写缓存，同键可重试', () => {
+  idem.reset();
+  const key = 'key-ghost';
+  const fp = idem.fingerprint({ sessionId: 's1', userText: '幽灵回复' });
+
+  for (const reason of ['clientGone', 'notPersisted']) {
+    const tx = idem.begin(key);
+    idem.complete(
+      key,
+      fp,
+      { reply: '用户没收到/磁盘里没有', persisted: reason === 'notPersisted' ? false : true },
+      { sessionId: 's1', skipCache: true }
+    );
+    tx.settle({ reply: 'done' });
+    assert.equal(idem.check(key, fp).state, 'miss', reason);
+  }
+
+  const retry = idem.begin(key);
+  idem.complete(key, fp, { reply: '真正落盘', persisted: true }, { sessionId: 's1' });
+  retry.settle({ reply: '真正落盘' });
+  assert.equal(idem.check(key, fp).state, 'hit');
+});
+
 test('响应持久化到数据目录，可由独立进程读取', () => {
   idem.reset();
   const key = 'key-persist';

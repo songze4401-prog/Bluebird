@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const voiceConfig = require('./voice-config');
+const { assertPublicUrl, createPinnedFetch } = require('./model-adapter');
 
 const ENDPOINTS = Object.freeze({
   beijing: 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation',
@@ -20,17 +21,38 @@ function ttsError(code, message, status = 500) {
   return error;
 }
 
-async function fetchWithTimeout(url, options, timeoutMs) {
+async function fetchWithTimeout(url, options, timeoutMs, fetchImpl = global.fetch) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(url, { ...options, signal: controller.signal });
+    return await fetchImpl(url, { ...options, signal: controller.signal });
   } catch (error) {
     if (error && error.name === 'AbortError') throw ttsError('voice_timeout', '语音合成超时', 504);
     throw error;
   } finally {
     clearTimeout(timer);
   }
+}
+
+// 测试缝隙：默认用 model-adapter 的 DNS-pinning fetch；单测注入 global.fetch 桩时
+// 可临时替换 fetch 实现，但 SSRF 地址校验（assertPublicUrl）始终执行。
+let pinnedFetchFactory = null;
+function setPinnedFetchFactoryForTests(factory) {
+  pinnedFetchFactory = typeof factory === 'function' ? factory : null;
+}
+
+async function safeTtsFetch(rawUrl, options, timeoutMs) {
+  let checked;
+  try {
+    checked = await assertPublicUrl(rawUrl);
+  } catch (error) {
+    throw ttsError('voice_unsafe_endpoint', '语音端点或音频地址不安全', 400);
+  }
+  const url = checked.url.toString();
+  const fetchImpl = pinnedFetchFactory
+    ? await pinnedFetchFactory(checked)
+    : createPinnedFetch(url, checked.addresses);
+  return fetchWithTimeout(url, options, timeoutMs, fetchImpl);
 }
 
 function writeBinaryAtomic(target, bytes) {
@@ -71,7 +93,7 @@ async function synthesize(text, config = voiceConfig.getConfig(), { force = fals
   }
 
   const endpoint = config.endpoint || ENDPOINTS[config.region] || ENDPOINTS.beijing;
-  const response = await fetchWithTimeout(endpoint, {
+  const response = await safeTtsFetch(endpoint, {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${config.apiKey}`,
@@ -104,7 +126,7 @@ async function synthesize(text, config = voiceConfig.getConfig(), { force = fals
   if (typeof audio.data === 'string' && audio.data.length > 0) {
     bytes = Buffer.from(audio.data, 'base64');
   } else if (typeof audio.url === 'string' && audio.url) {
-    const download = await fetchWithTimeout(audio.url, {}, config.timeoutMs || 15000);
+    const download = await safeTtsFetch(audio.url, {}, config.timeoutMs || 15000);
     if (!download.ok) throw ttsError('voice_download_failed', '音频下载失败', 502);
     bytes = Buffer.from(await download.arrayBuffer());
   } else {
@@ -127,4 +149,5 @@ module.exports = {
   ENDPOINTS,
   MAX_CHARS,
   ttsError,
+  setPinnedFetchFactoryForTests,
 };

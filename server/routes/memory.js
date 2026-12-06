@@ -307,54 +307,67 @@ router.post('/workspace/pending/:id/confirm', requireAuth, async (req, res) => {
   if (!sessionId) {
     return res.status(400).json({ error: '缺少 sessionId', code: 'bad_request' });
   }
-  const outcome = workspacePending.consumePendingWrite(req.params.id, {
-    sessionId,
-    userId: resolveUserId(req),
-  });
-  if (outcome.status === 'not_found') {
-    return res.status(404).json({
-      error: '待确认写入不存在或已被处理',
-      code: 'workspace_pending_not_found',
-      reason: 'not_found',
+  try {
+    const outcome = workspacePending.consumePendingWrite(req.params.id, {
+      sessionId,
+      userId: resolveUserId(req),
     });
-  }
-  if (outcome.status === 'expired') {
-    return res.status(409).json({
-      error: '待确认写入已过期，请重新发起',
-      code: 'workspace_pending_expired',
-      reason: 'expired',
+    if (outcome.status === 'not_found') {
+      return res.status(404).json({
+        error: '待确认写入不存在或已被处理',
+        code: 'workspace_pending_not_found',
+        reason: 'not_found',
+      });
+    }
+    if (outcome.status === 'expired') {
+      return res.status(409).json({
+        error: '待确认写入已过期，请重新发起',
+        code: 'workspace_pending_expired',
+        reason: 'expired',
+      });
+    }
+    if (outcome.status === 'forbidden') {
+      return res.status(403).json({
+        error: '无权确认该写入',
+        code: 'workspace_pending_forbidden',
+        reason: 'forbidden',
+      });
+    }
+    const result = await toolWorkspace.executeConfirmedWrite({
+      path: outcome.record.path,
+      mode: outcome.record.mode,
+      content: outcome.record.content,
     });
-  }
-  if (outcome.status === 'forbidden') {
-    return res.status(403).json({
-      error: '无权确认该写入',
-      code: 'workspace_pending_forbidden',
-      reason: 'forbidden',
+    if (!result.ok) {
+      // pending 已被消费：本次确认不可重试，文案明确「请重新发起」（oracle 低-4）。
+      return res.status(409).json({
+        ok: false,
+        error: `${result.error}；pending 已消费，请重新发起写入`,
+        code: result.code,
+        reason: result.code,
+      });
+    }
+    return res.json({
+      ok: true,
+      id: outcome.record.id,
+      path: result.path,
+      mode: result.mode,
+      bytes: result.bytes,
+      backup: result.backup || null,
+      summary: result.summary,
     });
-  }
-  const result = await toolWorkspace.executeConfirmedWrite({
-    path: outcome.record.path,
-    mode: outcome.record.mode,
-    content: outcome.record.content,
-  });
-  if (!result.ok) {
-    // pending 已被消费：本次确认不可重试，文案明确「请重新发起」（oracle 低-4）。
-    return res.status(409).json({
+  } catch (error) {
+    // Express 5 会转发 async rejection，但错误中间件的默认形状不一定符合
+    // 前端 ApiError 契约；这里显式返回统一 500，连接不会挂起。
+    console.error(
+      `[workspace-confirm] 确认写入失败: code=${(error && error.code) || 'internal_error'}`
+    );
+    return res.status(500).json({
       ok: false,
-      error: `${result.error}；pending 已消费，请重新发起写入`,
-      code: result.code,
-      reason: result.code,
+      error: '确认写入失败',
+      code: 'workspace_confirm_failed',
     });
   }
-  return res.json({
-    ok: true,
-    id: outcome.record.id,
-    path: result.path,
-    mode: result.mode,
-    bytes: result.bytes,
-    backup: result.backup || null,
-    summary: result.summary,
-  });
 });
 
 router.post('/workspace/pending/:id/reject', requireAuth, (req, res) => {
