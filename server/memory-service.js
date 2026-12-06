@@ -4,6 +4,8 @@
  * 这里做参数白名单与结果摘要，不复制 memory.js 的生命周期/落盘逻辑。
  */
 const memory = require('./memory');
+// P5-2：记忆类型白名单只保留 memory-ranking 一份事实源。
+const { ALLOWED_TYPES } = require('./memory-ranking');
 
 const OPERATIONS = Object.freeze([
   'update',
@@ -23,7 +25,6 @@ const RISK = Object.freeze({
   delete: 'high',
 });
 
-const ALLOWED_TYPES = new Set(['identity', 'preference', 'fact', 'goal', 'relationship']);
 const ID_MAX = 120;
 
 function fail(error) {

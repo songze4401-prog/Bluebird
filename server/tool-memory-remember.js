@@ -10,6 +10,8 @@
  * - 工具结果不含记忆正文。
  */
 const { applyCandidate } = require('./memory');
+// P5-2：工具 schema 的 enum 由统一白名单派生，避免第三份手抄副本。
+const { ALLOWED_TYPES } = require('./memory-ranking');
 const { textLength } = require('./text-utils');
 const { detectExplicitMemoryIntent } = require('./memory-evidence');
 const monitoring = require('./monitoring');
@@ -21,13 +23,7 @@ const LIMITS = Object.freeze({
   targetIdMax: 120,
 });
 
-const ALLOWED_TYPES = Object.freeze([
-  'identity',
-  'preference',
-  'fact',
-  'goal',
-  'relationship',
-]);
+const ALLOWED_TYPE_LIST = Object.freeze([...ALLOWED_TYPES]);
 
 function isIsoDate(value) {
   return typeof value === 'string' && Number.isFinite(Date.parse(value));
@@ -52,7 +48,7 @@ const definition = Object.freeze({
       }),
       type: Object.freeze({
         type: 'string',
-        enum: ALLOWED_TYPES,
+        enum: ALLOWED_TYPE_LIST,
         description: '记忆类别',
       }),
       sourceQuote: Object.freeze({
@@ -114,7 +110,7 @@ const definition = Object.freeze({
       return { ok: false, error: `content 超过 ${LIMITS.contentMax} 字上限` };
     }
 
-    if (!ALLOWED_TYPES.includes(args.type)) {
+    if (!ALLOWED_TYPE_LIST.includes(args.type)) {
       return { ok: false, error: 'type 不在允许范围内' };
     }
 
