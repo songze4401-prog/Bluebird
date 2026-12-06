@@ -170,11 +170,21 @@ export interface V9ChatSource {
    * 发送消息。clientMessageId 是发送那一刻生成的幂等键；重试必须复用原值。
    * 老数据源不接收该参数时，服务端按无幂等键处理，行为不变。
    *
+   * videoContext 是随消息视频的画面分析摘要：服务端以独立 user 消息块注入
+   * 本次请求，不落盘、不进标题；老数据源可忽略该参数。空文本 + videoContext
+   * 的纯视频消息服务端放行。
+   *
    * DEFERRED(F2b-请求级模型)：providerId / modelId 目前刻意不传，所有请求走
    * 服务端全局默认。服务端已支持请求级选择，恢复时在本接口加参数即可；
    * 详见 lib/adapters/chat.ts 的同名标记。此能力归档保留，不删除。
    */
-  send(sessionId: string, text: string, imageIds?: string[], clientMessageId?: string): Promise<{
+  send(
+    sessionId: string,
+    text: string,
+    imageIds?: string[],
+    clientMessageId?: string,
+    videoContext?: string
+  ): Promise<{
     id: string;
     text: string;
     /** 服务端是否真正落盘；老数据源缺省，前端按 true 处理。 */

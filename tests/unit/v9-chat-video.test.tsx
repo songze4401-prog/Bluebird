@@ -101,7 +101,7 @@ describe('相册入口', () => {
 });
 
 describe('视频发送与自动分析', () => {
-  it('选视频 → uploadVideo → 发送 → 轮询 done → 摘要气泡', async () => {
+  it('纯视频发送：分析完成后撤占位，摘要走 videoContext 交给模型', async () => {
     const chatSource = makeChatSource({
       uploadVideo: jest.fn().mockResolvedValue('v-1'),
       getVideoJob: jest
@@ -115,25 +115,32 @@ describe('视频发送与自动分析', () => {
         ],
         partial: false,
       }),
+      send: jest.fn().mockResolvedValue({ id: 'm-live-1', text: '好的' }),
     });
     const utils = await wrap(<ChatScreen chatSource={chatSource} />);
 
     await openSheetAndPickVideo(utils);
     await waitFor(() => expect(chatSource.uploadVideo).toHaveBeenCalledWith('file:///tmp/clip.mp4', 'video/mp4', 'clip.mp4'));
 
-    // 视频 chip 已带 jobId 后发送；纯视频发送没有文本，不开 /chat。
+    // 视频 chip 已带 jobId 后发送；分析结束前不调 /chat。
     await fireEvent.press(utils.getByTestId('chat:send-button'));
     await waitFor(() => expect(utils.getByText(/画面分析中/)).toBeTruthy());
     expect(chatSource.send).not.toHaveBeenCalled();
-    expect(utils.getByText('clip.mp4')).toBeTruthy();
 
-    // 推进 5s 触发第一轮轮询：第一轮 analyzing，第二轮 done → 时间线摘要。
+    // 推进 5s 触发第一轮轮询：第一轮 analyzing，第二轮 done。
     await act(async () => { jest.advanceTimersByTime(5_500); });
     await act(async () => { jest.advanceTimersByTime(5_500); });
-    await waitFor(() => expect(utils.getByText(/「clip.mp4」的画面分析/)).toBeTruthy());
-    expect(utils.getByText(/\[00:02-00:08\] 门被推开/)).toBeTruthy();
-    expect(utils.getByText(/\[00:12-00:20\] 人物走进房间/)).toBeTruthy();
+
+    // 分析完成：占位撤掉，摘要不直接展示，作为 videoContext 进 /chat。
+    await waitFor(() => expect(chatSource.send).toHaveBeenCalledTimes(1));
+    const sendCall = (chatSource.send as jest.Mock).mock.calls[0];
+    expect(sendCall[1]).toBe('');
+    expect(sendCall[4]).toContain('门被推开');
+    expect(sendCall[4]).toContain('人物走进房间');
+    await waitFor(() => expect(utils.getByText('好的')).toBeTruthy());
     expect(utils.queryByText(/画面分析中/)).toBeNull();
+    // 原始时间线不再单独展示给用户。
+    expect(utils.queryByText(/\[00:02-00:08\]/)).toBeNull();
     expect(chatSource.getVideoTimeline).toHaveBeenCalledWith('v-1');
   });
 
@@ -161,7 +168,7 @@ describe('视频发送与自动分析', () => {
     expect(chatSource.send).not.toHaveBeenCalled();
   });
 
-  it('带文字的视频：先等画面分析完成，再把文字连同分析结果交给模型', async () => {
+  it('带文字的视频：先等画面分析完成，文字与摘要经 videoContext 一起交给模型', async () => {
     const chatSource = makeChatSource({
       uploadVideo: jest.fn().mockResolvedValue('v-3'),
       getVideoJob: jest.fn().mockResolvedValue({ id: 'v-3', status: 'done', error: null }),
@@ -183,11 +190,13 @@ describe('视频发送与自动分析', () => {
     await act(async () => { jest.advanceTimersByTime(5_500); });
 
     await waitFor(() => expect(chatSource.send).toHaveBeenCalledTimes(1));
-    const sentText = (chatSource.send as jest.Mock).mock.calls[0][1] as string;
-    expect(sentText).toContain('测试');
-    expect(sentText).toContain('[视频画面分析 · clip.mp4]');
-    expect(sentText).toContain('门被推开');
+    const sendCall = (chatSource.send as jest.Mock).mock.calls[0];
+    // 用户消息文本保持原文，内部摘要走独立参数——用户气泡与会话标题不泄露附文。
+    expect(sendCall[1]).toBe('测试');
+    expect(sendCall[4]).toContain('门被推开');
+    expect(sendCall[4]).not.toContain('[视频画面分析');
     await waitFor(() => expect(utils.getByText('基于视频的回答')).toBeTruthy());
+    expect(utils.queryByText(/\[00:02-00:08\]/)).toBeNull();
   });
 });
 

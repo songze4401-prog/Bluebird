@@ -249,22 +249,24 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     imageIds: string[];
     clientMessageId: string;
     stickerId?: string;
+    /** 随消息视频的画面分析摘要；服务端注入本次请求，不落盘、不进气泡。 */
+    videoContext?: string;
   }) {
     if (!chatSource) return;
-    const { messageId, text, imageIds, clientMessageId, stickerId } = options;
+    const { messageId, text, imageIds, clientMessageId, stickerId, videoContext } = options;
     setSending(true);
     setTyping(true);
     setMessages((previous) =>
       previous.map((message) =>
         message.id === messageId
-          ? { ...message, failed: false, clientMessageId, attachmentIds: imageIds }
+          ? { ...message, failed: false, clientMessageId, attachmentIds: imageIds, videoContext }
           : message
       )
     );
-    // 表情包走 /chat 的 stickerIds；普通图片走 attachmentIds。
+    // 表情包走 /chat 的 stickerIds；普通图片走 attachmentIds；视频分析走 videoContext。
     const sendPromise = stickerId && chatSource.sendSticker
       ? chatSource.sendSticker(sessionIdRef.current, stickerId, clientMessageId)
-      : chatSource.send(sessionIdRef.current, text, imageIds, clientMessageId);
+      : chatSource.send(sessionIdRef.current, text, imageIds, clientMessageId, videoContext);
     sendPromise
       .then((reply) => {
         setTyping(false);
@@ -316,6 +318,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   }
 
   // 用同一个幂等键重发；服务端命中缓存时返回第一次的回复，不会产生第二条。
+  // videoContext 只在本地内存里，重试时随消息原样重发，保证模型仍能看到分析。
   function retryMessage(message: V9ChatMessage) {
     if (!chatSource || sending || !message.clientMessageId) return;
     performSend({
@@ -323,6 +326,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       text: message.text,
       imageIds: message.attachmentIds ?? [],
       clientMessageId: message.clientMessageId,
+      videoContext: message.videoContext,
     });
   }
 
@@ -424,26 +428,37 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
         }
         return;
       }
-      // 有视频：文字先扣住，等画面分析结束后再交给模型（解析完再回），
-      // 并把分析结果附在消息文本里，让模型围绕视频内容回复而不是空泛寒暄。
-      // 注：重试时 retryMessage 用本地 message.text（原始文字），不会带这段附文。
+      // 有视频：文字先扣住，等画面分析结束后再交给模型（解析完再回）。
+      // 分析摘要走 videoContext 由服务端注入本次请求——不落盘、不进标题、
+      // 不出现在用户气泡里；失败时按失败原因决定是否仍发文字。
+      // 注：切会话后不再发送，避免结果串到别的会话。
+      const sessionAtSend = sessionIdRef.current;
       let remaining = videoJobs.length;
-      const results: string[] = [];
-      const finishOne = (resultText: string, name: string) => {
-        results.push(`[视频画面分析 · ${name}]\n${resultText}`);
+      const summaries: string[] = [];
+      const finishOne = (
+        result: { ok: boolean; summary?: string },
+        name: string
+      ) => {
         remaining -= 1;
-        if (remaining === 0 && text) {
-          performSend({
-            messageId: userId,
-            text: `${text}\n\n${results.join('\n\n')}`,
-            imageIds,
-            clientMessageId,
-          });
+        if (result.ok && result.summary) {
+          summaries.push(`【${name}】\n${result.summary}`);
         }
+        if (remaining > 0) return;
+        if (sessionIdRef.current !== sessionAtSend) return;
+        const videoContext = summaries.length ? summaries.join('\n\n') : undefined;
+        // 纯视频分析失败（无文字、无摘要）没有可发的内容，失败气泡已示。
+        if (!text && !videoContext) return;
+        performSend({
+          messageId: userId,
+          text,
+          imageIds,
+          clientMessageId,
+          videoContext,
+        });
       };
       for (const attachment of videoJobs) {
-        runVideoAnalysis(attachment.uploadJobId, attachment.name, (resultText) => {
-          finishOne(resultText, attachment.name);
+        runVideoAnalysis(attachment.uploadJobId, attachment.name, (result) => {
+          finishOne(result, attachment.name);
         });
       }
       return;
@@ -589,13 +604,17 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   }
 
   /**
-   * 视频画面分析：轮询 /video/jobs/:id 到终态，完成后把时间线摘要作为
-   * assistant 气泡注入当前会话。不占用 sending 锁——用户在分析期间可以继续聊天。
-   * 切会话后不再注入气泡（只 toast 提示完成），避免把结果写进别的会话。
-   * onFinished 在终态（成功摘要 / 失败文案 / 超时）时回调，供「文字等分析结束
-   * 后再交给模型」的时序使用。
+   * 视频画面分析：轮询 /video/jobs/:id 到终态。
+   * 原始时间线不给用户看（内部上下文）：成功时撤掉「分析中」占位，把摘要
+   * 通过 onFinished 交给调用方；失败/超时时占位换成失败气泡。
+   * 不占用 sending 锁——用户在分析期间可以继续聊天。
+   * 切会话后不再更新任何气泡，避免把结果写进别的会话。
    */
-  function runVideoAnalysis(jobId: string, name: string, onFinished?: (resultText: string) => void) {
+  function runVideoAnalysis(
+    jobId: string,
+    name: string,
+    onFinished: (result: { ok: boolean; summary?: string }) => void
+  ) {
     if (!chatSource?.getVideoJob) return;
     const assistantId = nextId('m-assistant');
     const sessionId = sessionIdRef.current;
@@ -606,33 +625,37 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       videoTimers.current.forEach(clearTimeout);
       videoTimers.current = [];
     };
-    const inject = (text: string) => {
-      if (sessionIdRef.current !== sessionId) {
-        showToast('视频分析已完成');
-      } else {
-        setMessages((previous) => previous.map((message) => message.id === assistantId ? { ...message, text } : message));
-        requestAnimationFrame(() => scrollToBottom());
-      }
-      onFinished?.(text);
+    const clearPlaceholder = () => {
+      if (sessionIdRef.current !== sessionId) return;
+      setMessages((previous) => previous.filter((message) => message.id !== assistantId));
+    };
+    const showFailure = (text: string) => {
+      if (sessionIdRef.current !== sessionId) return;
+      setMessages((previous) =>
+        previous.map((message) => message.id === assistantId ? { ...message, text } : message)
+      );
+      requestAnimationFrame(() => scrollToBottom());
     };
     setMessages((previous) => [
       ...previous,
       { id: assistantId, role: 'assistant', text: `「${name}」的画面分析中…`, time: v9Timestamp() },
     ]);
     scrollToBottom();
-    const stop = (text: string) => {
+    const stop = (failureText: string) => {
       clearTimers();
-      inject(text);
+      showFailure(failureText);
+      onFinished({ ok: false });
     };
     const poll = () => {
       chatSource.getVideoJob!(jobId).then((job) => {
         if (job.status === 'done') {
           chatSource.getVideoTimeline!(jobId).then(({ timeline, partial }) => {
-            inject(formatVideoSummary(name, timeline, partial));
+            clearTimers();
+            clearPlaceholder();
+            onFinished({ ok: true, summary: formatVideoSummary(name, timeline, partial) });
           }).catch(() => {
             stop('视频时间线读取失败，可稍后重试。');
           });
-          clearTimers();
           return;
         }
         if (job.status === 'failed' || job.status === 'cancelled') {

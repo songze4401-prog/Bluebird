@@ -41,6 +41,11 @@ export interface V9ChatMessage {
   attachmentIds?: string[];
   /** 随消息发送的视频；只有本地文件名与时长，画面分析结果由视频模块另行回复。 */
   videos?: { name: string; durationMs?: number }[];
+  /**
+   * 本次请求附带视频的画面分析摘要；只存在于本机内存，供重试时原样重发，
+   * 不渲染进气泡、不随历史回读出现。
+   */
+  videoContext?: string;
   /** 服务端未确认这条消息；界面显示「重试」。 */
   failed?: boolean;
 }

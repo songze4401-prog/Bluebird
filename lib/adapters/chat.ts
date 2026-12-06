@@ -218,7 +218,13 @@ export function createChatSource(): V9ChatSource | undefined {
       const response = await apiFetch(API_PATHS.videoJobTimeline(jobId), { timeoutMs: 15_000 });
       return toVideoTimelineEvents(await response.json());
     },
-    async send(sessionId: string, text: string, imageIds?: string[], clientMessageId?: string) {
+    async send(
+      sessionId: string,
+      text: string,
+      imageIds?: string[],
+      clientMessageId?: string,
+      videoContext?: string
+    ) {
       // DEFERRED(F2b-请求级模型, 2026-12-05)：这里刻意不传 providerId / modelId。
       // 服务端 /chat 已支持请求级模型（见 server/index.js 的 requestedProviderId /
       // requestedModelId：请求级优先、缺省回退全局默认、非法明确报错、不写回默认），
@@ -234,6 +240,8 @@ export function createChatSource(): V9ChatSource | undefined {
           ...(imageIds && imageIds.length ? { attachmentIds: imageIds } : {}),
           // 幂等键：重试时复用同一个值，服务端据此返回首次响应而不是再生成一次。
           ...(clientMessageId ? { clientMessageId } : {}),
+          // 视频画面分析摘要：服务端以独立 user 消息块注入本次请求，不落盘。
+          ...(videoContext ? { videoContext } : {}),
         }),
         // 与服务端 Agent 预算对齐（默认 90s、上限 120s）。
         timeoutMs: TIMEOUTS.chat,
