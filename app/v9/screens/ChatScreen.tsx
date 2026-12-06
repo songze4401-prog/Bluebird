@@ -413,14 +413,38 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       setAttachments([]);
       setOverlay(null);
       scrollToBottom();
-      if (text) {
-        performSend({ messageId: userId, text, imageIds, clientMessageId });
-      }
-      // 纯视频发送没有文本时不开 /chat；每个视频任务独立轮询并回复摘要。
-      for (const attachment of videoAttachments) {
-        if (attachment.uploadJobId) {
-          runVideoAnalysis(attachment.uploadJobId, attachment.name);
+      const videoJobs = videoAttachments.filter(
+        (attachment): attachment is V9ChatAttachment & { uploadJobId: string } =>
+          attachment.type === 'video' && !!attachment.uploadJobId
+      );
+      // 没有视频时维持原路径：文字立即交给模型。
+      if (videoJobs.length === 0) {
+        if (text) {
+          performSend({ messageId: userId, text, imageIds, clientMessageId });
         }
+        return;
+      }
+      // 有视频：文字先扣住，等画面分析结束后再交给模型（解析完再回），
+      // 并把分析结果附在消息文本里，让模型围绕视频内容回复而不是空泛寒暄。
+      // 注：重试时 retryMessage 用本地 message.text（原始文字），不会带这段附文。
+      let remaining = videoJobs.length;
+      const results: string[] = [];
+      const finishOne = (resultText: string, name: string) => {
+        results.push(`[视频画面分析 · ${name}]\n${resultText}`);
+        remaining -= 1;
+        if (remaining === 0 && text) {
+          performSend({
+            messageId: userId,
+            text: `${text}\n\n${results.join('\n\n')}`,
+            imageIds,
+            clientMessageId,
+          });
+        }
+      };
+      for (const attachment of videoJobs) {
+        runVideoAnalysis(attachment.uploadJobId, attachment.name, (resultText) => {
+          finishOne(resultText, attachment.name);
+        });
       }
       return;
     }
@@ -568,8 +592,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
    * 视频画面分析：轮询 /video/jobs/:id 到终态，完成后把时间线摘要作为
    * assistant 气泡注入当前会话。不占用 sending 锁——用户在分析期间可以继续聊天。
    * 切会话后不再注入气泡（只 toast 提示完成），避免把结果写进别的会话。
+   * onFinished 在终态（成功摘要 / 失败文案 / 超时）时回调，供「文字等分析结束
+   * 后再交给模型」的时序使用。
    */
-  function runVideoAnalysis(jobId: string, name: string) {
+  function runVideoAnalysis(jobId: string, name: string, onFinished?: (resultText: string) => void) {
     if (!chatSource?.getVideoJob) return;
     const assistantId = nextId('m-assistant');
     const sessionId = sessionIdRef.current;
@@ -583,10 +609,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     const inject = (text: string) => {
       if (sessionIdRef.current !== sessionId) {
         showToast('视频分析已完成');
-        return;
+      } else {
+        setMessages((previous) => previous.map((message) => message.id === assistantId ? { ...message, text } : message));
+        requestAnimationFrame(() => scrollToBottom());
       }
-      setMessages((previous) => previous.map((message) => message.id === assistantId ? { ...message, text } : message));
-      requestAnimationFrame(() => scrollToBottom());
+      onFinished?.(text);
     };
     setMessages((previous) => [
       ...previous,

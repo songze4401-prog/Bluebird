@@ -157,6 +157,37 @@ describe('视频发送与自动分析', () => {
     await waitFor(() => expect(utils.getByText('视频分析失败：服务器缺少 ffmpeg，无法解析视频画面。')).toBeTruthy());
     // 失败路径不取时间线（该数据源未提供 getVideoTimeline 也不得崩溃）。
     expect((chatSource.getVideoTimeline as jest.Mock | undefined)?.mock?.calls?.length ?? 0).toBe(0);
+    // 纯视频失败没有文字，不该把消息交给 /chat。
+    expect(chatSource.send).not.toHaveBeenCalled();
+  });
+
+  it('带文字的视频：先等画面分析完成，再把文字连同分析结果交给模型', async () => {
+    const chatSource = makeChatSource({
+      uploadVideo: jest.fn().mockResolvedValue('v-3'),
+      getVideoJob: jest.fn().mockResolvedValue({ id: 'v-3', status: 'done', error: null }),
+      getVideoTimeline: jest.fn().mockResolvedValue({
+        timeline: [{ start: 2, end: 8, text: '门被推开' }],
+        partial: false,
+      }),
+      send: jest.fn().mockResolvedValue({ id: 'm-live-3', text: '基于视频的回答' }),
+    });
+    const utils = await wrap(<ChatScreen chatSource={chatSource} />);
+
+    await openSheetAndPickVideo(utils);
+    await waitFor(() => expect(chatSource.uploadVideo).toHaveBeenCalled());
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '测试');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+
+    // 分析结束前不调 /chat（不再出现「先回复、后解析」的分离时序）。
+    expect(chatSource.send).not.toHaveBeenCalled();
+    await act(async () => { jest.advanceTimersByTime(5_500); });
+
+    await waitFor(() => expect(chatSource.send).toHaveBeenCalledTimes(1));
+    const sentText = (chatSource.send as jest.Mock).mock.calls[0][1] as string;
+    expect(sentText).toContain('测试');
+    expect(sentText).toContain('[视频画面分析 · clip.mp4]');
+    expect(sentText).toContain('门被推开');
+    await waitFor(() => expect(utils.getByText('基于视频的回答')).toBeTruthy());
   });
 });
 

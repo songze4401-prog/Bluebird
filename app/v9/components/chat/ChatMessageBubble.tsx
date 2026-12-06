@@ -62,17 +62,19 @@ export function ChatMessageBubble({
         <View
           key={`${message.id}-video-${index}`}
           testID={`chat:sent-video:${message.id}:${index}`}
-          style={[styles.sentVideo, { backgroundColor: colors.surface, borderColor: colors.line }]}
+          style={[styles.sentVideo, { backgroundColor: colors.soft }]}
         >
-          <V9Icon name="file" size={16} strokeWidth={1.8} color={colors.ink} />
-          <Text numberOfLines={1} style={[styles.sentVideoName, { color: colors.ink }]}>
-            {video.name}
-          </Text>
-          {typeof video.durationMs === 'number' && video.durationMs > 0 && (
-            <Text style={[styles.sentVideoDuration, { color: colors.sec }]}>
-              {formatTimecode(video.durationMs / 1000)}
+          <V9Icon name="file" size={30} strokeWidth={1.7} color={colors.ink} />
+          <View style={styles.sentVideoMeta}>
+            <Text numberOfLines={1} style={[styles.sentVideoName, { color: colors.ink }]}>
+              {video.name}
             </Text>
-          )}
+            {typeof video.durationMs === 'number' && video.durationMs > 0 && (
+              <Text style={[styles.sentVideoDuration, { color: colors.sec }]}>
+                {formatTimecode(video.durationMs / 1000)}
+              </Text>
+            )}
+          </View>
         </View>
       ))}
       {voiceAudioSource && !message.voice?.muted && (
@@ -188,18 +190,29 @@ const styles = StyleSheet.create({
     height: '100%',
   },
   sentVideo: {
-    maxWidth: '100%',
-    alignSelf: 'flex-start',
+    width: 188,
+    height: 106,
+    overflow: 'hidden' as const,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    justifyContent: 'center',
+    gap: 10,
     paddingHorizontal: 10,
-    paddingVertical: 8,
-    borderWidth: 1,
-    borderRadius: 12,
+    // 与 sentImage 同一套圆角与阴影，视觉上和图片消息同规格。
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 4,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    shadowOpacity: 0.18,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 10,
+  },
+  sentVideoMeta: {
+    flexShrink: 1,
+    gap: 2,
   },
   sentVideoName: {
-    flexShrink: 1,
     fontSize: 12,
     fontWeight: '600',
   },
