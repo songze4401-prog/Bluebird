@@ -304,3 +304,53 @@ test('A-02 expectedVersion 过期被拒：原记录内容/版本/状态不变，
   assert.strictEqual(replayed.content.text, '过期测试第一版');
   assert.strictEqual(replayed.status, 'superseded');
 });
+
+test('P4-5b：无索引正文文件被孤儿扫描回收', () => {
+  const contentsDir = path.join(TMP, 'agents', 'artifact-contents');
+  fs.mkdirSync(contentsDir, { recursive: true });
+  const orphan = path.join(contentsDir, 'p4-5-orphan.json');
+  fs.writeFileSync(orphan, '{}');
+  const result = artifactStore.sweepOrphanContents();
+  assert.ok(result.removed >= 1);
+  assert.strictEqual(fs.existsSync(orphan), false);
+});
+
+test('P4-5c：审计批量写一次落多条', () => {
+  const before = JSON.parse(fs.readFileSync(artifactStore.AUDIT_FILE, 'utf8')).entries.length;
+  const written = artifactStore.appendAuditBatch([
+    { action: 'p4_batch_a', artifactId: 'batch-a' },
+    { action: 'p4_batch_b', artifactId: 'batch-b' },
+  ]);
+  assert.strictEqual(written, 2);
+  const after = JSON.parse(fs.readFileSync(artifactStore.AUDIT_FILE, 'utf8')).entries;
+  assert.strictEqual(after.length, before + 2);
+  assert.strictEqual(after[after.length - 2].action, 'p4_batch_a');
+  assert.strictEqual(after[after.length - 1].action, 'p4_batch_b');
+});
+
+test('P4-5a：无可回收孤儿时产物数量硬上限拒绝写入', () => {
+  const artifacts = {};
+  const createdAt = new Date().toISOString();
+  for (let i = 0; i < artifactStore.ARTIFACT_MAX + 1; i += 1) {
+    const id = `p4-limit-${i}`;
+    artifacts[id] = {
+      id,
+      kind: 'message',
+      version: 1,
+      status: 'active',
+      commit: 'committed',
+      refs: [],
+      createdAt,
+    };
+  }
+  fs.mkdirSync(path.dirname(artifactStore.ARTIFACTS_FILE), { recursive: true });
+  fs.writeFileSync(
+    artifactStore.ARTIFACTS_FILE,
+    JSON.stringify({ version: 1, artifacts })
+  );
+  artifactStore.reloadArtifactsCacheForTests();
+  assert.throws(
+    () => artifactStore.persist({ kind: 'message', content: 'x', taskId: null }),
+    error => error && error.code === 'agent_artifact_limit'
+  );
+});

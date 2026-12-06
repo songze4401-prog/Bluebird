@@ -419,3 +419,25 @@ test('P1-9：saveOutbox 抛错时依赖结算继续处理其余任务', () => {
     assert.strictEqual(tasks.getTask(taskId).status, 'failed');
   }
 });
+
+test('P4-3：retrying 任务在依赖取消后收敛为 failed', () => {
+  resetStore();
+  const a = makeTask('依赖方 A');
+  const b = makeTask('被依赖 B');
+  const raw = tasks.rawTasksById();
+  raw[a.taskId].dependsOn = [b.taskId];
+
+  toRunning(a);
+  tasks.setRetry(a.taskId, { errorCode: 'model_timeout' });
+  assert.strictEqual(tasks.getTask(a.taskId).status, 'retrying');
+
+  tasks.transitionTask(b.taskId, { to: 'cancelled' });
+  const settled = tasks.settleDependencies();
+  const entry = settled.find(item => item.taskId === a.taskId);
+  assert.ok(entry, 'retrying 的依赖失败必须被结算');
+  assert.strictEqual(entry.errorCode, 'dependency_cancelled');
+  const after = tasks.getTask(a.taskId);
+  assert.strictEqual(after.status, 'failed');
+  assert.strictEqual(after.errorCode, 'dependency_cancelled');
+  assert.match(after.result.summary, /重试中的任务/);
+});

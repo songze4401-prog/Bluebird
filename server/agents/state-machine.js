@@ -39,7 +39,15 @@ const TRANSITIONS = Object.freeze({
   // 审批出口：批准后先回 running 再执行；timed_out/recovery 只由资源期限耗尽写入。
   waiting_approval: Object.freeze(['running', 'timed_out', 'cancelled', 'recovery']),
   // 重试出口：退避到期直接启动下一次 attempt（不经 queued）；等待期可取消/超时。
-  retrying: Object.freeze(['running', 'cancelled', 'timed_out']),
+  // P4-1：迁 running 之前若 fencing/创建会话等步骤抛错，catch 会按失败分类
+  // 尝试 failed/recovery；没有这两条边就会抛 invalid_transition 并无限重试。
+  retrying: Object.freeze([
+    'running',
+    'cancelled',
+    'timed_out',
+    'failed',
+    'recovery',
+  ]),
   completed: Object.freeze([]),
   failed: Object.freeze([]),
   cancelled: Object.freeze([]),
