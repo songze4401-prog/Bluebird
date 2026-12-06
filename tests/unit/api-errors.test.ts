@@ -11,6 +11,7 @@ import {
   isAbortError,
   isApiError,
 } from '../../lib/api/errors';
+import { ApiError as V9ApiError } from '../../app/v9/backend/errors';
 
 describe('ApiError 基础形状', () => {
   it('默认 status=0、code=null，且是 Error 实例（可被 throw/catch）', () => {
@@ -161,5 +162,70 @@ describe('isAbortError', () => {
     expect(isAbortError(new Error('x'))).toBe(false);
     expect(isAbortError('AbortError')).toBe(false);
     expect(isAbortError(undefined)).toBe(false);
+  });
+});
+
+describe('apiFetch 非 2xx 收口', () => {
+  const originalFetch = global.fetch;
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('chat 超时预算覆盖服务端最坏路径', () => {
+    const { TIMEOUTS } = require('../../lib/api/client');
+    expect(TIMEOUTS.chat).toBeGreaterThanOrEqual(200_000);
+    expect(TIMEOUTS.stream).toBeGreaterThanOrEqual(200_000);
+  });
+
+  it('401/429 抛 ApiError 并保留 status / code', async () => {
+    const { apiFetch } = require('../../lib/api/client');
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 429,
+      json: async () => ({ error: '请求太频繁', code: 'rate_limit' }),
+    }) as unknown as typeof fetch;
+
+    await expect(apiFetch('/anything')).rejects.toMatchObject({
+      name: 'ApiError',
+      status: 429,
+      code: 'rate_limit',
+      message: '请求太频繁',
+    });
+  });
+
+  it('allowErrorStatus 时把非 2xx 交回调用方', async () => {
+    const { apiFetch } = require('../../lib/api/client');
+    global.fetch = jest.fn().mockResolvedValue({
+      ok: false,
+      status: 401,
+      json: async () => ({ error: '未授权' }),
+    }) as unknown as typeof fetch;
+
+    const response = await apiFetch('/probe', { allowErrorStatus: true });
+    expect(response.status).toBe(401);
+  });
+});
+
+describe('v9 错误合同镜像', () => {
+  it('动作提示与 lib/api/errors 保持一致', () => {
+    const codes = [
+      'auth',
+      'not_configured',
+      'provider_not_found',
+      'provider_disabled',
+      'model_not_found',
+      'model_disabled',
+      'empty_response',
+      'invalid_message',
+      'capability',
+      'rate_limit',
+      'endpoint_missing',
+    ];
+    for (const code of codes) {
+      expect(new V9ApiError('x', { code }).actionHint).toBe(
+        new ApiError('x', { code }).actionHint
+      );
+    }
   });
 });

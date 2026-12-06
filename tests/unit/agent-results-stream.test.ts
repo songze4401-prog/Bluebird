@@ -80,3 +80,55 @@ describe('主控结果 SSE 连接分类', () => {
     await expect(aborted).resolves.toEqual({ kind: 'closed' });
   });
 });
+
+describe('v9 任务页订阅（P3-5 / P3-6）', () => {
+  const originalXHR = (global as { XMLHttpRequest?: unknown }).XMLHttpRequest;
+  const { subscribeAgentResults: subscribeV9 } = require('../../lib/adapters/tasks');
+
+  beforeEach(() => {
+    FakeXHR.instances = [];
+    (global as { XMLHttpRequest?: unknown }).XMLHttpRequest = FakeXHR;
+    jest.useFakeTimers();
+  });
+
+  afterEach(() => {
+    jest.clearAllTimers();
+    jest.useRealTimers();
+    (global as { XMLHttpRequest?: unknown }).XMLHttpRequest = originalXHR;
+  });
+
+  it('401 只建立一次连接就停止，不无限重连', async () => {
+    const done = subscribeV9('sess-A', jest.fn(), new AbortController().signal);
+    await Promise.resolve();
+    const xhr = FakeXHR.instances[0];
+    xhr.status = 401;
+    xhr.responseText = JSON.stringify({ error: 'Unauthorized' });
+    xhr.onload?.();
+    await done;
+    expect(FakeXHR.instances).toHaveLength(1);
+  });
+
+  it('每次重连前重新解析 sessionId', async () => {
+    const resolveSessionId = jest
+      .fn()
+      .mockResolvedValueOnce('sess-A')
+      .mockResolvedValueOnce('sess-B');
+    const done = subscribeV9(resolveSessionId, jest.fn(), new AbortController().signal);
+    await Promise.resolve();
+
+    const first = FakeXHR.instances[0];
+    first.status = 500;
+    first.onload?.();
+    await Promise.resolve();
+    await jest.advanceTimersByTimeAsync(1000);
+    await Promise.resolve();
+
+    const second = FakeXHR.instances[1];
+    second.status = 401;
+    second.onload?.();
+    await done;
+
+    expect(resolveSessionId).toHaveBeenCalledTimes(2);
+    expect(FakeXHR.instances).toHaveLength(2);
+  });
+});

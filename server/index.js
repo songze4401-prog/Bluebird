@@ -135,6 +135,16 @@ app.use(rateLimit());
 app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return next();
   if (req.method === 'GET' && req.path === '/') return next();
+  // P3-10：<Image> 不能带 Header；实测无鉴权读表情包图片为 401。
+  // 只在这一条只读图片路径把 query token 转成 Bearer，其他路径口径不变。
+  if (
+    req.method === 'GET' &&
+    /^\/sticker-repo\/[^/]+\/image$/.test(req.path) &&
+    typeof req.query.token === 'string' &&
+    tokenMatches(req.query.token, process.env.BLUEBIRD_API_TOKEN)
+  ) {
+    req.headers.authorization = `Bearer ${req.query.token}`;
+  }
   return requireAuth(req, res, next);
 });
 

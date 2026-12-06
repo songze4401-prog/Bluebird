@@ -25,6 +25,7 @@ import {
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
 import type { V9HistorySource, V9ChatSource, V9VoiceSource, V9Sticker } from '../backend/types';
+import { errorMessageWithHint, isApiError } from '../backend/errors';
 
 type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-preview' | null;
 
@@ -263,17 +264,26 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     sendPromise
       .then((reply) => {
         setTyping(false);
+        // P3-4：服务端已落盘的分段气泡逐条渲染；老服务端没有 replies 时
+        // 仍走单气泡，发送后与刷新后的气泡数量保持一致。
+        const time = v9Timestamp();
+        const segments = reply.replies && reply.replies.length
+          ? reply.replies
+          : [{ id: reply.id, text: reply.text }];
+        const bubbles = segments.map((segment, index) => ({
+          id: segment.id || `${reply.id}-${index}`,
+          role: 'assistant' as const,
+          text: segment.text,
+          time,
+          ...(index === segments.length - 1 && reply.voice
+            ? { voice: { path: reply.voice.url } }
+            : {}),
+        }));
         setMessages((previous) => [
           ...previous.map((message) =>
             message.id === messageId ? { ...message, failed: false } : message
           ),
-          {
-            id: reply.id,
-            role: 'assistant',
-            text: reply.text,
-            time: v9Timestamp(),
-            ...(reply.voice ? { voice: { path: reply.voice.url } } : {}),
-          },
+          ...bubbles,
         ]);
         setSending(false);
         // 服务端明确 persisted:false 说明回复没写进历史：气泡先显示，
@@ -284,7 +294,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
         // 真实 API 返回晚于布局，等下一帧再滚到底，避免最后一条被输入区遮住。
         requestAnimationFrame(() => scrollToBottom());
       })
-      .catch(() => {
+      .catch((error: unknown) => {
         setTyping(false);
         setSending(false);
         setMessages((previous) =>
@@ -292,7 +302,12 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
             message.id === messageId ? { ...message, failed: true, clientMessageId } : message
           )
         );
-        showToast('发送失败，点消息下方的「重试」再试一次');
+        // P3-2：有 code 的服务端错误给可执行提示；网络错误保持原固定文案。
+        showToast(
+          isApiError(error)
+            ? errorMessageWithHint(error)
+            : '发送失败，点消息下方的「重试」再试一次'
+        );
       });
   }
 

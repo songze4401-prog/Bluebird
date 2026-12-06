@@ -114,6 +114,8 @@ export function createModelSource(): V9ModelSource | undefined {
         method: 'POST',
         body: JSON.stringify({}),
         timeoutMs: 30_000,
+        // 连接测试刻意把 401 当 false，不让全局 ApiError 中断
+        allowErrorStatus: true,
       });
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) return false;

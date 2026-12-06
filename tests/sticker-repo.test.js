@@ -527,6 +527,17 @@ async function main() {
     `status=${imageNoAuth.status}`
   );
 
+  // P3-10：实测 401 后，只为 <Image> 无法带 Header 的只读图片路径开放 query token。
+  const imageQueryToken = await req(
+    `/sticker-repo/${LEGACY_ID}/image?token=${encodeURIComponent(TOKEN)}`,
+    { token: null }
+  );
+  check(
+    'P3-10 无 Header 但带 query token 可读图',
+    imageQueryToken.status === 200 && imageQueryToken.buf.equals(PNG_BUF),
+    `status=${imageQueryToken.status}`
+  );
+
   // ================= E. PATCH =================
   ORIG_LOG('\nE. PATCH /sticker-repo/:id');
 

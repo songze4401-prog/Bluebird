@@ -79,7 +79,9 @@ function createAgentRouter({ requireAuth, auditAction = null } = {}) {
   router.get('/agent-results/stream', (req, res) => {
     const sessionId =
       typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
-    if (!sessionId || !mainSessions.getSession(sessionId)) {
+    // P3-9：与 /sessions 路由同口径，拒绝跨用户订阅结果流（单用户产品下
+    // 不可利用，属一致性修复）；不改变 404 响应形状。
+    if (!sessionId || !mainSessions.getSessionForUser(sessionId, resolveUserId(req))) {
       res.status(404).json({ error: '会话不存在', code: 'session_missing' });
       return;
     }

@@ -4,6 +4,7 @@
 // （健康度审计 R3b：自 index.js 迁出的路由族，工厂注入共享依赖，
 //  调用点零行为变化——路径全为精确匹配，挂载顺序不敏感。）
 const express = require('express');
+const crypto = require('crypto');
 const {
   UploadError,
   saveImage,
@@ -26,6 +27,27 @@ const {
 } = require('../sticker-repo');
 const { getMemoryClient } = require('../model-adapter');
 const { getAllMessages } = require('../sessions');
+
+// P3-10：React Native 的 <Image source={{uri}}> 不能带自定义 Header，
+// 实测未带 Authorization 访问 /sticker-repo/:id/image 返回 401。
+// 只在这一条图片读取路径允许把同一个 token 放到 query，转发给统一鉴权，
+// 其他接口仍只认 Bearer Header。
+function imageQueryAuth(requireAuth) {
+  return (req, res, next) => {
+  const expected = process.env.BLUEBIRD_API_TOKEN;
+  const token = typeof req.query.token === 'string' ? req.query.token : '';
+  if (expected && token.length === expected.length) {
+    try {
+      if (crypto.timingSafeEqual(Buffer.from(token), Buffer.from(expected))) {
+        req.headers.authorization = `Bearer ${token}`;
+      }
+    } catch (_) {
+      /* 比较失败交给统一鉴权返回 401 */
+    }
+  }
+  return requireAuth(req, res, next);
+  };
+}
 
 function createUploadsRouter(deps) {
   const {
@@ -214,7 +236,7 @@ router.get('/sticker-repo/:id', requireAuth, (req, res) => {
 
 // 图片读取。物理删除后记录与文件俱失，统一 410：前端据此显示占位，
 // 不把"已删除"和"不存在"混为一谈（404）——对聊天历史来说都是失效。
-router.get('/sticker-repo/:id/image', requireAuth, (req, res) => {
+router.get('/sticker-repo/:id/image', imageQueryAuth(requireAuth), (req, res) => {
   const id = String(req.params.id || '');
   const entry = getSticker(id);
 
