@@ -51,7 +51,7 @@ npx expo start             # Metro :8081
 ## Quality gates
 
 ```bash
-npm test                    # backend: auto-discovers tests/*.test.js (153 files / 2911 checks)
+npm test                    # backend: auto-discovers tests/*.test.js (168 files / 3034 checks)
 npm run test:unit -- --ci   # frontend: 32 suites / 474 cases
 npx tsc --noEmit            # TypeScript
 npm run lint                # Expo ESLint
@@ -97,6 +97,7 @@ CI (`.github/workflows/ci.yml`) runs TypeScript, lint, the fixed evaluations, an
 - `docs/archive/handover-2026-11-03.md` — handover snapshot: current baseline, what P1–P6 actually proves, unverified/blocked items with evidence, hard constraints, and the acceptance command chain.
 - `docs/persona-custom-prompt.md` — the user-authored persona text: field contract, priority order, untrusted-text handling, and validation error codes.
 - `docs/unified-retrieval.md` — unified semantic retrieval/knowledge index: contracts, source connectors, hybrid pipeline, API, limits, verified/blocked capabilities.
+- `docs/video-analysis.md` — 视频画面分析（P0–P3）：裸流上传与容器白名单、串行任务与取消/恢复、画面时间线与带时间引用的追问、局部高密重采样与原件保留策略、每日配额/镜头采样/统计与运维控制台；明确本版本不含音频与 OCR。
 - `docs/p5-profile-feedback.md` — traceable profile and confirm/deny/correct feedback: derived-view contract, source trace, idempotency, tombstones, API and limits.
 - `docs/p6-ops-visualization.md` — Memory Center profile/timeline/graph, manual governance, audit console and permission checks.
 - `docs/observability.md` — monitoring architecture, event/metric contract, alert rules, retention, privacy, and known gaps.
