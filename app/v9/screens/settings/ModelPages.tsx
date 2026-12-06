@@ -235,7 +235,9 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
       <Text style={styles.sectionLabel}>我的模型</Text>
       <SettingsCard testID="settings:my-models-group">
         {models.map((model, index) => (
-          <View key={model.id} style={[styles.modelWrap, index > 0 && styles.bordered, { borderTopColor: colors.line }]}>
+          // key 必须带 providerId：不同供应商可能各自带同名模型（历史重复
+          // 建供应商的数据尤其如此），单用 model.id 会撞 React key。
+          <View key={`${model.providerId ?? 'local'}/${model.id}`} style={[styles.modelWrap, index > 0 && styles.bordered, { borderTopColor: colors.line }]}>
             <Pressable
               testID={`settings:model-card:${model.id}`}
               accessibilityRole="button"
