@@ -20,6 +20,8 @@ const service = require('../server/memory-service');
 const approvals = require('../server/agents/approvals');
 const permissions = require('../server/agents/permissions');
 const tasks = require('../server/agents/tasks');
+const { ALLOWED_TYPES } = require('../server/memory-ranking');
+const rememberTool = require('../server/tool-memory-remember');
 
 function now() {
   return new Date().toISOString();
@@ -241,5 +243,20 @@ test('审批权限：未知操作与跨 Bot 关联拒绝', () => {
   assert.throws(
     () => permissions.getPermissionProfile('unknown'),
     error => error && error.code === 'agent_not_found'
+  );
+});
+
+test('P5-2：记忆类型白名单只有一个事实源', () => {
+  const types = [...ALLOWED_TYPES];
+  assert.deepEqual(
+    [...rememberTool.definition.parameters.properties.type.enum],
+    types
+  );
+  for (const type of types) {
+    assert.equal(service.validate('update', { id: 'mem-a', type }).ok, true);
+  }
+  assert.equal(
+    service.validate('update', { id: 'mem-a', type: 'not_a_type' }).error,
+    'type_not_allowed'
   );
 });
