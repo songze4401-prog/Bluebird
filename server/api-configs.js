@@ -54,7 +54,10 @@ const MAX_API_KEY_LEN = 200;
 const MAX_MODEL_ID_LEN = 64;
 
 // 模型 ID 字符集：收敛到安全子集，避免注入路径 / 查询串 / 日志混淆
-const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+// 模型 id 允许字母数字 . _ : - / —— 末位放行 `/` 是 OpenRouter / SiliconFlow
+// 类聚合供应商的官方命名习惯（如 deepseek-ai/DeepSeek-V3），不加会被
+// 「模型 id 非法」挡在门外，模型页表现为「添加不了」。
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const PROVIDER_TYPES = Object.freeze(['openai-compatible']);
 
 function builtinProvider() {

@@ -487,6 +487,19 @@ async function main() {
   });
   check('模型 id 含非法字符返回 400', badModelId.status === 400, `status=${badModelId.status}`);
 
+  // 聚合供应商（OpenRouter / SiliconFlow）官方命名带 `/`：必须放行，
+  // 否则模型页表现为「添加不了」。
+  const slashModelId = await req('/model-providers', {
+    method: 'POST',
+    body: {
+      name: 'x',
+      baseUrl: 'https://api.example.com',
+      apiKey: 'k',
+      models: [{ id: 'deepseek-ai/DeepSeek-V3' }],
+    },
+  });
+  check('模型 id 允许 / （聚合供应商命名）', slashModelId.status === 201, `status=${slashModelId.status}`);
+
   const dupModel = await req('/model-providers', {
     method: 'POST',
     body: {

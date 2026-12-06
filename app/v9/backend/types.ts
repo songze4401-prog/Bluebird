@@ -34,6 +34,16 @@ export interface V9ModelSource {
     apiKey: string;
     modelId: string;
   }): Promise<{ providerId: string }>;
+  /**
+   * 编辑已存在的自定义服务商（PATCH /model-providers/:id）。可选：未实现时
+   * 添加页在配置变更时退化为重新 add。apiKey 传 null 表示保留服务端已存密钥。
+   */
+  update?(providerId: string, input: {
+    name?: string;
+    baseUrl?: string;
+    apiKey?: string | null;
+    models?: { id: string; name?: string }[];
+  }): Promise<{ providerId: string }>;
   /** 真实连通性测试；返回是否可用。 */
   test(providerId: string): Promise<boolean>;
   /** 当前默认模型的 providerId/modelId。 */

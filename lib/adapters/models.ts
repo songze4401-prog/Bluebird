@@ -109,6 +109,20 @@ export function createModelSource(): V9ModelSource | undefined {
       if (!id) throw new Error('添加成功但没有返回服务商 id');
       return { providerId: id };
     },
+    async update(providerId, input) {
+      // PATCH 语义：apiKey 为 null/缺省时服务端保留已存密钥（不意外覆盖）。
+      const body: Record<string, unknown> = {};
+      if (input.name !== undefined) body.name = input.name;
+      if (input.baseUrl !== undefined) body.baseUrl = input.baseUrl;
+      if (input.apiKey) body.apiKey = input.apiKey;
+      if (input.models) body.models = input.models;
+      const response = await apiFetch(API_PATHS.modelProvider(providerId), {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+      await assertOk(response, '更新服务商失败');
+      return { providerId };
+    },
     async test(providerId) {
       const response = await apiFetch(API_PATHS.modelProviderTest(providerId), {
         method: 'POST',
