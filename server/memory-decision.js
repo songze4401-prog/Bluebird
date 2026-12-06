@@ -14,9 +14,18 @@ const DEFAULT_RULES = Object.freeze({
 });
 
 const LONG_TERM_TYPES = new Set(['identity', 'preference', 'relationship']);
+// 单一事实源：memory-evidence.js 也复用这份正则。保留「最近|这几天」是
+// 更保守的判定——这两词单独出现时按临时状态处理；但「最近/现在喜欢 X」
+// 是稳定偏好（见 commit a9fbafc），由下面的 isDurablePreference 统一豁免。
 const TEMPORARY_RE =
-  /(今天|今晚|明天|昨天|此刻|现在|目前|这周|本周|这个月|临时|暂时|短期|一次性)/;
+  /(今天|今晚|明天|昨天|此刻|现在|目前|这周|本周|这个月|临时|暂时|短期|一次性|最近|这几天)/;
 const MOOD_RE = /(心情|情绪|有点累|累了|困了|饿了|开心|难过|生气|焦虑|无聊)/;
+const PREFERENCE_RE = /(喜欢|喜爱|爱喝|爱吃|爱用|偏爱|偏好|不喜欢|讨厌)/;
+const SOFT_RECENCY_RE = /最近|现在/g;
+function isDurablePreference(text, type) {
+  if (type !== 'preference' || !PREFERENCE_RE.test(String(text || ''))) return false;
+  return !TEMPORARY_RE.test(String(text || '').replace(SOFT_RECENCY_RE, ''));
+}
 
 const CORRECTION_PROPERTY_RULES = Object.freeze([
   ['residence', /(住在|常住|居住地|搬家|搬到|住(?:在|于))/],
@@ -44,7 +53,9 @@ function isTemporaryCandidate(candidate) {
   if (MOOD_RE.test(candidate.content)) return true;
 
   return (
-    LONG_TERM_TYPES.has(candidate.type) && TEMPORARY_RE.test(candidate.content)
+    LONG_TERM_TYPES.has(candidate.type) &&
+    TEMPORARY_RE.test(candidate.content) &&
+    !isDurablePreference(candidate.content, candidate.type)
   );
 }
 
@@ -180,6 +191,7 @@ module.exports = {
   LONG_TERM_TYPES,
   TEMPORARY_RE,
   MOOD_RE,
+  isDurablePreference,
   isTemporaryCandidate,
   decide,
 };

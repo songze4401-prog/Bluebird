@@ -2509,8 +2509,38 @@ monitoring.initMonitoring();
 // 重启恢复：crash 时停在 accepted/running 的任务重新入队；
 // executing 审批按幂等账本收敛：已成功→收敛为已执行，可能已执行→recovery 等人工核对，
 // 只有账本确认没执行过才判失败；一律不自动重试。
-const approvalRecovery = agentApprovals.recoverInterrupted();
-const agentQueue = agentRuntime.initializeTaskQueue();
+// 恢复失败不得阻止 app.listen：单张表损坏时聊天/记忆/会话仍可用，
+// 失败原因记结构化数据事件 + stderr，由状态接口/日志暴露降级。
+let approvalRecovery = { recovered: 0, overdue: 0 };
+try {
+  approvalRecovery = agentApprovals.recoverInterrupted();
+} catch (error) {
+  logDataEvent({
+    module: 'agents',
+    file: 'approvals.recovery',
+    event: 'startup_recovery_failed',
+    reason: (error && error.code) || 'recovery_error',
+    error,
+    action: 'continuing',
+    extra: { phase: 'approvals', errorName: (error && error.name) || null },
+  });
+  console.error(`[agents] 审批恢复失败，服务继续启动：code=${(error && error.code) || 'recovery_error'}`);
+}
+let agentQueue = { recovered: 0, concurrency: 0 };
+try {
+  agentQueue = agentRuntime.initializeTaskQueue();
+} catch (error) {
+  logDataEvent({
+    module: 'agents',
+    file: 'tasks.recovery',
+    event: 'startup_recovery_failed',
+    reason: (error && error.code) || 'recovery_error',
+    error,
+    action: 'continuing',
+    extra: { phase: 'task_queue', errorName: (error && error.name) || null },
+  });
+  console.error(`[agents] 任务队列恢复失败，服务继续启动：code=${(error && error.code) || 'recovery_error'}`);
+}
 console.log(
   `[agents] task queue concurrency=${agentQueue.concurrency} recovered=${agentQueue.recovered} ` +
     `approvalsInterrupted=${approvalRecovery.recovered} ` +

@@ -9,7 +9,11 @@
  */
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { detectNoReceiptClaim, detectClaimMismatch } = require('../server/claim-guard');
+const {
+  TOOL_GROUPS,
+  detectNoReceiptClaim,
+  detectClaimMismatch,
+} = require('../server/claim-guard');
 
 const userText = '搜一下 2026 年的新闻，写进文件';
 
@@ -55,4 +59,56 @@ test('有成功的 workspace_write 回执时不误报', () => {
   ];
   const verdict = detectClaimMismatch(reply, steps, { userText });
   assert.equal(verdict, null);
+});
+
+test('P0-3：5 个已注册工具都进入 TOOL_GROUPS', () => {
+  for (const name of [
+    'knowledge_search',
+    'web_search',
+    'web_fetch',
+    'load_skill',
+    'get_bot_task_status',
+  ]) {
+    assert.ok(TOOL_GROUPS[name], name);
+  }
+  assert.deepEqual(TOOL_GROUPS.web_search, TOOL_GROUPS.knowledge_search);
+  assert.deepEqual(TOOL_GROUPS.web_fetch, { group: 'search', operation: 'fetch' });
+  assert.deepEqual(TOOL_GROUPS.load_skill, { group: 'skill', operation: 'read' });
+  assert.deepEqual(TOOL_GROUPS.get_bot_task_status, {
+    group: 'task',
+    operation: 'status',
+  });
+});
+
+test('P0-3：声称完成但无回执能被 detectNoReceiptClaim 识别', () => {
+  const cases = [
+    ['我已经搜索过了。', 'search', 'search'],
+    ['网页已抓取。', 'search', 'fetch'],
+    ['技能已读取。', 'skill', 'read'],
+    ['任务状态已查询。', 'task', 'status'],
+  ];
+  for (const [reply, group, operation] of cases) {
+    const verdict = detectNoReceiptClaim(reply, { userText: '' });
+    assert.ok(verdict, reply);
+    assert.equal(verdict.toolGroup, group, reply);
+    assert.equal(verdict.toolOperation, operation, reply);
+  }
+});
+
+test('P0-3：5 个工具的失败回执与完成声明都能对账', () => {
+  const cases = [
+    ['knowledge_search', '我已经搜索过了。'],
+    ['web_search', '我已经搜索过了。'],
+    ['web_fetch', '网页已抓取。'],
+    ['load_skill', '技能已读取。'],
+    ['get_bot_task_status', '任务状态已查询。'],
+  ];
+  for (const [name, reply] of cases) {
+    const verdict = detectClaimMismatch(reply, [{ name, ok: false }], {
+      userText: '',
+    });
+    assert.ok(verdict, name);
+    assert.equal(verdict.aType, 'success_claim', name);
+    assert.deepEqual(verdict.toolNames, [name], name);
+  }
 });

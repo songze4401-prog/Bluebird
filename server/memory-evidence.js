@@ -4,7 +4,7 @@
  * evidence 只保留可解释分量，不合成一个看似精确的总分；最终动作由类别策略
  * 与显式持久意图决定，模型自报的 confidence 只是一个原始特征。
  */
-const { DECISION } = require('./memory-decision');
+const { DECISION, TEMPORARY_RE, isDurablePreference } = require('./memory-decision');
 
 const POLICY_VERSION = 'p2.0';
 const DECISION_VERSION = 'p2.0';
@@ -36,17 +36,9 @@ const CATEGORY = Object.freeze({
 
 const POLICY_MODES = new Set(['compat', 'strict']);
 
-const TEMPORARY_RE =
-  /(今天|今晚|明天|昨天|此刻|现在|目前|这周|本周|这个月|临时|暂时|短期|一次性|最近|这几天)/;
 const MOOD_RE = /(心情|情绪|有点累|累了|困了|饿了|开心|难过|生气|焦虑|无聊)/;
-// 「最近喜欢 X」是稳定偏好，不是临时状态；只有软时间词才豁免。
-// 硬临时词（今天/暂时/一次性等）和情绪状态仍然按临时处理。
-const PREFERENCE_RE = /(喜欢|喜爱|爱喝|爱吃|爱用|偏爱|偏好|不喜欢|讨厌)/;
-const SOFT_RECENCY_RE = /最近|现在/g;
-function isDurablePreference(text, type) {
-  if (type !== 'preference' || !PREFERENCE_RE.test(text)) return false;
-  return !TEMPORARY_RE.test(text.replace(SOFT_RECENCY_RE, ''));
-}
+// TEMPORARY_RE 与 isDurablePreference 均来自 memory-decision.js（单一事实源）：
+// 「最近/现在喜欢 X」按稳定偏好豁免，硬临时词和情绪状态仍按临时处理。
 const DECISION_RE = /(决定|采用|选择|方案|架构|迁移|上线|改用|换成)/;
 // 「好像」在 memory-confidence-candidates.md 的犹豫语气词清单里，2026-11-19 补齐：
 // 此前漏列导致 hedged 候选（如「我好像挺喜欢…」）在 compat 下被直接晋升为 active，

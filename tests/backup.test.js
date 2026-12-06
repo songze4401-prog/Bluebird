@@ -1151,6 +1151,52 @@ describe('密钥备份策略（默认排除，可选加密）', { concurrency: 1
     assert.strictEqual(restored.ok, false);
     assert.strictEqual(restored.problems[0].code, 'restore_missing_key');
   });
+
+  test('CLI --encrypt-secrets：参数生效，快照含 .enc 且无明文密钥', () => {
+    const { dataDir, outRoot } = withSecret('secret-cli-enc');
+    const key = 'cli-strong-passphrase-at-least-32-bytes-long!!';
+
+    const out = spawnSync(
+      process.execPath,
+      [
+        path.join(REPO_ROOT, 'scripts', 'bluebird-backup.js'),
+        '--data-dir',
+        dataDir,
+        '--out-dir',
+        outRoot,
+        '--encrypt-secrets',
+        '--json',
+      ],
+      {
+        cwd: REPO_ROOT,
+        encoding: 'utf8',
+        env: { ...process.env, BLUEBIRD_BACKUP_KEY: key, DEEPSEEK_API_KEY: '' },
+      }
+    );
+
+    assert.strictEqual(out.status, 0, out.stdout + out.stderr);
+    const result = JSON.parse(out.stdout);
+    assert.strictEqual(result.ok, true, JSON.stringify(result.error));
+    assert.strictEqual(result.skippedSecrets.length, 0);
+
+    const manifest = JSON.parse(
+      fs.readFileSync(path.join(result.snapshotDir, 'MANIFEST.json'), 'utf8')
+    );
+    const encEntry = manifest.files.find(item => item.structure === 'secret_enc');
+    assert.ok(encEntry, '快照缺少加密密钥条目');
+    assert.ok(encEntry.path.endsWith('.enc'), encEntry.path);
+    assert.ok(
+      !manifest.files.some(item => item.path === 'api-keys.json'),
+      '明文密钥不得进快照'
+    );
+    assert.equal(fs.existsSync(path.join(result.snapshotDir, 'api-keys.json')), false);
+    assert.equal(
+      fs.readFileSync(path.join(result.snapshotDir, encEntry.path), 'utf8').includes(
+        'SUPER_SECRET_VALUE'
+      ),
+      false
+    );
+  });
 });
 
 describe('isSecretFile 跨平台路径判断', { concurrency: 1 }, () => {
