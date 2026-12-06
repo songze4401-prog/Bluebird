@@ -15,7 +15,7 @@
  */
 const fs = require('fs');
 const path = require('path');
-const { writeFileAtomicSync } = require('../atomic-write');
+const stateCache = require('./state-cache');
 
 const BREAKER_POLICY_VERSION = 'p5b-breaker-v1';
 const SCHEMA_VERSION = 1;
@@ -170,8 +170,7 @@ function emptyTarget(key) {
   };
 }
 
-function load(filePath = BREAKER_FILE) {
-  const target = String(filePath || BREAKER_FILE);
+function readFresh(target) {
   if (!fs.existsSync(target)) {
     return { version: SCHEMA_VERSION, policyVersion: BREAKER_POLICY_VERSION, targets: {}, updatedAt: null };
   }
@@ -193,12 +192,18 @@ function load(filePath = BREAKER_FILE) {
   };
 }
 
+// P2-1：内存缓存 + 异步落盘；mtime 变化（外部进程改写）时重新读盘。
+function load(filePath = BREAKER_FILE) {
+  const target = String(filePath || BREAKER_FILE);
+  return stateCache.load(target, readFresh);
+}
+
 function save(state, filePath = BREAKER_FILE) {
   const target = String(filePath || BREAKER_FILE);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
-  state.policyVersion = BREAKER_POLICY_VERSION;
-  state.updatedAt = new Date().toISOString();
-  writeFileAtomicSync(target, JSON.stringify(state, null, 2));
+  const next = JSON.parse(JSON.stringify(state));
+  next.policyVersion = BREAKER_POLICY_VERSION;
+  next.updatedAt = new Date().toISOString();
+  stateCache.write(target, next);
   return target;
 }
 
@@ -466,6 +471,7 @@ function snapshot({ filePath = BREAKER_FILE, now = Date.now(), policy = null } =
 }
 
 function resetForTests(filePath = BREAKER_FILE) {
+  stateCache.invalidate(String(filePath || BREAKER_FILE));
   try {
     fs.rmSync(filePath, { force: true });
   } catch (error) {

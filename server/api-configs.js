@@ -45,6 +45,9 @@ const MAX_PROVIDERS = 20;
 const MAX_MODELS_PER_PROVIDER = 20;
 // 窗口上限：只防「把 1e12 当成上下文窗口」这类脏数据，不代表任何真实能力。
 const MAX_CONTEXT_WINDOW = 100000000;
+// P2-4：下限保护。过小窗口会让 fitRequest 的裁剪循环 O(n²) 且没有实际意义，
+// 低于下限的元数据一律夹紧，不让 provider 配置触发病态路径。
+const MIN_CONTEXT_WINDOW = 8192;
 const MAX_NAME_LEN = 50;
 const MAX_BASE_URL_LEN = 200;
 const MAX_API_KEY_LEN = 200;
@@ -293,7 +296,7 @@ function normalizeModel(m, previous = null) {
       : null;
   const contextWindow =
     windowCandidate && windowCandidate > 0
-      ? Math.min(Math.floor(windowCandidate), MAX_CONTEXT_WINDOW)
+      ? Math.max(MIN_CONTEXT_WINDOW, Math.min(Math.floor(windowCandidate), MAX_CONTEXT_WINDOW))
       : undefined;
   const contextWindowSource =
     contextWindow && typeof m.contextWindowSource === 'string'
@@ -590,7 +593,7 @@ function applyProviderModelMetadata(id, models) {
       rejected.push({ id: model.id, reason: 'no_window_in_metadata' });
       continue;
     }
-    model.contextWindow = Math.min(value, MAX_CONTEXT_WINDOW);
+    model.contextWindow = Math.max(MIN_CONTEXT_WINDOW, Math.min(value, MAX_CONTEXT_WINDOW));
     model.contextWindowSource = 'provider_models';
     model.contextWindowSyncedAt = syncedAt;
     updated.push({ id: model.id, contextWindow: model.contextWindow });
@@ -696,6 +699,8 @@ function setProviderEnabled(id, enabled) {
 }
 
 module.exports = {
+  MIN_CONTEXT_WINDOW,
+  MAX_CONTEXT_WINDOW,
   BUILTIN_PROVIDER_ID,
   BUILTIN_BASE_URL,
   BUILTIN_TEXT_MODEL,

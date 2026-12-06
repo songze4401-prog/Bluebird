@@ -15,6 +15,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const http = require('http');
+const { spawnSync } = require('child_process');
 
 // 测试在进程内 require server/index.js，会真的起一个 HTTP 服务。
 // 退出前必须关掉它（含 keep-alive 连接），否则 Windows 上 process.exit
@@ -616,6 +617,43 @@ async function waitReady() {
       '拒绝创建后会话数量保持不变',
       sessions.listSessions().length === cap,
       `实际 ${sessions.listSessions().length}`
+    );
+  }
+
+  origLog('\nP2-2 大库按会话拆分');
+  {
+    const childScript = [
+      "const fs=require('fs'),os=require('os'),path=require('path');",
+      'const d=fs.mkdtempSync(path.join(os.tmpdir(),"p22-sessions-"));',
+      'process.env.BLUEBIRD_DATA_DIR=d;',
+      "process.env.DEEPSEEK_API_KEY='';",
+      'const sessions=require(' + JSON.stringify(path.join(__dirname, '..', 'server', 'sessions.js')) + ');',
+      'const meta=[{id:"default",title:"D",createdAt:new Date().toISOString(),updatedAt:new Date().toISOString()}];',
+      'const messages={default:Array.from({length:1000},(_,i)=>({id:"m"+i,role:"user",content:"x".repeat(1200),createdAt:new Date().toISOString()}))};',
+      'fs.writeFileSync(path.join(d,"sessions.json"),JSON.stringify({version:1,sessions:meta,messages}));',
+      "const appended=sessions.appendMessages('default',[{role:'user',content:'追加'}]);",
+      'const index=JSON.parse(fs.readFileSync(path.join(d,"sessions.json"),"utf8"));',
+      'const parts=fs.readdirSync(path.join(d,"sessions")).filter(n=>n.endsWith(".json"));',
+      'const reread=sessions.getMessages("default");',
+      'process.stdout.write(JSON.stringify({ok:Array.isArray(appended)&&index.storage==="split"&&parts.length===1&&reread.length===1000&&reread[999].content==="追加",storage:index.storage,parts:parts.length,count:reread.length}));',
+    ].join('\n');
+    const out = spawnSync(process.execPath, ['-e', childScript], {
+      cwd: path.join(__dirname, '..'),
+      encoding: 'utf8',
+    });
+    let split = null;
+    try {
+      const lines = String(out.stdout || '')
+        .split('\n')
+        .filter(Boolean);
+      split = JSON.parse(lines[lines.length - 1]);
+    } catch (_) {
+      /* 输出异常走失败分支 */
+    }
+    check(
+      '超过阈值自动拆分为会话文件且消息不丢',
+      split && split.ok === true,
+      out.stdout + out.stderr
     );
   }
 
