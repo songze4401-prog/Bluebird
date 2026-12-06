@@ -445,17 +445,8 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       return;
     case 'custom-model.supplier-list':
       await press(utils, 'settings:supplier-trigger');
-      expect(utils.getAllByTestId(/^settings:supplier-option:/)).toHaveLength(3);
-      return;
-    case 'custom-model.select-deepseek':
-      await press(utils, 'settings:supplier-trigger');
-      await press(utils, 'settings:supplier-option:deepseek');
-      expect(utils.getAllByTestId(/^settings:model-option:/)).toHaveLength(2);
-      return;
-    case 'custom-model.select-qwen':
-      await press(utils, 'settings:supplier-trigger');
-      await press(utils, 'settings:supplier-option:qwen');
-      expect(utils.getAllByTestId(/^settings:model-option:/)).toHaveLength(3);
+      // 产品收敛后只剩 OpenAI 兼容一种接口。
+      expect(utils.getAllByTestId(/^settings:supplier-option:/)).toHaveLength(1);
       return;
     case 'custom-model.select-custom':
       await press(utils, 'settings:supplier-trigger');
@@ -468,9 +459,9 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       expectToast(utils, '请先完整填写模型配置');
       return;
     case 'custom-model.test-success':
-      await press(utils, 'settings:supplier-trigger');
-      await press(utils, 'settings:supplier-option:deepseek');
-      await press(utils, 'settings:model-option:deepseek-chat');
+      // 产品收敛后没有预设供应商：地址/模型 ID/Key 全部手填后走测试。
+      await fireEvent.changeText(utils.getByTestId('settings:base-url'), 'https://api.example.com/v1');
+      await fireEvent.changeText(utils.getByTestId('settings:custom-model-id'), 'deepseek-chat');
       await fireEvent.changeText(utils.getByTestId('settings:api-key'), 'test-key');
       await press(utils, 'settings:test-button');
       expect(within(utils.getByTestId('settings:test-card')).getAllByText('测试中…')).toHaveLength(2);
@@ -762,7 +753,7 @@ describe('v9 自动验收清单完整性', () => {
     const ids = [...cards, ...functions].map((check) => check.id);
     expect(new Set(ids).size).toBe(ids.length);
     expect(cards).toHaveLength(55);
-    expect(functions).toHaveLength(88);
+    expect(functions).toHaveLength(86);
   });
 
   it('覆盖 manifest 全部页面、卡片元素和覆盖层', () => {

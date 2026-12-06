@@ -112,9 +112,7 @@
     { "id": "model.empty", "pageId": "model", "label": "删除全部模型进入空态", "handler": "model.empty", "overlayId": "model-menu" },
     { "id": "model.open-custom", "pageId": "model", "label": "进入自定义模型页", "handler": "model.open-custom" },
 
-    { "id": "custom-model.supplier-list", "pageId": "custom-model", "label": "展开三个供应商选项", "handler": "custom-model.supplier-list" },
-    { "id": "custom-model.select-deepseek", "pageId": "custom-model", "label": "选择 DeepSeek 供应商", "handler": "custom-model.select-deepseek" },
-    { "id": "custom-model.select-qwen", "pageId": "custom-model", "label": "选择 Qwen 供应商", "handler": "custom-model.select-qwen" },
+    { "id": "custom-model.supplier-list", "pageId": "custom-model", "label": "展开供应商选项（仅 OpenAI 兼容）", "handler": "custom-model.supplier-list" },
     { "id": "custom-model.select-custom", "pageId": "custom-model", "label": "选择自定义供应商", "handler": "custom-model.select-custom" },
     { "id": "custom-model.test-validation", "pageId": "custom-model", "label": "连接测试必填校验", "handler": "custom-model.test-validation" },
     { "id": "custom-model.test-success", "pageId": "custom-model", "label": "连接测试固定成功", "handler": "custom-model.test-success" },
