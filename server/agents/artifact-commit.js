@@ -256,6 +256,8 @@ function cleanupOrphans({ now = Date.now(), ttlMs } = {}) {
     cleaned: [],
     kept: [],
     ttlMs: ttl,
+    // P4-5b：无索引正文不参与 TTL 判断，直接按引用集合回收。
+    contentSweep: artifactStore.sweepOrphanContents(),
   };
   for (const artifact of artifactStore.all()) {
     if (artifact.commit !== 'orphan' && artifact.commit !== 'pending-commit') continue;

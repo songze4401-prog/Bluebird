@@ -141,6 +141,8 @@ const EVENT_TYPES = Object.freeze([
   'orchestration.created',
   'orchestration.artifact_shared',
   'orchestration.awaiting_publish',
+  // P4-6：节点卡死触发超时兜底归约的告警事件（只记 planId / 节点 id / 阈值）。
+  'orchestration.reduce_timeout',
   'orchestration.completed',
   'orchestration.partial',
   // P5-D / §17 FM-2：必需约束从已验证引用重建成功（只记键名与引用 id，不记正文）。
@@ -2668,7 +2670,11 @@ function settleDependencies() {
   while (progressed) {
     progressed = false;
     for (const task of Object.values(state.tasks)) {
-      if (task.status !== 'queued' || task.cancelRequested === true) continue;
+      // P4-3：retrying 若依赖已终态失败，既出不了队也不会被判死，必须一并收敛。
+      if (
+        (task.status !== 'queued' && task.status !== 'retrying') ||
+        task.cancelRequested === true
+      ) continue;
       const deps = Array.isArray(task.dependsOn) ? task.dependsOn : [];
       if (!deps.length) continue;
       const blocked = dependencies.blockers(task, state.tasks);
@@ -2685,15 +2691,18 @@ function settleDependencies() {
           ...blocked.missing,
         ];
         const finishedAt = nowIso();
+        const neverStarted = task.status === 'queued';
         const result = normalizeWorkerResult({
           status: 'failed',
-          summary: `依赖未成功完成，任务未开始执行：${blockedBy.join(', ')}`.slice(0, 500),
+          summary: neverStarted
+            ? `依赖未成功完成，任务未开始执行：${blockedBy.join(', ')}`.slice(0, 500)
+            : `依赖未成功完成，重试中的任务收敛为失败：${blockedBy.join(', ')}`.slice(0, 500),
           errorCode,
           finishedAt,
-          neverStarted: true,
+          neverStarted,
           blockedBy,
         });
-        transitionTask(task.taskId, { to: 'accepted' });
+        if (neverStarted) transitionTask(task.taskId, { to: 'accepted' });
         transitionTask(task.taskId, {
           to: 'failed',
           completedAt: finishedAt,
@@ -2712,7 +2721,7 @@ function settleDependencies() {
             payload: {
               status: 'failed',
               errorCode,
-              neverStarted: true,
+              neverStarted,
               blockedBy: blockedBy.join(','),
               dependencyTaskId: blockedBy[0] || '',
             },

@@ -410,6 +410,19 @@ function armRetryPump(retryAtIso) {
   if (typeof timer.unref === 'function') timer.unref();
 }
 
+// P4-4：recoverInterrupted 会把崩溃前的 running 无副作用任务直接写进 retrying，
+// 但不会调 setRetry，因此没有定时器。启动恢复后统一按 retryAt 兜底装载。
+function armRecoveredRetryPumps() {
+  let armed = 0;
+  for (const task of Object.values(tasks.rawTasksById())) {
+    if (task && task.status === 'retrying' && task.retryAt) {
+      armRetryPump(task.retryAt);
+      armed += 1;
+    }
+  }
+  return armed;
+}
+
 function scheduleTaskQueue() {
   if (scheduling) return;
   scheduling = true;
@@ -1058,6 +1071,47 @@ function convergeExpiredWaitingApproval(task, runId) {
   finalizeWaitingApprovalExpiry(task, { ...outcome, runId: runId || outcome.runId });
 }
 
+// P4-2：deadline 在审校等待期间触发时，任务仍是 running；这里按与
+// waiting_approval 相同的口径收敛，避免 finally 只放租约不迁状态造成永久 running。
+function convergeDeadlineRunningTask(task, { runId = null, sideEffects = false } = {}) {
+  const latest = tasks.getRawTask(task && task.taskId);
+  if (!latest || latest.status !== 'running' || tasks.isTerminalStatus(latest.status)) return null;
+  const status = sideEffects ? 'recovery' : 'timed_out';
+  const errorCode = 'task_deadline_exceeded';
+  const finishedAt = nowIso();
+  const result = {
+    status,
+    errorCode,
+    finishedAt,
+    phase: 'review_wait',
+    summary: sideEffects
+      ? '资源期限已到，且本轮可能产生副作用，转人工核对'
+      : '资源期限已到，任务收敛为超时',
+  };
+  tasks.transitionTask(latest.taskId, {
+    to: status,
+    completedAt: finishedAt,
+    errorCode,
+    result,
+  });
+  tasks.recordRunFinish(latest.taskId, {
+    runId,
+    status,
+    errorCode,
+    finishedAt,
+    usage: null,
+  });
+  tasks.releaseLease(latest.taskId);
+  resultDelivery.deliverTaskOutcome(latest.taskId, { status, result, errorCode });
+  safeEvent(
+    latest.botId,
+    status === 'recovery' ? 'task.uncertain' : 'task.timed_out',
+    { status, errorCode, phase: 'review_wait' },
+    { taskId: latest.taskId, runId, sessionId: latest.sessionId }
+  );
+  return status;
+}
+
 // S6b：计时器到期回调。任务已离开 waiting_approval 时直接跳过，避免误收敛。
 function handleWaitingApprovalExpiry(taskId) {
   const task = tasks.getRawTask(taskId);
@@ -1659,8 +1713,14 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
 
       // 审校期间任务可能已取消/被审批冻结/超时收敛：以当前状态为准。
       const afterReview = tasks.getRawTask(task.taskId);
+      if (deadlineExceeded && afterReview && afterReview.status === 'running') {
+        convergeDeadlineRunningTask(afterReview, {
+          runId,
+          sideEffects: partial.writes.length > 0,
+        });
+        return;
+      }
       if (
-        deadlineExceeded ||
         !afterReview ||
         tasks.isTerminalStatus(afterReview.status) ||
         afterReview.cancelRequested ||
@@ -2531,8 +2591,10 @@ function initializeTaskQueue() {
   } catch (_) {
     improvementScheduler = null;
   }
+  const retryPumpsArmed = armRecoveredRetryPumps();
   scheduleTaskQueue();
   return {
+    retryPumpsArmed,
     recovered: recovered.recovered,
     recovery: recovered.recovery,
     leftRunning: recovered.leftRunning,
@@ -2641,6 +2703,8 @@ module.exports = {
   allowedToolsFor,
   buildPolicy,
   decideFailureDisposition,
+  armRecoveredRetryPumps,
+  convergeDeadlineRunningTask,
   admitRetryAttempt,
   recordStormDenial,
   limitsSnapshot,

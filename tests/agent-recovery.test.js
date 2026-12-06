@@ -27,6 +27,8 @@ const artifactStore = require('../server/agents/artifact-store');
 const sessions = require('../server/agents/sessions');
 const resultDelivery = require('../server/agents/result-delivery');
 const mainSessions = require('../server/sessions');
+const runtime = require('../server/agents/runtime');
+const fencing = require('../server/agents/fencing');
 
 const AGENTS_DIR = path.join(TMP, 'agents');
 
@@ -87,6 +89,13 @@ test('状态机：recovery 是终态，只能由中间态进入', () => {
   assert.equal(stateMachine.isTerminal('recovery'), true);
   assert.equal(stateMachine.canTransition('running', 'recovery'), true);
   assert.equal(stateMachine.canTransition('recovery', 'queued'), false);
+});
+
+test('P4-1：retrying 在迁 running 前失败可直接进终态', () => {
+  for (const terminal of ['failed', 'recovery']) {
+    assert.equal(stateMachine.canTransition('retrying', terminal), true);
+    assert.doesNotThrow(() => stateMachine.assertTransition('retrying', terminal));
+  }
 });
 
 test('状态机：只有 accepted/running 需要恢复', () => {
@@ -255,6 +264,24 @@ test('重试：retrying 为正式状态，退避到期后由队列直接取走',
   const due = tasks.nextQueuedTask(Date.parse(retried.retryAt) + 1);
   assert.equal(due.taskId, task.taskId);
   assert.equal(due.status, 'retrying');
+});
+
+test('P4-1：retrying 迁 running 前 fencing 失败直接进入终态', async () => {
+  resetStore();
+  const task = toRunning(makeTask({ maxAttempts: 2 }));
+  tasks.setRetry(task.taskId, { errorCode: 'model_timeout' });
+  const originalIssue = fencing.issue;
+  fencing.issue = () => {
+    throw new Error('fencing issue failed');
+  };
+  try {
+    await runtime.runTask(task.taskId);
+  } finally {
+    fencing.issue = originalIssue;
+  }
+  const after = tasks.getTask(task.taskId);
+  assert.equal(stateMachine.isTerminal(after.status), true, `status=${after.status}`);
+  assert.notEqual(after.status, 'retrying');
 });
 
 test('运行历史：记录 run 起止，且只保留最近 5 条', () => {
@@ -707,4 +734,32 @@ test('P1-7：未捕获异常与 unhandledRejection 留栈并退出 1', () => {
   } finally {
     fs.rmSync(childDataDir, { recursive: true, force: true });
   }
+});
+
+test('P4-2：deadline 到期后 running 任务收敛为终态', () => {
+  for (const [sideEffects, expected] of [[false, 'timed_out'], [true, 'recovery']]) {
+    resetStore();
+    const task = toRunning(makeTask());
+    const outcome = runtime.convergeDeadlineRunningTask(tasks.getRawTask(task.taskId), {
+      runId: 'p4-2-run',
+      sideEffects,
+    });
+    assert.equal(outcome, expected);
+    const after = tasks.getTask(task.taskId);
+    assert.equal(stateMachine.isTerminal(after.status), true);
+    assert.equal(after.status, expected);
+    assert.equal(after.errorCode, 'task_deadline_exceeded');
+  }
+});
+
+test('P4-4：启动恢复后的 retrying 任务会装载重试泵', () => {
+  resetStore();
+  const task = toRunning(makeTask());
+  const recovered = tasks.recoverInterrupted({ ownerId: null, now: Date.now() + 120000 });
+  assert.equal(recovered.recovered > 0, true);
+  assert.equal(tasks.getTask(task.taskId).status, 'retrying');
+  tasks.updateTask(task.taskId, {
+    retryAt: new Date(Date.now() + 600000).toISOString(),
+  });
+  assert.equal(runtime.armRecoveredRetryPumps(), 1);
 });

@@ -547,3 +547,40 @@ test('j. HTTP：POST 编排 + GET 读回 + 未带令牌 401', async () => {
     server.close();
   }
 });
+
+test('P4-6：节点卡住时编排超时兜底按 partial 交付并告警', async () => {
+  resetAll();
+  const compiled = planCompiler.compilePlan({
+    mode: 'dag',
+    nodes: [{ key: 'stuck', taskType: 'memory.search', goal: 'P4-6 卡住节点' }],
+  });
+  const parentSessionId = newParentSession();
+  const { orchestration } = orchestrationEngine.orchestrateDAG({
+    planId: compiled.planId,
+    parentSessionId,
+  });
+  const node = Object.values(orchestration.nodes)[0];
+  // 直接把节点指向不存在的任务，模拟「节点永久卡住」且不依赖调度时序。
+  const orchFile = path.join(AGENTS_DIR, 'agent-orchestrations.json');
+  const store = JSON.parse(fs.readFileSync(orchFile, 'utf8'));
+  Object.values(store.orchestrations[compiled.planId].nodes)[0].taskId = 'p4-6-missing-node';
+  fs.writeFileSync(orchFile, JSON.stringify(store));
+
+  const outcome = await orchestrationEngine.maybeReducePlan(compiled.planId, { forced: true });
+  assert.deepEqual(outcome, { reduced: true, status: 'partial', forced: true });
+  assert.equal(orchestrationEngine.getOrchestration(compiled.planId).status, 'partial');
+  const timeoutEvents = [tasks.EVENTS_FILE, tasks.OUTBOX_FILE]
+    .flatMap(file => {
+      try {
+        const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+        return Array.isArray(parsed.events) ? parsed.events : [];
+      } catch (_) {
+        return [];
+      }
+    })
+    .filter(event => event.eventType === 'orchestration.reduce_timeout');
+  assert.ok(
+    timeoutEvents.some(event => event.payload.planId === compiled.planId),
+    JSON.stringify(timeoutEvents.map(event => event.payload))
+  );
+});

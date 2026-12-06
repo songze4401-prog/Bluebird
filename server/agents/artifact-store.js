@@ -246,9 +246,8 @@ function readAudit() {
   return emptyAudit();
 }
 
-function appendAudit(action, artifact, extra = {}) {
-  const audit = readAudit();
-  audit.entries.push({
+function buildAuditEntry(action, artifact, extra = {}) {
+  return {
     at: nowIso(extra.now),
     action: String(action || '').slice(0, 60),
     artifactId: artifact && artifact.id ? String(artifact.id).slice(0, ID_MAX) : null,
@@ -257,10 +256,53 @@ function appendAudit(action, artifact, extra = {}) {
     taskId: extra.taskId || (artifact && artifact.taskId) || null,
     runId: extra.runId || (artifact && artifact.runId) || null,
     reason: typeof extra.reason === 'string' ? extra.reason.slice(0, 200) : null,
-  });
+  };
+}
+
+// P4-5c：一次读 + 一次写落多条审计，避免 persist 对 lineage 每项都全量重写审计文件。
+function appendAuditBatch(entries) {
+  const list = (Array.isArray(entries) ? entries : []).filter(Boolean);
+  if (!list.length) return 0;
+  const audit = readAudit();
+  audit.entries.push(...list);
   audit.entries = audit.entries.slice(-AUDIT_MAX);
   ensureDir();
   writeFileAtomicSync(AUDIT_FILE, JSON.stringify(audit, null, 2));
+  return list.length;
+}
+
+function appendAudit(action, artifact, extra = {}) {
+  return appendAuditBatch([buildAuditEntry(action, artifact, extra)]);
+}
+
+// P4-5b：正文先于索引落盘，崩溃窗口会留下无索引文件。定期扫描目录，
+// 删除没有被任何 artifact id 引用的正文与残留临时文件；永远不动有索引的正文。
+function sweepOrphanContents() {
+  const result = { scanned: 0, removed: 0, bytes: 0 };
+  let entries = [];
+  try {
+    entries = fs.readdirSync(CONTENTS_DIR, { withFileTypes: true });
+  } catch (error) {
+    if (error && error.code === 'ENOENT') return result;
+    throw error;
+  }
+  const referenced = new Set(
+    Object.keys(readArtifacts().artifacts).map(id => contentPathOf(id))
+  );
+  for (const entry of entries) {
+    if (!entry.isFile()) continue;
+    const full = path.join(CONTENTS_DIR, entry.name);
+    if (referenced.has(full)) continue;
+    result.scanned += 1;
+    try {
+      result.bytes += fs.statSync(full).size;
+      fs.rmSync(full, { force: true });
+      result.removed += 1;
+    } catch (_) {
+      /* 单文件清理失败不影响整轮 */
+    }
+  }
+  return result;
 }
 
 function get(id) {
@@ -996,19 +1038,29 @@ function persist({
       delete store.artifacts[item.id];
     }
   }
+  // P4-5a：可回收的 orphan 清完仍超上限就直接拒绝，不再静默增长。
+  if (Object.keys(store.artifacts).length > ARTIFACT_MAX) {
+    throw new AgentError(
+      'agent_artifact_limit',
+      `产物数量已达上限 ${ARTIFACT_MAX}，且没有可回收的孤儿产物`,
+      413
+    );
+  }
 
   try {
     writeArtifacts(store);
   } catch (error) {
     throw wrapStoreError(error, 'artifact_store_write_failed');
   }
-  for (const item of lineage) {
-    appendAudit('artifact.superseded', item, {
-      now,
-      reason: `superseded_by:${id}`,
-    });
-  }
-  appendAudit('artifact.persisted', artifact, { now });
+  appendAuditBatch([
+    ...lineage.map(item =>
+      buildAuditEntry('artifact.superseded', item, {
+        now,
+        reason: `superseded_by:${id}`,
+      })
+    ),
+    buildAuditEntry('artifact.persisted', artifact, { now }),
+  ]);
   return artifact;
 }
 
@@ -1392,6 +1444,9 @@ function resolveProvenance(
 
 module.exports = {
   reloadArtifactsCacheForTests,
+  ARTIFACT_MAX,
+  sweepOrphanContents,
+  appendAuditBatch,
   ARTIFACTS_FILE,
   AUDIT_FILE,
   CONTENTS_DIR,

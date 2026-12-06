@@ -270,6 +270,39 @@ function getOrchestration(planId) {
 
 const inFlight = new Set();
 
+// P4-6：节点若卡在 running/waiting_approval/retrying，终态钩子不会再触发归约。
+// 这里给每个运行中的编排挂一个周期重查；超过阈值仍未归约则按 partial 强制交付，
+// 并留下告警事件，避免用户永远收不到根结果。
+const REDUCE_RECHECK_MS = Math.min(
+  60000,
+  Math.max(1000, Number(process.env.BLUEBIRD_ORCHESTRATION_RECHECK_MS) || 10000)
+);
+const REDUCE_TIMEOUT_MS = Math.min(
+  3600000,
+  Math.max(30000, Number(process.env.BLUEBIRD_ORCHESTRATION_REDUCE_TIMEOUT_MS) || 300000)
+);
+const reduceWatchers = new Map();
+
+function armReduceWatch(planId) {
+  let watch = reduceWatchers.get(planId);
+  if (watch) return watch;
+  watch = { since: Date.now(), timer: null };
+  const timer = setInterval(() => {
+    maybeReducePlan(planId).catch(() => {});
+  }, REDUCE_RECHECK_MS);
+  if (typeof timer.unref === 'function') timer.unref();
+  watch.timer = timer;
+  reduceWatchers.set(planId, watch);
+  return watch;
+}
+
+function clearReduceWatch(planId) {
+  const watch = reduceWatchers.get(planId);
+  if (!watch) return;
+  if (watch.timer) clearInterval(watch.timer);
+  reduceWatchers.delete(planId);
+}
+
 /** ② runtime 终态收口钩子（异步 fire-and-forget，调用方 fail-safe）。 */
 async function onPlanTaskSettled({ taskId, status } = {}) {
   const task = typeof taskId === 'string' ? getTasks().getRawTask(taskId) : null;
@@ -350,11 +383,12 @@ function approvalsFor(botIds) {
 }
 
 /** ③ 归约：全部节点终态才结算。单飞防重入。 */
-async function maybeReducePlan(planId) {
+async function maybeReducePlan(planId, options = {}) {
   if (typeof planId !== 'string' || !planId.startsWith('plan_pc_') || inFlight.has(planId)) {
     return { reduced: false, reason: inFlight.has(planId) ? 'in_flight' : 'not_orchestration' };
   }
   inFlight.add(planId);
+  let forced = false;
   try {
     const state = load();
     const record = state.orchestrations[planId];
@@ -363,14 +397,41 @@ async function maybeReducePlan(planId) {
     }
     const nodes = Object.values(record.nodes || {});
     const rawNodes = nodes.map(node => getTasks().getRawTask(node.taskId));
-    if (rawNodes.some(item => !item || !getTasks().isTerminalStatus(item.status))) {
-      return { reduced: false, reason: 'nodes_pending' };
+    const pendingNodes = rawNodes
+      .map((item, index) => ({ item, node: nodes[index] }))
+      .filter(
+        ({ item }) => !item || !getTasks().isTerminalStatus(item.status)
+      );
+    if (pendingNodes.length) {
+      const watch = armReduceWatch(planId);
+      const timedOut = Date.now() - watch.since >= REDUCE_TIMEOUT_MS;
+      if (!options.forced && !timedOut) {
+        return { reduced: false, reason: 'nodes_pending' };
+      }
+      forced = true;
+      const pendingTaskIds = pendingNodes
+        .map(({ node }) => node && node.taskId)
+        .filter(Boolean);
+      recordEvent(
+        nodes[0] && nodes[0].agentId ? nodes[0].agentId : 'memory',
+        'orchestration.reduce_timeout',
+        { planId, pendingTaskIds, timeoutMs: REDUCE_TIMEOUT_MS, action: 'force_partial' },
+        {}
+      );
+      saveCurrent({ planId, patch: { pendingReason: `reduce_timeout:${pendingTaskIds.join(',')}` } });
     }
 
     const completed = [];
     const failed = [];
     rawNodes.forEach((task, index) => {
       const entry = nodes[index];
+      if (!task) {
+        failed.push({
+          entry,
+          task: { status: 'missing', errorCode: 'task_missing', result: null },
+        });
+        return;
+      }
       if (task.status === 'completed') completed.push({ entry, task });
       else failed.push({ entry, task });
     });
@@ -392,6 +453,9 @@ async function maybeReducePlan(planId) {
       summaryLines.push(
         `[${entry.taskType}] 失败（${task.errorCode || 'unknown'}${task.result && task.result.neverStarted ? '，未启动' : ''}）`
       );
+    }
+    if (forced) {
+      summaryLines.push(`[编排] 节点超时未终态，按部分结果交付（阈值 ${REDUCE_TIMEOUT_MS}ms）`);
     }
     const rootStatus = failed.length === 0 ? 'completed' : 'partial';
     let summary = summaryLines.join('\n').slice(0, ROOT_SUMMARY_MAX);
@@ -446,9 +510,16 @@ async function maybeReducePlan(planId) {
     }
 
     await deliverRoot({ planId, record, rootStatus, summary, artifactRefs, failedCount: failed.length });
-    return { reduced: true, status: rootStatus };
+    return { reduced: true, status: rootStatus, ...(forced ? { forced: true } : {}) };
   } finally {
     inFlight.delete(planId);
+    let latest = null;
+    try {
+      latest = load().orchestrations[planId];
+    } catch (_) {
+      /* 读失败时保留 watcher，下一轮再判定 */
+    }
+    if (latest && latest.status !== 'running') clearReduceWatch(planId);
   }
 }
 
