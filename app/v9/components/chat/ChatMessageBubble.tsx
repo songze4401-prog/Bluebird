@@ -5,6 +5,7 @@ import type { AudioSource } from 'expo-audio';
 import { V9Icon } from '../../assets/icons';
 import { VoiceBubble } from './VoiceBubble';
 import type { V9ChatMessage } from '../../data/chat-mock';
+import { formatTimecode } from '../../data/video-summary';
 import { V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
 
@@ -56,6 +57,23 @@ export function ChatMessageBubble({
         >
           <Image source={image.source} style={styles.sentImageInner} resizeMode="cover" />
         </Pressable>
+      ))}
+      {message.videos?.map((video, index) => (
+        <View
+          key={`${message.id}-video-${index}`}
+          testID={`chat:sent-video:${message.id}:${index}`}
+          style={[styles.sentVideo, { backgroundColor: colors.surface, borderColor: colors.line }]}
+        >
+          <V9Icon name="file" size={16} strokeWidth={1.8} color={colors.ink} />
+          <Text numberOfLines={1} style={[styles.sentVideoName, { color: colors.ink }]}>
+            {video.name}
+          </Text>
+          {typeof video.durationMs === 'number' && video.durationMs > 0 && (
+            <Text style={[styles.sentVideoDuration, { color: colors.sec }]}>
+              {formatTimecode(video.durationMs / 1000)}
+            </Text>
+          )}
+        </View>
       ))}
       {voiceAudioSource && !message.voice?.muted && (
         <VoiceBubble source={voiceAudioSource} />
@@ -168,6 +186,25 @@ const styles = StyleSheet.create({
   sentImageInner: {
     width: '100%',
     height: '100%',
+  },
+  sentVideo: {
+    maxWidth: '100%',
+    alignSelf: 'flex-start',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderRadius: 12,
+  },
+  sentVideoName: {
+    flexShrink: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  sentVideoDuration: {
+    fontSize: 10,
   },
   numbered: {
     gap: 7,

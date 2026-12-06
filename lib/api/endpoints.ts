@@ -101,6 +101,12 @@ export const API_PATHS = {
   chat: '/chat',
   chatStream: '/chat/stream',
 
+  // 视频画面分析（裸流上传后按任务轮询）
+  videoJobs: '/video/jobs',
+  videoJob: (id: string) => `/video/jobs/${encodeURIComponent(id)}`,
+  videoJobTimeline: (id: string) =>
+    `/video/jobs/${encodeURIComponent(id)}/timeline`,
+
   // 模型服务商
   modelProviders: '/model-providers',
   modelProvider: (id: string) =>

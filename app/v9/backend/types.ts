@@ -115,6 +115,23 @@ export interface V9HistoryPage {
   nextCursor: string | null;
 }
 
+/** 视频分析任务的轻量视图；字段来自 /video/jobs 公开形状。 */
+export interface V9VideoJobView {
+  id: string;
+  status: string;
+  stage?: string;
+  progress?: number;
+  error?: { code?: string; message?: string } | null;
+}
+
+/** 时间线事件；start/end 是秒，text 是该时段的画面描述。 */
+export interface V9VideoTimelineEvent {
+  start: number;
+  end: number;
+  text: string;
+  confidence?: number;
+}
+
 export interface V9ChatSource {
   loadHistory(sessionId: string): Promise<V9ChatMessage[]>;
   /**
@@ -128,6 +145,15 @@ export interface V9ChatSource {
   loadOlder?(sessionId: string, beforeId: string): Promise<V9HistoryPage>;
   /** 上传图片（base64 dataUrl），返回服务端图片 id。 */
   uploadImage(dataUrl: string, name: string): Promise<string>;
+  /**
+   * 上传视频并创建画面分析任务，返回任务 id。可选：未实现时视频入口
+   * 保持 mock 演示行为。uri 是本地文件路径（file://），走裸流上传。
+   */
+  uploadVideo?(uri: string, mime: string, name: string): Promise<string>;
+  /** 查询视频分析任务状态。可选：未实现时轮询立即按失败处理。 */
+  getVideoJob?(jobId: string): Promise<V9VideoJobView>;
+  /** 拉取视频画面分析时间线。可选：未实现时按空时间线处理。 */
+  getVideoTimeline?(jobId: string): Promise<{ timeline: V9VideoTimelineEvent[]; partial?: boolean }>;
   /** 表情包仓库；未实现时加号面板不显示表情包入口。 */
   listStickers?(): Promise<V9Sticker[]>;
   /** 发送表情包：走 /chat 的 stickerIds，不是 attachmentIds。 */

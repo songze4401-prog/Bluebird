@@ -22,6 +22,7 @@ import {
   type V9ChatAttachment,
   type V9ChatMessage,
 } from '../data/chat-mock';
+import { formatVideoSummary, videoFailureMessage } from '../data/video-summary';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
 import type { V9HistorySource, V9ChatSource, V9VoiceSource, V9Sticker } from '../backend/types';
@@ -79,6 +80,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   const threadContentHeightRef = useRef(0);
   const threadViewportHeightRef = useRef(0);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
+  // 视频分析轮询定时器：与文本生成的 timers 分开，切会话/卸载时统一清。
+  const videoTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const streamTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const activeAssistantId = useRef<string | null>(null);
   const sessionIdRef = useRef('default');
@@ -98,6 +101,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   useEffect(() => () => {
     timers.current.forEach(clearTimeout);
     if (streamTimer.current) clearInterval(streamTimer.current);
+    videoTimers.current.forEach(clearTimeout);
   }, []);
 
   const selectedMessage = messages.find((message) => message.id === selectedMessageId) ?? null;
@@ -364,6 +368,14 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       (attachment): attachment is V9ChatAttachment & { source: ImageSourcePropType } =>
         attachment.type === 'image' && !!attachment.source
     );
+    const videoAttachments = attachments.filter((attachment) => attachment.type === 'video');
+
+    // 视频还在裸流上传中（还没有 jobId）时先拦住，避免发出没有任务的空视频。
+    // 仅 live 数据源生效：mock 演示 chip 没有上传链路，不该被拦。
+    if (chatSource?.uploadVideo && videoAttachments.some((attachment) => !attachment.uploadJobId)) {
+      showToast('视频还在上传中');
+      return;
+    }
 
     if (!text && attachments.length === 0) {
       showToast('请输入消息');
@@ -386,6 +398,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
         source: attachment.source,
         name: attachment.name,
       })),
+      // 视频不传给 /chat：只随气泡本地展示，画面分析由视频模块另行回复。
+      videos: videoAttachments.map((attachment) => ({
+        name: attachment.name,
+        durationMs: attachment.durationMs,
+      })),
       attachmentIds: imageIds,
       clientMessageId,
     };
@@ -396,7 +413,15 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       setAttachments([]);
       setOverlay(null);
       scrollToBottom();
-      performSend({ messageId: userId, text, imageIds, clientMessageId });
+      if (text) {
+        performSend({ messageId: userId, text, imageIds, clientMessageId });
+      }
+      // 纯视频发送没有文本时不开 /chat；每个视频任务独立轮询并回复摘要。
+      for (const attachment of videoAttachments) {
+        if (attachment.uploadJobId) {
+          runVideoAnalysis(attachment.uploadJobId, attachment.name);
+        }
+      }
       return;
     }
 
@@ -435,13 +460,13 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     }, 1000);
   }
 
-  async function addAttachment(value: '拍照' | '图片' | '文件') {
+  async function addAttachment(value: '拍照' | '相册' | '文件') {
     if (attachments.length >= 4) {
       showToast('最多 4 个');
       return;
     }
-    if (value === '图片' || value === '拍照') {
-      // 真机接真实图片选择 + 上传；无 chatSource 时（验收/预览）保持 mock 行为。
+    if (value === '相册' || value === '拍照') {
+      // 真机接真实图片/视频选择 + 上传；无 chatSource 时（验收/预览）保持 mock 行为。
       if (chatSource && Platform.OS !== 'web') {
         try {
           const permission = value === '拍照'
@@ -452,14 +477,20 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
             setOverlay(null);
             return;
           }
+          // 相册入口同时放行图片与视频；拍照仍只拍图片。
           const result = value === '拍照'
             ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 })
-            : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+            : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.8 });
           if (result.canceled || !result.assets?.[0]) {
             setOverlay(null);
             return;
           }
           const asset = result.assets[0];
+          if (asset.type === 'video') {
+            await addVideoAttachment(asset);
+            setOverlay(null);
+            return;
+          }
           const base64 = await readAsStringAsync(asset.uri, { encoding: 'base64' });
           const mime = asset.mimeType || 'image/jpeg';
           const dataUrl = `data:${mime};base64,${base64}`;
@@ -484,6 +515,121 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       showToast('已添加');
     }
     setOverlay(null);
+  }
+
+  /** 视频附件：与图片完全分开——走 /video/jobs 裸流上传，禁止 base64 读进内存。 */
+  async function addVideoAttachment(asset: { uri: string; mimeType?: string | null; fileName?: string | null; duration?: number | null; fileSize?: number | null }) {
+    if (!chatSource?.uploadVideo) {
+      // mock 数据源：保持演示行为，只加一个视频 chip。
+      const name = asset.fileName || asset.uri.split('/').pop() || '视频.mp4';
+      setAttachments((previous) => [
+        ...previous,
+        { id: nextId('video'), type: 'video', name, durationMs: asset.duration ?? undefined },
+      ]);
+      showToast('已添加');
+      return;
+    }
+    // 前端预检与服务端同样的硬上限，避免几分钟后才收到 413。
+    const MAX_DURATION_MS = 30 * 60_000;
+    const MAX_BYTES = 300 * 1024 * 1024;
+    if (typeof asset.duration === 'number' && asset.duration > MAX_DURATION_MS) {
+      showToast('视频超过 30 分钟上限');
+      return;
+    }
+    if (typeof asset.fileSize === 'number' && asset.fileSize > MAX_BYTES) {
+      showToast('视频超过 300MB 上限');
+      return;
+    }
+    const name = asset.fileName || asset.uri.split('/').pop() || '视频.mp4';
+    const chipId = nextId('video');
+    setAttachments((previous) => [
+      ...previous,
+      { id: chipId, type: 'video', name, durationMs: asset.duration ?? undefined },
+    ]);
+    showToast('视频上传中…');
+    try {
+      const jobId = await chatSource.uploadVideo(
+        asset.uri,
+        asset.mimeType || 'video/mp4',
+        name
+      );
+      setAttachments((previous) =>
+        previous.map((attachment) =>
+          attachment.id === chipId ? { ...attachment, uploadJobId: jobId } : attachment
+        )
+      );
+    } catch {
+      setAttachments((previous) => previous.filter((attachment) => attachment.id !== chipId));
+      showToast('视频上传失败');
+    }
+  }
+
+  /**
+   * 视频画面分析：轮询 /video/jobs/:id 到终态，完成后把时间线摘要作为
+   * assistant 气泡注入当前会话。不占用 sending 锁——用户在分析期间可以继续聊天。
+   * 切会话后不再注入气泡（只 toast 提示完成），避免把结果写进别的会话。
+   */
+  function runVideoAnalysis(jobId: string, name: string) {
+    if (!chatSource?.getVideoJob) return;
+    const assistantId = nextId('m-assistant');
+    const sessionId = sessionIdRef.current;
+    const startedAt = Date.now();
+    const POLL_MS = 5_000;
+    const POLL_LIMIT_MS = 8 * 60_000;
+    const clearTimers = () => {
+      videoTimers.current.forEach(clearTimeout);
+      videoTimers.current = [];
+    };
+    const inject = (text: string) => {
+      if (sessionIdRef.current !== sessionId) {
+        showToast('视频分析已完成');
+        return;
+      }
+      setMessages((previous) => previous.map((message) => message.id === assistantId ? { ...message, text } : message));
+      requestAnimationFrame(() => scrollToBottom());
+    };
+    setMessages((previous) => [
+      ...previous,
+      { id: assistantId, role: 'assistant', text: `「${name}」的画面分析中…`, time: v9Timestamp() },
+    ]);
+    scrollToBottom();
+    const stop = (text: string) => {
+      clearTimers();
+      inject(text);
+    };
+    const poll = () => {
+      chatSource.getVideoJob!(jobId).then((job) => {
+        if (job.status === 'done') {
+          chatSource.getVideoTimeline!(jobId).then(({ timeline, partial }) => {
+            inject(formatVideoSummary(name, timeline, partial));
+          }).catch(() => {
+            stop('视频时间线读取失败，可稍后重试。');
+          });
+          clearTimers();
+          return;
+        }
+        if (job.status === 'failed' || job.status === 'cancelled') {
+          stop(videoFailureMessage(job.error?.code, job.error?.message));
+          return;
+        }
+        if (Date.now() - startedAt > POLL_LIMIT_MS) {
+          stop('视频分析超时，可稍后在任务控制台查看结果。');
+          return;
+        }
+        const timer = setTimeout(poll, POLL_MS);
+        videoTimers.current.push(timer);
+      }).catch(() => {
+        // 单次轮询失败不终止：网络抖动时继续等下一轮，直到总上限。
+        if (Date.now() - startedAt > POLL_LIMIT_MS) {
+          stop('视频分析超时，可稍后在任务控制台查看结果。');
+          return;
+        }
+        const timer = setTimeout(poll, POLL_MS);
+        videoTimers.current.push(timer);
+      });
+    };
+    const first = setTimeout(poll, POLL_MS);
+    videoTimers.current.push(first);
   }
 
   function newChat() {
