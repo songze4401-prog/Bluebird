@@ -12,6 +12,8 @@ const { createAgentRouter } = require('./agents/routes');
 const agentRuntime = require('./agents/runtime');
 const orchestrationChat = require('./orchestration-chat');
 const agentApprovals = require('./agents/approvals');
+const videoJobs = require('./video/jobs');
+const { createVideoRouter } = require('./routes/video');
 const toolWorkspace = require('./tool-workspace');
 const workspacePending = require('./workspace-pending');
 const turnReceipts = require('./turn-receipts');
@@ -135,6 +137,9 @@ app.use(rateLimit());
 app.use((req, res, next) => {
   if (req.method === 'OPTIONS') return next();
   if (req.method === 'GET' && req.path === '/') return next();
+  // 视频运维控制台是静态页面（无数据、无密钥），浏览器直接打开不能带 Bearer；
+  // 页面内的数据请求仍由前端自行带 Token，服务端接口鉴权不变。
+  if (req.method === 'GET' && req.path === '/video/console') return next();
   // P3-10：<Image> 不能带 Header；实测无鉴权读表情包图片为 401。
   // 只在这一条只读图片路径把 query token 转成 Bearer，其他路径口径不变。
   if (
@@ -147,6 +152,10 @@ app.use((req, res, next) => {
   }
   return requireAuth(req, res, next);
 });
+
+// 视频上传是裸流（octet-stream / video/*），必须注册在全局 JSON parser 之前：
+// body-parser 会先消费请求体，反序挂载会让上传流提前结束。
+app.use('/video', createVideoRouter({ requireAuth, auditAction }));
 
 // 图片上传路由单独放宽 body limit（base64 比原图大约 33%，5MB 图约 6.7MB）。
 // 必须注册在全局 1mb parser 之前：body-parser 按注册顺序消费请求体，
@@ -2585,6 +2594,30 @@ console.log(
     `approvalsOverdue=${approvalRecovery.overdue}`
 );
 
+// 视频任务恢复：非终态任务重新入队，上传丢失的判失败，崩溃残留上传/工作目录按 TTL 清理。
+// 与 Agent 恢复同口径：恢复失败只降级，不阻止服务启动。
+let videoRecovery = { requeued: 0, failed: 0, removedUploads: 0, removedWorkDirs: 0, prunedAsks: 0, prunedSources: 0 };
+try {
+  videoRecovery = videoJobs.recover();
+} catch (error) {
+  logDataEvent({
+    module: 'video',
+    file: 'video.recovery',
+    event: 'startup_recovery_failed',
+    reason: (error && error.code) || 'recovery_error',
+    error,
+    action: 'continuing',
+  });
+  console.error(
+    `[video] 任务恢复失败，服务继续启动：code=${(error && error.code) || 'recovery_error'}`
+  );
+}
+console.log(
+  `[video] requeued=${videoRecovery.requeued} failed=${videoRecovery.failed} ` +
+    `removedUploads=${videoRecovery.removedUploads} removedWorkDirs=${videoRecovery.removedWorkDirs} ` +
+    `prunedAsks=${videoRecovery.prunedAsks} prunedSources=${videoRecovery.prunedSources}`
+);
+
 const server = app.listen(PORT, '0.0.0.0', () => {
   // PORT 为 0 时由操作系统分配空闲端口，日志回显真实端口
   console.log(`Bluebird API running on port ${server.address().port}`);
@@ -2593,6 +2626,8 @@ const server = app.listen(PORT, '0.0.0.0', () => {
 installShutdownHooks(server, {
   onShutdown: () => {
     proactiveReminders.stop();
+    // 运行中的视频任务回退为 queued，下次启动重跑；不在这里判取消
+    videoJobs.shutdown();
     monitoring.shutdownMonitoring();
   },
 });
