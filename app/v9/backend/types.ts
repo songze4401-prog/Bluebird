@@ -139,6 +139,8 @@ export interface V9ChatSource {
     /** 服务端已按 REPLY_MAX_CHARS 切好的独立气泡；缺省时前端按单气泡处理。 */
     replies?: Array<{ id: string; text: string }>;
     voice?: V9VoiceResult;
+    /** 回复附带的图片/表情包，已由数据源层解析成可渲染地址。 */
+    images?: Array<{ uri: string; name: string }>;
   }>;
   /**
    * 发送消息。clientMessageId 是发送那一刻生成的幂等键；重试必须复用原值。
@@ -156,6 +158,8 @@ export interface V9ChatSource {
     /** 多段回复气泡；老数据源缺省，前端按单气泡处理。 */
     replies?: Array<{ id: string; text: string }>;
     voice?: V9VoiceResult;
+    /** 回复附带的图片/表情包，已由数据源层解析成可渲染地址。 */
+    images?: Array<{ uri: string; name: string }>;
   }>;
   newSession(): Promise<string>;
   /** 最近更新的会话 id；无会话或失败时返回 null。 */

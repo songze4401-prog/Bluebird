@@ -275,6 +275,16 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
           role: 'assistant' as const,
           text: segment.text,
           time,
+          // 表情包/图片附件随最后一段展示（与服务端落盘规则一致）；
+          // 之前解析层丢掉了 assistantAttachments，AI 主动发的贴图不显示。
+          ...(index === segments.length - 1 && reply.images?.length
+            ? {
+                images: reply.images.map((image) => ({
+                  source: { uri: image.uri },
+                  name: image.name,
+                })),
+              }
+            : {}),
           ...(index === segments.length - 1 && reply.voice
             ? { voice: { path: reply.voice.url } }
             : {}),

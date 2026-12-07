@@ -4,7 +4,7 @@
  * 发送超时使用 TIMEOUTS.chat（200s），必须覆盖服务端 Agent 预算：
  * 写死 60s 会让长工具轮在客户端先超时，而服务端继续执行并落盘。
  */
-import { parseChatReply } from '../../app/v9/backend/chat-reply';
+import { parseChatReply, type ParsedChatReply, type ParsedReplyImage } from '../../app/v9/backend/chat-reply';
 import type { V9ChatSource, V9HistoryPage } from '../../app/v9/backend/types';
 import type { V9ChatMessage, V9ChatRole } from '../../app/v9/data/chat-mock';
 import { apiFetch, API_BASE, TIMEOUTS } from '../api/client';
@@ -19,7 +19,53 @@ type HistoryRow = {
   role?: string;
   content?: string;
   createdAt?: string;
+  /** 服务端落盘的多模态附件；表情包在这里以 {kind:'sticker'} 出现。 */
+  attachments?: Array<{
+    id?: unknown;
+    kind?: unknown;
+    mime?: unknown;
+    name?: unknown;
+    expired?: unknown;
+  }>;
 };
+
+/**
+ * 表情包图片地址：走独立只读路由，并把 token 放 query。
+ * React Native <Image> 无法带 Authorization Header，实测不带鉴权会 401，
+ * 服务端只在这一条只读图片路径接受同名 token。
+ */
+function stickerImageUrl(id: string): string {
+  return `${API_BASE}${API_PATHS.stickerImage(id)}?token=${encodeURIComponent(API_TOKEN ?? '')}`;
+}
+
+/**
+ * 回复/历史附件 → 可渲染图片。只映射表情包：
+ * 普通图片走 /uploads/image，该路由只认 Authorization Header，
+ * <Image> 带不了 Header，硬拼 URL 会 401 破图；服务端也已给 expired
+ * 标记（贴图仓库物理删除），跳过可避免渲染出永久空白的图片框。
+ */
+function attachmentsToImages(
+  attachments: HistoryRow['attachments']
+): ParsedReplyImage[] {
+  if (!Array.isArray(attachments)) return [];
+  const images: ParsedReplyImage[] = [];
+  for (const attachment of attachments) {
+    if (!attachment || attachment.kind !== 'sticker') continue;
+    if (attachment.expired === true) continue;
+    if (typeof attachment.id !== 'string' || !attachment.id) continue;
+    images.push({
+      uri: stickerImageUrl(attachment.id),
+      name: typeof attachment.name === 'string' && attachment.name ? attachment.name : '表情包',
+    });
+  }
+  return images;
+}
+
+/** 给服务端回复补上可渲染的图片地址；没有图片时原样返回。 */
+function withReplyImages(reply: ParsedChatReply): ParsedChatReply {
+  const images = attachmentsToImages(reply.attachments);
+  return images.length ? { ...reply, images } : reply;
+}
 
 /**
  * `/history` 响应 → 一页历史（纯函数）。
@@ -34,14 +80,18 @@ export function toHistoryPage(payload: unknown): V9HistoryPage {
     nextCursor?: string | null;
   };
   const messages = (data.history ?? [])
-    .map(
-      (row): V9ChatMessage => ({
+    .map((row): V9ChatMessage => {
+      const images = attachmentsToImages(row.attachments);
+      return {
         id: row.id ?? '',
         role: (row.role === 'user' ? 'user' : 'assistant') as V9ChatRole,
         text: row.content ?? '',
         time: formatChatTime(row.createdAt ?? ''),
-      })
-    )
+        ...(images.length
+          ? { images: images.map(image => ({ source: { uri: image.uri }, name: image.name })) }
+          : {}),
+      };
+    })
     // 子 Agent 结果消息由任务页的 SSE 展示，聊天页不显示。
     // 服务端仍落盘（保留审计 / 历史 / 其它客户端），只在前端过滤。
     .filter((message) => message.text && !message.id.startsWith('bot-result-'));
@@ -79,10 +129,7 @@ export function createChatSource(): V9ChatSource | undefined {
         .map((row) => ({
           id: row.id as string,
           name: row.name || '表情包',
-          // 表情包图片走独立路由，不能复用 uploads 的图片地址。
-          // <Image> 无法设 Authorization Header；实测不带鉴权会 401，
-          // 这里只对这一条只读图片路径附加同名 token（服务端仅在该路由接受）。
-          imageUrl: `${API_BASE}${API_PATHS.stickerImage(row.id as string)}?token=${encodeURIComponent(API_TOKEN ?? '')}`,
+          imageUrl: stickerImageUrl(row.id as string),
         }));
     },
     async sendSticker(sessionId: string, stickerId: string, clientMessageId: string) {
@@ -96,7 +143,7 @@ export function createChatSource(): V9ChatSource | undefined {
         }),
         timeoutMs: TIMEOUTS.chat,
       });
-      return parseChatReply(await response.json());
+      return withReplyImages(parseChatReply(await response.json()));
     },
     async uploadImage(dataUrl: string, name: string) {
       const response = await apiFetch(API_PATHS.uploads, {
@@ -130,7 +177,7 @@ export function createChatSource(): V9ChatSource | undefined {
         timeoutMs: TIMEOUTS.chat,
       });
       const payload: unknown = await response.json();
-      return parseChatReply(payload);
+      return withReplyImages(parseChatReply(payload));
     },
     async latestSessionId() {
       const response = await apiFetch(API_PATHS.sessions);
