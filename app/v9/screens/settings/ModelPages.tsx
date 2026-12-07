@@ -1,19 +1,110 @@
 import React, { useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import { V9Icon, type V9IconName } from '../../assets/icons';
+import { V9Icon } from '../../assets/icons';
 import { SettingsCard, SettingsPage } from '../../components/settings/SettingsPrimitives';
-import { V9_MODELS, V9_SUPPLIERS, V9_SUPPLIER_MODELS, type V9Model } from '../../data/settings-mock';
+import { V9_MODELS, type V9Model } from '../../data/settings-mock';
 import { useV9 } from '../../V9Provider';
 import type { V9ModelSource } from '../../backend/types';
 
 const BUILTIN_PROVIDER_ID = 'deepseek';
 
+// 与服务端 MODEL_ID_RE 对齐（api-configs.js）：聚合供应商的官方命名带 `/`。
+const MODEL_ID_OK_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
+
+/** 底部弹层：遮罩点击关闭，面板带安全区底部内边距。配色全部走主题。 */
+function V9Sheet({
+  visible,
+  title,
+  onClose,
+  children,
+}: {
+  visible: boolean;
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const { colors } = useV9();
+  const insets = useSafeAreaInsets();
+  const [progress] = useState(() => new Animated.Value(0));
+
+  useEffect(() => {
+    if (!visible) return;
+    progress.setValue(0);
+    Animated.timing(progress, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+  }, [visible, progress]);
+
+  if (!visible) return null;
+
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="关闭弹层"
+        onPress={onClose}
+        style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0, 0, 0, 0.35)' }]}
+      />
+      <Animated.View
+        style={[
+          styles.sheetPanel,
+          { backgroundColor: colors.surface, paddingBottom: Math.max(insets.bottom, 14) },
+          {
+            opacity: progress,
+            transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }) }],
+          },
+        ]}
+      >
+        <View style={[styles.sheetGrab, { backgroundColor: colors.line }]} />
+        <View style={styles.sheetHead}>
+          <Text style={[styles.sheetTitle, { color: colors.ink }]}>{title}</Text>
+          <Pressable accessibilityRole="button" onPress={onClose} hitSlop={10} style={styles.sheetClose}>
+            <Text style={[styles.sheetCloseText, { color: colors.mut }]}>完成</Text>
+          </Pressable>
+        </View>
+        {children}
+      </Animated.View>
+    </View>
+  );
+}
+
+/** 环形选中态：外圈 + 内点。 */
+function SelectRing({ selected, colors }: { selected: boolean; colors: { ink: string; line: string } }) {
+  return (
+    <View style={[styles.ringOuter, { borderColor: selected ? colors.ink : colors.line }]}>
+      {selected && <View style={[styles.ringInner, { backgroundColor: colors.ink }]} />}
+    </View>
+  );
+}
+
 export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => void; onCustom: () => void; modelSource?: V9ModelSource }) {
   const { colors, showToast } = useV9();
   const [models, setModels] = useState<V9Model[]>(V9_MODELS);
   const [selectedId, setSelectedId] = useState('deepseek-flash');
-  const [menuId, setMenuId] = useState<string | null>(null);
+  const [sheetModel, setSheetModel] = useState<V9Model | null>(null);
+  const [expandedProvider, setExpandedProvider] = useState<string | null>(null);
+  const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
+
+  // 供应商分组：同一家服务商的所有模型折成一张卡片。
+  // key 用 providerId ?? 'local'（历史重复供应商各自成卡）。
+  const groups = models.reduce<Array<{ key: string; providerId: string | undefined; name: string; models: V9Model[] }>>(
+    (accumulator, model) => {
+      const key = model.providerId ?? 'local';
+      const existing = accumulator.find((group) => group.key === key);
+      if (existing) {
+        existing.models.push(model);
+        return accumulator;
+      }
+      accumulator.push({
+        key,
+        providerId: model.providerId,
+        name: model.providerName ?? '自定义供应商',
+        models: [model],
+      });
+      return accumulator;
+    },
+    []
+  );
 
   // 注入真实数据源时异步加载；失败或未注入时保持冻结的 mock 值。
   function applyLoaded(live: V9Model[], def: { providerId: string; modelId: string } | null) {
@@ -54,7 +145,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
   }
 
   async function deleteModel(model: V9Model) {
-    setMenuId(null);
+    setSheetModel(null);
     // 没有真实数据源时是冻结演示模式：只做本地移除，供 UI 验收使用。
     if (!modelSource) {
       const remaining = models.filter((item) => item.id !== model.id);
@@ -69,7 +160,35 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
       await reload();
       showToast('模型已删除');
     } catch (error) {
+      // 服务端保护（默认模型等）会给出中文原因，原样透出。
       showToast(error instanceof Error ? error.message : '删除失败');
+    }
+  }
+
+  async function deleteProvider(model: V9Model) {
+    setSheetModel(null);
+    if (!modelSource?.remove || !model.providerId) return;
+    try {
+      await modelSource.remove(model.providerId);
+      await reload();
+      showToast('供应商已删除');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '删除供应商失败');
+    }
+  }
+
+  /** 读取接口模型：探测上游 /models，合并本地缺失的模型后刷新列表。 */
+  async function syncProviderModels(group: { key: string; providerId: string | undefined }) {
+    if (!modelSource?.syncModels || !group.providerId || syncingProvider) return;
+    setSyncingProvider(group.key);
+    try {
+      const { added } = await modelSource.syncModels(group.providerId);
+      await reload();
+      showToast(added > 0 ? `已读取接口模型，新增 ${added} 个` : '接口模型已是最全，无新增');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '读取接口模型失败');
+    } finally {
+      setSyncingProvider(null);
     }
   }
 
@@ -78,238 +197,462 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
     return Boolean(!modelSource || (model.providerId && model.providerId !== BUILTIN_PROVIDER_ID));
   }
 
+  const sheetIsDefault = !!sheetModel && selectedId === sheetModel.id;
+  const sheetCanDelete = !!sheetModel && canDelete(sheetModel);
+  const sheetCanDeleteProvider = !!sheetModel
+    && !!modelSource?.remove
+    && !!sheetModel.providerId
+    && sheetModel.providerId !== BUILTIN_PROVIDER_ID;
+
   return (
-    <SettingsPage testID="settings:model:screen" title="模型" onBack={onBack}>
-      <Text style={[styles.customLabel, { color: colors.ink }]}>自定义模型</Text>
+    <SettingsPage
+      testID="settings:model:screen"
+      title="模型"
+      onBack={onBack}
+      overlay={
+        <V9Sheet visible={!!sheetModel} title="管理模型" onClose={() => setSheetModel(null)}>
+          {sheetModel && (
+            <View>
+              <View style={[styles.sheetModelBox, { backgroundColor: colors.soft }]}>
+                <Text numberOfLines={1} style={[styles.sheetModelName, { color: colors.ink }]}>{sheetModel.name}</Text>
+                <Text numberOfLines={1} style={[styles.sheetModelDesc, { color: colors.mut }]}>{sheetModel.description}</Text>
+              </View>
+              {sheetIsDefault && (
+                <View testID={`settings:model-default-hint:${sheetModel.id}`} style={[styles.sheetHint, { backgroundColor: colors.soft }]}>
+                  <Text style={[styles.sheetHintText, { color: colors.warn }]}>该模型是当前默认模型，删除前请先切换到其他模型。</Text>
+                </View>
+              )}
+              {sheetCanDelete ? (
+                <Pressable
+                  testID={`settings:model-delete:${sheetModel.id}`}
+                  accessibilityRole="button"
+                  onPress={() => deleteModel(sheetModel)}
+                  style={[styles.sheetAction, { backgroundColor: colors.soft }]}
+                >
+                  <Text style={[styles.sheetActionText, { color: colors.down }]}>删除模型</Text>
+                </Pressable>
+              ) : (
+                <View style={[styles.sheetAction, { backgroundColor: colors.soft }]}>
+                  <Text style={[styles.sheetActionText, { color: colors.mut }]}>内置模型不可删除</Text>
+                </View>
+              )}
+              {sheetCanDeleteProvider && (
+                <Pressable
+                  testID={`settings:model-provider-delete:${sheetModel.id}`}
+                  accessibilityRole="button"
+                  onPress={() => deleteProvider(sheetModel)}
+                  style={[styles.sheetAction, { backgroundColor: colors.soft }]}
+                >
+                  <Text style={[styles.sheetActionText, { color: colors.down }]}>删除供应商（含全部模型）</Text>
+                </Pressable>
+              )}
+            </View>
+          )}
+        </V9Sheet>
+      }
+    >
+      <Text style={styles.sectionLabel}>自定义模型</Text>
       <SettingsCard testID="settings:model:custom-card" style={styles.customCard}>
-        <Pressable testID="settings:custom-model-card" accessibilityRole="button" onPress={onCustom} style={styles.customRow}>
-          <View style={[styles.plusBox, { backgroundColor: colors.soft }]}><V9Icon name="plus" size={18} color={colors.ink} /></View>
-          <View style={styles.customMain}><Text style={[styles.customTitle, { color: colors.ink }]}>自定义模型</Text><Text style={[styles.customSub, { color: colors.ink }]}>OpenAI 兼容</Text></View>
+        <Pressable
+          testID="settings:custom-model-card"
+          accessibilityRole="button"
+          onPress={onCustom}
+          style={({ pressed }) => [styles.customRow, pressed && { opacity: 0.6 }]}
+        >
+          <View style={[styles.plusBox, { backgroundColor: colors.soft }]}>
+            <V9Icon name="plus" size={20} color={colors.ink} />
+          </View>
+          <View style={styles.customMain}>
+            <Text style={[styles.customTitle, { color: colors.ink }]}>自定义模型</Text>
+            <Text style={[styles.customSub, { color: colors.mut }]}>OpenAI 兼容接口</Text>
+          </View>
           <V9Icon name="chevron" size={18} color={colors.ink} />
         </Pressable>
       </SettingsCard>
-      <Text style={[styles.sectionLabel, { color: colors.ink }]}>我的模型</Text>
+
+      <Text style={styles.sectionLabel}>我的模型</Text>
       <SettingsCard testID="settings:my-models-group">
-        {models.map((model, index) => (
-          <View key={model.id} style={[styles.modelWrap, index > 0 && styles.bordered, { borderTopColor: colors.line }]}>
-            <Pressable testID={`settings:model-card:${model.id}`} accessibilityRole="button" accessibilityState={{ selected: selectedId === model.id }} onPress={() => selectModel(model)} style={styles.modelRow}>
-              <View style={[styles.brandBox, { backgroundColor: colors.soft }]}><V9Icon name="deepseek" size={20} color={colors.ink} /></View>
-              <View style={styles.modelMain}>
-                <Text style={[styles.modelTitle, { color: colors.ink }]}>{model.name}</Text>
-                <Text style={[styles.modelSub, { color: colors.ink }]}>{model.description}</Text>
-              </View>
-              {selectedId === model.id && <V9Icon name="check" size={18} color={colors.ink} />}
-            </Pressable>
-            {canDelete(model) && (
-              <Pressable testID={`settings:model-menu-button:${model.id}`} accessibilityRole="button" accessibilityLabel="模型更多操作" onPress={() => setMenuId((current) => current === model.id ? null : model.id)} style={styles.more}>
-                <V9Icon name="menu-lines" size={20} color={colors.ink} />
+        {groups.map((group, groupIndex) => {
+          const expanded = expandedProvider === group.key;
+          const defaultModel = group.models.find((model) => model.id === selectedId);
+          return (
+            <View
+              key={group.key}
+              style={[styles.providerBlock, groupIndex > 0 && styles.bordered, { borderTopColor: colors.line }]}
+            >
+              <Pressable
+                testID={`settings:provider-card:${group.providerId ?? group.key}`}
+                accessibilityRole="button"
+                accessibilityState={{ expanded }}
+                onPress={() => setExpandedProvider(expanded ? null : group.key)}
+                style={styles.providerRow}
+              >
+                <View style={[styles.letterBox, { backgroundColor: colors.soft }]}>
+                  <Text style={[styles.letterText, { color: colors.ink }]}>
+                    {(group.name[0] ?? '?').toUpperCase()}
+                  </Text>
+                </View>
+                <View style={styles.modelMain}>
+                  <Text numberOfLines={1} style={[styles.modelTitle, { color: colors.ink }]}>{group.name}</Text>
+                  <Text numberOfLines={2} style={[styles.modelSub, { color: colors.mut }]}>
+                    {`已连接 · ${group.models.length} 个模型${defaultModel ? ` · 默认 ${defaultModel.name} 在用` : ''}`}
+                  </Text>
+                </View>
+                <V9Icon name="chevron" size={16} color={colors.mut} />
               </Pressable>
-            )}
-            {canDelete(model) && menuId === model.id && (
-              <Pressable testID={`settings:model-delete:${model.id}`} accessibilityRole="button" onPress={() => deleteModel(model)} style={styles.popover}>
-                <View style={styles.deleteWarn}><Text style={styles.deleteWarnText}>!</Text></View>
-                <Text style={styles.deleteText}>删除模型</Text>
-              </Pressable>
-            )}
+              {expanded && (
+                <View style={styles.providerExpand}>
+                  {group.models.map((model) => (
+                    <View key={`${model.providerId ?? 'local'}/${model.id}`} style={styles.modelWrap}>
+                      <Pressable
+                        testID={`settings:model-card:${model.id}`}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected: selectedId === model.id }}
+                        onPress={() => selectModel(model)}
+                        style={[styles.modelRow, selectedId === model.id && { backgroundColor: colors.soft }]}
+                      >
+                        <View style={styles.modelMain}>
+                          <Text numberOfLines={1} style={[styles.modelTitle, { color: colors.ink }]}>{model.name}</Text>
+                          <View style={styles.chipRow}>
+                            {model.description.split(' · ').map((chip) => (
+                              <View key={chip} style={[styles.capChip, { backgroundColor: colors.soft }]}>
+                                <Text style={[styles.capChipText, { color: colors.mut }]}>
+                                  {chip.endsWith('窗口声明') ? chip.replace(' 窗口声明', '') : chip}
+                                </Text>
+                              </View>
+                            ))}
+                          </View>
+                        </View>
+                        <SelectRing selected={selectedId === model.id} colors={colors} />
+                      </Pressable>
+                      {canDelete(model) && (
+                        <Pressable
+                          testID={`settings:model-menu-button:${model.id}`}
+                          accessibilityRole="button"
+                          accessibilityLabel="模型更多操作"
+                          onPress={() => setSheetModel(model)}
+                          style={styles.more}
+                          hitSlop={6}
+                        >
+                          <V9Icon name="menu-lines" size={20} color={colors.mut} />
+                        </Pressable>
+                      )}
+                    </View>
+                  ))}
+                  {!!modelSource?.syncModels && !!group.providerId && (
+                    <Pressable
+                      testID={`settings:provider-sync:${group.providerId}`}
+                      accessibilityRole="button"
+                      disabled={syncingProvider === group.key}
+                      onPress={() => syncProviderModels(group)}
+                      style={[styles.syncButton, { backgroundColor: colors.soft }, syncingProvider === group.key && { opacity: 0.5 }]}
+                    >
+                      <Text style={[styles.syncButtonText, { color: colors.ink }]}>
+                        {syncingProvider === group.key ? '读取中…' : '读取接口模型'}
+                      </Text>
+                    </Pressable>
+                  )}
+                </View>
+              )}
+            </View>
+          );
+        })}
+        {models.length === 0 && (
+          <View testID="settings:model-empty" style={styles.empty}>
+            <View style={[styles.emptyIcon, { backgroundColor: colors.soft }]}>
+              <V9Icon name="plus" size={22} color={colors.mut} />
+            </View>
+            <Text style={[styles.emptyText, { color: colors.mut }]}>还没有自定义模型</Text>
+            <Text style={[styles.emptyHint, { color: colors.mut }]}>点上方「自定义模型」添加</Text>
           </View>
-        ))}
-        {models.length === 0 && <Text testID="settings:model-empty" style={[styles.empty, { color: colors.ink }]}>暂无模型</Text>}
+        )}
       </SettingsCard>
     </SettingsPage>
   );
 }
 
-type SupplierId = keyof typeof V9_SUPPLIER_MODELS | 'custom';
-
 export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; modelSource?: V9ModelSource }) {
   const { colors, showToast } = useV9();
+  // 产品收敛：自定义模型只保留 OpenAI 兼容接口一种，供应商选择收进弹层。
   const [supplierOpen, setSupplierOpen] = useState(false);
-  const [supplier, setSupplier] = useState<SupplierId | null>(null);
-  const [modelId, setModelId] = useState('');
-  const [baseUrl, setBaseUrl] = useState('');
   const [customModelId, setCustomModelId] = useState('');
+  const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
+  const [showKey, setShowKey] = useState(false);
   const [testStatus, setTestStatus] = useState<'idle' | 'testing' | 'success' | 'failed'>('idle');
+  const [testError, setTestError] = useState('');
   const [createdProviderId, setCreatedProviderId] = useState<string | null>(null);
+  const [addedSig, setAddedSig] = useState<string | null>(null);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
 
   function currentModelId() {
-    return supplier === 'custom' ? customModelId.trim() : modelId;
+    return customModelId.trim();
   }
 
   function baseUrlForSave() {
-    if (supplier === 'custom') return baseUrl.trim();
-    if (supplier === 'deepseek') return 'https://api.deepseek.com/v1';
-    if (supplier === 'qwen') return 'https://dashscope.aliyuncs.com/compatible-mode/v1';
-    return '';
+    return baseUrl.trim();
   }
 
-  function chooseSupplier(next: SupplierId) {
-    if (supplier === next) {
-      setSupplierOpen(false);
-      return;
-    }
-    setSupplier(next);
+  function configSignature() {
+    return `${currentModelId()}|${baseUrlForSave()}|${apiKey.trim()}`;
+  }
+
+  function chooseCustomSupplier() {
     setSupplierOpen(false);
-    setModelId('');
     setTestStatus('idle');
+    setTestError('');
   }
 
-  async function createAndTest() {
+  /** 连接测试：内联校验 → 建/改供应商 → 真实连通性测试。返回可用的 providerId。 */
+  async function runConnectionTest(): Promise<string | null> {
     if (testStatus === 'testing') return null;
     const selectedModel = currentModelId();
     const url = baseUrlForSave();
-    if (!supplier || !apiKey.trim() || !selectedModel || !url) {
+    if (!apiKey.trim() || !selectedModel || !url) {
       showToast('请先完整填写模型配置');
       return null;
     }
+    // 内联校验：给具体原因，不打一整轮服务端校验往返。
+    if (!MODEL_ID_OK_RE.test(selectedModel)) {
+      showToast('模型 ID 只能包含字母数字 . _ : - /');
+      return null;
+    }
+    if (!url.startsWith('https://') && !/^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/.test(url)) {
+      showToast('接口地址需要以 https:// 开头（本机地址可用 http）');
+      return null;
+    }
     setTestStatus('testing');
+    setTestError('');
     try {
-      // 真机：先创建服务商（服务端会做 SSRF 校验），再走真实连通性测试。
+      // 真机：先创建/更新服务商（服务端会做 SSRF 校验），再走真实连通性测试。
       // 没有数据源时（冻结验收）保持原 mock 行为。
       if (!modelSource) {
         // 冻结验收：保持原来的定时器行为，不引入 await（fake timer 会挂起）。
         setTimeout(() => setTestStatus('success'), 800);
         return null;
       }
-      const { providerId } = await modelSource.add({
-        name: supplier === 'custom' ? '自定义供应商' : V9_SUPPLIERS.find((item) => item.id === supplier)?.name || '自定义供应商',
-        baseUrl: url,
-        apiKey: apiKey.trim(),
-        modelId: selectedModel,
-      });
-      setCreatedProviderId(providerId);
+      // 防重复：同一份配置只建一次供应商；配置变更走 PATCH 更新，绝不堆积。
+      const sig = configSignature();
+      let providerId = createdProviderId;
+      if (providerId && sig !== addedSig) {
+        if (modelSource.update) {
+          await modelSource.update(providerId, {
+            name: '自定义供应商',
+            baseUrl: url,
+            apiKey: apiKey.trim(),
+            models: [{ id: selectedModel, name: selectedModel }],
+          });
+          setAddedSig(sig);
+        } else {
+          const { providerId: newId } = await modelSource.add({
+            name: '自定义供应商',
+            baseUrl: url,
+            apiKey: apiKey.trim(),
+            modelId: selectedModel,
+          });
+          providerId = newId;
+          setCreatedProviderId(newId);
+          setAddedSig(sig);
+        }
+      } else if (!providerId) {
+        const { providerId: newId } = await modelSource.add({
+          name: '自定义供应商',
+          baseUrl: url,
+          apiKey: apiKey.trim(),
+          modelId: selectedModel,
+        });
+        providerId = newId;
+        setCreatedProviderId(newId);
+        setAddedSig(sig);
+      }
       const ok = await modelSource.test(providerId);
       setTestStatus(ok ? 'success' : 'failed');
+      if (!ok) setTestError('连接失败，请检查 API Key 与模型 ID');
       showToast(ok ? '连接成功' : '连接失败，请检查配置');
       return ok ? providerId : null;
     } catch (error) {
       setTestStatus('failed');
-      showToast(error instanceof Error ? error.message : '连接失败');
+      const message = error instanceof Error ? error.message : '连接失败';
+      setTestError(message);
+      showToast(message);
       return null;
     }
   }
 
-  const supplierName = supplier ? V9_SUPPLIERS.find((item) => item.id === supplier)?.name : '请选择供应商';
-  const supplierIcon = supplier ? V9_SUPPLIERS.find((item) => item.id === supplier)?.icon ?? 'plus' : 'plus';
-  const modelOptions = supplier && supplier !== 'custom' ? V9_SUPPLIER_MODELS[supplier] : [];
-  const modelDescriptions: Record<string, string> = {
-    'deepseek-chat': '通用对话 · 工具调用',
-    'deepseek-reasoner': '深度推理 · 复杂任务',
-    'qwen-max': '旗舰模型 · 复杂推理',
-    'qwen-plus': '均衡模型 · 日常任务',
-    'qwen-turbo': '快速模型 · 低延迟',
-  };
+  const statusDotColor = testStatus === 'success' ? colors.up : testStatus === 'failed' ? colors.down : testStatus === 'testing' ? colors.warn : colors.line;
+  const canSave = !!apiKey.trim() && !!currentModelId() && !!baseUrlForSave();
+
+  function focusBorder(field: string) {
+    return focusedField === field ? colors.ink : colors.line;
+  }
 
   return (
-    <SettingsPage testID="settings:custom-model:screen" title="自定义模型" onBack={onBack}>
-      <View style={styles.field}>
-        <Text style={[styles.fieldLabel, { color: colors.ink }]}>供应商</Text>
-        <SettingsCard testID="settings:supplier-card">
-          <Pressable testID="settings:supplier-trigger" accessibilityRole="button" onPress={() => setSupplierOpen((open) => !open)} style={styles.supplierTrigger}>
-            <View style={[styles.supplierIcon, { backgroundColor: colors.soft }]}><V9Icon name={supplierIcon as V9IconName} size={18} color={colors.ink} /></View>
-            <Text style={[styles.supplierText, { color: colors.ink }]}>{supplierName}</Text>
-          </Pressable>
-          {supplierOpen && (
-            <View testID="settings:supplier-options" style={[styles.supplierOptions, { borderTopColor: colors.line }]}>
-              {V9_SUPPLIERS.map((item) => (
-                <Pressable key={item.id} testID={`settings:supplier-option:${item.id}`} accessibilityRole="button" onPress={() => chooseSupplier(item.id)} style={[styles.supplierOption, { borderBottomColor: colors.line }]}>
-                  <View style={[styles.supplierIcon, { backgroundColor: colors.soft }]}><V9Icon name={item.icon as V9IconName} size={18} color={colors.ink} /></View>
-                  <Text style={[styles.supplierOptionText, { color: colors.ink }]}>{item.name}</Text>
-                  {supplier === item.id && <V9Icon name="check" size={18} color={colors.ink} />}
-                </Pressable>
-              ))}
-            </View>
-          )}
-        </SettingsCard>
-      </View>
-
-      {supplier === 'custom' && (
-        <View style={styles.field}>
-          <Text style={[styles.fieldLabel, { color: colors.ink }]}>接口地址</Text>
-          <SettingsCard testID="settings:base-url-card">
-            <View style={styles.modelField}>
-              <Text style={[styles.modelFieldLabel, { color: colors.ink }]}>地址</Text>
-              <TextInput testID="settings:base-url" accessibilityLabel="接口地址" value={baseUrl} onChangeText={setBaseUrl} placeholder="https://api.example.com/v1" placeholderTextColor={colors.mut} style={[styles.modelInput, { color: colors.ink }]} />
-            </View>
-          </SettingsCard>
+    <SettingsPage
+      testID="settings:custom-model:screen"
+      title="自定义模型"
+      onBack={onBack}
+      overlay={
+        <V9Sheet visible={supplierOpen} title="选择接口" onClose={() => setSupplierOpen(false)}>
+          <View testID="settings:supplier-options">
+            <Pressable
+              testID="settings:supplier-option:custom"
+              accessibilityRole="button"
+              accessibilityState={{ selected: true }}
+              onPress={chooseCustomSupplier}
+              style={[styles.supplierOption, { backgroundColor: colors.soft }]}
+            >
+              <View style={[styles.supplierIcon, { backgroundColor: colors.surface }]}>
+                <V9Icon name="plus" size={18} color={colors.ink} />
+              </View>
+              <Text style={[styles.supplierOptionText, { color: colors.ink }]}>OpenAI 兼容</Text>
+              <SelectRing selected colors={colors} />
+            </Pressable>
+          </View>
+        </V9Sheet>
+      }
+    >
+      <Text style={styles.fieldLabel}>接口</Text>
+      <SettingsCard testID="settings:supplier-card" style={styles.fieldCard}>
+        <View style={styles.fieldRow}>
+          <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>接口</Text>
+          <View style={styles.chipsWrap}>
+            <Pressable
+              testID="settings:supplier-trigger"
+              accessibilityRole="button"
+              accessibilityState={{ selected: true }}
+              onPress={() => setSupplierOpen(true)}
+              style={[styles.chip, { backgroundColor: colors.ink }]}
+            >
+              <Text style={[styles.chipText, { color: colors.surface }]}>OpenAI 兼容</Text>
+            </Pressable>
+          </View>
         </View>
-      )}
+      </SettingsCard>
 
-      <View style={styles.field}>
-        <Text style={[styles.fieldLabel, { color: colors.ink }]}>模型选择</Text>
-        <SettingsCard testID="settings:model-selection">
-          {!supplier && (
-            <View style={styles.modelChoiceDisabled}>
-              <View style={[styles.supplierIcon, { backgroundColor: colors.soft }]}><V9Icon name="plus" size={18} color={colors.ink} /></View>
-              <View style={styles.modelChoiceCopy}>
-                <Text testID="settings:model-placeholder" style={[styles.modelChoiceTitle, { color: colors.ink }]}>请选择模型</Text>
-                <Text style={[styles.modelChoiceSub, { color: colors.ink }]}>选择供应商后可选择模型</Text>
-              </View>
-            </View>
-          )}
-          {supplier === 'custom' && (
-            <View style={styles.modelField}>
-              <Text style={[styles.modelFieldLabel, { color: colors.ink }]}>模型 ID</Text>
-              <TextInput testID="settings:custom-model-id" accessibilityLabel="自定义模型 ID" value={customModelId} onChangeText={setCustomModelId} placeholder="请输入模型 ID" placeholderTextColor={colors.mut} style={[styles.modelInput, { color: colors.ink }]} />
-            </View>
-          )}
-          {modelOptions.map((model) => (
-            <Pressable key={model.id} testID={`settings:model-option:${model.id}`} accessibilityRole="button" accessibilityState={{ selected: modelId === model.id }} onPress={() => setModelId(model.id)} style={[styles.modelChoice, modelId === model.id && styles.modelChoiceActive, { borderBottomColor: colors.line }]}>
-              <View style={[styles.supplierIcon, { backgroundColor: colors.soft }]}><V9Icon name={supplier === 'qwen' ? 'qwen' : 'deepseek'} size={18} color={colors.ink} /></View>
-              <View style={styles.modelChoiceCopy}>
-                <Text style={[styles.modelChoiceTitle, { color: colors.ink }]}>{model.name}</Text>
-                <Text style={[styles.modelChoiceSub, { color: colors.ink }]}>{modelDescriptions[model.id]}</Text>
-              </View>
-              {modelId === model.id && <V9Icon name="check" size={18} color={colors.ink} />}
-            </Pressable>
-          ))}
-        </SettingsCard>
-      </View>
+      <Text style={styles.fieldLabel}>接口地址</Text>
+      <SettingsCard testID="settings:base-url-card" style={styles.fieldCard}>
+        <View style={styles.fieldRow}>
+          <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>地址</Text>
+          <TextInput
+            testID="settings:base-url"
+            accessibilityLabel="接口地址"
+            value={baseUrl}
+            onChangeText={setBaseUrl}
+            onFocus={() => setFocusedField('baseUrl')}
+            onBlur={() => setFocusedField(null)}
+            autoCapitalize="none"
+            autoCorrect={false}
+            keyboardType="url"
+            placeholder="https://api.example.com/v1"
+            placeholderTextColor={colors.mut}
+            style={[styles.rowInput, { color: colors.ink }]}
+          />
+        </View>
+      </SettingsCard>
 
-      <View style={styles.field}>
-        <Text style={[styles.fieldLabel, { color: colors.ink }]}>API Key</Text>
-        <SettingsCard testID="settings:api-key-card">
-          <View style={styles.modelField}>
-            <Text style={[styles.modelFieldLabel, { color: colors.ink }]}>Key</Text>
-            <TextInput testID="settings:api-key" accessibilityLabel="API Key" value={apiKey} onChangeText={setApiKey} secureTextEntry placeholder="请输入 API Key" placeholderTextColor={colors.mut} style={[styles.modelInput, { color: colors.ink }]} />
+      <Text style={styles.fieldLabel}>模型选择</Text>
+      <SettingsCard testID="settings:model-selection" style={styles.fieldCard}>
+        <View style={[styles.keyBox, { backgroundColor: colors.soft, borderColor: focusBorder('customModelId') }]}>
+          <TextInput
+            testID="settings:custom-model-id"
+            accessibilityLabel="自定义模型 ID"
+            value={customModelId}
+            onChangeText={setCustomModelId}
+            onFocus={() => setFocusedField('customModelId')}
+            onBlur={() => setFocusedField(null)}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="例如 deepseek-ai/DeepSeek-V3"
+            placeholderTextColor={colors.mut}
+            style={[styles.modelInputTall, { color: colors.ink }]}
+          />
+        </View>
+        <Text style={[styles.fieldHint, { color: colors.mut }]}>支持字母数字与 . _ : - /（聚合供应商命名）</Text>
+      </SettingsCard>
+
+      <Text style={styles.fieldLabel}>API Key</Text>
+      <SettingsCard testID="settings:api-key-card" style={styles.fieldCard}>
+        <View style={styles.keyHead}>
+          <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>API Key</Text>
+          <Pressable
+            testID="settings:api-key-toggle"
+            accessibilityRole="button"
+            onPress={() => setShowKey((value) => !value)}
+            hitSlop={8}
+          >
+            <Text style={[styles.keyToggleText, { color: colors.ink }]}>{showKey ? '隐藏' : '显示'}</Text>
+          </Pressable>
+        </View>
+        <View style={[styles.keyBox, { backgroundColor: colors.soft, borderColor: focusBorder('apiKey') }]}>
+          <TextInput
+            testID="settings:api-key"
+            accessibilityLabel="API Key"
+            value={apiKey}
+            onChangeText={setApiKey}
+            onFocus={() => setFocusedField('apiKey')}
+            onBlur={() => setFocusedField(null)}
+            secureTextEntry={!showKey}
+            autoCapitalize="none"
+            autoCorrect={false}
+            placeholder="本地服务可不填，云端服务必填"
+            placeholderTextColor={colors.mut}
+            style={[styles.modelInputTall, { color: colors.ink }]}
+          />
+        </View>
+      </SettingsCard>
+
+      <Text style={styles.fieldLabel}>连接测试</Text>
+      <SettingsCard testID="settings:test-card" style={styles.fieldCard}>
+        <View style={styles.modelTestRow}>
+          <View style={[styles.statusDot, { backgroundColor: statusDotColor }]} />
+          <View style={styles.modelTestCopy}>
+            <Text style={[styles.testTitle, { color: colors.ink }]}>测试连接</Text>
+            <Text testID="settings:test-status" style={[styles.testStatus, { color: colors.mut }]}>
+              {testStatus === 'idle' ? '尚未测试' : testStatus === 'testing' ? '测试中…' : testStatus === 'success' ? '连接成功' : '连接失败'}
+            </Text>
+            {testError ? <Text style={[styles.testError, { color: colors.down }]}>{testError}</Text> : null}
           </View>
-        </SettingsCard>
-      </View>
+          <Pressable
+            testID="settings:test-button"
+            accessibilityRole="button"
+            onPress={runConnectionTest}
+            style={({ pressed }) => [styles.testButton, { backgroundColor: colors.card }, pressed && { opacity: 0.7 }]}
+          >
+            <Text style={[styles.testButtonText, { color: colors.on }]}>
+              {testStatus === 'testing' ? '测试中…' : testStatus === 'success' ? '重新测试' : '测试'}
+            </Text>
+          </Pressable>
+        </View>
+      </SettingsCard>
 
-      <View style={styles.field}>
-        <Text style={[styles.fieldLabel, { color: colors.ink }]}>连接测试</Text>
-        <SettingsCard testID="settings:test-card">
-          <View style={styles.modelTestRow}>
-            <View style={styles.modelTestCopy}>
-              <Text style={[styles.testTitle, { color: colors.ink }]}>测试连接</Text>
-              <Text testID="settings:test-status" style={[styles.testStatus, { color: colors.ink }]}>{testStatus === 'idle' ? '尚未测试' : testStatus === 'testing' ? '测试中…' : testStatus === 'success' ? '连接成功' : '连接失败'}</Text>
-            </View>
-            <Pressable testID="settings:test-button" accessibilityRole="button" onPress={createAndTest} style={[styles.testButton, { backgroundColor: colors.surface, borderColor: colors.line }]}>
-              <Text style={[styles.testButtonText, { color: colors.ink }]}>{testStatus === 'testing' ? '测试中…' : testStatus === 'success' ? '重新测试' : '测试'}</Text>
-            </Pressable>
-          </View>
-        </SettingsCard>
-      </View>
-
-      <Pressable testID="settings:save-custom-model" accessibilityRole="button" onPress={async () => {
-        if (!modelSource) {
-          showToast('自定义模型已保存');
-          onBack();
-          return;
-        }
-        let providerId = createdProviderId;
-        if (!providerId || testStatus !== 'success') {
-          providerId = await createAndTest();
-          if (!providerId || providerId === 'mock') return;
-        }
-        try {
-          await modelSource.setDefault(providerId, currentModelId());
-          showToast('已保存并设为默认模型');
-          onBack();
-        } catch (error) {
-          showToast(error instanceof Error ? error.message : '保存失败');
-        }
-      }} style={[styles.save, { backgroundColor: colors.card }]}>
+      <Pressable
+        testID="settings:save-custom-model"
+        accessibilityRole="button"
+        onPress={async () => {
+          if (!modelSource) {
+            showToast('自定义模型已保存');
+            onBack();
+            return;
+          }
+          if (!canSave) {
+            showToast('请先完整填写模型配置');
+            return;
+          }
+          let providerId = createdProviderId;
+          if (!providerId || testStatus !== 'success') {
+            providerId = await runConnectionTest();
+            if (!providerId) return;
+          }
+          try {
+            await modelSource.setDefault(providerId, currentModelId());
+            showToast('已保存并设为默认模型');
+            onBack();
+          } catch (error) {
+            showToast(error instanceof Error ? error.message : '保存失败');
+          }
+        }}
+        style={({ pressed }) => [styles.save, { backgroundColor: colors.card, opacity: canSave ? 1 : 0.45 }, pressed && { opacity: canSave ? 0.7 : 0.45 }]}
+      >
         <Text style={[styles.saveText, { color: colors.on }]}>保存自定义模型</Text>
       </Pressable>
     </SettingsPage>
@@ -317,50 +660,75 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
 }
 
 const styles = StyleSheet.create({
-  customLabel: { marginBottom: 7, marginLeft: 2, fontSize: 10, fontWeight: '700' },
-  customCard: { marginBottom: 12 },
-  customRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 },
-  plusBox: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 11 },
-  customMain: { flex: 1, gap: 4 },
+  sectionLabel: { marginBottom: 8, marginLeft: 2, fontSize: 12, fontWeight: '700', letterSpacing: 0.5 },
+  customCard: { marginBottom: 22 },
+  customRow: { minHeight: 68, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14 },
+  plusBox: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 13 },
+  customMain: { flex: 1, gap: 3 },
   customTitle: { fontSize: 13, fontWeight: '700' },
-  customSub: { fontSize: 10 },
-  sectionLabel: { marginTop: 18, marginBottom: 7, marginLeft: 2, fontSize: 10, fontWeight: '700' },
+  customSub: { fontSize: 11 },
   modelWrap: { position: 'relative' },
   bordered: { borderTopWidth: 1 },
-  modelRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, paddingRight: 48 },
-  brandBox: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 11 },
+  providerBlock: {},
+  providerRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
+  letterBox: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 13 },
+  letterText: { fontSize: 16, fontWeight: '800' },
+  providerExpand: { paddingBottom: 8 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  capChip: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8 },
+  capChipText: { fontSize: 10, fontWeight: '600' },
+  syncButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12, marginHorizontal: 14, marginBottom: 10 },
+  syncButtonText: { fontSize: 12, fontWeight: '700' },
   modelMain: { flex: 1, gap: 4 },
-  modelTitle: { fontSize: 13, fontWeight: '700' },
-  modelSub: { fontSize: 10 },
-  more: { position: 'absolute', right: 8, top: 17, width: 38, height: 38, alignItems: 'center', justifyContent: 'center' },
-  popover: { position: 'absolute', top: 58, right: 10, minWidth: 140, minHeight: 40, flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 8, paddingHorizontal: 12, borderRadius: 12, backgroundColor: '#ffffff', zIndex: 9, shadowColor: '#151715', shadowOpacity: 0.08, shadowRadius: 34, shadowOffset: { width: 0, height: 14 }, elevation: 12 },
-  deleteText: { fontSize: 12, fontWeight: '700', color: '#d64545' },
-  deleteWarn: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#fdecec', alignItems: 'center', justifyContent: 'center' },
-  deleteWarnText: { fontSize: 14, fontWeight: '800', color: '#d64545' },
-  empty: { padding: 20, textAlign: 'center', fontSize: 12 },
-  field: { marginBottom: 20 },
-  fieldLabel: { marginBottom: 7, marginLeft: 2, fontSize: 10, fontWeight: '700' },
-  supplierTrigger: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14 },
-  supplierText: { flex: 1, fontSize: 13, fontWeight: '600' },
-  supplierOptions: { borderTopWidth: 1 },
-  supplierOption: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14, paddingVertical: 10, borderBottomWidth: 1 },
-  supplierIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 11 },
-  supplierOptionText: { flex: 1, fontSize: 13, fontWeight: '600' },
-  modelChoice: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1 },
-  modelChoiceActive: { backgroundColor: '#f7f7f5' },
-  modelChoiceDisabled: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 11, paddingHorizontal: 14, paddingVertical: 12, opacity: 0.55 },
-  modelChoiceCopy: { flex: 1, gap: 4 },
-  modelChoiceTitle: { fontSize: 13, fontWeight: '700' },
-  modelChoiceSub: { fontSize: 10 },
-  modelField: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 14, paddingHorizontal: 14 },
-  modelFieldLabel: { width: 56, fontSize: 12, fontWeight: '600' },
-  modelInput: { flex: 1, fontSize: 13, textAlign: 'right' },
-  modelTestRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14 },
-  modelTestCopy: { flex: 1, gap: 4 },
+  modelTitle: { flexShrink: 1, fontSize: 13, fontWeight: '700' },
+  modelSub: { fontSize: 11, lineHeight: 15 },
+  modelRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 14, paddingRight: 52 },
+  ringOuter: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  ringInner: { width: 10, height: 10, borderRadius: 5 },
+  more: { position: 'absolute', right: 6, top: 18, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  empty: { alignItems: 'center', gap: 8, paddingVertical: 28 },
+  emptyIcon: { width: 48, height: 48, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  emptyText: { fontSize: 13, fontWeight: '700' },
+  emptyHint: { fontSize: 11 },
+  // 弹层
+  sheetPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingHorizontal: 18, paddingTop: 10 },
+  sheetGrab: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: 10 },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  sheetTitle: { fontSize: 15, fontWeight: '700' },
+  sheetClose: { paddingHorizontal: 8, paddingVertical: 4 },
+  sheetCloseText: { fontSize: 12, fontWeight: '700' },
+  sheetModelBox: { borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, gap: 4, marginBottom: 10 },
+  sheetModelName: { fontSize: 13, fontWeight: '700' },
+  sheetModelDesc: { fontSize: 11 },
+  sheetHint: { borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 10 },
+  sheetHintText: { fontSize: 11, lineHeight: 16 },
+  sheetAction: { minHeight: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 12, marginBottom: 10 },
+  sheetActionText: { fontSize: 13, fontWeight: '700' },
+  // 添加表单（截图样式：标签在左、值在右、chips 选择）
+  fieldLabel: { marginBottom: 8, marginLeft: 2, fontSize: 12, fontWeight: '700', letterSpacing: 0.5 },
+  fieldCard: { marginBottom: 20 },
+  fieldRow: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  fieldRowLabel: { width: 56, fontSize: 13, fontWeight: '700' },
+  chipsWrap: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: { minHeight: 36, paddingHorizontal: 14, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
+  chipText: { fontSize: 13, fontWeight: '700' },
+  rowInput: { flex: 1, fontSize: 14, paddingVertical: 8, textAlign: 'left' },
+  supplierOption: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4, paddingVertical: 10, borderRadius: 12, marginBottom: 4 },
+  supplierIcon: { width: 36, height: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 12, overflow: 'hidden' },
+  supplierOptionText: { flex: 1, fontSize: 14, fontWeight: '600' },
+  keyHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 14, paddingTop: 12 },
+  keyToggleText: { fontSize: 12, fontWeight: '700' },
+  keyBox: { minHeight: 52, borderRadius: 12, borderWidth: 1, marginHorizontal: 14, marginVertical: 10, justifyContent: 'center', paddingHorizontal: 14 },
+  modelInputTall: { fontSize: 14, paddingVertical: 12, textAlign: 'left' },
+  fieldHint: { fontSize: 10, marginBottom: 10, marginHorizontal: 14 },
+  modelTestRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
+  statusDot: { width: 10, height: 10, borderRadius: 5 },
+  modelTestCopy: { flex: 1, gap: 3 },
   testTitle: { fontSize: 13, fontWeight: '700' },
-  testStatus: { fontSize: 10 },
-  testButton: { minHeight: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 14, borderWidth: 1, borderRadius: 9 },
-  testButtonText: { fontSize: 10, fontWeight: '700' },
-  save: { minHeight: 46, alignItems: 'center', justifyContent: 'center', marginTop: 18, borderRadius: 12 },
-  saveText: { fontSize: 13, fontWeight: '700' },
+  testStatus: { fontSize: 11 },
+  testError: { fontSize: 10, lineHeight: 14 },
+  testButton: { minHeight: 38, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 18, borderRadius: 11 },
+  testButtonText: { fontSize: 12, fontWeight: '700' },
+  save: { minHeight: 52, alignItems: 'center', justifyContent: 'center', marginTop: 4, marginBottom: 14, borderRadius: 14 },
+  saveText: { fontSize: 14, fontWeight: '700' },
 });

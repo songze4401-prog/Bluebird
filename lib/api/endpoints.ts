@@ -101,12 +101,21 @@ export const API_PATHS = {
   chat: '/chat',
   chatStream: '/chat/stream',
 
+  // 视频画面分析（裸流上传后按任务轮询）
+  videoJobs: '/video/jobs',
+  videoJob: (id: string) => `/video/jobs/${encodeURIComponent(id)}`,
+  videoJobTimeline: (id: string) =>
+    `/video/jobs/${encodeURIComponent(id)}/timeline`,
+
   // 模型服务商
   modelProviders: '/model-providers',
   modelProvider: (id: string) =>
     `/model-providers/${encodeURIComponent(id)}`,
   modelProviderModel: (providerId: string, modelId: string) =>
     `/model-providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}`,
+  // 读取接口模型：探测上游 /models 并合并本地缺失项。
+  modelProviderSync: (id: string) =>
+    `/model-providers/${encodeURIComponent(id)}/models/sync`,
   modelProviderTest: (id: string) =>
     `/model-providers/${encodeURIComponent(id)}/test`,
   modelProviderEnabled: (id: string) =>

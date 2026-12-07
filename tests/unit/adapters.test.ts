@@ -161,20 +161,21 @@ describe('toV9Model', () => {
   it('描述由「工具/对话 · 视觉/文本 · 窗口」组成', () => {
     const view = toV9Model(
       { id: 'm', name: 'M', contextWindow: 128000, capabilities: { tools: true, vision: true } },
-      'p1'
+      { id: 'p1', name: 'P1' }
     );
     expect(view.description).toBe('工具 · 视觉 · 128K 窗口声明');
     expect(view.providerId).toBe('p1');
+    expect(view.providerName).toBe('P1');
   });
 
   it('未声明窗口与能力时给保守文案', () => {
-    const view = toV9Model({ id: 'm', name: 'M' }, 'p1');
+    const view = toV9Model({ id: 'm', name: 'M' }, { id: 'p1' });
     expect(view.description).toBe('对话 · 文本 · 窗口未声明');
     expect(view.isDefault).toBe(false);
   });
 
   it('与默认模型匹配时标记 isDefault', () => {
-    const view = toV9Model({ id: 'm', name: 'M' }, 'p1', { providerId: 'p1', modelId: 'm' });
+    const view = toV9Model({ id: 'm', name: 'M' }, { id: 'p1' }, { providerId: 'p1', modelId: 'm' });
     expect(view.isDefault).toBe(true);
   });
 });

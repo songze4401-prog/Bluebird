@@ -29,15 +29,17 @@ export interface V9Model {
   id: string;
   name: string;
   description: string;
-  /** 真实数据源下所属服务商 id；mock 数据没有。 */
+  /** 真实数据源下所属服务商 id；mock 数据表示内置 DeepSeek 分组。 */
   providerId?: string;
+  /** 供应商分组卡片展示名；mock 数据表示内置 DeepSeek 分组。 */
+  providerName?: string;
   /** 真实数据源下是否为当前默认模型。 */
   isDefault?: boolean;
 }
 
 export const V9_MODELS: V9Model[] = [
-  { id: 'deepseek-flash', name: 'DeepSeek Flash', description: '工具 · 视觉 · 1M 窗口声明' },
-  { id: 'deepseek-chat', name: 'DeepSeek Chat', description: '工具 · 文本 · 窗口未声明' },
+  { id: 'deepseek-flash', name: 'DeepSeek Flash', description: '工具 · 视觉 · 1M 窗口声明', providerId: 'deepseek', providerName: 'DeepSeek' },
+  { id: 'deepseek-chat', name: 'DeepSeek Chat', description: '工具 · 文本 · 窗口未声明', providerId: 'deepseek', providerName: 'DeepSeek' },
 ];
 
 export const V9_SUPPLIERS = [

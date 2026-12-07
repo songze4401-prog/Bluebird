@@ -13,6 +13,7 @@ const {
   addModelProvider,
   updateModelProvider,
   applyProviderModelMetadata,
+  addProviderModelsFromUpstream,
   deleteModelProvider,
   deleteModelFromProvider,
   setDefaultModel,
@@ -217,6 +218,34 @@ router.post('/model-providers/:id/test', requireAuth, async (req, res) => {
     return;
   }
   res.json(result);
+});
+
+// 读取接口模型：探测服务商 GET /models，把本地没有的模型合并进来。
+// 窗口元数据照旧走 applyProviderModelMetadata（只写真实声明，不编造）。
+router.post('/model-providers/:id/models/sync', requireAuth, async (req, res) => {
+  const result = await testProviderConnection(req.params.id);
+  if (!(result && result.ok && Array.isArray(result.models))) {
+    // 探测失败：把错误码原样透出（auth/rate_limit/server…），前端给中文提示。
+    const status = result && result.httpStatus && result.httpStatus >= 400 ? (result.httpStatus === 401 ? 502 : result.httpStatus) : 502;
+    return res.status(status).json({
+      error: result && result.code ? result.code : 'probe_failed',
+      // 诊断用：探测失败的分类码与上游状态码（不含密钥与响应体）。
+      probe: { code: result ? result.code : null, httpStatus: result ? result.httpStatus || null : null },
+    });
+  }
+  const windowSync = applyProviderModelMetadata(req.params.id, result.models);
+  const added = addProviderModelsFromUpstream(req.params.id, result.models);
+  const provider = getModelProvider(req.params.id);
+  res.json({
+    ok: true,
+    added: added.added || [],
+    windowSync: {
+      error: windowSync.error || null,
+      updated: windowSync.updated || [],
+      rejected: windowSync.rejected || [],
+    },
+    models: provider && provider.models ? provider.models : [],
+  });
 });
 
 

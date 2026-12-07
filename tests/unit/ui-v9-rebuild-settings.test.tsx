@@ -108,14 +108,15 @@ describe('v9 设置主页面', () => {
     const utils = await renderSettings();
     await fireEvent.press(utils.getByTestId('settings:model'));
     await fireEvent.press(utils.getByTestId('settings:custom-model-card'));
-    expect(utils.getByTestId('settings:model-placeholder')).toBeTruthy();
+    // 产品收敛后没有预设供应商占位：接口固定 OpenAI 兼容，地址/模型 ID 直接可填。
+    expect(utils.getByTestId('settings:base-url')).toBeTruthy();
+    expect(utils.getByTestId('settings:custom-model-id')).toBeTruthy();
 
     await fireEvent.press(utils.getByTestId('settings:test-button'));
     expect(utils.getByText('请先完整填写模型配置')).toBeTruthy();
 
-    await fireEvent.press(utils.getByTestId('settings:supplier-trigger'));
-    await fireEvent.press(utils.getByTestId('settings:supplier-option:deepseek'));
-    await fireEvent.press(utils.getByTestId('settings:model-option:deepseek-chat'));
+    await fireEvent.changeText(utils.getByTestId('settings:base-url'), 'https://api.example.com/v1');
+    await fireEvent.changeText(utils.getByTestId('settings:custom-model-id'), 'deepseek-chat');
     await fireEvent.changeText(utils.getByTestId('settings:api-key'), 'sk-test');
     await fireEvent.press(utils.getByTestId('settings:test-button'));
     expect(utils.getByTestId('settings:test-status').props.children).toBe('测试中…');
@@ -126,6 +127,8 @@ describe('v9 设置主页面', () => {
   it('模型卡可删除并显示空态', async () => {
     const utils = await renderSettings();
     await fireEvent.press(utils.getByTestId('settings:model'));
+    // 分组卡片：模型行收在供应商卡片里，先展开再删。
+    await fireEvent.press(utils.getByTestId('settings:provider-card:deepseek'));
     await fireEvent.press(utils.getByTestId('settings:model-menu-button:deepseek-flash'));
     await fireEvent.press(utils.getByTestId('settings:model-delete:deepseek-flash'));
     await fireEvent.press(utils.getByTestId('settings:model-menu-button:deepseek-chat'));

@@ -54,7 +54,10 @@ const MAX_API_KEY_LEN = 200;
 const MAX_MODEL_ID_LEN = 64;
 
 // 模型 ID 字符集：收敛到安全子集，避免注入路径 / 查询串 / 日志混淆
-const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]*$/;
+// 模型 id 允许字母数字 . _ : - / —— 末位放行 `/` 是 OpenRouter / SiliconFlow
+// 类聚合供应商的官方命名习惯（如 deepseek-ai/DeepSeek-V3），不加会被
+// 「模型 id 非法」挡在门外，模型页表现为「添加不了」。
+const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const PROVIDER_TYPES = Object.freeze(['openai-compatible']);
 
 function builtinProvider() {
@@ -606,6 +609,40 @@ function applyProviderModelMetadata(id, models) {
   return { error: null, updated, rejected };
 }
 
+/**
+ * 「读取接口模型」：把服务商 GET /models 返回的模型列表合并进本地记录。
+ * 只新增本地没有的模型（name 暂用 id 占位），已存的模型一个都不动——
+ * 窗口元数据由 /test 的 applyProviderModelMetadata 负责，这里绝不编造。
+ * 内置 DeepSeek 的模型在代码里管理，不接受运行时增删。
+ */
+function addProviderModelsFromUpstream(id, upstreamModels) {
+  if (configCorrupted) return { error: 'config_corrupted', added: [] };
+  const target = String(id || '');
+  if (target === BUILTIN_PROVIDER_ID) {
+    return { error: '内置服务商的模型不可修改', added: [] };
+  }
+  const provider = state.providers.find(p => p.id === target);
+  if (!provider) return { error: 'provider_not_found', added: [] };
+  if (!Array.isArray(upstreamModels)) return { error: 'invalid_models', added: [] };
+
+  const known = new Set(provider.models.map(m => m.id));
+  const added = [];
+  for (const item of upstreamModels) {
+    if (!item || typeof item.id !== 'string' || !MODEL_ID_RE.test(item.id)) continue;
+    if (known.has(item.id)) continue;
+    if (provider.models.length >= MAX_MODELS_PER_PROVIDER) break;
+    provider.models.push({ id: item.id, name: item.name || item.id, enabled: true });
+    added.push({ id: item.id });
+    known.add(item.id);
+  }
+
+  if (added.length) {
+    provider.updatedAt = new Date().toISOString();
+    saveConfigs();
+  }
+  return { error: null, added };
+}
+
 function deleteModelProvider(id) {
   if (configCorrupted) return { error: 'config_corrupted' };
 
@@ -646,8 +683,17 @@ function deleteModelFromProvider(providerId, modelId) {
   if (defaults.providerId === targetProvider && defaults.modelId === targetModel) {
     return { error: '不能删除当前默认模型，请先切换默认模型' };
   }
+
+  // 最后一个模型：删掉它供应商就空了，没有存在意义——直接连供应商一起删
+  //（默认保护上面已挡，keys 里的密钥同步清理）。此前这里拒绝删除，
+  // 单模型供应商的「删除模型」在模型页表现为怎么点都删不掉。
   if (provider.models.length <= 1) {
-    return { error: '不能删除服务商的最后一个模型' };
+    const providerIndex = state.providers.findIndex(p => p.id === targetProvider);
+    state.providers.splice(providerIndex, 1);
+    delete keys[targetProvider];
+    saveConfigs();
+    saveKeys();
+    return { ok: true, providerRemoved: true };
   }
 
   provider.models.splice(index, 1);
@@ -717,6 +763,7 @@ module.exports = {
   addModelProvider,
   updateModelProvider,
   applyProviderModelMetadata,
+  addProviderModelsFromUpstream,
   deleteModelProvider,
   deleteModelFromProvider,
   setDefaultModel,

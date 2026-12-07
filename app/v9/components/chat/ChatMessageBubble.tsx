@@ -5,6 +5,7 @@ import type { AudioSource } from 'expo-audio';
 import { V9Icon } from '../../assets/icons';
 import { VoiceBubble } from './VoiceBubble';
 import type { V9ChatMessage } from '../../data/chat-mock';
+import { formatTimecode } from '../../data/video-summary';
 import { V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
 
@@ -56,6 +57,25 @@ export function ChatMessageBubble({
         >
           <Image source={image.source} style={styles.sentImageInner} resizeMode="cover" />
         </Pressable>
+      ))}
+      {message.videos?.map((video, index) => (
+        <View
+          key={`${message.id}-video-${index}`}
+          testID={`chat:sent-video:${message.id}:${index}`}
+          style={[styles.sentVideo, { backgroundColor: colors.soft }]}
+        >
+          <V9Icon name="file" size={30} strokeWidth={1.7} color={colors.ink} />
+          <View style={styles.sentVideoMeta}>
+            <Text numberOfLines={1} style={[styles.sentVideoName, { color: colors.ink }]}>
+              {video.name}
+            </Text>
+            {typeof video.durationMs === 'number' && video.durationMs > 0 && (
+              <Text style={[styles.sentVideoDuration, { color: colors.sec }]}>
+                {formatTimecode(video.durationMs / 1000)}
+              </Text>
+            )}
+          </View>
+        </View>
       ))}
       {voiceAudioSource && !message.voice?.muted && (
         <VoiceBubble source={voiceAudioSource} />
@@ -168,6 +188,36 @@ const styles = StyleSheet.create({
   sentImageInner: {
     width: '100%',
     height: '100%',
+  },
+  sentVideo: {
+    width: 188,
+    height: 106,
+    overflow: 'hidden' as const,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 10,
+    // 与 sentImage 同一套圆角与阴影，视觉上和图片消息同规格。
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 4,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    shadowOpacity: 0.18,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 10,
+  },
+  sentVideoMeta: {
+    flexShrink: 1,
+    gap: 2,
+  },
+  sentVideoName: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  sentVideoDuration: {
+    fontSize: 10,
   },
   numbered: {
     gap: 7,

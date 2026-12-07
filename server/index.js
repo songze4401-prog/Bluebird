@@ -825,6 +825,11 @@ async function prepareChatRequest(req) {
   // 便于把「主控检索 → 过滤 → 注入 → 写入」整条链路的日志串起来排查。
   const requestId = `req_${crypto.randomUUID()}`;
   const { message, history = [], attachmentIds, stickerIds } = req.body;
+  // 视频画面分析上下文（PR #240）：前端随消息附带画面时间线摘要，作为
+  // 独立 user 消息块注入模型上下文。刻意不落盘——用户消息只存用户输入
+  // 原文，历史回读与会话标题都不会出现这段内部附文。
+  const videoContext =
+    typeof req.body.videoContext === 'string' ? req.body.videoContext.trim().slice(0, 12000) : '';
   const sessionId = resolveSessionId(req, 'body');
   // 可信用户身份：只从服务端身份解析，绝不读 req.body/query 里的 userId。
   // 长期记忆的读作用域用它（用户级），会话作用域仍用于消息与任务状态。
@@ -886,8 +891,13 @@ async function prepareChatRequest(req) {
     }
   }
 
-  // 纯发图（无文字）合法：有附件时放空文本校验
-  if (!attachments.length && (typeof message !== 'string' || !message.trim())) {
+  // 纯发图（无文字）合法：有附件时放空文本校验；纯视频消息（空文本 +
+  // videoContext）同样放行——分析上下文即本次请求的实质内容。
+  if (
+    !attachments.length &&
+    !videoContext &&
+    (typeof message !== 'string' || !message.trim())
+  ) {
     return { error: [400, { error: '消息不能为空', code: 'invalid_message' }] };
   }
 
@@ -1265,6 +1275,37 @@ async function prepareChatRequest(req) {
     systemNote
   );
   const requestMessages = receiptInjection.messages;
+
+  // 视频画面分析注入：独立 user 消息块，结构上与用户原文隔离（不拼接）。
+  // 带文字时插在当前用户消息之前；纯视频消息（空文本）在末尾补一句请求语。
+  // 两者都只存在于本次请求的 messages，不写 history、不进标题。
+  if (videoContext) {
+    const videoBlock = {
+      role: 'user',
+      content:
+        '【附件上下文 · 视频画面分析】以下是随消息视频的自动画面分析，仅供本次回复参考，请勿逐条复述时间线。\n' +
+        videoContext,
+    };
+
+    if (userText) {
+      let insertAt = requestMessages.length;
+
+      for (let i = requestMessages.length - 1; i >= 0; i--) {
+        if (requestMessages[i] && requestMessages[i].role === 'user') {
+          insertAt = i;
+          break;
+        }
+      }
+
+      requestMessages.splice(insertAt, 0, videoBlock);
+    } else {
+      requestMessages.push(videoBlock);
+      requestMessages.push({
+        role: 'user',
+        content: '（用户发来一段视频，请基于上面的画面分析直接回复）',
+      });
+    }
+  }
   const promptHistory = contextRuntime.historyMessages;
   if (receiptInjection.note) {
     console.log(
