@@ -32,7 +32,7 @@ test('内置服务商的模型不可删除', () => {
   assert.match(result.error, /内置服务商/);
 });
 
-test('自定义服务商可删除单个模型，最后一个模型不可删', async () => {
+test('自定义服务商可删除单个模型，最后一个模型连带供应商一并删除', async () => {
   const provider = addProvider('删除测试', [
     { id: 'del-a', name: 'A' },
     { id: 'del-b', name: 'B' },
@@ -55,10 +55,13 @@ test('自定义服务商可删除单个模型，最后一个模型不可删', as
     assert.equal(listed.models.length, 1);
     assert.equal(listed.models[0].id, 'del-b');
 
+    // 删最后一个模型：供应商随之清空删除（旧行为是 400 拒绝，导致模型页
+    // 单模型供应商的「删除模型」怎么点都没效果）。
     const last = await fetch(`${base}/model-providers/${provider.id}/models/del-b`, { method: 'DELETE' });
-    assert.equal(last.status, 400);
+    assert.equal(last.status, 200);
     const payload = await last.json();
-    assert.match(payload.error, /最后一个模型/);
+    assert.equal(payload.ok, true);
+    assert.equal(apiConfigs.getModelProvider(provider.id), null);
   } finally {
     server.close();
   }

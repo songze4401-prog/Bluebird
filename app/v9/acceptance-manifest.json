@@ -10,7 +10,8 @@
 
     { "id": "model.custom-card", "pageId": "model", "label": "自定义模型卡片", "manifestElementId": "custom-model-card", "testIDs": ["settings:model:custom-card"] },
     { "id": "model.my-models-group", "pageId": "model", "label": "我的模型分组卡片", "manifestElementId": "my-models-group", "testIDs": ["settings:my-models-group"] },
-    { "id": "model.model-cards", "pageId": "model", "label": "两个模型卡片", "manifestElementId": "model-card", "testIDPrefix": "settings:model-card:", "expectedCount": 2 },
+    { "id": "model.provider-cards", "pageId": "model", "label": "供应商分组卡片", "manifestElementId": "provider-card", "testIDPrefix": "settings:provider-card:", "expectedCount": 1 },
+    { "id": "model.model-cards", "pageId": "model", "label": "供应商内模型行（展开后）", "manifestElementId": "model-card", "testIDPrefix": "settings:model-card:", "expectedCount": 2, "setup": "provider-expand" },
 
     { "id": "custom-model.supplier-options", "pageId": "custom-model", "label": "供应商选项卡片", "setup": "supplier-open", "testIDs": ["settings:supplier-options"] },
     { "id": "custom-model.supplier-card", "pageId": "custom-model", "label": "供应商选择卡片", "testIDs": ["settings:supplier-card"] },

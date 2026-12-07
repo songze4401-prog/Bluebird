@@ -27,6 +27,11 @@ export interface V9ModelSource {
   remove(providerId: string): Promise<void>;
   /** 删除某个服务商下的单个模型（内置/默认模型由服务端拒绝）。 */
   removeModel(providerId: string, modelId: string): Promise<void>;
+  /**
+   * 读取接口模型：探测服务商 GET /models，把本地没有的模型合并进来。
+   * 返回新增的模型数。可选：老数据源未实现时前端隐藏「读取接口模型」入口。
+   */
+  syncModels?(providerId: string): Promise<{ added: number }>;
   /** 新增 OpenAI 兼容服务商，返回新建条目的 providerId 供后续测试/设默认。 */
   add(input: {
     name: string;

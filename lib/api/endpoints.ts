@@ -107,6 +107,9 @@ export const API_PATHS = {
     `/model-providers/${encodeURIComponent(id)}`,
   modelProviderModel: (providerId: string, modelId: string) =>
     `/model-providers/${encodeURIComponent(providerId)}/models/${encodeURIComponent(modelId)}`,
+  // 读取接口模型：探测上游 /models 并合并本地缺失项。
+  modelProviderSync: (id: string) =>
+    `/model-providers/${encodeURIComponent(id)}/models/sync`,
   modelProviderTest: (id: string) =>
     `/model-providers/${encodeURIComponent(id)}/test`,
   modelProviderEnabled: (id: string) =>

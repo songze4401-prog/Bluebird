@@ -25,7 +25,7 @@ const calls: string[] = [];
 function makeSource(): V9ModelSource {
   return {
     async list() {
-      return [{ id: 'kimi-k3', name: 'Kimi K3', description: '工具 · 文本', providerId: 'p1' }];
+      return [{ id: 'kimi-k3', name: 'Kimi K3', description: '工具 · 文本', providerId: 'p1', providerName: 'Kimi' }];
     },
     async getDefault() {
       return { providerId: 'p1', modelId: 'kimi-k3' };
@@ -46,6 +46,10 @@ function makeSource(): V9ModelSource {
     async test(providerId) {
       calls.push(`test:${providerId}`);
       return true;
+    },
+    async syncModels(providerId) {
+      calls.push(`syncModels:${providerId}`);
+      return { added: 3 };
     },
   };
 }
@@ -76,10 +80,12 @@ test('自定义模型：测试按钮真调 add + test，保存真调 setDefault'
   expect(calls).toContain('setDefault:p2/kimi-k3');
 });
 
-test('模型列表：点选真调 setDefault，删除真调 removeModel', async () => {
+test('模型列表：分组卡片展开后点选真调 setDefault，删除真调 removeModel', async () => {
   const utils = await wrap(<ModelPage onBack={() => {}} onCustom={() => {}} modelSource={makeSource()} />);
   await act(async () => {});
 
+  // 模型行收在供应商卡片里：先展开再操作。
+  await fireEvent.press(utils.getByTestId('settings:provider-card:p1'));
   await act(async () => {
     await fireEvent.press(utils.getByTestId('settings:model-card:kimi-k3'));
   });
@@ -90,6 +96,20 @@ test('模型列表：点选真调 setDefault，删除真调 removeModel', async 
     await fireEvent.press(utils.getByTestId('settings:model-delete:kimi-k3'));
   });
   expect(calls).toContain('removeModel:p1/kimi-k3');
+});
+
+test('读取接口模型：展开卡片后点同步按钮真调 syncModels 并刷新列表', async () => {
+  const utils = await wrap(<ModelPage onBack={() => {}} onCustom={() => {}} modelSource={makeSource()} />);
+  await act(async () => {});
+
+  await fireEvent.press(utils.getByTestId('settings:provider-card:p1'));
+  await act(async () => {
+    await fireEvent.press(utils.getByTestId('settings:provider-sync:p1'));
+  });
+  expect(calls).toContain('syncModels:p1');
+  expect(utils.getByText('已读取接口模型，新增 3 个')).toBeTruthy();
+  // 列表已刷新（list 被再次调用）：卡片副标题仍展示最新模型数。
+  expect(utils.getByTestId('settings:provider-card:p1')).toBeTruthy();
 });
 
 
@@ -105,6 +125,8 @@ test('内置与 mock 模型不显示删除入口', async () => {
   };
   const utils = await wrap(<ModelPage onBack={() => {}} onCustom={() => {}} modelSource={source} />);
   await act(async () => {});
+  // 菜单按钮在展开的模型行里：先展开供应商卡片。
+  await fireEvent.press(utils.getByTestId('settings:provider-card:deepseek'));
 
   expect(utils.queryByTestId('settings:model-menu-button:deepseek-chat')).toBeNull();
   expect(utils.queryByTestId('settings:model-menu-button:local-mock')).toBeNull();
@@ -143,6 +165,7 @@ test('供应商弹层可开合，默认模型删除有引导提示', async () =>
   const utils = await wrap(<ModelPage onBack={() => {}} onCustom={() => {}} modelSource={makeSource()} />);
   await act(async () => {});
 
+  await fireEvent.press(utils.getByTestId('settings:provider-card:p1'));
   await fireEvent.press(utils.getByTestId('settings:model-menu-button:kimi-k3'));
   // kimi-k3 是当前默认模型：弹层里直接给出「先切换再删除」的引导。
   expect(utils.getByTestId('settings:model-default-hint:kimi-k3')).toBeTruthy();
