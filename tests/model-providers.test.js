@@ -1573,8 +1573,30 @@ async function main() {
   const after = configs.getModelProvider(reusable.id).models.map((m) => m.id);
   check('合并只新增缺失模型', mergeResult.error === null && after.includes('brand-new-model') && before.length + 1 === after.length, `before=${before.length} after=${after.length}`);
   check('非法模型 id 不入库', !after.includes('bad id!'), 'bad id 入库');
-  const builtinGuard = configs.addProviderModelsFromUpstream('deepseek', [{ id: 'x' }]);
-  check('内置服务商拒绝运行时增删', builtinGuard.error !== null, `error=${builtinGuard.error}`);
+  // 内置服务商：写死的两个模型不可增删，但允许从上游同步新增（模型页的
+  // 「读取接口模型」对内置卡片必须真的生效，否则永远读不到新模型）。
+  const builtinBefore = configs.getModelProvider('deepseek').models.map((m) => m.id);
+  const builtinSync = configs.addProviderModelsFromUpstream('deepseek', [
+    { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro' },
+    { id: 'bad id!' },
+  ]);
+  check(
+    '内置服务商允许从上游新增模型',
+    builtinSync.error === null && builtinSync.added.some((item) => item.id === 'deepseek-v4-pro'),
+    JSON.stringify(builtinSync)
+  );
+  const builtinAfter = configs.getModelProvider('deepseek').models.map((m) => m.id);
+  check(
+    '内置新增模型出现在服务商列表且只增一条',
+    builtinAfter.includes('deepseek-v4-pro') && builtinAfter.length === builtinBefore.length + 1,
+    `before=${builtinBefore.length} after=${builtinAfter.length}`
+  );
+  const builtinAgain = configs.addProviderModelsFromUpstream('deepseek', [{ id: 'deepseek-v4-pro' }]);
+  check(
+    '内置重复同步不重复新增',
+    builtinAgain.error === null && builtinAgain.added.length === 0,
+    JSON.stringify(builtinAgain)
+  );
   const missingGuard = configs.addProviderModelsFromUpstream('no-such-provider', [{ id: 'x' }]);
   check('不存在的供应商返回 provider_not_found', missingGuard.error === 'provider_not_found', `error=${missingGuard.error}`);
 
