@@ -1,6 +1,7 @@
 import type { ImageSourcePropType } from 'react-native';
 
 import { V9_DEMO_IMAGE } from '../assets';
+import type { V9AgentStep } from './agent-steps';
 
 export type V9ChatRole = 'user' | 'assistant';
 
@@ -28,6 +29,8 @@ export interface V9ChatMessage {
   time: string;
   numbered?: string[];
   tool?: V9ChatTool;
+  /** Agent 工具执行步骤：完成后折叠在时间戳右侧，点击展开每一步。 */
+  steps?: V9AgentStep[];
   image?: ImageSourcePropType;
   /**
    * 图片附件。kind='sticker' 是表情包：按小尺寸完整展示（contain），
@@ -115,6 +118,20 @@ export const V9_INITIAL_MESSAGES: V9ChatMessage[] = [
     role: 'assistant',
     text: '已经统一了。模型、记忆、系统、技能、连接这些子页面，卡片圆角、白底、阴影和行高都和连接页一致；主设置页保持原来更紧凑的排布。',
     time: '14:39',
+    steps: [
+      {
+        name: 'workspace_read',
+        ok: true,
+        summary: '读取模型、记忆、系统、技能、连接 5 个子页面',
+        durationMs: 212,
+      },
+      {
+        name: 'workspace_write',
+        ok: true,
+        summary: '统一卡片圆角、白底、阴影与行高',
+        durationMs: 168,
+      },
+    ],
   },
   {
     id: 'm-user-4',

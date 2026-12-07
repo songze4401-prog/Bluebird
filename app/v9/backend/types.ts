@@ -1,5 +1,6 @@
 import type { V9Memory, V9Model } from '../data/settings-mock';
 import type { V9ChatMessage } from '../data/chat-mock';
+import type { V9AgentStep, V9ToolStreamEvent } from '../data/agent-steps';
 
 /**
  * 记忆页数据源契约。
@@ -147,6 +148,21 @@ export interface V9VideoTimelineEvent {
   confidence?: number;
 }
 
+/** 一次聊天回复在前端的最小视图：/chat 与 /chat/stream(done) 共用。 */
+export interface V9ChatReplyView {
+  id: string;
+  text: string;
+  /** 服务端是否真正落盘；老数据源缺省，前端按 true 处理。 */
+  persisted?: boolean;
+  /** 多段回复气泡；老数据源缺省，前端按单气泡处理。 */
+  replies?: Array<{ id: string; text: string }>;
+  voice?: V9VoiceResult;
+  /** 回复附带的图片/表情包，已由数据源层解析成可渲染地址。 */
+  images?: Array<{ uri: string; name: string }>;
+  /** Agent 工具执行摘要：只挂在最后一段气泡上。 */
+  toolSteps?: V9AgentStep[];
+}
+
 export interface V9ChatSource {
   loadHistory(sessionId: string): Promise<V9ChatMessage[]>;
   /**
@@ -172,17 +188,7 @@ export interface V9ChatSource {
   /** 表情包仓库；未实现时加号面板不显示表情包入口。 */
   listStickers?(): Promise<V9Sticker[]>;
   /** 发送表情包：走 /chat 的 stickerIds，不是 attachmentIds。 */
-  sendSticker?(sessionId: string, stickerId: string, clientMessageId: string): Promise<{
-    id: string;
-    text: string;
-    /** 与 send 一致，老数据源缺省按 true 处理。 */
-    persisted?: boolean;
-    /** 服务端已按 REPLY_MAX_CHARS 切好的独立气泡；缺省时前端按单气泡处理。 */
-    replies?: Array<{ id: string; text: string }>;
-    voice?: V9VoiceResult;
-    /** 回复附带的图片/表情包，已由数据源层解析成可渲染地址。 */
-    images?: Array<{ uri: string; name: string }>;
-  }>;
+  sendSticker?(sessionId: string, stickerId: string, clientMessageId: string): Promise<V9ChatReplyView>;
   /**
    * 发送消息。clientMessageId 是发送那一刻生成的幂等键；重试必须复用原值。
    * 老数据源不接收该参数时，服务端按无幂等键处理，行为不变。
@@ -201,17 +207,24 @@ export interface V9ChatSource {
     imageIds?: string[],
     clientMessageId?: string,
     videoContext?: string
-  ): Promise<{
-    id: string;
-    text: string;
-    /** 服务端是否真正落盘；老数据源缺省，前端按 true 处理。 */
-    persisted?: boolean;
-    /** 多段回复气泡；老数据源缺省，前端按单气泡处理。 */
-    replies?: Array<{ id: string; text: string }>;
-    voice?: V9VoiceResult;
-    /** 回复附带的图片/表情包，已由数据源层解析成可渲染地址。 */
-    images?: Array<{ uri: string; name: string }>;
-  }>;
+  ): Promise<V9ChatReplyView>;
+  /**
+   * 流式发送：与 send 同参数，额外接收工具进度事件。
+   * 返回 null 表示服务端不支持流式且尚未产生任何内容，调用方应回退到 send；
+   * 失败抛错，用户主动中止时抛 name='AbortError' 的错误。
+   * 可选：老数据源未实现时聊天页继续走非流式 send。
+   */
+  sendStream?(
+    sessionId: string,
+    text: string,
+    imageIds: string[] | undefined,
+    clientMessageId: string | undefined,
+    videoContext: string | undefined,
+    handlers?: {
+      onToolEvent?: (event: V9ToolStreamEvent) => void;
+      signal?: AbortSignal;
+    }
+  ): Promise<V9ChatReplyView | null>;
   newSession(): Promise<string>;
   /** 最近更新的会话 id；无会话或失败时返回 null。 */
   latestSessionId(): Promise<string | null>;

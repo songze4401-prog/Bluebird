@@ -13,10 +13,14 @@ import type {
   V9VideoJobView,
   V9VideoTimelineEvent,
 } from '../../app/v9/backend/types';
+import { toAgentSteps } from '../../app/v9/data/agent-steps';
+import type { V9ToolStreamEvent } from '../../app/v9/data/agent-steps';
 import type { V9ChatMessage, V9ChatRole } from '../../app/v9/data/chat-mock';
+import { ApiError } from '../api/errors';
 import { apiFetch, API_BASE, TIMEOUTS } from '../api/client';
 import { API_PATHS } from '../api/endpoints';
 import { API_TOKEN } from '../constants';
+import { streamChatRequest } from '../stream';
 
 import { formatChatTime } from './format';
 import { isLive } from './live';
@@ -34,6 +38,8 @@ type HistoryRow = {
     name?: unknown;
     expired?: unknown;
   }>;
+  /** Agent 工具执行摘要（历史接口会原样返回）。 */
+  toolSteps?: unknown;
 };
 
 /**
@@ -95,6 +101,7 @@ export function toHistoryPage(payload: unknown): V9HistoryPage {
   const messages = (data.history ?? [])
     .map((row): V9ChatMessage => {
       const images = attachmentsToImages(row.attachments);
+      const steps = toAgentSteps(row.toolSteps);
       return {
         id: row.id ?? '',
         role: (row.role === 'user' ? 'user' : 'assistant') as V9ChatRole,
@@ -109,6 +116,7 @@ export function toHistoryPage(payload: unknown): V9HistoryPage {
               })),
             }
           : {}),
+        ...(steps ? { steps } : {}),
       };
     })
     // 子 Agent 结果消息由任务页的 SSE 展示，聊天页不显示。
@@ -301,6 +309,48 @@ export function createChatSource(): V9ChatSource | undefined {
       });
       const payload: unknown = await response.json();
       return withReplyImages(parseChatReply(payload));
+    },
+    async sendStream(
+      sessionId: string,
+      text: string,
+      imageIds: string[] | undefined,
+      clientMessageId: string | undefined,
+      videoContext: string | undefined,
+      handlers?: {
+        onToolEvent?: (event: V9ToolStreamEvent) => void;
+        signal?: AbortSignal;
+      }
+    ) {
+      const outcome = await streamChatRequest(
+        {
+          message: text,
+          sessionId,
+          ...(imageIds && imageIds.length ? { attachmentIds: imageIds } : {}),
+          ...(clientMessageId ? { clientMessageId } : {}),
+          ...(videoContext ? { videoContext } : {}),
+        },
+        {
+          // 正文仍以 done 的权威回复为准：这里不渲染增量，只消费工具事件。
+          onDelta: () => {},
+          onToolEvent: handlers?.onToolEvent,
+          signal: handlers?.signal,
+        }
+      );
+
+      if (outcome.kind === 'fallback') return null;
+      if (outcome.kind === 'aborted') {
+        const error = new Error('aborted');
+        error.name = 'AbortError';
+        throw error;
+      }
+      if (outcome.kind === 'error') {
+        throw new ApiError(outcome.message, {
+          status: typeof outcome.status === 'number' ? outcome.status : 0,
+          code: outcome.code ?? null,
+        });
+      }
+
+      return withReplyImages(parseChatReply(outcome.data));
     },
     async latestSessionId() {
       const response = await apiFetch(API_PATHS.sessions);

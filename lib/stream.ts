@@ -1,4 +1,5 @@
-// @legacy-chat-stack 未接入 v9，保留待复用，请勿删除。
+// @legacy-chat-stack 已复用：v9 发送链路用它消费 /chat/stream 的工具步骤事件
+// （2026-12-08）；正文增量仍以 done 的权威回复为准。
 // 职责、复用计划与删除条件：docs/legacy-chat-stack.md
 // 流式聊天客户端：POST /chat/stream 的 SSE 读取。
 // React Native 的 fetch 不支持读取流式响应体，也没有原生 EventSource；
