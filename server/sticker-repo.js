@@ -500,21 +500,29 @@ function buildStickerCandidates({
   const sceneKw = String(scene || '').trim();
   const max = Math.min(Math.max(Number(limit) || MAX_CANDIDATES, 1), MAX_CANDIDATES);
 
-  const scored = list.map(entry => {
-    let score = 0;
-    const sem = entry.semantic && entry.semantic.status === 'done' ? entry.semantic : null;
-    const tags = (sem && sem.tags) || entry.tags || [];
+  // 索引可能残留指向已删除文件的条目（legacy 迁移 / 手工清理 uploads）：
+  // 这类条目一旦进候选，模型会选中并落盘，前端拿到 410 只能渲染空白框。
+  // 候选阶段就按文件是否真实可读过滤。
+  const scored = list
+    .filter(entry => {
+      const filePath = resolveStickerFile(entry);
+      return Boolean(filePath) && fs.existsSync(filePath);
+    })
+    .map(entry => {
+      let score = 0;
+      const sem = entry.semantic && entry.semantic.status === 'done' ? entry.semantic : null;
+      const tags = (sem && sem.tags) || entry.tags || [];
 
-    if (mood) {
-      if (sem && sem.mood === mood) score += 100;
-      if (tags.some(t => t === mood)) score += 60;
-      if ((entry.name || '').includes(mood)) score += 20;
-      if ((entry.note || '').includes(mood)) score += 10;
-    }
-    if (sceneKw && sem && (sem.scene || '').includes(sceneKw)) score += 50;
+      if (mood) {
+        if (sem && sem.mood === mood) score += 100;
+        if (tags.some(t => t === mood)) score += 60;
+        if ((entry.name || '').includes(mood)) score += 20;
+        if ((entry.note || '').includes(mood)) score += 10;
+      }
+      if (sceneKw && sem && (sem.scene || '').includes(sceneKw)) score += 50;
 
-    return { entry, score };
-  });
+      return { entry, score };
+    });
 
   scored.sort(
     (a, b) =>

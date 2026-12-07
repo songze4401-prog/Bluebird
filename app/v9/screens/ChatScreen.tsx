@@ -288,6 +288,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
                 images: reply.images.map((image) => ({
                   source: { uri: image.uri },
                   name: image.name,
+                  kind: 'sticker' as const,
                 })),
               }
             : {}),
@@ -361,7 +362,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
         role: 'user',
         text: '',
         time: v9Timestamp(),
-        images: [{ source: { uri: sticker.imageUrl }, name: sticker.name }],
+        images: [{ source: { uri: sticker.imageUrl }, name: sticker.name, kind: 'sticker' }],
         clientMessageId: key,
       },
     ]);

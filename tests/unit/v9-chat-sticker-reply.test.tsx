@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 import React from 'react';
-import { Animated } from 'react-native';
+import { Animated, StyleSheet } from 'react-native';
 import { act, fireEvent, render } from '@testing-library/react-native';
 
 import { parseChatReply } from '../../app/v9/backend/chat-reply';
@@ -86,6 +86,8 @@ describe('AI 主动发表情包链路', () => {
       })
     );
     expect(page.messages[0].images?.[0].name).toBe('live.jpg');
+    // 标记为表情包：气泡按小尺寸 contain 展示，不套竖屏大图规格。
+    expect(page.messages[0].images?.[0].kind).toBe('sticker');
     expect(page.messages[1].images).toBeUndefined();
   });
 
@@ -128,5 +130,53 @@ describe('AI 主动发表情包链路', () => {
     expect(utils.getByText('给你挑了一张。')).toBeTruthy();
     const rendered = utils.getByTestId('chat:sent-image:m-a-1:0');
     expect(rendered).toBeTruthy();
+    // 表情包用小尺寸正方形展示；之前套用竖屏大图（188 × 9:16）导致过大。
+    expect(StyleSheet.flatten(rendered.props.style)).toMatchObject({
+      width: 132,
+      height: 132,
+    });
+  });
+
+  it('贴图加载失败（文件已删除 410）时不留下空白图片框', async () => {
+    const source = {
+      latestSessionId: jest.fn().mockResolvedValue('s1'),
+      loadHistoryPage: jest
+        .fn()
+        .mockResolvedValue({ messages: [], hasMore: false, nextCursor: null }),
+      send: jest.fn().mockResolvedValue({
+        id: 'm-a-2',
+        text: '这张可能失效了。',
+        persisted: true,
+        images: [
+          {
+            uri: 'http://127.0.0.1:3000/sticker-repo/sticker-gone/image?token=t',
+            name: 'gone.jpg',
+          },
+        ],
+      }),
+    } as unknown as V9ChatSource;
+
+    const utils = await render(
+      <V9Provider>
+        <ChatScreen chatSource={source} />
+        <V9Toast />
+      </V9Provider>
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '再来一张');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    const image = utils.getByTestId('chat:image-inner:m-a-2:0');
+    await fireEvent(image, 'error');
+
+    // 加载失败后整块移除，避免留一个空白大框。
+    expect(utils.queryByTestId('chat:sent-image:m-a-2:0')).toBeNull();
+    expect(utils.getByText('这张可能失效了。')).toBeTruthy();
   });
 });
