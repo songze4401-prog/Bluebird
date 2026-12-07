@@ -810,6 +810,22 @@ async function main() {
     JSON.stringify(chatTwo.json.assistantAttachments)
   );
 
+  // 索引残留「指向已删除文件」的条目（legacy 迁移 / 手工清理 uploads）：
+  // 这类脏条目不能进 AI 候选，否则模型会选中并落盘，前端只能拿到 410 空白图。
+  const ghostAdd = await req('/sticker-repo', {
+    method: 'POST',
+    body: { image: dataUrl(PNG_BUF, 'image/png'), name: 'ghost.png' },
+  });
+  const repoModule = require('../server/sticker-repo');
+  const ghostEntry = repoModule.getSticker(ghostAdd.json.sticker.id);
+  fs.unlinkSync(path.join(DATA_DIR, ghostEntry.file));
+  const candidates = repoModule.buildStickerCandidates({ limit: 20 });
+  check(
+    '文件已删除的贴图不进入 AI 候选列表',
+    candidates.every(entry => entry.id !== ghostEntry.id),
+    JSON.stringify(candidates.map(entry => entry.id))
+  );
+
   // ================= J. 语义描述 =================
   ORIG_LOG('\nJ. 语义描述（手动触发 / 失败记录 / 默认不自动）');
 

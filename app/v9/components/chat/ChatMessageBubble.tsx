@@ -1,5 +1,12 @@
-import React from 'react';
-import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useState } from 'react';
+import {
+  Image,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type ImageSourcePropType,
+} from 'react-native';
 import type { AudioSource } from 'expo-audio';
 
 import { V9Icon } from '../../assets/icons';
@@ -8,6 +15,47 @@ import type { V9ChatMessage } from '../../data/chat-mock';
 import { formatTimecode } from '../../data/video-summary';
 import { V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
+
+/**
+ * 单条图片/表情包附件。表情包按小尺寸完整展示（contain），普通图片保持竖屏大图。
+ * 贴图仓库的文件可能已被物理删除（接口 410）：加载失败直接不渲染，
+ * 避免留下一整块空白图片框。
+ */
+function MessageImage({
+  messageId,
+  image,
+  index,
+  onPress,
+  backgroundColor,
+}: {
+  messageId: string;
+  image: { source: ImageSourcePropType; name: string; kind?: 'image' | 'sticker' };
+  index: number;
+  onPress: () => void;
+  backgroundColor: string;
+}) {
+  const [failed, setFailed] = useState(false);
+  if (failed) return null;
+
+  const isSticker = image.kind === 'sticker';
+  return (
+    <Pressable
+      testID={`chat:sent-image:${messageId}:${index}`}
+      accessibilityRole="button"
+      accessibilityLabel={isSticker ? '打开表情包预览' : '打开图片预览'}
+      onPress={onPress}
+      style={isSticker ? styles.stickerImage : [styles.sentImage, { backgroundColor }]}
+    >
+      <Image
+        testID={`chat:image-inner:${messageId}:${index}`}
+        source={image.source}
+        style={styles.sentImageInner}
+        resizeMode={isSticker ? 'contain' : 'cover'}
+        onError={() => setFailed(true)}
+      />
+    </Pressable>
+  );
+}
 
 export function ChatMessageBubble({
   message,
@@ -47,16 +95,14 @@ export function ChatMessageBubble({
         {message.time}{message.favorite ? ' ★' : ''}
       </Text>
       {message.images?.map((image, index) => (
-        <Pressable
+        <MessageImage
           key={`${message.id}-image-${index}`}
-          testID={`chat:sent-image:${message.id}:${index}`}
-          accessibilityRole="button"
-          accessibilityLabel="打开图片预览"
+          messageId={message.id}
+          image={image}
+          index={index}
           onPress={() => onImagePress()}
-          style={[styles.sentImage, { backgroundColor: colors.soft }]}
-        >
-          <Image source={image.source} style={styles.sentImageInner} resizeMode="cover" />
-        </Pressable>
+          backgroundColor={colors.soft}
+        />
       ))}
       {message.videos?.map((video, index) => (
         <View
@@ -188,6 +234,21 @@ const styles = StyleSheet.create({
   sentImageInner: {
     width: '100%',
     height: '100%',
+  },
+  // 表情包：小尺寸正方形区域 + contain，完整显示不裁切。
+  // 之前沿用 sentImage 的 188px / 9:16 竖屏大图规格，贴图被放得过大。
+  stickerImage: {
+    width: 132,
+    height: 132,
+    overflow: 'hidden' as const,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 4,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    shadowOpacity: 0.18,
+    shadowRadius: 28,
+    shadowOffset: { width: 0, height: 12 },
+    elevation: 10,
   },
   sentVideo: {
     width: 188,

@@ -101,7 +101,13 @@ export function toHistoryPage(payload: unknown): V9HistoryPage {
         text: row.content ?? '',
         time: formatChatTime(row.createdAt ?? ''),
         ...(images.length
-          ? { images: images.map(image => ({ source: { uri: image.uri }, name: image.name })) }
+          ? {
+              images: images.map(image => ({
+                source: { uri: image.uri },
+                name: image.name,
+                kind: 'sticker' as const,
+              })),
+            }
           : {}),
       };
     })

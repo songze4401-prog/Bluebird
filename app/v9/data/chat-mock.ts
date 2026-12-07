@@ -29,7 +29,11 @@ export interface V9ChatMessage {
   numbered?: string[];
   tool?: V9ChatTool;
   image?: ImageSourcePropType;
-  images?: { source: ImageSourcePropType; name: string }[];
+  /**
+   * 图片附件。kind='sticker' 是表情包：按小尺寸完整展示（contain），
+   * 不套用普通图片的竖屏大图规格。缺省按普通图片处理。
+   */
+  images?: { source: ImageSourcePropType; name: string; kind?: 'image' | 'sticker' }[];
   imageName?: string;
   favorite?: boolean;
   hidden?: boolean;
