@@ -27,12 +27,27 @@ export interface V9ModelSource {
   remove(providerId: string): Promise<void>;
   /** 删除某个服务商下的单个模型（内置/默认模型由服务端拒绝）。 */
   removeModel(providerId: string, modelId: string): Promise<void>;
+  /**
+   * 读取接口模型：探测服务商 GET /models，把本地没有的模型合并进来。
+   * 返回新增的模型数。可选：老数据源未实现时前端隐藏「读取接口模型」入口。
+   */
+  syncModels?(providerId: string): Promise<{ added: number }>;
   /** 新增 OpenAI 兼容服务商，返回新建条目的 providerId 供后续测试/设默认。 */
   add(input: {
     name: string;
     baseUrl: string;
     apiKey: string;
     modelId: string;
+  }): Promise<{ providerId: string }>;
+  /**
+   * 编辑已存在的自定义服务商（PATCH /model-providers/:id）。可选：未实现时
+   * 添加页在配置变更时退化为重新 add。apiKey 传 null 表示保留服务端已存密钥。
+   */
+  update?(providerId: string, input: {
+    name?: string;
+    baseUrl?: string;
+    apiKey?: string | null;
+    models?: { id: string; name?: string }[];
   }): Promise<{ providerId: string }>;
   /** 真实连通性测试；返回是否可用。 */
   test(providerId: string): Promise<boolean>;
@@ -115,6 +130,23 @@ export interface V9HistoryPage {
   nextCursor: string | null;
 }
 
+/** 视频分析任务的轻量视图；字段来自 /video/jobs 公开形状。 */
+export interface V9VideoJobView {
+  id: string;
+  status: string;
+  stage?: string;
+  progress?: number;
+  error?: { code?: string; message?: string } | null;
+}
+
+/** 时间线事件；start/end 是秒，text 是该时段的画面描述。 */
+export interface V9VideoTimelineEvent {
+  start: number;
+  end: number;
+  text: string;
+  confidence?: number;
+}
+
 export interface V9ChatSource {
   loadHistory(sessionId: string): Promise<V9ChatMessage[]>;
   /**
@@ -128,6 +160,15 @@ export interface V9ChatSource {
   loadOlder?(sessionId: string, beforeId: string): Promise<V9HistoryPage>;
   /** 上传图片（base64 dataUrl），返回服务端图片 id。 */
   uploadImage(dataUrl: string, name: string): Promise<string>;
+  /**
+   * 上传视频并创建画面分析任务，返回任务 id。可选：未实现时视频入口
+   * 保持 mock 演示行为。uri 是本地文件路径（file://），走裸流上传。
+   */
+  uploadVideo?(uri: string, mime: string, name: string): Promise<string>;
+  /** 查询视频分析任务状态。可选：未实现时轮询立即按失败处理。 */
+  getVideoJob?(jobId: string): Promise<V9VideoJobView>;
+  /** 拉取视频画面分析时间线。可选：未实现时按空时间线处理。 */
+  getVideoTimeline?(jobId: string): Promise<{ timeline: V9VideoTimelineEvent[]; partial?: boolean }>;
   /** 表情包仓库；未实现时加号面板不显示表情包入口。 */
   listStickers?(): Promise<V9Sticker[]>;
   /** 发送表情包：走 /chat 的 stickerIds，不是 attachmentIds。 */
@@ -146,11 +187,21 @@ export interface V9ChatSource {
    * 发送消息。clientMessageId 是发送那一刻生成的幂等键；重试必须复用原值。
    * 老数据源不接收该参数时，服务端按无幂等键处理，行为不变。
    *
+   * videoContext 是随消息视频的画面分析摘要：服务端以独立 user 消息块注入
+   * 本次请求，不落盘、不进标题；老数据源可忽略该参数。空文本 + videoContext
+   * 的纯视频消息服务端放行。
+   *
    * DEFERRED(F2b-请求级模型)：providerId / modelId 目前刻意不传，所有请求走
    * 服务端全局默认。服务端已支持请求级选择，恢复时在本接口加参数即可；
    * 详见 lib/adapters/chat.ts 的同名标记。此能力归档保留，不删除。
    */
-  send(sessionId: string, text: string, imageIds?: string[], clientMessageId?: string): Promise<{
+  send(
+    sessionId: string,
+    text: string,
+    imageIds?: string[],
+    clientMessageId?: string,
+    videoContext?: string
+  ): Promise<{
     id: string;
     text: string;
     /** 服务端是否真正落盘；老数据源缺省，前端按 true 处理。 */

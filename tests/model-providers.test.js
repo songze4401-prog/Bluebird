@@ -53,6 +53,9 @@ fs.mkdirSync(DATA_DIR, { recursive: true });
 
 process.env.BLUEBIRD_DATA_DIR = DATA_DIR;
 process.env.BLUEBIRD_API_TOKEN = 'test-token';
+// 整套断言的请求总数超过默认 60/分钟限流，配额一满 429 会随机砸中
+// 后面的检查（症状像时序问题）。测试旁路调高限流，只影响本进程。
+process.env.BLUEBIRD_RATE_LIMIT_PER_WINDOW = '100000';
 process.env.DEEPSEEK_API_KEY = 'sk-stub-deepseek-0001';
 process.env.PORT = '0';
 // 测试旁路：允许自定义 Base URL 指向本地 mock 服务商（生产禁止）
@@ -497,6 +500,20 @@ async function main() {
     },
   });
   check('模型 id 重复返回 400', dupModel.status === 400, `status=${dupModel.status}`);
+
+  // 聚合供应商（OpenRouter / SiliconFlow）官方命名带 `/`：必须放行，
+  // 否则模型页表现为「添加不了」。baseUrl 需真实可解析（路由层会做 DNS
+  // 校验，api.example.com 解析不了会被 400），这里用内置 DeepSeek 域名。
+  const slashModelId = await req('/model-providers', {
+    method: 'POST',
+    body: {
+      name: 'x',
+      baseUrl: 'https://api.deepseek.com',
+      apiKey: 'k',
+      models: [{ id: 'deepseek-ai/DeepSeek-V3' }],
+    },
+  });
+  check('模型 id 允许 / （聚合供应商命名）', slashModelId.status === 201, `status=${slashModelId.status}`);
 
   // SSRF（HTTP 层）：临时关闭测试旁路，验证路由层的真实拦截行为
   // （旁路是运行时读取的，进程内切换即时生效）
@@ -1527,6 +1544,39 @@ async function main() {
     unit.configs.deleteModelProvider(created.provider.id);
   }
 
+  // 放在文件末尾：独立的读取接口模型分组。
+  // （删除语义由 tests/model-delete.test.js 专项覆盖，这里不再重复。）
+  ORIG_LOG('\nI. 读取接口模型语义');
+
+  // 读取接口模型（POST /models/sync）：探测上游 /models，合并本地缺失项。
+  // 此时供应商数量已逼近上限，不能再新建——复用一个既有非内置供应商，
+  // 用 PATCH 把它的地址/密钥/模型重置到 mock 状态后再同步。
+  mockState.modelsStatus = 200;
+  const providerList = await req('/model-providers');
+  const reusable = (providerList.json.providers || []).find((p) => !p.builtin);
+  check('末尾存在可复用的非内置供应商', !!reusable, 'list 为空');
+  await req(`/model-providers/${reusable.id}`, {
+    method: 'PATCH',
+    body: { name: '同步测试', baseUrl: MOCK_BASE, apiKey: CUSTOM_KEY, models: [{ id: 'mock-model' }] },
+  });
+  const syncRoute = await req(`/model-providers/${reusable.id}/models/sync`, { method: 'POST', body: {} });
+  check('同步接口返回 ok', syncRoute.status === 200 && syncRoute.json.ok === true, `status=${syncRoute.status} body=${JSON.stringify(syncRoute.json)}`);
+  check('同步接口返回模型列表', Array.isArray(syncRoute.json.models) && syncRoute.json.models.some((m) => m.id === 'mock-model'), 'missing mock-model');
+
+  // 合并语义（直连 configs）：只新增缺失项，已有模型与窗口元数据不动。
+  const before = configs.getModelProvider(reusable.id).models.map((m) => m.id);
+  const mergeResult = configs.addProviderModelsFromUpstream(reusable.id, [
+    { id: 'mock-model' },
+    { id: 'brand-new-model' },
+    { id: 'bad id!' },
+  ]);
+  const after = configs.getModelProvider(reusable.id).models.map((m) => m.id);
+  check('合并只新增缺失模型', mergeResult.error === null && after.includes('brand-new-model') && before.length + 1 === after.length, `before=${before.length} after=${after.length}`);
+  check('非法模型 id 不入库', !after.includes('bad id!'), 'bad id 入库');
+  const builtinGuard = configs.addProviderModelsFromUpstream('deepseek', [{ id: 'x' }]);
+  check('内置服务商拒绝运行时增删', builtinGuard.error !== null, `error=${builtinGuard.error}`);
+  const missingGuard = configs.addProviderModelsFromUpstream('no-such-provider', [{ id: 'x' }]);
+  check('不存在的供应商返回 provider_not_found', missingGuard.error === 'provider_not_found', `error=${missingGuard.error}`);
 
   ORIG_LOG(`\n结果：${passed} 通过，${failed} 失败`);
   if (failures.length) {

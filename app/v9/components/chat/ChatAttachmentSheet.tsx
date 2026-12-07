@@ -9,7 +9,7 @@ import { useV9 } from '../../V9Provider';
 
 const QUICK_ACTIONS = [
   { id: 'camera', label: '拍照', icon: 'camera' },
-  { id: 'image', label: '图片', icon: 'image' },
+  { id: 'image', label: '相册', icon: 'image' },
   { id: 'file', label: '文件', icon: 'file' },
 ] as const;
 
@@ -49,7 +49,7 @@ export function ChatAttachmentSheet({
   onStickerSelect,
 }: {
   onClose: () => void;
-  onAttach: (value: '拍照' | '图片' | '文件') => void;
+  onAttach: (value: '拍照' | '相册' | '文件') => void;
   onRecent: (label: string) => void;
   stickers?: V9Sticker[];
   showStickers?: boolean;

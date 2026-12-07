@@ -251,21 +251,25 @@ async function main() {
     capturedParams.length === 4, `实际 ${capturedParams.length} 次`);
 
   // P1-5：同键并发，首个请求失败时等待方必须收到 error 且连接正常关闭。
+  // 负载下两路到达服务器的先后会翻转（Promise.all 里先发起的一路可能被
+  // 服务端判成 in_flight 等待方），断言与到达顺序解耦：两路都有 error、
+  // 失败码合法且至少一路是真实失败、没有伪 done。
   const key4 = 'e2e-stream-first-fails';
   failNextCompletion = true;
-  const [failedStream, followerStream] = await Promise.all([
+  const [streamA, streamB] = await Promise.all([
     postStream({ message: '并发失败测试', sessionId: 'default', clientMessageId: key4 }),
     postStream({ message: '并发失败测试', sessionId: 'default', clientMessageId: key4 }),
   ]);
-  const firstError = errorOf(failedStream);
-  const followerError = errorOf(followerStream);
-  check('首个流式请求收到 error 事件',
-    !!firstError && ['forced_failure', 'connection'].includes(firstError.code),
-    failedStream.slice(-300));
-  check('in_flight 等待方也收到 error 事件（SSE 不半开）',
-    !!followerError && ['forced_failure', 'connection', 'in_flight_failed'].includes(followerError.code),
-    followerStream.slice(-300));
-  check('两路都没有伪 done', !doneOf(failedStream) && !doneOf(followerStream));
+  const streamErrors = [streamA, streamB].map(errorOf);
+  const streamCodes = streamErrors.map((error) => error && error.code);
+  check('并发两路都收到 error 事件（SSE 不半开）',
+    streamErrors.every(Boolean),
+    `codes=${streamCodes.join(',')}`);
+  check('失败码合法且至少一路是真实失败',
+    streamCodes.every((code) => ['forced_failure', 'connection', 'in_flight_failed'].includes(code)) &&
+      streamCodes.some((code) => ['forced_failure', 'connection'].includes(code)),
+    `codes=${streamCodes.join(',')}`);
+  check('两路都没有伪 done', !doneOf(streamA) && !doneOf(streamB));
 
   await finish();
 }

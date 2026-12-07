@@ -27,7 +27,7 @@ export type LiveProvider = {
 
 export function toV9Model(
   raw: LiveModel,
-  providerId?: string,
+  provider?: { id?: string; name?: string },
   defaults?: { providerId: string; modelId: string }
 ): V9Model {
   const caps = raw.capabilities ?? {};
@@ -44,8 +44,10 @@ export function toV9Model(
     name: raw.name ?? '',
     // 描述格式与冻结 mock 一致：工具 · 视觉/文本 · 窗口声明
     description: `${caps.tools ? '工具' : '对话'} · ${modality} · ${window}`,
-    providerId,
-    isDefault: !!defaults && defaults.providerId === providerId && defaults.modelId === raw.id,
+    providerId: provider?.id,
+    providerName: provider?.name,
+    isDefault:
+      !!defaults && !!provider && defaults.providerId === provider.id && defaults.modelId === raw.id,
   };
 }
 
@@ -72,7 +74,7 @@ export function createModelSource(): V9ModelSource | undefined {
       const { providers, defaults } = await readProviderPayload();
       return providers
         .flatMap((provider) =>
-          (provider.models ?? []).map((model) => toV9Model(model, provider.id, defaults))
+          (provider.models ?? []).map((model) => toV9Model(model, { id: provider.id, name: provider.name }, defaults))
         )
         .filter((model) => model.id && model.name);
     },
@@ -93,6 +95,16 @@ export function createModelSource(): V9ModelSource | undefined {
       });
       await assertOk(response, '删除模型失败');
     },
+    async syncModels(providerId) {
+      const response = await apiFetch(API_PATHS.modelProviderSync(providerId), {
+        method: 'POST',
+        body: JSON.stringify({}),
+      });
+      await assertOk(response, '读取接口模型失败');
+      const payload: unknown = await response.json();
+      const added = (payload as { added?: unknown[] })?.added;
+      return { added: Array.isArray(added) ? added.length : 0 };
+    },
     async add({ name, baseUrl, apiKey, modelId }) {
       const response = await apiFetch(API_PATHS.modelProviders, {
         method: 'POST',
@@ -108,6 +120,20 @@ export function createModelSource(): V9ModelSource | undefined {
       const id = (payload as { provider?: { id?: string } })?.provider?.id;
       if (!id) throw new Error('添加成功但没有返回服务商 id');
       return { providerId: id };
+    },
+    async update(providerId, input) {
+      // PATCH 语义：apiKey 为 null/缺省时服务端保留已存密钥（不意外覆盖）。
+      const body: Record<string, unknown> = {};
+      if (input.name !== undefined) body.name = input.name;
+      if (input.baseUrl !== undefined) body.baseUrl = input.baseUrl;
+      if (input.apiKey) body.apiKey = input.apiKey;
+      if (input.models) body.models = input.models;
+      const response = await apiFetch(API_PATHS.modelProvider(providerId), {
+        method: 'PATCH',
+        body: JSON.stringify(body),
+      });
+      await assertOk(response, '更新服务商失败');
+      return { providerId };
     },
     async test(providerId) {
       const response = await apiFetch(API_PATHS.modelProviderTest(providerId), {

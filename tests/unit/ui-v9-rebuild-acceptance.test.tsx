@@ -147,6 +147,10 @@ async function runCardSetup(check: CardCheck, utils: Utils) {
     case 'supplier-open':
       await press(utils, 'settings:supplier-trigger');
       break;
+    case 'provider-expand':
+      // 模型行收在供应商卡片里：先展开再校验。
+      await press(utils, 'settings:provider-card:deepseek');
+      break;
     case 'custom-supplier':
       await press(utils, 'settings:supplier-trigger');
       await press(utils, 'settings:supplier-option:custom');
@@ -423,16 +427,20 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       }
       return;
     case 'model.select':
+      // 分组卡片：先展开供应商，再点模型行切换默认。
+      await press(utils, 'settings:provider-card:deepseek');
       await press(utils, 'settings:model-card:deepseek-chat');
       expectSelected(utils, 'settings:model-card:deepseek-chat');
       return;
     case 'model.delete':
+      await press(utils, 'settings:provider-card:deepseek');
       await press(utils, 'settings:model-menu-button:deepseek-flash');
       await press(utils, 'settings:model-delete:deepseek-flash');
       expectToast(utils, '模型已删除');
       expect(utils.queryByTestId('settings:model-card:deepseek-flash')).toBeNull();
       return;
     case 'model.empty':
+      await press(utils, 'settings:provider-card:deepseek');
       await press(utils, 'settings:model-menu-button:deepseek-flash');
       await press(utils, 'settings:model-delete:deepseek-flash');
       await press(utils, 'settings:model-menu-button:deepseek-chat');
@@ -445,17 +453,8 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       return;
     case 'custom-model.supplier-list':
       await press(utils, 'settings:supplier-trigger');
-      expect(utils.getAllByTestId(/^settings:supplier-option:/)).toHaveLength(3);
-      return;
-    case 'custom-model.select-deepseek':
-      await press(utils, 'settings:supplier-trigger');
-      await press(utils, 'settings:supplier-option:deepseek');
-      expect(utils.getAllByTestId(/^settings:model-option:/)).toHaveLength(2);
-      return;
-    case 'custom-model.select-qwen':
-      await press(utils, 'settings:supplier-trigger');
-      await press(utils, 'settings:supplier-option:qwen');
-      expect(utils.getAllByTestId(/^settings:model-option:/)).toHaveLength(3);
+      // 产品收敛后只剩 OpenAI 兼容一种接口。
+      expect(utils.getAllByTestId(/^settings:supplier-option:/)).toHaveLength(1);
       return;
     case 'custom-model.select-custom':
       await press(utils, 'settings:supplier-trigger');
@@ -468,9 +467,9 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       expectToast(utils, '请先完整填写模型配置');
       return;
     case 'custom-model.test-success':
-      await press(utils, 'settings:supplier-trigger');
-      await press(utils, 'settings:supplier-option:deepseek');
-      await press(utils, 'settings:model-option:deepseek-chat');
+      // 产品收敛后没有预设供应商：地址/模型 ID/Key 全部手填后走测试。
+      await fireEvent.changeText(utils.getByTestId('settings:base-url'), 'https://api.example.com/v1');
+      await fireEvent.changeText(utils.getByTestId('settings:custom-model-id'), 'deepseek-chat');
       await fireEvent.changeText(utils.getByTestId('settings:api-key'), 'test-key');
       await press(utils, 'settings:test-button');
       expect(within(utils.getByTestId('settings:test-card')).getAllByText('测试中…')).toHaveLength(2);
@@ -761,8 +760,8 @@ describe('v9 自动验收清单完整性', () => {
   it('检查项 ID 唯一且数量与清单一致', () => {
     const ids = [...cards, ...functions].map((check) => check.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(cards).toHaveLength(55);
-    expect(functions).toHaveLength(88);
+    expect(cards).toHaveLength(56);
+    expect(functions).toHaveLength(86);
   });
 
   it('覆盖 manifest 全部页面、卡片元素和覆盖层', () => {

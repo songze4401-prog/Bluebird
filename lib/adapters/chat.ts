@@ -4,8 +4,15 @@
  * 发送超时使用 TIMEOUTS.chat（200s），必须覆盖服务端 Agent 预算：
  * 写死 60s 会让长工具轮在客户端先超时，而服务端继续执行并落盘。
  */
+import { FileSystemUploadType, uploadAsync } from 'expo-file-system/legacy';
+
 import { parseChatReply, type ParsedChatReply, type ParsedReplyImage } from '../../app/v9/backend/chat-reply';
-import type { V9ChatSource, V9HistoryPage } from '../../app/v9/backend/types';
+import type {
+  V9ChatSource,
+  V9HistoryPage,
+  V9VideoJobView,
+  V9VideoTimelineEvent,
+} from '../../app/v9/backend/types';
 import type { V9ChatMessage, V9ChatRole } from '../../app/v9/data/chat-mock';
 import { apiFetch, API_BASE, TIMEOUTS } from '../api/client';
 import { API_PATHS } from '../api/endpoints';
@@ -68,6 +75,12 @@ function withReplyImages(reply: ParsedChatReply): ParsedChatReply {
 }
 
 /**
+ * 视频裸流上传的超时窗口。uploadAsync 没有内建超时，弱网 300MB 可能
+ * 卡死整个 Promise，这里外层 race 兜底；超过后任务可由服务端启动恢复清理。
+ */
+const VIDEO_UPLOAD_TIMEOUT_MS = 10 * 60_000;
+
+/**
  * `/history` 响应 → 一页历史（纯函数）。
  *
  * 服务端分页契约：`{ history, hasMore, nextCursor }`，其中 nextCursor 是
@@ -106,6 +119,67 @@ export function toHistoryPage(payload: unknown): V9HistoryPage {
 async function fetchHistoryPage(sessionId: string, before?: string): Promise<V9HistoryPage> {
   const response = await apiFetch(API_PATHS.history(sessionId, 200, before));
   return toHistoryPage(await response.json());
+}
+
+/**
+ * `/video/jobs` 响应 → 任务轻量视图（纯函数）。
+ *
+ * POST 是 202 `{ok, job}`，GET 单个是 `{job: publicView}`，两种都兼容：
+ * 只要有 id 就收敛出视图，其余字段缺省不猜测。
+ */
+export function toVideoJobView(payload: unknown): V9VideoJobView {
+  const data = (payload ?? {}) as {
+    job?: {
+      id?: string;
+      status?: string;
+      stage?: string;
+      progress?: number;
+      error?: { code?: string; message?: string } | null;
+    };
+    id?: string;
+    status?: string;
+    stage?: string;
+    progress?: number;
+    error?: { code?: string; message?: string } | null;
+  };
+  const job = data.job ?? data;
+  if (!job.id) throw new Error('video job view missing id');
+  return {
+    id: job.id,
+    status: job.status ?? 'unknown',
+    stage: job.stage,
+    progress: typeof job.progress === 'number' ? job.progress : undefined,
+    error: job.error ?? null,
+  };
+}
+
+/**
+ * `/video/jobs/:id/timeline` 响应 → 时间线事件列表（纯函数）。
+ * 服务端字段名是 `timeline`（不是 events）；非法条目直接丢弃不猜。
+ */
+export function toVideoTimelineEvents(payload: unknown): {
+  timeline: V9VideoTimelineEvent[];
+  partial: boolean;
+} {
+  const data = (payload ?? {}) as {
+    timeline?: { start?: number; end?: number; text?: string; confidence?: number }[];
+    partial?: boolean;
+  };
+  const events = (data.timeline ?? [])
+    .filter(
+      (event) =>
+        typeof event.start === 'number' &&
+        typeof event.end === 'number' &&
+        typeof event.text === 'string' &&
+        !!event.text
+    )
+    .map((event) => ({
+      start: event.start as number,
+      end: event.end as number,
+      text: event.text as string,
+      confidence: typeof event.confidence === 'number' ? event.confidence : undefined,
+    }));
+  return { timeline: events, partial: data.partial === true };
 }
 
 export function createChatSource(): V9ChatSource | undefined {
@@ -156,7 +230,48 @@ export function createChatSource(): V9ChatSource | undefined {
       if (!id) throw new Error((payload as { error?: string })?.error || 'image upload failed');
       return id;
     },
-    async send(sessionId: string, text: string, imageIds?: string[], clientMessageId?: string) {
+    async uploadVideo(uri, mime, name) {
+      // 裸流上传：expo-file-system 的 uploadAsync 直接把本地文件以二进制
+      // body 发出，不读进 JS 内存；Authorization 必须自带（全局鉴权拦截）。
+      // 服务端按 query.name 落任务名，容器魔数在服务端复验，mime 只做初筛。
+      const url = `${API_BASE}${API_PATHS.videoJobs}?name=${encodeURIComponent(name)}`;
+      const upload = uploadAsync(url, uri, {
+        uploadType: FileSystemUploadType.BINARY_CONTENT,
+        headers: {
+          Authorization: `Bearer ${API_TOKEN}`,
+          ...(mime ? { 'Content-Type': mime } : {}),
+        },
+      });
+      let timeoutId: ReturnType<typeof setTimeout> | undefined;
+      try {
+        const timeout = new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(() => reject(new Error('video upload timeout')), VIDEO_UPLOAD_TIMEOUT_MS);
+        });
+        const result = await Promise.race([upload, timeout]);
+        if (result.status !== 202 && result.status !== 200) {
+          throw new Error(`video upload failed (${result.status})`);
+        }
+        return toVideoJobView(JSON.parse(result.body)).id;
+      } finally {
+        // 成功路径也要清掉 race 的超时定时器，别留悬挂 timer。
+        if (timeoutId !== undefined) clearTimeout(timeoutId);
+      }
+    },
+    async getVideoJob(jobId) {
+      const response = await apiFetch(API_PATHS.videoJob(jobId), { timeoutMs: 15_000 });
+      return toVideoJobView(await response.json());
+    },
+    async getVideoTimeline(jobId) {
+      const response = await apiFetch(API_PATHS.videoJobTimeline(jobId), { timeoutMs: 15_000 });
+      return toVideoTimelineEvents(await response.json());
+    },
+    async send(
+      sessionId: string,
+      text: string,
+      imageIds?: string[],
+      clientMessageId?: string,
+      videoContext?: string
+    ) {
       // DEFERRED(F2b-请求级模型, 2026-12-05)：这里刻意不传 providerId / modelId。
       // 服务端 /chat 已支持请求级模型（见 server/index.js 的 requestedProviderId /
       // requestedModelId：请求级优先、缺省回退全局默认、非法明确报错、不写回默认），
@@ -172,6 +287,8 @@ export function createChatSource(): V9ChatSource | undefined {
           ...(imageIds && imageIds.length ? { attachmentIds: imageIds } : {}),
           // 幂等键：重试时复用同一个值，服务端据此返回首次响应而不是再生成一次。
           ...(clientMessageId ? { clientMessageId } : {}),
+          // 视频画面分析摘要：服务端以独立 user 消息块注入本次请求，不落盘。
+          ...(videoContext ? { videoContext } : {}),
         }),
         // 与服务端 Agent 预算对齐（默认 90s、上限 120s）。
         timeoutMs: TIMEOUTS.chat,
