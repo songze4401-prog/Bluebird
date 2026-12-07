@@ -265,6 +265,75 @@ async function main() {
     });
     check('未知会话返回 404', unknown.status === 404, `实际 ${unknown.status}`);
 
+    // ---- A9. videoContext：注入模型上下文，但不落盘、不进用户消息 ----
+    ORIG_LOG('\nA9. videoContext 注入模型但不落盘');
+    const createdV = await req('/sessions', { method: 'POST', body: { title: 'V' } });
+    const sessionV = createdV.json.session.id;
+    const modelCallsBefore = modelCalls.length;
+
+    const chatV = await req('/chat', {
+      method: 'POST',
+      body: {
+        message: '分析',
+        sessionId: sessionV,
+        videoContext: '[00:02-00:07] 三名男子并排走向建筑',
+      },
+    });
+    check('带 videoContext 的消息返回 200', chatV.status === 200, `实际 ${chatV.status}`);
+
+    const vMessages = modelCalls
+      .slice(modelCallsBefore)
+      .flatMap(call => (call && call.messages) || []);
+    check(
+      'videoContext 以独立 user 消息块到达模型',
+      vMessages.some(
+        m =>
+          m.role === 'user' &&
+          typeof m.content === 'string' &&
+          m.content.includes('视频画面分析') &&
+          m.content.includes('三名男子并排')
+      )
+    );
+    check(
+      '用户原消息仍以原文独立存在',
+      vMessages.some(
+        m =>
+          m.role === 'user' &&
+          typeof m.content === 'string' &&
+          m.content.trim() === '分析'
+      )
+    );
+
+    const diskV = readStore().messages[sessionV];
+    check(
+      '落盘的用户消息不含 videoContext 附文',
+      diskV.length >= 2 &&
+        diskV[diskV.length - 2].role === 'user' &&
+        diskV[diskV.length - 2].content === '分析',
+      JSON.stringify(diskV.map(m => m.content)).slice(0, 160)
+    );
+
+    // 纯视频消息（空文本 + videoContext）必须放行——视频分析上下文即本次
+    // 请求的实质内容，不能被「消息不能为空」拦成 400。
+    const chatVEmpty = await req('/chat', {
+      method: 'POST',
+      body: { message: '', sessionId: sessionV, videoContext: '[00:02-00:07] 空文本视频' },
+    });
+    check(
+      '空文本 + videoContext 放行',
+      chatVEmpty.status === 200 && chatVEmpty.json.reply === '这是回复正文。',
+      `实际 ${chatVEmpty.status} ${JSON.stringify(chatVEmpty.json)}`
+    );
+    const emptyContent = (modelCalls.at(-1)?.messages || [])
+      .filter(m => m.role === 'user')
+      .map(m => (typeof m.content === 'string' ? m.content : ''))
+      .join('\n');
+    check(
+      '空文本纯视频消息补了请求语',
+      emptyContent.includes('用户发来一段视频'),
+      emptyContent.slice(-200)
+    );
+
     ORIG_LOG('\nC2 + A4. 落盘失败时 persisted:false 且不落盘');
     const beforeFail = readStore().messages[sessionA].length;
 
