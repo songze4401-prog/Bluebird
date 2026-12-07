@@ -1560,14 +1560,18 @@ async function runAgentTurn({
   let conclusionRetry = false;
   if (!rawReply && toolSteps.length) {
     const lastStep = toolSteps[toolSteps.length - 1];
+    const executed = toolSteps
+      .map(step => `${step.name}${step.ok === true ? '' : '（失败）'}`)
+      .join('、');
     const fallbackReply =
       lastStep.ok === true
-        ? lastStep.summary || '工具操作已执行完成。'
-        : '这次没办成，工具执行失败了。';
+        ? `本轮执行了 ${executed}，但模型没有生成结论。请重试或让我继续。`
+        : `本轮执行了 ${executed}，但最后一步失败。请重试或让我继续。`;
 
-    if (requireConclusion && reachedMaxRounds && !clientGone) {
-      // 跑满轮次 + 有工具回执 + 无正文：强制补一轮无工具收尾，让模型基于
-      // 已取回的工具结果写结论。只有拿到正文才允许委派任务标记 completed。
+    // 空正文 + 有工具回执：无论调用方是否声明 requireConclusion，都补一轮
+    // 「只要文字结论」的调用。否则会把工具摘要（如「找到 8 条网络结果」）
+    // 当成助手回复直接展示，答非所问。
+    if (!clientGone) {
       conclusionRetry = true;
       try {
         const forced = await createChatCompletion({

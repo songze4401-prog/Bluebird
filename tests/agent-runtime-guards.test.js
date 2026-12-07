@@ -305,7 +305,7 @@ test('正文工具调用封装：末轮不下发 tools 仍执行解析出的调�
   assert.ok(!outcome.rawReply.includes('DSML'), '交付正文不得残留封装标记');
 });
 
-test('正文工具调用封装：末轮只有调用没有正文时，用工具结果摘要收尾而不是空回复', async () => {
+test('正文工具调用封装：末轮只有调用没有正文时，给出明确说明而不是空回复', async () => {
   probeSeqs.length = 0;
 
   modelResponder = body => {
@@ -323,7 +323,9 @@ test('正文工具调用封装：末轮只有调用没有正文时，用工具�
   });
 
   assert.deepEqual(probeSeqs, [21, 22], '末轮封装里的调用必须真的执行');
-  assert.equal(outcome.rawReply, 'probe', '空正文时用最后一条工具结果摘要收尾');
+  // 不再用裸工具摘要（如「找到 8 条网络结果」）冒充回复。
+  assert.match(outcome.rawReply, /本轮执行了 guard_probe、guard_probe/);
+  assert.match(outcome.rawReply, /没有生成结论/);
 });
 
 test('正文工具调用封装：末轮只有失败的调用时，不得把工具校验错误当成助手回复', async () => {
@@ -352,7 +354,10 @@ test('正文工具调用封装：末轮只有失败的调用时，不得把工�
     outcome.toolSteps.at(-1).summary.includes('缺少必填参数'),
     '工具轨迹保留原始错误，便于排查'
   );
-  assert.equal(outcome.rawReply, '这次没办成，工具执行失败了。');
+  assert.equal(
+    outcome.rawReply,
+    '本轮执行了 guard_probe、guard_fail_probe（失败），但最后一步失败。请重试或让我继续。'
+  );
   assert.ok(
     !outcome.rawReply.includes('缺少必填参数'),
     '助手回复不得透传工具内部校验文案'

@@ -88,6 +88,34 @@ test('W4: 交付清单列出完成/未完成/失败与证据', () => {
   assert.match(summary, /全部步骤均有服务端回执/);
 });
 
+test('W4: 语义不匹配的工具回执不再兜底绑定到任意步骤', () => {
+  const text = '第1步：查一下昨天的 AI 新闻。第2步：派给子代理写进工作区，开新文档。';
+  ledger.ensureLedger('s-mismatch', text);
+  const result = ledger.bindReceipts(
+    's-mismatch',
+    [
+      { name: 'web_search', ok: true, evidence: {} },
+      { name: 'web_search', ok: true, evidence: {} },
+    ],
+    text
+  );
+  const byIndex = new Map(result.steps.map(step => [step.index, step]));
+  // 检索回执只能完成「查新闻」；第二条 web_search 不能把「派子代理写工作区」标完成。
+  assert.equal(byIndex.get(1).status, 'completed');
+  assert.equal(byIndex.get(2).status, 'pending');
+});
+
+test('W4: 派发回执按 delegate 语义完成子代理步骤', () => {
+  const text = '第1步：派给子代理写进工作区，开新文档。';
+  ledger.ensureLedger('s-delegate', text);
+  const result = ledger.bindReceipts(
+    's-delegate',
+    [{ name: 'delegate_to_bot', ok: true, evidence: {} }],
+    text
+  );
+  assert.equal(result.steps[0].status, 'completed');
+});
+
 test('W4: 最终汇总轮强制补齐未完成步骤的工具', () => {
   const text = '第13步：向 f12.txt 追加 +M。第14步：列出工作区根目录。第15步：汇总整个任务。';
   ledger.ensureLedger('s-force', text);

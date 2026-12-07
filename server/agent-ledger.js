@@ -185,9 +185,14 @@ function getLedger(sessionId) {
 }
 
 function stepOperation(text) {
+  // 顺序有意义：「派给子代理写进工作区」必须判成 delegate，不能被“写”抢走；
+  // 否则 delegate_to_bot 永远匹配不上，步骤状态只能靠任意回执兜底。
+  if (/派给|派发|委派|委托|交给|子代理|子\s*Agent/i.test(text)) return 'delegate';
+  if (/邮件|发信|回信|收件箱|收信/.test(text)) return 'email';
   if (/读取|读回|核对|检查/.test(text)) return 'read';
   if (/列|目录|扫描/.test(text)) return 'list';
   if (/创建|新建|写入|保存|覆盖|追加|修改|更新|生成/.test(text)) return 'write';
+  if (/查|搜索|搜|新闻|资料|检索/.test(text)) return 'search';
   return null;
 }
 
@@ -196,7 +201,19 @@ function stepMatchesReceipt(step, receipt) {
   const evidence = receipt.evidence || {};
   const name = String(receipt.name || '');
   const receiptOp =
-    name === 'workspace_read' ? 'read' : name === 'workspace_list' ? 'list' : name === 'workspace_write' ? 'write' : null;
+    name === 'workspace_read'
+      ? 'read'
+      : name === 'workspace_list'
+        ? 'list'
+        : name === 'workspace_write'
+          ? 'write'
+          : name === 'delegate_to_bot'
+            ? 'delegate'
+            : name === 'web_search' || name === 'knowledge_search' || name === 'memory_search'
+              ? 'search'
+              : name === 'mail_send' || name === 'mail_reply' || name === 'mail_read' || name === 'mail_list' || name === 'mail_search'
+                ? 'email'
+                : null;
   const stepOp = stepOperation(text);
   // 有明确动作词时以动作为准：同路径的“读取 f01.txt”不能被写入回执抢走。
   if (stepOp && receiptOp) return stepOp === receiptOp;
@@ -237,9 +254,13 @@ function bindReceipts(sessionId, toolSteps, userText) {
   let bound = 0;
 
   for (const receipt of receipts) {
-    const step =
-      candidates.find(item => stepMatchesReceipt(item, receipt) && !item._boundThisTurn) ||
-      candidates.find(item => !item._boundThisTurn);
+    // 只按语义绑定：语义不匹配的回执绝不兜底塞给任意步骤。
+    // 旧实现有 `|| candidates.find(item => !item._boundThisTurn)` 兜底，
+    // 导致 web_search ok 被记在「派子代理写工作区」这类步骤头上，
+    // 清单显示「全部完成」，模型据此提前收工、什么都不做。
+    const step = candidates.find(
+      item => stepMatchesReceipt(item, receipt) && !item._boundThisTurn
+    );
     if (!step) continue;
     step._boundThisTurn = true;
     step.receipts = Array.isArray(step.receipts) ? step.receipts : [];
