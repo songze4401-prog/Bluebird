@@ -1,6 +1,23 @@
 import type { V9VoiceResult } from './types';
 import { ApiError, apiErrorFromPayload } from './errors';
 
+/**
+ * 回复附带的图片/表情包声明（服务端 `assistantAttachments`）。
+ * 只保留渲染需要的字段，不做任何地址拼接——那是数据源层的职责。
+ */
+export type ParsedReplyAttachment = {
+  id: string;
+  kind?: string;
+  mime?: string;
+  name?: string;
+};
+
+/** 数据源层补全的可渲染图片地址。 */
+export type ParsedReplyImage = {
+  uri: string;
+  name: string;
+};
+
 export type ParsedChatReply = {
   id: string;
   text: string;
@@ -8,11 +25,19 @@ export type ParsedChatReply = {
   /** 服务端已落盘的多段气泡；老服务端没有该字段时按单气泡处理。 */
   replies?: Array<{ id: string; text: string }>;
   voice?: V9VoiceResult;
+  /** AI 主动发送的表情包/图片声明（模型回复里的 [sticker:ID] 等）。 */
+  attachments?: ParsedReplyAttachment[];
+  /** 由数据源层补全的可渲染图片；纯解析层不产出该字段。 */
+  images?: ParsedReplyImage[];
 };
 
 /**
  * /chat 响应的统一解析：把服务端两段式链路产出的 voice 字段透传给聊天页。
  * 语音不可用时（关闭、阈值拒绝、合成失败）服务端不会带 voice，前端照常显示文字。
+ *
+ * 同时透传 `assistantAttachments`：模型回复里的 [sticker:ID] 已被服务端校验并
+ * 转成附件落盘，之前的实现只取 reply/replies/voice，把这些附件整个丢掉，
+ * 导致 AI 主动发表情包时气泡里只剩文字。
  */
 export function parseChatReply(payload: unknown): ParsedChatReply {
   const result = payload as {
@@ -24,6 +49,12 @@ export function parseChatReply(payload: unknown): ParsedChatReply {
     persisted?: boolean;
     replies?: Array<{ id?: unknown; content?: unknown }>;
     voice?: { url?: unknown };
+    assistantAttachments?: Array<{
+      id?: unknown;
+      kind?: unknown;
+      mime?: unknown;
+      name?: unknown;
+    }>;
   };
 
   if (result.error || !result.reply) {
@@ -52,6 +83,17 @@ export function parseChatReply(payload: unknown): ParsedChatReply {
         }))
     : undefined;
 
+  const attachments = Array.isArray(result.assistantAttachments)
+    ? result.assistantAttachments
+        .filter(item => item && typeof item.id === 'string' && !!item.id)
+        .map(item => ({
+          id: item.id as string,
+          ...(typeof item.kind === 'string' ? { kind: item.kind } : {}),
+          ...(typeof item.mime === 'string' ? { mime: item.mime } : {}),
+          ...(typeof item.name === 'string' && item.name ? { name: item.name } : {}),
+        }))
+    : undefined;
+
   return {
     id: result.assistantMessageId ?? '',
     text: result.reply,
@@ -59,5 +101,6 @@ export function parseChatReply(payload: unknown): ParsedChatReply {
     persisted: result.persisted !== false,
     ...(replies && replies.length ? { replies } : {}),
     ...(voice ? { voice } : {}),
+    ...(attachments && attachments.length ? { attachments } : {}),
   };
 }
