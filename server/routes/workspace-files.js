@@ -78,8 +78,12 @@ function safeName(name) {
   return trimmed;
 }
 
-function isHiddenHistory(name) {
-  return name.toLowerCase() === '.history';
+// P0-3：隐藏名单同步——工具保留区（.history / .trash）、依赖目录（.git /
+// node_modules）与原子写临时文件（.tmp- 片段）都不出现在文件页列表里。
+const HIDDEN_NAMES = new Set(['.history', '.trash', '.git', 'node_modules']);
+function isHiddenName(name) {
+  const lowered = String(name || '').toLowerCase();
+  return HIDDEN_NAMES.has(lowered) || lowered.includes('.tmp-');
 }
 
 function makeEntry(absolutePath, rootReal, name, type, stat) {
@@ -149,7 +153,7 @@ function createWorkspaceFileService() {
       }
       for (const name of names) {
         if (visited >= MAX_WALK_ENTRIES) break;
-        if (isHiddenHistory(name)) continue;
+        if (isHiddenName(name)) continue;
         const full = path.join(dir, name);
         let stat;
         try {
