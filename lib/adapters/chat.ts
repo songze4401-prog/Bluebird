@@ -220,6 +220,19 @@ export function createChatSource(): V9ChatSource | undefined {
           imageUrl: stickerImageUrl(row.id as string),
         }));
     },
+    async resolvePendingWrite(sessionId: string, confirmationId: string, action: 'confirm' | 'reject') {
+      const path =
+        action === 'confirm'
+          ? API_PATHS.workspacePendingConfirm(confirmationId)
+          : API_PATHS.workspacePendingReject(confirmationId);
+      try {
+        await apiFetch(path, { method: 'POST', body: JSON.stringify({ sessionId }) });
+      } catch (error) {
+        // pending 已被处理（404）或已过期/冲突（409）：按已消费收尾，避免按钮「点了没反应」。
+        if (error instanceof ApiError && (error.status === 404 || error.status === 409)) return;
+        throw error;
+      }
+    },
     async sendSticker(sessionId: string, stickerId: string, clientMessageId: string) {
       const response = await apiFetch(API_PATHS.chat, {
         method: 'POST',

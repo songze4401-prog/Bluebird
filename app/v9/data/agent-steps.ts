@@ -12,13 +12,16 @@ export type V9AgentStep = {
   summary: string;
   /** 落盘摘要带真实耗时；实时态在 tool_end 时按本地起止时间补算。 */
   durationMs?: number;
-  /** 写操作等待用户确认；这类步骤不是失败。 */
+  /** 写操作等待用户确认；这类步骤不是失败。op 标明操作类型（缺省按 write 展示）。 */
   pendingConfirmation?: {
     id: string;
+    op?: string;
     path: string;
     mode: string;
     bytes: number;
   };
+  /** 用户已处理：确认执行或取消；服务端记录此时已被消费。 */
+  resolved?: 'confirmed' | 'rejected';
   /** 仅实时态：这条工具还在执行，done 后由权威 toolSteps 替换。 */
   running?: boolean;
   /** 流式事件配对键，仅本地使用，不落盘。 */
@@ -48,6 +51,11 @@ const TOOL_LABELS: Record<string, string> = {
   workspace_list: '浏览工作区',
   workspace_read: '读取文件',
   workspace_write: '编辑文件',
+  workspace_edit: '修改文件',
+  workspace_move: '移动文件',
+  workspace_delete: '删除文件',
+  workspace_exec: '执行命令',
+  workspace_git: '查看版本',
   mail_list: '查看邮件',
   mail_search: '搜索邮件',
   mail_read: '读取邮件',
@@ -81,10 +89,12 @@ export function toAgentSteps(raw: unknown): V9AgentStep[] | undefined {
       summary?: unknown;
       durationMs?: unknown;
       pendingConfirmation?: unknown;
+      resolved?: unknown;
     };
     if (typeof row.name !== 'string' || !row.name) continue;
     const pending = row.pendingConfirmation as {
       id?: unknown;
+      op?: unknown;
       path?: unknown;
       mode?: unknown;
       bytes?: unknown;
@@ -100,11 +110,16 @@ export function toAgentSteps(raw: unknown): V9AgentStep[] | undefined {
         ? {
             pendingConfirmation: {
               id: pending.id,
+              // op 缺省不写字段：老记录按 write 展示，前端不为它编造类型。
+              ...(typeof pending.op === 'string' && pending.op ? { op: pending.op } : {}),
               path: pending.path,
               mode: typeof pending.mode === 'string' ? pending.mode : '',
               bytes: typeof pending.bytes === 'number' ? pending.bytes : 0,
             },
           }
+        : {}),
+      ...(row.resolved === 'confirmed' || row.resolved === 'rejected'
+        ? { resolved: row.resolved }
         : {}),
     });
   }
@@ -187,7 +202,7 @@ export function stepsOverview(steps: V9AgentStep[]): V9AgentStepsOverview {
 
   for (const step of steps) {
     if (step.running === true) running += 1;
-    else if (step.pendingConfirmation) pending += 1;
+    else if (step.pendingConfirmation && !step.resolved) pending += 1;
     else if (step.ok !== true) failed += 1;
     if (typeof step.durationMs === 'number' && Number.isFinite(step.durationMs)) {
       durationMs += Math.max(0, step.durationMs);
@@ -195,6 +210,11 @@ export function stepsOverview(steps: V9AgentStep[]): V9AgentStepsOverview {
   }
 
   return { total: steps.length, failed, pending, running, durationMs };
+}
+
+/** 仍待用户确认的步骤（已解决的、失败的不算）。 */
+export function pendingSteps(steps: V9AgentStep[]): V9AgentStep[] {
+  return steps.filter((step) => step.running !== true && !!step.pendingConfirmation && !step.resolved);
 }
 
 /** 耗时展示：820ms / 1.2s / 1m 05s。 */

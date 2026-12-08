@@ -4,6 +4,7 @@ import {
   agentStepLabel,
   applyToolStreamEvent,
   formatStepDuration,
+  pendingSteps,
   stepsOverview,
   toAgentSteps,
 } from '../../app/v9/data/agent-steps';
@@ -132,5 +133,69 @@ describe('agent-steps 数据层', () => {
     expect(formatStepDuration(1200)).toBe('1.2s');
     expect(formatStepDuration(65_000)).toBe('1m 05s');
     expect(formatStepDuration(Number.NaN)).toBe('');
+  });
+});
+
+describe('待确认步骤（P3）', () => {
+  it('toAgentSteps 解析 op 与 resolved；老记录缺 op 时不编造字段', () => {
+    const steps = toAgentSteps([
+      {
+        name: 'workspace_edit',
+        ok: false,
+        summary: '',
+        pendingConfirmation: { id: 'wsw_a', op: 'edit', path: 'a.md', mode: 'edit', bytes: 12 },
+        resolved: 'confirmed',
+      },
+      {
+        name: 'workspace_write',
+        ok: false,
+        summary: '',
+        pendingConfirmation: { id: 'wsw_b', path: 'b.md', mode: 'create', bytes: 3 },
+      },
+      {
+        name: 'workspace_delete',
+        ok: false,
+        summary: '',
+        pendingConfirmation: { id: 'wsw_c', op: 'delete', path: 'c.md', mode: 'soft_delete', bytes: 0 },
+        resolved: 'bogus',
+      },
+    ]);
+
+    expect(steps?.[0].pendingConfirmation?.op).toBe('edit');
+    expect(steps?.[0].resolved).toBe('confirmed');
+    expect(steps?.[1].pendingConfirmation && 'op' in steps[1].pendingConfirmation).toBe(false);
+    expect(steps?.[1].resolved).toBeUndefined();
+    expect(steps?.[2].resolved).toBeUndefined();
+  });
+
+  it('stepsOverview 不把已解决的待确认步骤计入 pending', () => {
+    const steps = toAgentSteps([
+      { name: 'workspace_edit', ok: false, summary: '', pendingConfirmation: { id: 'w1', path: 'a.md', mode: 'edit', bytes: 1 } },
+      {
+        name: 'workspace_move',
+        ok: false,
+        summary: '',
+        pendingConfirmation: { id: 'w2', path: 'b.md', mode: 'move', bytes: 0 },
+        resolved: 'rejected',
+      },
+    ])!;
+
+    expect(stepsOverview(steps).pending).toBe(1);
+  });
+
+  it('pendingSteps 只返回未解决且不在运行的待确认步骤', () => {
+    const steps = toAgentSteps([
+      { name: 'workspace_edit', ok: false, summary: '', pendingConfirmation: { id: 'w1', path: 'a.md', mode: 'edit', bytes: 1 } },
+      {
+        name: 'workspace_move',
+        ok: false,
+        summary: '',
+        pendingConfirmation: { id: 'w2', path: 'b.md', mode: 'move', bytes: 0 },
+        resolved: 'confirmed',
+      },
+      { name: 'workspace_read', ok: true, summary: '读取' },
+    ])!;
+
+    expect(pendingSteps(steps).map((step) => step.pendingConfirmation?.id)).toEqual(['w1']);
   });
 });

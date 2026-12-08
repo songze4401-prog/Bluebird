@@ -4,6 +4,9 @@
  * 只测「后端字段 → 界面文案」的规则，不碰网络与 React。
  * 这些规则此前埋在 index.ts 里，无法单独验证；抽出的目的就是让它们可被固定。
  */
+import { ApiError } from '../../lib/api/errors';
+import { apiFetch } from '../../lib/api/client';
+import { createChatSource } from '../../lib/adapters/chat';
 import {
   agentBadge,
   formatChatTime,
@@ -329,5 +332,67 @@ describe('toFileEntry', () => {
   it('id 优先取 path，缺失回退 name', () => {
     expect(toFileEntry({ path: 'dir/a.md', name: 'a.md' }).id).toBe('dir/a.md');
     expect(toFileEntry({ name: 'a.md' }).id).toBe('a.md');
+  });
+});
+
+// P3：待确认步骤的确认 / 取消。只测「端点 + 请求体 + 错误语义」，不碰真实网络。
+jest.mock('../../lib/api/client', () => ({
+  ...jest.requireActual('../../lib/api/client'),
+  apiFetch: jest.fn(),
+}));
+
+describe('resolvePendingWrite', () => {
+  const originalBase = process.env.EXPO_PUBLIC_API_URL;
+
+  beforeAll(() => {
+    process.env.EXPO_PUBLIC_API_URL = 'http://test.local';
+  });
+
+  afterAll(() => {
+    if (originalBase === undefined) delete process.env.EXPO_PUBLIC_API_URL;
+    else process.env.EXPO_PUBLIC_API_URL = originalBase;
+  });
+
+  beforeEach(() => {
+    (apiFetch as jest.Mock).mockReset();
+  });
+
+  it('确认走 confirm 端点，请求体带 sessionId', async () => {
+    (apiFetch as jest.Mock).mockResolvedValue({ ok: true });
+    const source = createChatSource()!;
+    await source.resolvePendingWrite!('s1', 'wsw_abc', 'confirm');
+
+    expect(apiFetch).toHaveBeenCalledWith('/workspace/pending/wsw_abc/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ sessionId: 's1' }),
+    });
+  });
+
+  it('取消走 reject 端点', async () => {
+    (apiFetch as jest.Mock).mockResolvedValue({ ok: true });
+    const source = createChatSource()!;
+    await source.resolvePendingWrite!('s1', 'wsw_abc', 'reject');
+
+    expect(apiFetch).toHaveBeenCalledWith('/workspace/pending/wsw_abc/reject', {
+      method: 'POST',
+      body: JSON.stringify({ sessionId: 's1' }),
+    });
+  });
+
+  it('404 与 409 按「已消费」处理，不抛错', async () => {
+    const source = createChatSource()!;
+
+    (apiFetch as jest.Mock).mockRejectedValueOnce(new ApiError('已处理', { status: 404 }));
+    await expect(source.resolvePendingWrite!('s1', 'wsw_a', 'confirm')).resolves.toBeUndefined();
+
+    (apiFetch as jest.Mock).mockRejectedValueOnce(new ApiError('已过期', { status: 409 }));
+    await expect(source.resolvePendingWrite!('s1', 'wsw_b', 'reject')).resolves.toBeUndefined();
+  });
+
+  it('其他错误（如 500）照常抛出，界面据此提示失败', async () => {
+    const source = createChatSource()!;
+    (apiFetch as jest.Mock).mockRejectedValueOnce(new ApiError('服务端失败', { status: 500 }));
+
+    await expect(source.resolvePendingWrite!('s1', 'wsw_c', 'confirm')).rejects.toBeInstanceOf(ApiError);
   });
 });
