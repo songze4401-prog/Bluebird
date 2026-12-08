@@ -92,7 +92,10 @@ function isEnabled() {
 // 写入自动确认（默认开启；设 BLUEBIRD_WORKSPACE_AUTO_CONFIRM=0 可关闭）：
 // 开启后主聊 workspace_write 跳过聊天内确认行直接落盘；委派任务同样跳过人工写入审批。
 function isAutoConfirmEnabled() {
-  return process.env.BLUEBIRD_WORKSPACE_AUTO_CONFIRM !== '0';
+  // 只有精确值 1 才开启（与 server/.env.example 的口径一致）。
+  // 2026-12-08：此前是 `!== '0'`——未设置环境变量即视为开启，导致默认部署里
+  // 「写前确认」整体失效，与文档描述相反。改为显式开启。
+  return process.env.BLUEBIRD_WORKSPACE_AUTO_CONFIRM === '1';
 }
 
 function ensureWorkspaceRoot() {

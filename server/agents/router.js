@@ -18,6 +18,10 @@ const { getInstanceUserId } = require('../user-scope');
 const { CONTRACT_VERSION } = require('./contract');
 const orchestrator = require('../context/orchestrator');
 const workspaceTools = require('../tool-workspace');
+const {
+  WORKSPACE_WRITE_TOOLS,
+  WORKSPACE_COMMAND_TOOLS,
+} = require('./workspace-tool-sets');
 const PRIORITY_VALUES = Object.freeze(['high', 'normal', 'low']);
 // B-06（§25）：路由冻结的 Task Token 硬上限。
 // A 类常量：与路由 profile 的轮次/工具上限一同冻结进任务，不代表供应商真实配额，
@@ -31,14 +35,29 @@ const WRITE_GOAL_RE =
 const WRITE_SCOPE_MAX_BYTES = 256 * 1024;
 
 function shouldRequireWriteApproval(task) {
-  if (!task) return false;
-  // 自动确认开启（默认）：委派写入不建人工审批，任务直接启动。
-  if (workspaceTools.isAutoConfirmEnabled()) return false;
-  if (!Array.isArray(task.allowedTools) || !task.allowedTools.includes('workspace_write')) {
-    return false;
+  return requiredApprovalOperation(task) === 'workspace.write';
+}
+
+/**
+ * 任务需要哪种任务级审批：'workspace.write' | 'workspace.exec' | null。
+ *
+ * - 写类工具（workspace-tool-sets 单一真源）沿用原来的三重条件：工具命中 +
+ *   任务类型在白名单 + 目标文案里有文件/路径动作；自动确认开启时豁免。
+ * - 命令类工具必须**显式声明**才触发审批：不传 allowedTools 的任务会拿到
+ *   Manifest 全量白名单（tasks.createTask 的语义），那不是「我要跑命令」的意图，
+ *   否则每个执行型任务都要人批一次。显式列出 workspace_exec 才是真意图。
+ *   也不看目标文案：漏判比多批一次危险。
+ */
+function requiredApprovalOperation(task, { explicitTools = true } = {}) {
+  if (!task) return null;
+  const tools = Array.isArray(task.allowedTools) ? task.allowedTools : [];
+  if (!WRITE_TASK_TYPES.has(task.taskType)) return null;
+  if (explicitTools && tools.some(name => WORKSPACE_COMMAND_TOOLS.includes(name))) {
+    return 'workspace.exec';
   }
-  if (!WRITE_TASK_TYPES.has(task.taskType)) return false;
-  return WRITE_GOAL_RE.test(String(task.goal || ''));
+  if (workspaceTools.isAutoConfirmEnabled()) return null;
+  if (!tools.some(name => WORKSPACE_WRITE_TOOLS.includes(name))) return null;
+  return WRITE_GOAL_RE.test(String(task.goal || '')) ? 'workspace.write' : null;
 }
 const STATUS_BY_CODE = Object.freeze({
   invalid_task: 400,
@@ -773,28 +792,32 @@ function createRouter(overrides = {}) {
 
     // W3：委派写入在派发阶段创建任务级审批。未批准前任务停在 waiting_approval，
     // 不进入 Worker；审批执行后写入资格才落到 task.writeApproved。
-    // 自动确认开启（默认）：跳过人工审批，派发时直接种下写入授权，任务直接启动。
+    // P1/P2 之后审批按工具集合分两类：写类 → workspace.write，命令类 → workspace.exec。
+    // 自动确认只豁免写类（命令执行永不自动确认），因此先判审批再判自动确认。
     let writeApproval = null;
     const autoConfirmWrites = workspaceTools.isAutoConfirmEnabled();
-    if (autoConfirmWrites) {
-      taskStore.updateTask(task.taskId, {
-        writeApproved: true,
-        writeApprovalScope: { taskId: task.taskId, maxBytes: WRITE_SCOPE_MAX_BYTES },
-      });
-      task = taskStore.getTask(task.taskId) || task;
-    } else if (shouldRequireWriteApproval(task)) {
+    const requiredOperation = requiredApprovalOperation(task, {
+      explicitTools: normalized.allowedTools !== null,
+    });
+    if (requiredOperation) {
+      const isExec = requiredOperation === 'workspace.exec';
       try {
         taskStore.updateTask(task.taskId, {
-          writeApprovalScope: { taskId: task.taskId, maxBytes: WRITE_SCOPE_MAX_BYTES },
+          writeApprovalScope: {
+            taskId: task.taskId,
+            maxBytes: isExec ? null : WRITE_SCOPE_MAX_BYTES,
+          },
         });
         writeApproval = createWriteApproval({
           botId: task.botId,
-          operation: 'workspace.write',
-          payload: {
-            producerTaskId: task.taskId,
-            taskType: task.taskType,
-            maxBytes: WRITE_SCOPE_MAX_BYTES,
-          },
+          operation: requiredOperation,
+          payload: isExec
+            ? { producerTaskId: task.taskId, taskType: task.taskType }
+            : {
+                producerTaskId: task.taskId,
+                taskType: task.taskType,
+                maxBytes: WRITE_SCOPE_MAX_BYTES,
+              },
           taskId: task.taskId,
           sessionId: task.sessionId,
           requestedBy: 'agent',
@@ -819,6 +842,16 @@ function createRouter(overrides = {}) {
           { taskId: task.taskId }
         );
       }
+    } else if (autoConfirmWrites) {
+      // 自动确认开启：写类不建人工审批，直接种下写入授权（范围仍由工具层逐次校验）。
+      // writeApprovalTools 必须一起种：缺该字段时运行层只认 workspace_write，
+      // edit/move/delete 会被误拒。命令类不在此列——exec 永不自动确认。
+      taskStore.updateTask(task.taskId, {
+        writeApproved: true,
+        writeApprovalScope: { taskId: task.taskId, maxBytes: WRITE_SCOPE_MAX_BYTES },
+        writeApprovalTools: [...WORKSPACE_WRITE_TOOLS],
+      });
+      task = taskStore.getTask(task.taskId) || task;
     }
 
     writeRouteEvent(appendEvent, agentId, 'route.decided', decision, {
@@ -854,6 +887,7 @@ module.exports = {
   classifyPath,
   validateContractInput,
   shouldRequireWriteApproval,
+  requiredApprovalOperation,
   decide,
   createRouter,
   computeLoad,

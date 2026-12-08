@@ -10,6 +10,7 @@
 const MEMORY_BOT_ID = 'memory';
 const RESEARCHER_BOT_ID = 'researcher';
 const EXECUTOR_BOT_ID = 'executor';
+const { WORKSPACE_MUTATING_TOOLS } = require('./workspace-tool-sets');
 const REVIEWER_BOT_ID = 'reviewer';
 
 const MEMORY_BOT_PROMPT = `
@@ -158,7 +159,14 @@ const RESEARCHER_TOOLS = Object.freeze([
   'workspace_list',
   'workspace_read',
 ]);
-const EXECUTOR_TOOLS = Object.freeze(['workspace_list', 'workspace_read', 'workspace_write', 'knowledge_search', 'memory_remember']);
+const EXECUTOR_TOOLS = Object.freeze([
+  'workspace_list',
+  'workspace_read',
+  // 写类 / 命令类工具由 workspace-tool-sets 单一登记，新增工具只需改那一处。
+  ...WORKSPACE_MUTATING_TOOLS,
+  'knowledge_search',
+  'memory_remember',
+]);
 // 审校需要读取工作区产物才能核对文件类结果；只读，不含写入工具。
 const REVIEWER_TOOLS = Object.freeze(['knowledge_search', 'web_search', 'web_fetch', 'workspace_list', 'workspace_read']);
 

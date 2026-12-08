@@ -720,6 +720,10 @@ function publicTask(task, { includeResult = true } = {}) {
       task.writeApprovalScope && typeof task.writeApprovalScope === 'object'
         ? { ...task.writeApprovalScope }
         : null,
+    // 授权覆盖的工具集合（P2）。旧记录缺字段读作 null → 运行层回落「仅 workspace_write」。
+    writeApprovalTools: Array.isArray(task.writeApprovalTools)
+      ? task.writeApprovalTools.filter(name => typeof name === 'string')
+      : null,
     // §16：来源引用与污点标签（只读）。旧记录缺字段读作 unknown，绝不默认"干净"。
     provenanceRefs: Array.isArray(task.provenanceRefs)
       ? task.provenanceRefs.map(item => ({ ...item }))
@@ -1460,6 +1464,7 @@ function createTask({
     writeApproved: false,
     writeApprovalId: null,
     writeApprovalScope: null,
+    writeApprovalTools: null,
     // §16：来源引用 + 污点并集；旧数据缺字段时由读取边界按 unknown 返回。
     provenanceRefs: cleanProvenanceRefs,
     taintLabels: cleanTaintLabels,
@@ -1865,6 +1870,14 @@ function updateTask(taskId, patch = {}) {
               ? scope.maxBytes
               : null,
         }
+      : null;
+  }
+  if (patch.writeApprovalTools !== undefined) {
+    // 只接受工具名字符串数组；null / 非数组一律读作「未声明」，由运行层回落老语义。
+    task.writeApprovalTools = Array.isArray(patch.writeApprovalTools)
+      ? [...new Set(patch.writeApprovalTools.filter(name => typeof name === 'string' && name))]
+          .slice(0, 12)
+          .map(name => name.slice(0, 40))
       : null;
   }
   if (patch.lease !== undefined) {
