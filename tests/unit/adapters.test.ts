@@ -11,6 +11,7 @@ import {
   formatFileSize,
   groupSessionsByDate,
   parseResultFrame,
+  prettyModelName,
   toApprovalView,
   toFileEntry,
   toHistoryPage,
@@ -205,6 +206,33 @@ describe('toV9Model', () => {
   it('与默认模型匹配时标记 isDefault', () => {
     const view = toV9Model({ id: 'm', name: 'M' }, { id: 'p1' }, { providerId: 'p1', modelId: 'm' });
     expect(view.isDefault).toBe(true);
+  });
+
+  it('没有名称或名称等于 id 时展示美化后的名字', () => {
+    // 上游 /models 不返回 name，同步进来 name === id
+    expect(toV9Model({ id: 'qwen4-max', name: 'qwen4-max' }).name).toBe('Qwen4 Max');
+    expect(toV9Model({ id: 'qwen4-max' }).name).toBe('Qwen4 Max');
+  });
+
+  it('有真实名称时保留原样，不被美化改写', () => {
+    const view = toV9Model({ id: 'qwen4-max', name: '通义千问 Max' });
+    expect(view.name).toBe('通义千问 Max');
+  });
+});
+
+describe('prettyModelName', () => {
+  it('去 vendor 前缀与日期快照后缀，并做品牌大小写', () => {
+    expect(prettyModelName('qwen3-coder-flash-2025-07-28')).toBe('Qwen3 Coder Flash');
+    expect(prettyModelName('gui-plus-2026-02-26')).toBe('GUI Plus');
+    expect(prettyModelName('Xing/Xing4.1-Preview')).toBe('Xing4.1 Preview');
+    expect(prettyModelName('vanchin/deepseek-v4.1-flash')).toBe('DeepSeek V4.1 Flash');
+    expect(prettyModelName('ZHIPU/GLM-5.4')).toBe('GLM 5.4');
+    expect(prettyModelName('qwen-deep-research')).toBe('Qwen Deep Research');
+  });
+
+  it('空值与无字母数字的输入安全返回', () => {
+    expect(prettyModelName('')).toBe('');
+    expect(prettyModelName('Xing/')).toBe('Xing/');
   });
 });
 
