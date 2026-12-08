@@ -1158,7 +1158,8 @@ async function prepareChatRequest(req) {
   const turnReceiptNote = turnReceipts.buildTurnReceiptNote(storedItems);
   agentLedger.ensureLedger(sessionId, userText);
   const ledgerNote = agentLedger.buildLedgerContextBlock(sessionId);
-  const systemNote = [turnReceiptNote, ledgerNote].filter(Boolean).join('\n\n');
+  const botResultNote = buildBotResultNote(storedItems);
+  const systemNote = [turnReceiptNote, ledgerNote, botResultNote].filter(Boolean).join('\n\n');
   const receiptReserveTokens = systemNote ? estimateTokens(systemNote) : 0;
   const toolsReserveTokens =
     (agentPossible ? estimateAgentToolsReserve() : 0) + receiptReserveTokens;
@@ -1426,6 +1427,21 @@ function memoryDeliveryFromToolSteps(steps) {
 
 // receiptStatusFor 已迁至 turn-runner。
 
+// 子任务回执：会话里已有子 Agent 的完成/失败结果时，提示模型优先基于
+// 回执回答进度类问题（「写好没」），不要重新搜索或重复派发。
+function buildBotResultNote(items) {
+  if (!Array.isArray(items) || !items.length) return '';
+  const hit = items
+    .slice(-12)
+    .some(item => item && typeof item.id === 'string' && item.id.startsWith('bot-result-'));
+  if (!hit) return '';
+  return (
+    '[子任务回执] 本会话已收到子代理任务结果。用户询问进度或是否完成时，' +
+    '直接基于该回执回答已完成的动作与产物（含文件名），不要重新搜索、不要重复派发；' +
+    '回执没有说明的内容再如实说没有。'
+  );
+}
+
 // W4：只在“长任务最终交付”或“回复退化成一条工具摘要”时替换成账本清单，
 // 普通进度轮仍由模型自由表达，避免每轮都刷一份长清单。
 function shouldReplaceWithLedger(reply, userText, ledger) {
@@ -1434,13 +1450,19 @@ function shouldReplaceWithLedger(reply, userText, ledger) {
   const toolSummary =
     /^(?:工作区|已读取|已覆盖|已创建|已追加|已写入|已列出|已删除)[^\n]{0,48}$/.test(text);
   const finalIntent = /汇总|总结|最终|全部|整个|清单|剩余|进度/.test(String(userText || ''));
-  const { pending } = agentLedger.counts(ledger);
+  const { pending, failed } = agentLedger.counts(ledger);
   const hasStepCoverage = ledger.steps.some(step =>
     new RegExp(`步骤${step.index}|(?:^|[^\\d])${step.index}[.、]`).test(text)
   );
-  if (!toolSummary && !finalIntent && hasStepCoverage) return false;
-  if (pending && !finalIntent && !toolSummary) return false;
-  return toolSummary || (finalIntent && (!hasStepCoverage || text.length < 80));
+  // 步骤全部完成（或没有失败）时，模型回复就是最终答复，绝不用清单覆盖。
+  // 旧实现只要用户任务含“总结/全部”就把长回复整条替换成清单，
+  // 表现为无论问什么都回同一份「长任务交付清单」。
+  if (!pending && !failed) return false;
+  if (!toolSummary && !finalIntent) return false;
+  if (hasStepCoverage) return false;
+  // 还有未完成步骤时，只兜底短回复/工具摘要；有实质内容的长回复保留原文。
+  if (!toolSummary && text.length >= 120) return false;
+  return true;
 }
 
 // 收尾：清洗情绪标签 -> 分条 -> 落盘 -> presence。

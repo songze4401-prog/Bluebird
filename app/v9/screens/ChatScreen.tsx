@@ -319,11 +319,13 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
             message.id === messageId ? { ...message, failed: true, clientMessageId } : message
           )
         );
-        // P3-2：有 code 的服务端错误给可执行提示；网络错误保持原固定文案。
+        // P3-2：有 code 的服务端错误给可执行提示；网络错误说明请求可能
+        // 已在服务端跑完（长任务期间手机切网很常见），先让用户刷新确认，
+        // 避免用同一条消息反复发送。
         showToast(
           isApiError(error)
             ? errorMessageWithHint(error)
-            : '发送失败，点消息下方的「重试」再试一次'
+            : '网络中断，服务端可能已完成；请先刷新历史确认，避免重复发送'
         );
       });
   }

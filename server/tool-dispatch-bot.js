@@ -117,8 +117,11 @@ const definition = Object.freeze({
   description:
     '把一个明确的任务派发给已注册的小 Agent（researcher / executor / memory / reviewer）。' +
     `可派发的 botId 与任务类型：${TASK_TYPE_GUIDE}。` +
-    '调用时必须同一次给全 botId、taskType、goal；用户没有指定具体由哪个 Agent 执行时，' +
-    '先向用户确认，不要省略 botId 直接调用。' +
+    '调用时必须同一次给全 botId、taskType、goal。' +
+    '用户明确要求「派给子代理 / 让代理去做 / 交给别的 Agent」时，直接按任务类型选择最合适的 botId' +
+    '（联网调研、资料整理 → researcher；执行操作、写文件 → executor）并立即调用，' +
+    '不要反问用户选哪个 Agent，更不要声称自己「没有子代理工具」；' +
+    '只有用户完全没提代理、你也判断不了该不该派发时，才先向用户确认。' +
     '不会在当前轮同步返回执行结果，' +
     '任务完成后结果会自动写入当前会话；需要确认进度时用 get_bot_task_status(taskId) 查询，不要编造任务状态。' +
     '长期记忆的查询与写入由主控 Agent 自己用 memory_search / memory_remember 完成，不要用此工具处理记忆。',
