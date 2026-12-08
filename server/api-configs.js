@@ -94,6 +94,9 @@ function builtinProvider() {
         contextWindow: 1048576,
         capabilities: { vision: true, tools: true },
       },
+      // 「读取接口模型」从内置服务商上游同步进来的额外模型（持久化在
+      // builtinModels）。能力保持未声明（不虚报），用户可后续显式开启。
+      ...(state.builtinModels || []).map(model => ({ ...model })),
     ],
   };
 }
@@ -106,6 +109,9 @@ function defaultState() {
       modelId: BUILTIN_TEXT_MODEL,
     },
     providers: [],
+    // 内置服务商本身不落盘（从环境变量派生），但从上游「读取接口模型」
+    // 新增的额外模型必须持久化，否则重启后凭空消失。
+    builtinModels: [],
   };
 }
 
@@ -174,6 +180,17 @@ function loadConfigs() {
       ? parsed.defaults
       : {};
 
+  // 内置服务商的额外模型（“读取接口模型”新增的条目）。与写死的
+  // BUILTIN_TEXT_MODEL / BUILTIN_VISION_MODEL 去重，并按模型规则清洗。
+  const builtinModels = Array.isArray(parsed.builtinModels)
+    ? parsed.builtinModels
+        .filter(m => m && typeof m.id === 'string' && MODEL_ID_RE.test(m.id))
+        .filter(m => m.id !== BUILTIN_TEXT_MODEL && m.id !== BUILTIN_VISION_MODEL)
+        .map(m => normalizeModel(m))
+        .filter(Boolean)
+        .slice(0, MAX_MODELS_PER_PROVIDER - 2)
+    : [];
+
   state = {
     version: CONFIG_VERSION,
     defaults: {
@@ -187,6 +204,7 @@ function loadConfigs() {
           : BUILTIN_TEXT_MODEL,
     },
     providers,
+    builtinModels,
   };
 
   // 默认值引用的服务商/模型已不存在：回退到内置默认（不自动改用户文件，
@@ -235,7 +253,16 @@ function saveConfigs() {
   ensureDataDir();
   writeFileAtomicSync(
     CONFIG_FILE,
-    JSON.stringify({ version: state.version, defaults: state.defaults, providers: state.providers }, null, 2)
+    JSON.stringify(
+      {
+        version: state.version,
+        defaults: state.defaults,
+        providers: state.providers,
+        builtinModels: state.builtinModels || [],
+      },
+      null,
+      2
+    )
   );
   return true;
 }
@@ -564,14 +591,38 @@ function applyProviderModelMetadata(id, models) {
   if (configCorrupted) return { error: 'config_corrupted', updated: [], rejected: [] };
   const target = String(id || '');
   if (target === BUILTIN_PROVIDER_ID) {
-    return {
-      error: null,
-      updated: [],
-      rejected: (Array.isArray(models) ? models : []).map(item => ({
-        id: item && item.id,
-        reason: 'builtin_managed',
-      })),
-    };
+    // 写死的两个模型窗口由代码管理，不接受运行时覆盖；但「读取接口模型」
+    // 新同步进来的 builtinModels 允许写服务商真实声明的窗口。
+    const list = Array.isArray(models) ? models : [];
+    const declared = new Map();
+    for (const item of list) {
+      if (!item || typeof item.id !== 'string' || !item.id) continue;
+      const value = Number(item.contextWindow);
+      declared.set(item.id, Number.isFinite(value) && value > 0 ? Math.floor(value) : null);
+    }
+
+    const syncedAt = new Date().toISOString();
+    const updated = [];
+    const rejected = [];
+    const extra = state.builtinModels || [];
+    for (const [id, value] of declared.entries()) {
+      const model = extra.find(m => m.id === id);
+      if (!model) {
+        rejected.push({ id, reason: 'builtin_managed' });
+        continue;
+      }
+      if (!value) {
+        rejected.push({ id, reason: 'no_window_in_metadata' });
+        continue;
+      }
+      model.contextWindow = Math.max(MIN_CONTEXT_WINDOW, Math.min(value, MAX_CONTEXT_WINDOW));
+      model.contextWindowSource = 'provider_models';
+      model.contextWindowSyncedAt = syncedAt;
+      updated.push({ id, contextWindow: model.contextWindow });
+    }
+
+    if (updated.length) saveConfigs();
+    return { error: null, updated, rejected };
   }
   const provider = state.providers.find(p => p.id === target);
   if (!provider) return { error: 'provider_not_found', updated: [], rejected: [] };
@@ -613,17 +664,40 @@ function applyProviderModelMetadata(id, models) {
  * 「读取接口模型」：把服务商 GET /models 返回的模型列表合并进本地记录。
  * 只新增本地没有的模型（name 暂用 id 占位），已存的模型一个都不动——
  * 窗口元数据由 /test 的 applyProviderModelMetadata 负责，这里绝不编造。
- * 内置 DeepSeek 的模型在代码里管理，不接受运行时增删。
+ * 内置 DeepSeek：写死的两个模型不可增删，但允许从上游同步新增额外模型
+ * （持久化在 state.builtinModels）。
  */
 function addProviderModelsFromUpstream(id, upstreamModels) {
   if (configCorrupted) return { error: 'config_corrupted', added: [] };
   const target = String(id || '');
+  if (!Array.isArray(upstreamModels)) return { error: 'invalid_models', added: [] };
+
+  // 内置服务商：只允许「读取上游新增」，不允许删除/改名写死的两个模型。
+  // 新增条目持久化在 state.builtinModels，重启后仍存在。
   if (target === BUILTIN_PROVIDER_ID) {
-    return { error: '内置服务商的模型不可修改', added: [] };
+    const known = new Set([
+      BUILTIN_TEXT_MODEL,
+      BUILTIN_VISION_MODEL,
+      ...(state.builtinModels || []).map(model => model.id),
+    ]);
+    const added = [];
+    for (const item of upstreamModels) {
+      if (!item || typeof item.id !== 'string' || !MODEL_ID_RE.test(item.id)) continue;
+      if (known.has(item.id)) continue;
+      if (2 + (state.builtinModels || []).length >= MAX_MODELS_PER_PROVIDER) break;
+      const model = normalizeModel({ id: item.id, name: item.name || item.id, enabled: true });
+      if (!model) continue;
+      if (!Array.isArray(state.builtinModels)) state.builtinModels = [];
+      state.builtinModels.push(model);
+      added.push({ id: item.id });
+      known.add(item.id);
+    }
+    if (added.length) saveConfigs();
+    return { error: null, added };
   }
+
   const provider = state.providers.find(p => p.id === target);
   if (!provider) return { error: 'provider_not_found', added: [] };
-  if (!Array.isArray(upstreamModels)) return { error: 'invalid_models', added: [] };
 
   const known = new Set(provider.models.map(m => m.id));
   const added = [];
