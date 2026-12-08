@@ -32,6 +32,9 @@ const MEMORY_BOT_TOOLS = Object.freeze([
   'workspace_edit',
   'workspace_move',
   'workspace_delete',
+  // P2：命令执行。仅在 BLUEBIRD_WORKSPACE_EXEC_ALLOW 开启时才真正注册；
+  // 这里登记的是「任务可以申请的工具名」，实际可用性由运行层注册面决定。
+  'workspace_exec',
   'knowledge_search',
   // 历史副作用标记载体：不暴露给模型（agents/runtime 的 allowedToolsFor 会过滤），
   // handler 对 agentId 非空仍硬闸拒绝；仅用于任务副作用判定。

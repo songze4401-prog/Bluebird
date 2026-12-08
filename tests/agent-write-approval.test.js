@@ -18,6 +18,9 @@ process.env.BLUEBIRD_AGENT_TOOLS = '1';
 process.env.BLUEBIRD_CLAIM_GUARD = '0';
 // W3 审批闸门口径：自动确认关闭，委派写入才走人工审批。
 process.env.BLUEBIRD_WORKSPACE_AUTO_CONFIRM = '0';
+// P2：命令执行工具默认不注册，这里显式开白名单（只放 node），
+// 用于验证「未授权 → confirmation_required / 授权后执行」。
+process.env.BLUEBIRD_WORKSPACE_EXEC_ALLOW = 'node';
 fs.mkdirSync(process.env.BLUEBIRD_WORKSPACE_DIR, { recursive: true });
 
 const tasks = require('../server/agents/tasks');
@@ -230,4 +233,60 @@ test.after(() => {
   } catch (_) {
     /* 清理失败不影响测试结论 */
   }
+});
+
+// ---- P2：命令执行（workspace_exec）的任务侧授权 ----
+
+function execContext(extra = {}) {
+  return {
+    sessionId: 's-w3',
+    userText: '在工作区跑一条命令',
+    cache: new Map(),
+    policy: { tools: { allowedTools: ['workspace_exec'] } },
+    authorizer: () => ({ ok: true }),
+    sideEffect: {
+      splitOverride: args => ({ args, override: null }),
+      before: () => ({ mode: 'execute' }),
+      after: () => {},
+    },
+    ...extra,
+  };
+}
+
+test('P2: 未授权的 workspace_exec 一律 confirmation_required，且不启动进程', async () => {
+  const marker = path.join(process.env.BLUEBIRD_WORKSPACE_DIR, 'exec-denied.txt');
+  const result = await agentRuntime.executeToolCall(
+    'workspace_exec',
+    { command: 'node', args: ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)},'x')`] },
+    execContext()
+  );
+  assert.equal(result.ok, false);
+  assert.equal(result.code, 'confirmation_required');
+  assert.equal(fs.existsSync(marker), false, '未授权不得启动进程');
+});
+
+test('P2: 授权后 workspace_exec 可执行；tools 未含它时仍拒绝', async () => {
+  const marker = path.join(process.env.BLUEBIRD_WORKSPACE_DIR, 'exec-approved.txt');
+  const args = ['-e', `require('fs').writeFileSync(${JSON.stringify(marker)},'ok')`];
+
+  // 授权集合里只有 workspace_write → exec 仍被拒（白名单按工具名生效）。
+  const wrongScope = await agentRuntime.executeToolCall(
+    'workspace_exec',
+    { command: 'node', args },
+    execContext({
+      writeAuthorization: { approved: true, taskId: 'task_p2', tools: ['workspace_write'] },
+    })
+  );
+  assert.equal(wrongScope.code, 'confirmation_required');
+  assert.equal(fs.existsSync(marker), false);
+
+  const allowed = await agentRuntime.executeToolCall(
+    'workspace_exec',
+    { command: 'node', args },
+    execContext({
+      writeAuthorization: { approved: true, taskId: 'task_p2', tools: ['workspace_exec'] },
+    })
+  );
+  assert.equal(allowed.ok, true, JSON.stringify(allowed));
+  assert.equal(fs.existsSync(marker), true, '授权后必须真的执行');
 });

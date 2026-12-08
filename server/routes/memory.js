@@ -21,9 +21,14 @@ const { logDataEvent } = require('../data-events');
 const monitoring = require('../monitoring');
 const toolWorkspace = require('../tool-workspace');
 const toolWorkspaceOps = require('../tool-workspace-ops');
-// ops 的依赖由运行层注入（它不直接 require tool-workspace / monitoring，避免入 SCC 圈）。
+const toolWorkspaceExec = require('../tool-workspace-exec');
+// ops / exec 的依赖由运行层注入（它们不直接 require tool-workspace / monitoring，避免入 SCC 圈）。
 // 这里再注入一次是幂等的：memory 路由也可能在不加载 agent-runtime 的场景被单独挂载。
 toolWorkspaceOps.bindWorkspaceOps({
+  workspace: toolWorkspace,
+  recordWorkspaceOp: payload => monitoring.recordWorkspaceOp(payload),
+});
+toolWorkspaceExec.bindWorkspaceExec({
   workspace: toolWorkspace,
   recordWorkspaceOp: payload => monitoring.recordWorkspaceOp(payload),
 });
@@ -316,7 +321,8 @@ const CONFIRMED_EXECUTORS = Object.freeze({
   edit: record => toolWorkspaceOps.executeConfirmedEdit(record),
   move: record => toolWorkspaceOps.executeConfirmedMove(record),
   delete: record => toolWorkspaceOps.executeConfirmedDelete(record),
-  // exec：P2 落地后加入，P1 阶段不注册该键（未知 op 走 409）。
+  // P2：命令执行（工具本身受 BLUEBIRD_WORKSPACE_EXEC_ALLOW 双开关，未开启时不会有该 op 的记录）。
+  exec: record => toolWorkspaceExec.executeConfirmedExec(record),
 });
 
 router.post('/workspace/pending/:id/confirm', requireAuth, async (req, res) => {
