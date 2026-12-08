@@ -890,16 +890,21 @@ const TOOL_STEPS_MAX = 10;
 
 // pendingConfirmation 白名单：只有形状完全合法的凭据才透传，其余静默丢弃
 // （缺凭据的确认行前端无法执行，存脏数据不如不存）。
+// P1：凭据带 op（write/edit/move/delete/exec），mode 不再限定三种写入模式——
+// edit/move/delete 的 mode 是展示标签（edit / move / soft_delete），exec 是命令名。
+const PENDING_OPS = Object.freeze(['write', 'edit', 'move', 'delete', 'exec']);
 function sanitizePendingConfirmation(raw) {
   if (!raw || typeof raw !== 'object') return undefined;
   const id =
     typeof raw.id === 'string' && /^wsw_[0-9a-f]{24}$/.test(raw.id) ? raw.id : '';
+  const op =
+    typeof raw.op === 'string' && PENDING_OPS.includes(raw.op) ? raw.op : 'write';
   const relPath =
     typeof raw.path === 'string' && raw.path.trim() && raw.path.length <= 512
       ? raw.path
       : '';
   const mode =
-    raw.mode === 'create' || raw.mode === 'overwrite' || raw.mode === 'append'
+    typeof raw.mode === 'string' && /^[a-z0-9_.-]{1,32}$/i.test(raw.mode)
       ? raw.mode
       : '';
   const bytes =
@@ -907,7 +912,7 @@ function sanitizePendingConfirmation(raw) {
       ? Math.round(raw.bytes)
       : -1;
   if (!id || !relPath || !mode || bytes < 0) return undefined;
-  return { id, path: relPath, mode, bytes };
+  return { id, op, path: relPath, mode, bytes };
 }
 
 function sanitizeToolSteps(list) {

@@ -243,10 +243,20 @@ if (webTools.isConfigured()) {
 // workspace_write 标 risk:'high_risk'——运行层既有 deny-only confirmation_required
 // 语义就是它的「写前确认」，在用户确认协议接上之前不会被任何路径执行。
 const workspaceTools = require('./tool-workspace');
+// P1：结构化操作三工具。ops 不直接依赖 tool-workspace / monitoring（二者在 SCC 圈内），
+// 由这里注入同一套实现，避免新模块入圈。
+const workspaceOps = require('./tool-workspace-ops');
+workspaceOps.bindWorkspaceOps({
+  workspace: workspaceTools,
+  recordWorkspaceOp: payload => monitoring.recordWorkspaceOp(payload),
+});
 if (workspaceTools.isEnabled()) {
   registerTool(workspaceTools.workspaceListDefinition);
   registerTool(workspaceTools.workspaceReadDefinition);
   registerTool(workspaceTools.workspaceWriteDefinition);
+  registerTool(workspaceOps.workspaceEditDefinition);
+  registerTool(workspaceOps.workspaceMoveDefinition);
+  registerTool(workspaceOps.workspaceDeleteDefinition);
 }
 
 // 任务书 2026-11-21：技能系统。BLUEBIRD_SKILLS=1 才注册 load_skill（只读）；
@@ -590,13 +600,20 @@ async function executeToolCall(name, rawArgs, context) {
     def.autoConfirm() === true;
   // W3：委派任务只有在 workspace.write 审批执行后才会拿到这份授权。
   // 授权只代表“该任务可在工作区内写入”，路径/扩展名/总量仍由工具层与 scope 校验。
+  // P2-5：授权按工具集合生效（writeAuth.tools）；无 tools 字段时回落「仅 workspace_write」
+  // 老语义，既有 agent-write-approval 测试与既有任务不受影响。
   const writeAuth = context && context.writeAuthorization;
-  const approvedWrite =
-    def.name === 'workspace_write' &&
-    writeAuth &&
-    writeAuth.approved === true &&
-    typeof writeAuth.taskId === 'string' &&
-    writeAuth.taskId.length > 0;
+  const authTools = writeAuth && Array.isArray(writeAuth.tools) ? writeAuth.tools : null;
+  const approvedWrite = authTools
+    ? authTools.includes(def.name) &&
+      writeAuth.approved === true &&
+      typeof writeAuth.taskId === 'string' &&
+      writeAuth.taskId.length > 0
+    : def.name === 'workspace_write' &&
+      writeAuth &&
+      writeAuth.approved === true &&
+      typeof writeAuth.taskId === 'string' &&
+      writeAuth.taskId.length > 0;
   if (def.risk === 'high_risk' && !pendingFlow && !autoConfirmFlow && !approvedWrite) {
     monitor.complete({
       ok: false,
@@ -1207,11 +1224,12 @@ async function runAgentTurn({
       durationMs: Date.now() - startedAtTool,
       ...(evidence ? { evidence } : {}),
       // pending 确认凭据：确认行前端凭 id 调 confirm/reject；只含元数据，
-      // 不含文件正文（content 留在服务端待确认存储里）。
+      // 不含文件正文（content 留在服务端待确认存储里）。P1 起带 op，确认路由据此分派执行体。
       ...(result && result.pending === true && result.confirmationId
         ? {
             pendingConfirmation: {
               id: result.confirmationId,
+              op: typeof result.op === 'string' ? result.op : 'write',
               path: result.path,
               mode: result.mode,
               bytes: result.bytes,
