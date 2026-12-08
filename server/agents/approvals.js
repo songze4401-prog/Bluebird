@@ -197,6 +197,12 @@ const GATE_OPERATIONS = Object.freeze({
     risk: 'high',
     allowedKeys: Object.freeze(['producerTaskId', 'taskType', 'maxBytes']),
   }),
+  // P2：命令执行的任务级授权。批准只授权「该任务可在工作区内执行白名单命令」，
+  // 命令名/参数/cwd/超时仍由工具层逐次校验；审批记录不保存命令输出。
+  'workspace.exec': Object.freeze({
+    risk: 'high',
+    allowedKeys: Object.freeze(['producerTaskId', 'taskType', 'command', 'maxBytes']),
+  }),
 });
 
 function gateOperation(operation) {
@@ -1721,7 +1727,9 @@ async function execute(approvalId, { actor = permissions.SINGLE_USER_ACTOR } = {
   if (gate) {
     // W3：写入授权不是“执行一次写”，而是把任务从 waiting_approval 放回运行，
     // 并把 approvalId/scope 冻结到任务上；真正的 workspace_write 仍由运行层逐次校验。
-    if (record.operation === 'workspace.write') {
+    // P2：命令执行同一套流程，额外冻结 writeApprovalTools——运行层按工具集合放行，
+    // 缺该字段时回落「仅 workspace_write」老语义。
+    if (record.operation === 'workspace.write' || record.operation === 'workspace.exec') {
       const linked = tasks.getRawTask(record.taskId);
       if (!linked || linked.status !== 'waiting_approval') {
         throw new AgentError(
@@ -1740,6 +1748,11 @@ async function execute(approvalId, { actor = permissions.SINGLE_USER_ACTOR } = {
         writeApproved: true,
         writeApprovalId: record.approvalId,
         writeApprovalScope: { taskId: record.taskId, maxBytes },
+        // 授权覆盖的工具集合；缺字段时运行层回落为「仅 workspace_write」老语义。
+        writeApprovalTools:
+          record.operation === 'workspace.exec'
+            ? ['workspace_exec']
+            : ['workspace_write', 'workspace_edit', 'workspace_move', 'workspace_delete'],
       });
       // waiting_approval → running 是状态机允许的唯一出口；runTask 以
       // resumeFromApproval 跳过 accepted/running 的重复迁移，直接接管本次运行。

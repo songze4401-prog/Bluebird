@@ -250,6 +250,16 @@ workspaceOps.bindWorkspaceOps({
   workspace: workspaceTools,
   recordWorkspaceOp: payload => monitoring.recordWorkspaceOp(payload),
 });
+// P2：命令执行工具。双开关（BLUEBIRD_WORKSPACE_TOOLS + BLUEBIRD_WORKSPACE_EXEC_ALLOW），
+// 默认不注册；同样用注入避免新模块进入 scc 圈。
+const workspaceExec = require('./tool-workspace-exec');
+workspaceExec.bindWorkspaceExec({
+  workspace: workspaceTools,
+  recordWorkspaceOp: payload => monitoring.recordWorkspaceOp(payload),
+});
+if (workspaceExec.isEnabled()) {
+  registerTool(workspaceExec.workspaceExecDefinition);
+}
 if (workspaceTools.isEnabled()) {
   registerTool(workspaceTools.workspaceListDefinition);
   registerTool(workspaceTools.workspaceReadDefinition);

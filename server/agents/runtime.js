@@ -1530,6 +1530,8 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
               taskId: task.taskId,
               approvalId: task.writeApprovalId || null,
               scope: task.writeApprovalScope || null,
+              // P2：审批冻结的工具集合；老任务缺该字段 → null → 运行层按「仅 workspace_write」处理。
+              tools: Array.isArray(task.writeApprovalTools) ? task.writeApprovalTools : null,
             }
           : null,
       // 作用域取自任务记录（planId/planVersion 是创建时冻结的），
