@@ -233,8 +233,10 @@ router.post('/model-providers/:id/models/sync', requireAuth, async (req, res) =>
       probe: { code: result ? result.code : null, httpStatus: result ? result.httpStatus || null : null },
     });
   }
-  const windowSync = applyProviderModelMetadata(req.params.id, result.models);
+  // 先合并新增模型，再写窗口元数据：apply 只更新「已存在」的模型，
+  // 反过来做会让本次新同步进来的模型永远拿不到窗口。
   const added = addProviderModelsFromUpstream(req.params.id, result.models);
+  const windowSync = applyProviderModelMetadata(req.params.id, result.models);
   const provider = getModelProvider(req.params.id);
   res.json({
     ok: true,
