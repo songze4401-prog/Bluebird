@@ -1,0 +1,24 @@
+Microsoft Visual Studio Solution File, Format Version 12.00
+# Visual Studio Version 17
+VisualStudioVersion = 17.0.31903.59
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Bluebird.Desktop", "src\Bluebird.Desktop\Bluebird.Desktop.csproj", "{6E3A1B2C-9D45-4C7A-8F31-2B5C7D9E4A10}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|x64 = Debug|x64
+		Release|x64 = Release|x64
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{6E3A1B2C-9D45-4C7A-8F31-2B5C7D9E4A10}.Debug|x64.ActiveCfg = Debug|x64
+		{6E3A1B2C-9D45-4C7A-8F31-2B5C7D9E4A10}.Debug|x64.Build.0 = Debug|x64
+		{6E3A1B2C-9D45-4C7A-8F31-2B5C7D9E4A10}.Release|x64.ActiveCfg = Release|x64
+		{6E3A1B2C-9D45-4C7A-8F31-2B5C7D9E4A10}.Release|x64.Build.0 = Release|x64
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+	GlobalSection(ExtensibilityGlobals) = postSolution
+		SolutionGuid = {2C4F6A18-7B3D-4E52-9C6A-1D8E5F0B3A74}
+	EndGlobalSection
+EndGlobal

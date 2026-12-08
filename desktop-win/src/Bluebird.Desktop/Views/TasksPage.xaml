@@ -1,0 +1,112 @@
+<Page
+    x:Class="Bluebird.Desktop.Views.TasksPage"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="16,12" Spacing="8">
+            <TextBlock Text="任务" FontSize="18" VerticalAlignment="Center" />
+            <Button Content="刷新" Command="{Binding RefreshCommand}" />
+            <TextBlock
+                Text="{Binding StatusText}"
+                FontSize="12"
+                Opacity="0.7"
+                VerticalAlignment="Center"
+                TextWrapping="Wrap" />
+        </StackPanel>
+
+        <Grid Grid.Row="1" Margin="16,0">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <!-- 进行中 -->
+            <Grid Grid.Column="0" Margin="0,0,8,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="进行中" FontSize="13" Opacity="0.7" Margin="0,0,0,8" />
+                <ListView Grid.Row="1" ItemsSource="{Binding ActiveTasks}">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Padding="4,6">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <StackPanel Grid.Column="0">
+                                    <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                                    <TextBlock Text="{Binding Subtitle}" FontSize="11" Opacity="0.6" />
+                                </StackPanel>
+                                <Button
+                                    Grid.Column="1"
+                                    Content="取消"
+                                    Tag="{Binding}"
+                                    Click="OnCancelTask" />
+                            </Grid>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+
+            <!-- 待审批 -->
+            <Grid Grid.Column="1" Margin="8,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="待审批" FontSize="13" Opacity="0.7" Margin="0,0,0,8" />
+                <ListView Grid.Row="1" ItemsSource="{Binding Approvals}">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Padding="4,6">
+                                <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Meta}" FontSize="11" Opacity="0.6" />
+                                <StackPanel Orientation="Horizontal" Spacing="8" Margin="0,6,0,0">
+                                    <Button Content="同意" Tag="{Binding}" Click="OnApprove" />
+                                    <Button Content="拒绝" Tag="{Binding}" Click="OnReject" />
+                                    <Button Content="执行" Tag="{Binding}" Click="OnExecute" />
+                                </StackPanel>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+
+            <!-- 已完成 -->
+            <Grid Grid.Column="2" Margin="8,0,0,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Text="已完成" FontSize="13" Opacity="0.7" Margin="0,0,0,8" />
+                <ListView Grid.Row="1" ItemsSource="{Binding DoneTasks}">
+                    <ListView.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Padding="4,6">
+                                <TextBlock Text="{Binding Title}" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding Subtitle}" FontSize="11" Opacity="0.6" />
+                            </StackPanel>
+                        </DataTemplate>
+                    </ListView.ItemTemplate>
+                </ListView>
+            </Grid>
+        </Grid>
+
+        <TextBlock
+            Grid.Row="2"
+            Margin="16,12"
+            FontSize="12"
+            Opacity="0.6"
+            Text="骨架期：任务结果 SSE 订阅、工具步骤时间线放到细节阶段。" />
+    </Grid>
+</Page>
