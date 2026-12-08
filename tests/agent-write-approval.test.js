@@ -30,14 +30,14 @@ const router = require('../server/agents/router');
 const runtime = require('../server/agents/runtime');
 const agentRuntime = require('../server/agent-runtime');
 
-function makeTask({ goal = '创建工作区文件 w3.txt，内容 ok' } = {}) {
+function makeTask({ goal = '创建工作区文件 w3.txt，内容 ok', allowedTools = ['workspace_list', 'workspace_read', 'workspace_write'], taskType = 'workspace.file' } = {}) {
   const session = sessions.createSession('executor', { title: 'w3-test', scope: 'worker' });
   const task = tasks.createTask({
     agentId: 'executor',
     workerSessionId: session.id,
-    taskType: 'workspace.file',
+    taskType,
     goal,
-    allowedTools: ['workspace_list', 'workspace_read', 'workspace_write'],
+    allowedTools,
     deadlineMs: 60000,
   });
   return task;
@@ -225,6 +225,77 @@ test('自动确认关闭：写入任务仍命中审批判定', () => {
     }),
     true
   );
+});
+
+// ---- P1/P2：审批按工具集合分派（写类 → workspace.write，命令类 → workspace.exec） ----
+
+test('P1: 写类工具集合（write/edit/move/delete）都触发 workspace.write 审批', () => {
+  const fileGoal = '修改工作区文件 a.md';
+  for (const tool of ['workspace_write', 'workspace_edit', 'workspace_move', 'workspace_delete']) {
+    assert.equal(
+      router.requiredApprovalOperation({ allowedTools: [tool], taskType: 'workspace.file', goal: fileGoal }),
+      'workspace.write',
+      `${tool} 必须触发写入审批`
+    );
+  }
+  // 只读工具不触发；目标文案不涉及文件也不触发。
+  assert.equal(
+    router.requiredApprovalOperation({ allowedTools: ['workspace_read'], taskType: 'workspace.file', goal: fileGoal }),
+    null
+  );
+  assert.equal(
+    router.requiredApprovalOperation({ allowedTools: ['workspace_edit'], taskType: 'workspace.file', goal: '汇报当前进度' }),
+    null
+  );
+});
+
+test('P2: 命令类只在显式声明时触发 workspace.exec 审批', () => {
+  // 显式列出 workspace_exec：真意图，必须审批（不看目标文案）。
+  assert.equal(
+    router.requiredApprovalOperation({
+      allowedTools: ['workspace_exec'],
+      taskType: 'action.execute',
+      goal: '跑一次测试',
+    }),
+    'workspace.exec'
+  );
+  // 不传 allowedTools 的任务会拿到 Manifest 全量白名单：那不是「我要跑命令」的意图。
+  const fullList = require('../server/agents/manifest').getManifest('executor').toolAllowlist;
+  assert.equal(
+    router.requiredApprovalOperation(
+      { allowedTools: [...fullList], taskType: 'action.execute', goal: '跑一次测试' },
+      { explicitTools: false }
+    ),
+    null,
+    '隐式全量白名单不得触发命令审批'
+  );
+});
+
+test('P2: workspace.exec 审批执行后冻结 tools=[workspace_exec]，scope.maxBytes 为 null', async () => {
+  const task = makeTask({ allowedTools: ['workspace_exec'], taskType: 'action.execute', goal: '跑一次测试' });
+  const approval = approvals.createApproval({
+    botId: 'executor',
+    operation: 'workspace.exec',
+    payload: { producerTaskId: task.taskId, taskType: 'action.execute' },
+    taskId: task.taskId,
+    sessionId: task.sessionId,
+    requestedBy: 'agent',
+  });
+  assert.equal(tasks.getTask(task.taskId).status, 'waiting_approval');
+
+  const originalRunTask = runtime.runTask;
+  runtime.runTask = async () => {};
+  try {
+    approvals.approve(approval.approvalId);
+    await approvals.execute(approval.approvalId);
+    await new Promise(resolve => setImmediate(resolve));
+    const after = tasks.getTask(task.taskId);
+    assert.equal(after.writeApproved, true);
+    assert.deepEqual(after.writeApprovalTools, ['workspace_exec']);
+    assert.equal(after.writeApprovalScope.maxBytes, null, '命令执行没有内容字节上限');
+  } finally {
+    runtime.runTask = originalRunTask;
+  }
 });
 
 test.after(() => {

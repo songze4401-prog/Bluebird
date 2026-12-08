@@ -23,6 +23,10 @@ const tasks = require('./tasks');
 const sessions = require('./sessions');
 const resultDelivery = require('./result-delivery');
 const { normalizeWorkerResult } = require('./worker-result');
+const {
+  WORKSPACE_WRITE_TOOLS,
+  WORKSPACE_COMMAND_TOOLS,
+} = require('./workspace-tool-sets');
 const { isKnownBot } = require('./manifest');
 const { AgentError } = require('./errors');
 const artifactCommit = require('./artifact-commit');
@@ -1749,10 +1753,11 @@ async function execute(approvalId, { actor = permissions.SINGLE_USER_ACTOR } = {
         writeApprovalId: record.approvalId,
         writeApprovalScope: { taskId: record.taskId, maxBytes },
         // 授权覆盖的工具集合；缺字段时运行层回落为「仅 workspace_write」老语义。
+        // 集合来自 workspace-tool-sets（单一真源），新增写类工具自动纳入。
         writeApprovalTools:
           record.operation === 'workspace.exec'
-            ? ['workspace_exec']
-            : ['workspace_write', 'workspace_edit', 'workspace_move', 'workspace_delete'],
+            ? [...WORKSPACE_COMMAND_TOOLS]
+            : [...WORKSPACE_WRITE_TOOLS],
       });
       // waiting_approval → running 是状态机允许的唯一出口；runTask 以
       // resumeFromApproval 跳过 accepted/running 的重复迁移，直接接管本次运行。

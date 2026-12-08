@@ -7,6 +7,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const { writeFileAtomicSync } = require('../atomic-write');
 const { findProvider } = require('../api-configs');
 const {
@@ -38,6 +39,19 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
+/**
+ * 白名单版本位：manifest 工具白名单的指纹。
+ *
+ * 持久化配置里的 toolAllowlist 是「保存那一刻的 manifest 快照」，不是唯一真源。
+ * 以前新增工具（P1 的 edit/move/delete、P2 的 exec）只改了 manifest，已存在的
+ * agents.json 永远停留在旧快照，任务侧因此一直拿不到新工具。
+ * 这里用指纹做一次性迁移：版本位与当前 manifest 不一致 → 以 manifest 为准补齐并写回。
+ */
+function toolAllowlistVersion(manifest) {
+  const list = manifest && Array.isArray(manifest.toolAllowlist) ? manifest.toolAllowlist : [];
+  return crypto.createHash('sha256').update(JSON.stringify(list)).digest('hex').slice(0, 12);
+}
+
 function defaultBotConfig(botId) {
   const manifest = getManifest(botId);
   return {
@@ -56,6 +70,7 @@ function defaultBotConfig(botId) {
       version: 'v1',
     },
     toolAllowlist: manifest ? [...manifest.toolAllowlist] : [],
+    toolAllowlistVersion: toolAllowlistVersion(manifest),
     permissionProfileId: manifest ? manifest.permissionProfileId : 'default',
     updatedAt: nowIso(),
   };
@@ -83,6 +98,16 @@ function validateStoredConfig(raw) {
 function normalizeStoredBot(botId, raw) {
   const base = defaultBotConfig(botId);
   if (!isPlainObject(raw)) return base;
+  const version = toolAllowlistVersion(getManifest(botId));
+  const stored = Array.isArray(raw.toolAllowlist)
+    ? raw.toolAllowlist.filter(name => typeof name === 'string')
+    : null;
+  // 版本位一致：尊重已保存的白名单（可能是用户显式收窄）。
+  // 版本位缺失或不一致：那是陈旧快照，以当前 manifest 为准补齐。
+  const toolAllowlist =
+    stored && raw.toolAllowlistVersion === version
+      ? stored.filter(name => base.toolAllowlist.includes(name))
+      : base.toolAllowlist;
   return {
     botId,
     enabled: raw.enabled !== false,
@@ -90,9 +115,8 @@ function normalizeStoredBot(botId, raw) {
       ? { ...base.modelProfile, ...raw.modelProfile, credentialId: raw.modelProfile.credentialId || null }
       : base.modelProfile,
     prompt: isPlainObject(raw.prompt) ? { ...base.prompt, ...raw.prompt } : base.prompt,
-    toolAllowlist: Array.isArray(raw.toolAllowlist)
-      ? raw.toolAllowlist.filter(name => typeof name === 'string')
-      : base.toolAllowlist,
+    toolAllowlist,
+    toolAllowlistVersion: version,
     permissionProfileId:
       typeof raw.permissionProfileId === 'string' && raw.permissionProfileId
         ? raw.permissionProfileId
@@ -274,6 +298,8 @@ function updateConfig(botId, patch) {
   }
   if (patch.toolAllowlist !== undefined) {
     next.toolAllowlist = validateTools(patch.toolAllowlist, manifest);
+    // 显式保存过就记下当时的 manifest 指纹：下次 manifest 变化前不再被迁移覆盖。
+    next.toolAllowlistVersion = toolAllowlistVersion(manifest);
   }
   if (patch.permissionProfileId !== undefined) {
     throw new AgentError('invalid_config', 'permissionProfileId 由服务端管理');
