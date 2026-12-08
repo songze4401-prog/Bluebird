@@ -24,7 +24,7 @@
 控制面板新增「后端提示词」编辑区，显示并允许修改每一轮实际注入模型的
 核心 system prompt。数据仍存于同一个 `persona.json`：
 
-- `PersonaConfig.systemPrompt: string`，上限 `SYSTEM_PROMPT_MAX_CHARS = 8000`（码点）。
+- `PersonaConfig.systemPrompt: string`，上限 `SYSTEM_PROMPT_MAX_CHARS = 12000`（码点）。
 - 空串 = 使用代码内置默认（`server/blue-system-prompt.js` 的 `BLUEBIRD_SYSTEM_PROMPT`）；
   空白串按空串处理，不会下发一条空的人格规则。
 - `GET /persona` 额外下发 `systemPrompt.default`（内置版本）、
