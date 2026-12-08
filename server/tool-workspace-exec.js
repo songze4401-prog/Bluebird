@@ -173,7 +173,7 @@ function formatOutput(bucket) {
  * 执行子进程并收集输出。
  * 返回 { status: 'exited'|'timeout'|'spawn_failed'|'not_found', exitCode, stdout, stderr, truncated, durationMs }
  */
-function runChild({ bin, args, cwd, timeoutMs }) {
+function runChild({ bin, args, cwd, timeoutMs, extraEnv }) {
   return new Promise(resolve => {
     const startedAt = Date.now();
     const out = { chunks: [], bytes: 0, truncated: false };
@@ -199,7 +199,9 @@ function runChild({ bin, args, cwd, timeoutMs }) {
     try {
       child = spawn(bin, args, {
         cwd,
-        env: buildChildEnv(),
+        // extraEnv 只用于追加固定变量（如 git 的 GIT_TERMINAL_PROMPT=0），
+        // 不能覆盖白名单之外的继承规则。
+        env: { ...buildChildEnv(), ...(extraEnv && typeof extraEnv === 'object' ? extraEnv : {}) },
         shell: false,
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
