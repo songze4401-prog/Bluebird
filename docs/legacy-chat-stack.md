@@ -13,7 +13,7 @@
 
 | 文件 | 行数 | 职责 | 复用点 |
 |---|---|---|---|
-| `lib/stream.ts` | 262 | `POST /chat/stream` 的 SSE 客户端。RN 的 fetch 不支持读取流式响应体，这里用 **XHR onprogress** 增量读 `responseText`，按 `\n\n` 分帧、解析 `data:` 行，支持 fallback / abort / error 三态 | v9 接流式的唯一现成实现 |
+| `lib/stream.ts` | 267 | `POST /chat/stream` 的 SSE 客户端。RN 的 fetch 不支持读取流式响应体，这里用 **XHR onprogress** 增量读 `responseText`，按 `\n\n` 分帧、解析 `data:` 行，支持 fallback / abort / error 三态 | **已接入 v9 发送链路**（工具步骤实时事件）；正文增量仍未接 |
 | `lib/chat-messages.ts` | 373 | 纯函数变换层：服务端响应 / 流式文本 → 渲染用 `Message[]`。含分条、工具步骤视图、流式气泡替换、历史映射、欢迎语 | 流式期与 done 后的分条一致性 |
 | `lib/agent-results-stream.ts` | 168 | 子 Agent 结果 SSE：`snapshot` 断线重连 + 增量推送 + 按消息 id 去重 | 任务页实时回传（v9 目前是一次性拉取） |
 
@@ -32,7 +32,7 @@
 
 ## 2. 复用计划（F2 顺序）
 
-1. `lib/stream.ts` 接进 `index.ts` 的 `chatSource.send`，替换当前的 `POST /chat`
+1. `lib/stream.ts` 已接入 `lib/adapters/chat.ts` 的 `sendStream`：v9 发送时消费工具事件，done 后仍用权威回复；正文流式渲染待后续接入
 2. 用 `lib/chat-messages.ts` 处理 delta 分条，不另写一套
 3. `lib/agent-results-stream.ts` 接回任务页，替代一次性拉取
 4. 从 `useChatSession` 搬三件事到 v9：上翻分页、失败重试、请求级模型

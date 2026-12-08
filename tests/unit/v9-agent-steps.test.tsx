@@ -1,0 +1,267 @@
+/// <reference types="jest" />
+
+import React from 'react';
+import { Animated } from 'react-native';
+import { act, fireEvent, render } from '@testing-library/react-native';
+
+import { parseChatReply } from '../../app/v9/backend/chat-reply';
+import type { V9ChatSource } from '../../app/v9/backend/types';
+import { ChatScreen } from '../../app/v9/screens/ChatScreen';
+import { V9Toast } from '../../app/v9/components/primitives/Toast';
+import { V9Provider } from '../../app/v9/V9Provider';
+
+jest.mock('react-native-safe-area-context', () =>
+  jest.requireActual('react-native-safe-area-context/jest/mock').default
+);
+
+beforeEach(() => {
+  jest.useFakeTimers();
+  jest.spyOn(Animated, 'timing').mockImplementation(() => ({
+    start: (callback?: (result: { finished: boolean }) => void) =>
+      callback?.({ finished: true }),
+    stop: () => undefined,
+    reset: () => undefined,
+  }) as ReturnType<typeof Animated.timing>);
+});
+
+afterEach(() => {
+  jest.clearAllTimers();
+  jest.useRealTimers();
+  jest.restoreAllMocks();
+});
+
+async function renderWithSource(source: V9ChatSource) {
+  return render(
+    <V9Provider>
+      <ChatScreen chatSource={source} />
+      <V9Toast />
+    </V9Provider>
+  );
+}
+
+function emptySource(overrides: Partial<V9ChatSource> = {}): V9ChatSource {
+  return {
+    latestSessionId: jest.fn().mockResolvedValue('s1'),
+    loadHistoryPage: jest
+      .fn()
+      .mockResolvedValue({ messages: [], hasMore: false, nextCursor: null }),
+    send: jest.fn(),
+    ...overrides,
+  } as unknown as V9ChatSource;
+}
+
+describe('Agent 工作流程：回复解析', () => {
+  it('parseChatReply 透传顶层 toolSteps 并过滤非法条目', () => {
+    const parsed = parseChatReply({
+      reply: '已经处理完。',
+      assistantMessageId: 'm-a',
+      toolSteps: [
+        { name: 'web_search', ok: true, summary: '找到 8 条结果', durationMs: 820 },
+        { name: '', ok: true, summary: '非法条目' },
+      ],
+    });
+
+    expect(parsed.toolSteps).toEqual([
+      { name: 'web_search', ok: true, summary: '找到 8 条结果', durationMs: 820 },
+    ]);
+  });
+
+  it('顶层缺失时从最后一段 replies 兜底读取 toolSteps', () => {
+    const parsed = parseChatReply({
+      reply: '分两条说。',
+      replies: [
+        { id: 'm-1', content: '第一条' },
+        {
+          id: 'm-2',
+          content: '第二条',
+          toolSteps: [{ name: 'workspace_read', ok: true, summary: '读取文件', durationMs: 30 }],
+        },
+      ],
+    });
+
+    expect(parsed.toolSteps).toEqual([
+      { name: 'workspace_read', ok: true, summary: '读取文件', durationMs: 30 },
+    ]);
+  });
+
+  it('没有任何 toolSteps 时不产生空字段', () => {
+    expect(parseChatReply({ reply: '普通回复' }).toolSteps).toBeUndefined();
+  });
+});
+
+describe('Agent 工作流程：历史消息展开', () => {
+  it('成功步骤完成后默认折叠，点击时间戳右侧 pill 展开', async () => {
+    const source = emptySource({
+      loadHistoryPage: jest.fn().mockResolvedValue({
+        messages: [
+          {
+            id: 'm-ok',
+            role: 'assistant',
+            text: '已经处理完。',
+            time: '14:39',
+            steps: [
+              { name: 'web_search', ok: true, summary: '找到 8 条结果', durationMs: 820 },
+              { name: 'workspace_write', ok: true, summary: '写入 notes/today.md', durationMs: 180 },
+            ],
+          },
+        ],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    });
+
+    const utils = await renderWithSource(source);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(utils.getByTestId('chat:steps-toggle:m-ok')).toBeTruthy();
+    expect(utils.queryByTestId('chat:steps-list:m-ok')).toBeNull();
+
+    await fireEvent.press(utils.getByTestId('chat:steps-toggle:m-ok'));
+    expect(utils.getByTestId('chat:steps-list:m-ok')).toBeTruthy();
+    expect(utils.getByTestId('chat:step:m-ok:0')).toBeTruthy();
+    expect(utils.getByText('找到 8 条结果')).toBeTruthy();
+    expect(utils.getByText(/1\.0s/)).toBeTruthy();
+
+    await fireEvent.press(utils.getByTestId('chat:steps-toggle:m-ok'));
+    expect(utils.queryByTestId('chat:steps-list:m-ok')).toBeNull();
+  });
+
+  it('存在失败步骤时默认展开，让用户直接看到哪步失败', async () => {
+    const source = emptySource({
+      loadHistoryPage: jest.fn().mockResolvedValue({
+        messages: [
+          {
+            id: 'm-fail',
+            role: 'assistant',
+            text: '写入没有成功。',
+            time: '14:40',
+            steps: [
+              { name: 'workspace_write', ok: false, summary: '写入被拒绝', durationMs: 40 },
+            ],
+          },
+        ],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    });
+
+    const utils = await renderWithSource(source);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(utils.getByTestId('chat:steps-list:m-fail')).toBeTruthy();
+    expect(utils.getByText('写入被拒绝')).toBeTruthy();
+    expect(utils.getByText(/1 步 · 1 失败/)).toBeTruthy();
+  });
+});
+
+describe('Agent 工作流程：执行中实时步骤', () => {
+  it('tool_start/tool_end 逐条出现，done 后折叠成 pill', async () => {
+    let handlers:
+      | {
+          onToolEvent?: (event: {
+            type: 'tool_start' | 'tool_end';
+            name: string;
+            callId: string;
+            ok?: boolean;
+            summary?: string;
+          }) => void;
+        }
+      | undefined;
+    let resolveStream: ((reply: unknown) => void) | undefined;
+    const sendStream = jest.fn((...args: unknown[]) =>
+      new Promise((resolve) => {
+        handlers = args[5] as typeof handlers;
+        resolveStream = resolve;
+      })
+    );
+    const source = emptySource({ sendStream: sendStream as never });
+
+    const utils = await renderWithSource(source);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '帮我查一下');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+
+    await act(async () => {
+      handlers?.onToolEvent?.({
+        type: 'tool_start',
+        name: 'web_search',
+        callId: 'c1',
+      });
+    });
+
+    expect(utils.getByTestId('chat:typing')).toBeTruthy();
+    expect(utils.getByTestId('chat:live-steps')).toBeTruthy();
+    expect(utils.getByTestId('chat:live-step:0')).toBeTruthy();
+    expect(utils.getByText('搜索网页')).toBeTruthy();
+
+    await act(async () => {
+      handlers?.onToolEvent?.({
+        type: 'tool_end',
+        name: 'web_search',
+        callId: 'c1',
+        ok: true,
+        summary: '找到 8 条结果',
+      });
+    });
+    expect(utils.getByText('找到 8 条结果')).toBeTruthy();
+
+    await act(async () => {
+      resolveStream?.({
+        id: 'm-a-live',
+        text: '查到 8 条结果，结论如下。',
+        persisted: true,
+        toolSteps: [
+          { name: 'web_search', ok: true, summary: '找到 8 条结果', durationMs: 820 },
+        ],
+      });
+      await Promise.resolve();
+    });
+
+    expect(utils.queryByTestId('chat:typing')).toBeNull();
+    expect(utils.queryByTestId('chat:live-steps')).toBeNull();
+    expect(utils.getByText('查到 8 条结果，结论如下。')).toBeTruthy();
+    // 完成后默认折叠在时间戳右侧。
+    expect(utils.getByTestId('chat:steps-toggle:m-a-live')).toBeTruthy();
+    expect(utils.queryByTestId('chat:steps-list:m-a-live')).toBeNull();
+
+    await fireEvent.press(utils.getByTestId('chat:steps-toggle:m-a-live'));
+    expect(utils.getByTestId('chat:steps-list:m-a-live')).toBeTruthy();
+    expect(utils.getByTestId('chat:step:m-a-live:0')).toBeTruthy();
+  });
+
+  it('服务端不支持流式时回退到非流式 send', async () => {
+    const send = jest.fn().mockResolvedValue({
+      id: 'm-a-fallback',
+      text: '非流式回复',
+      persisted: true,
+      toolSteps: [{ name: 'web_search', ok: true, summary: '找到 2 条结果', durationMs: 90 }],
+    });
+    const source = emptySource({
+      send,
+      sendStream: jest.fn().mockResolvedValue(null),
+    });
+
+    const utils = await renderWithSource(source);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await fireEvent.changeText(utils.getByTestId('chat:input'), '你好');
+    await fireEvent.press(utils.getByTestId('chat:send-button'));
+    await act(async () => {
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+
+    expect(send).toHaveBeenCalled();
+    expect(utils.getByText('非流式回复')).toBeTruthy();
+    expect(utils.getByTestId('chat:steps-toggle:m-a-fallback')).toBeTruthy();
+  });
+});

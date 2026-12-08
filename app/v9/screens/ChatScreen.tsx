@@ -6,6 +6,7 @@ import { readAsStringAsync } from 'expo-file-system/legacy';
 import { V9Icon } from '../assets/icons';
 
 import { ChatAttachmentSheet } from '../components/chat/ChatAttachmentSheet';
+import { AgentStepsList } from '../components/chat/AgentSteps';
 import { ChatComposer } from '../components/chat/ChatComposer';
 import { ChatHistoryDrawer } from '../components/chat/ChatHistoryDrawer';
 import { ChatIdentity } from '../components/chat/ChatIdentity';
@@ -23,9 +24,10 @@ import {
   type V9ChatMessage,
 } from '../data/chat-mock';
 import { formatVideoSummary, videoFailureMessage } from '../data/video-summary';
+import { applyToolStreamEvent, type V9AgentStep } from '../data/agent-steps';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
-import type { V9HistorySource, V9ChatSource, V9VoiceSource, V9Sticker } from '../backend/types';
+import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker } from '../backend/types';
 import { errorMessageWithHint, isApiError } from '../backend/errors';
 
 type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-preview' | null;
@@ -68,6 +70,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ source: ImageSourcePropType; name: string } | null>(null);
   const [toolOpen, setToolOpen] = useState(false);
+  // 每条消息独立展开：全局一个布尔会让所有步骤一起动。
+  const [openStepIds, setOpenStepIds] = useState<Record<string, boolean>>({});
+  // 执行中的实时步骤（来自 /chat/stream 的 tool_start/tool_end），完成后清空。
+  const [liveSteps, setLiveSteps] = useState<V9AgentStep[]>([]);
+  const abortRef = useRef<AbortController | null>(null);
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   // 历史向前翻页：服务端一页最多 200 条，更早的要用 before 游标逐页取。
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
@@ -99,6 +106,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   }, [overlay, setKeyboardOpen, setOverlayOpen]);
 
   useEffect(() => () => {
+    abortRef.current?.abort();
     timers.current.forEach(clearTimeout);
     if (streamTimer.current) clearInterval(streamTimer.current);
     videoTimers.current.forEach(clearTimeout);
@@ -136,6 +144,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     // 先写 ref 再发请求：同一 tick 内重复调用不会打出两次 loadHistory。
     loadedSessionIdRef.current = id;
     setLoadedSessionId(id);
+    // 切会话时清掉上一条会话残留的实时步骤。
+    setLiveSteps([]);
     // live 数据源实现了分页接口时取带元数据的首屏；mock 数据源仍走旧接口。
     const pagePromise = chatSource.loadHistoryPage
       ? chatSource.loadHistoryPage(id)
@@ -232,6 +242,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   }, [keyboardOpen, scrollToBottomWithOffset]);
 
   function stopGeneration() {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setLiveSteps([]);
     const assistantId = activeAssistantId.current;
     clearGeneration();
     setTyping(false);
@@ -243,6 +256,77 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   }
 
   // 真实发送：成功则清除失败标记并追加回复；失败只标记原消息，保留幂等键供重试。
+  // 一次回复落地：分段气泡逐条渲染，工具步骤只挂最后一段。
+  function applyReply(reply: V9ChatReplyView, messageId: string) {
+    setTyping(false);
+    setLiveSteps([]);
+    abortRef.current = null;
+    // P3-4：服务端已落盘的分段气泡逐条渲染；老服务端没有 replies 时
+    // 仍走单气泡，发送后与刷新后的气泡数量保持一致。
+    const time = v9Timestamp();
+    const segments = reply.replies && reply.replies.length
+      ? reply.replies
+      : [{ id: reply.id, text: reply.text }];
+    const bubbles = segments.map((segment, index) => ({
+      id: segment.id || `${reply.id}-${index}`,
+      role: 'assistant' as const,
+      text: segment.text,
+      time,
+      // 表情包/图片附件随最后一段展示（与服务端落盘规则一致）；
+      // 之前解析层丢掉了 assistantAttachments，AI 主动发的贴图不显示。
+      ...(index === segments.length - 1 && reply.images?.length
+        ? {
+            images: reply.images.map((image) => ({
+              source: { uri: image.uri },
+              name: image.name,
+              kind: 'sticker' as const,
+            })),
+          }
+        : {}),
+      ...(index === segments.length - 1 && reply.voice
+        ? { voice: { path: reply.voice.url } }
+        : {}),
+      // 工具步骤与服务端落盘规则一致：只挂在本轮最后一条 assistant 消息上。
+      ...(index === segments.length - 1 && reply.toolSteps?.length
+        ? { steps: reply.toolSteps }
+        : {}),
+    }));
+    setMessages((previous) => [
+      ...previous.map((message) =>
+        message.id === messageId ? { ...message, failed: false } : message
+      ),
+      ...bubbles,
+    ]);
+    setSending(false);
+    // 服务端明确 persisted:false 说明回复没写进历史：气泡先显示，
+    // 但必须提示用户，否则刷新后消息会凭空消失。
+    if (reply.persisted === false) {
+      showToast('回复未保存，请检查存储后重试');
+    }
+    // 真实 API 返回晚于布局，等下一帧再滚到底，避免最后一条被输入区遮住。
+    requestAnimationFrame(() => scrollToBottom());
+  }
+
+  function failSend(error: unknown, messageId: string, clientMessageId: string) {
+    setTyping(false);
+    setLiveSteps([]);
+    abortRef.current = null;
+    setSending(false);
+    setMessages((previous) =>
+      previous.map((message) =>
+        message.id === messageId ? { ...message, failed: true, clientMessageId } : message
+      )
+    );
+    // P3-2：有 code 的服务端错误给可执行提示；网络错误说明请求可能
+    // 已在服务端跑完（长任务期间手机切网很常见），先让用户刷新确认，
+    // 避免用同一条消息反复发送。
+    showToast(
+      isApiError(error)
+        ? errorMessageWithHint(error)
+        : '网络中断，服务端可能已完成；请先刷新历史确认，避免重复发送'
+    );
+  }
+
   function performSend(options: {
     messageId: string;
     text: string;
@@ -256,6 +340,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
     const { messageId, text, imageIds, clientMessageId, stickerId, videoContext } = options;
     setSending(true);
     setTyping(true);
+    setLiveSteps([]);
     setMessages((previous) =>
       previous.map((message) =>
         message.id === messageId
@@ -263,70 +348,53 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
           : message
       )
     );
+
     // 表情包走 /chat 的 stickerIds；普通图片走 attachmentIds；视频分析走 videoContext。
-    const sendPromise = stickerId && chatSource.sendSticker
-      ? chatSource.sendSticker(sessionIdRef.current, stickerId, clientMessageId)
-      : chatSource.send(sessionIdRef.current, text, imageIds, clientMessageId, videoContext);
-    sendPromise
+    const sendOnce = () =>
+      stickerId && chatSource.sendSticker
+        ? chatSource.sendSticker(sessionIdRef.current, stickerId, clientMessageId)
+        : chatSource.send(sessionIdRef.current, text, imageIds, clientMessageId, videoContext);
+
+    // 表情包没有工具步骤，保持非流式；其余消息优先走 /chat/stream，
+    // 这样执行中的 tool_start/tool_end 能逐条显示。
+    const sendStream = chatSource.sendStream?.bind(chatSource);
+    if (stickerId || !sendStream) {
+      sendOnce()
+        .then((reply) => applyReply(reply, messageId))
+        .catch((error: unknown) => failSend(error, messageId, clientMessageId));
+      return;
+    }
+
+    const controller = new AbortController();
+    abortRef.current = controller;
+    sendStream(
+      sessionIdRef.current,
+      text,
+      imageIds,
+      clientMessageId,
+      videoContext,
+      {
+        signal: controller.signal,
+        onToolEvent: (event) => {
+          setLiveSteps((previous) => applyToolStreamEvent(previous, event));
+        },
+      }
+    )
       .then((reply) => {
-        setTyping(false);
-        // P3-4：服务端已落盘的分段气泡逐条渲染；老服务端没有 replies 时
-        // 仍走单气泡，发送后与刷新后的气泡数量保持一致。
-        const time = v9Timestamp();
-        const segments = reply.replies && reply.replies.length
-          ? reply.replies
-          : [{ id: reply.id, text: reply.text }];
-        const bubbles = segments.map((segment, index) => ({
-          id: segment.id || `${reply.id}-${index}`,
-          role: 'assistant' as const,
-          text: segment.text,
-          time,
-          // 表情包/图片附件随最后一段展示（与服务端落盘规则一致）；
-          // 之前解析层丢掉了 assistantAttachments，AI 主动发的贴图不显示。
-          ...(index === segments.length - 1 && reply.images?.length
-            ? {
-                images: reply.images.map((image) => ({
-                  source: { uri: image.uri },
-                  name: image.name,
-                  kind: 'sticker' as const,
-                })),
-              }
-            : {}),
-          ...(index === segments.length - 1 && reply.voice
-            ? { voice: { path: reply.voice.url } }
-            : {}),
-        }));
-        setMessages((previous) => [
-          ...previous.map((message) =>
-            message.id === messageId ? { ...message, failed: false } : message
-          ),
-          ...bubbles,
-        ]);
-        setSending(false);
-        // 服务端明确 persisted:false 说明回复没写进历史：气泡先显示，
-        // 但必须提示用户，否则刷新后消息会凭空消失。
-        if (reply.persisted === false) {
-          showToast('回复未保存，请检查存储后重试');
+        // null = 服务端没有流式能力且尚未产生内容：回退非流式是安全的。
+        if (!reply) {
+          abortRef.current = null;
+          sendOnce()
+            .then((done) => applyReply(done, messageId))
+            .catch((error: unknown) => failSend(error, messageId, clientMessageId));
+          return;
         }
-        // 真实 API 返回晚于布局，等下一帧再滚到底，避免最后一条被输入区遮住。
-        requestAnimationFrame(() => scrollToBottom());
+        applyReply(reply, messageId);
       })
       .catch((error: unknown) => {
-        setTyping(false);
-        setSending(false);
-        setMessages((previous) =>
-          previous.map((message) =>
-            message.id === messageId ? { ...message, failed: true, clientMessageId } : message
-          )
-        );
-        // P3-2：有 code 的服务端错误给可执行提示；网络错误说明请求可能
-        // 已在服务端跑完（长任务期间手机切网很常见），先让用户刷新确认，
-        // 避免用同一条消息反复发送。
-        showToast(
-          isApiError(error)
-            ? errorMessageWithHint(error)
-            : '网络中断，服务端可能已完成；请先刷新历史确认，避免重复发送'
-        );
+        // 用户点停止时 stopGeneration 已清理界面，不再标记失败。
+        if (controller.signal.aborted) return;
+        failSend(error, messageId, clientMessageId);
       });
   }
 
@@ -851,6 +919,14 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
         )}
         {messages.map((message) => {
           const isGreeting = message.id.startsWith('m-new-');
+          // 有失败或待确认步骤时默认展开一次，让用户不用点就能看到异常。
+          const stepsDefaultOpen =
+            message.steps?.some(
+              (step) =>
+                step.running !== true &&
+                (step.pendingConfirmation !== undefined || step.ok !== true)
+            ) ?? false;
+          const stepsOpen = openStepIds[message.id] ?? stepsDefaultOpen;
           const content = (
             <ChatMessageBubble
               message={message}
@@ -861,6 +937,13 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
               }}
               toolOpen={toolOpen}
               onToolToggle={() => setToolOpen((open) => !open)}
+              stepsOpen={stepsOpen}
+              onStepsToggle={() =>
+                setOpenStepIds((previous) => ({
+                  ...previous,
+                  [message.id]: !(previous[message.id] ?? stepsDefaultOpen),
+                }))
+              }
               voiceAudioSource={message.voice && !message.voice.muted && voiceSource
                 ? voiceSource.audioSource(message.voice.path)
                 : undefined}
@@ -889,12 +972,23 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
           );
         })}
         {typing && (
-          <View testID="chat:typing" style={styles.typing}>
-            <Text style={[styles.typingText, { color: colors.mut }]}>正在回复</Text>
-            <View style={[styles.dot, { backgroundColor: colors.mut }]} />
-            <View style={[styles.dot, styles.dotDelay, { backgroundColor: colors.mut }]} />
-            <View style={[styles.dot, styles.dotDelay2, { backgroundColor: colors.mut }]} />
-          </View>
+          liveSteps.length > 0 ? (
+            <View testID="chat:typing" style={styles.liveTyping}>
+              <Text style={[styles.typingText, { color: colors.mut }]}>正在处理</Text>
+              <AgentStepsList
+                steps={liveSteps}
+                listTestID="chat:live-steps"
+                stepTestID={(index) => `chat:live-step:${index}`}
+              />
+            </View>
+          ) : (
+            <View testID="chat:typing" style={styles.typing}>
+              <Text style={[styles.typingText, { color: colors.mut }]}>正在回复</Text>
+              <View style={[styles.dot, { backgroundColor: colors.mut }]} />
+              <View style={[styles.dot, styles.dotDelay, { backgroundColor: colors.mut }]} />
+              <View style={[styles.dot, styles.dotDelay2, { backgroundColor: colors.mut }]} />
+            </View>
+          )
         )}
       </ScrollView>
       {showScrollBottom && (
@@ -1059,6 +1153,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    marginTop: 8,
+  },
+  liveTyping: {
+    width: '86%',
+    alignSelf: 'flex-start',
+    gap: 4,
     marginTop: 8,
   },
   typingText: {

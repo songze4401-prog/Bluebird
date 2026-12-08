@@ -249,6 +249,13 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       expectToast(utils, '已停止');
       expect(utils.getAllByTestId(/^chat:message:/)).toHaveLength(11);
       return;
+    case 'chat.agent-steps-expand':
+      // 完成后默认折叠在时间戳右侧，点击才展开每一步。
+      expect(utils.queryByTestId('chat:steps-list:m-assistant-3')).toBeNull();
+      await press(utils, 'chat:steps-toggle:m-assistant-3');
+      expect(utils.getByTestId('chat:steps-list:m-assistant-3')).toBeTruthy();
+      expect(utils.getByTestId('chat:step:m-assistant-3:0')).toBeTruthy();
+      return;
     case 'chat.attachment-panel':
       await press(utils, 'chat:attach-button');
       expect(utils.getByTestId('chat:attachment-sheet')).toBeTruthy();
@@ -760,8 +767,8 @@ describe('v9 自动验收清单完整性', () => {
   it('检查项 ID 唯一且数量与清单一致', () => {
     const ids = [...cards, ...functions].map((check) => check.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(cards).toHaveLength(56);
-    expect(functions).toHaveLength(86);
+    expect(cards).toHaveLength(57);
+    expect(functions).toHaveLength(87);
   });
 
   it('覆盖 manifest 全部页面、卡片元素和覆盖层', () => {

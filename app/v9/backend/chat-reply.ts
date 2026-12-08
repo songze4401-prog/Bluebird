@@ -1,5 +1,6 @@
 import type { V9VoiceResult } from './types';
 import { ApiError, apiErrorFromPayload } from './errors';
+import { toAgentSteps, type V9AgentStep } from '../data/agent-steps';
 
 /**
  * 回复附带的图片/表情包声明（服务端 `assistantAttachments`）。
@@ -29,6 +30,8 @@ export type ParsedChatReply = {
   attachments?: ParsedReplyAttachment[];
   /** 由数据源层补全的可渲染图片；纯解析层不产出该字段。 */
   images?: ParsedReplyImage[];
+  /** Agent 工具执行摘要：完成后折叠展示，历史消息同样可展开。 */
+  toolSteps?: V9AgentStep[];
 };
 
 /**
@@ -47,7 +50,9 @@ export function parseChatReply(payload: unknown): ParsedChatReply {
     code?: string;
     status?: number;
     persisted?: boolean;
-    replies?: Array<{ id?: unknown; content?: unknown }>;
+    replies?: Array<{ id?: unknown; content?: unknown; toolSteps?: unknown }>;
+    /** 顶层工具摘要；分段回复时最后一段也会带一份同值副本。 */
+    toolSteps?: unknown;
     voice?: { url?: unknown };
     assistantAttachments?: Array<{
       id?: unknown;
@@ -94,6 +99,12 @@ export function parseChatReply(payload: unknown): ParsedChatReply {
         }))
     : undefined;
 
+  // 顶层字段优先；老服务端只在最后一段 replies 里带 toolSteps 时兜底读取。
+  const lastReply = Array.isArray(result.replies) && result.replies.length
+    ? result.replies[result.replies.length - 1]
+    : undefined;
+  const toolSteps = toAgentSteps(result.toolSteps) ?? toAgentSteps(lastReply?.toolSteps);
+
   return {
     id: result.assistantMessageId ?? '',
     text: result.reply,
@@ -102,5 +113,6 @@ export function parseChatReply(payload: unknown): ParsedChatReply {
     ...(replies && replies.length ? { replies } : {}),
     ...(voice ? { voice } : {}),
     ...(attachments && attachments.length ? { attachments } : {}),
+    ...(toolSteps ? { toolSteps } : {}),
   };
 }

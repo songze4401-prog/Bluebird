@@ -65,6 +65,7 @@
     { "id": "connection.contacts.card", "pageId": "connection-contacts", "label": "通讯录详情卡片", "testIDs": ["settings:connection-system-contacts:detail"] },
     { "id": "connection.system-files.card", "pageId": "connection-system-files", "label": "系统文件详情卡片", "testIDs": ["settings:connection-system-files:detail"] },
 
+    { "id": "chat.agent-steps", "pageId": "chat", "label": "完成后折叠的 Agent 步骤", "testIDs": ["chat:steps-toggle:m-assistant-3"] },
     { "id": "chat.history-group-cards", "pageId": "chat", "label": "三个历史分组卡片", "setup": "history-drawer", "overlayId": "history-drawer", "testIDPrefix": "chat:history-group-card:", "expectedCount": 3 },
     { "id": "chat.image-preview-card", "pageId": "chat", "label": "9:16 图片预览卡片", "setup": "image-preview", "overlayId": "image-preview", "manifestElementId": "image", "testIDs": ["chat:image-preview-image"] }
   ],
@@ -77,6 +78,7 @@
     { "id": "chat.scroll-bottom", "pageId": "chat", "label": "滚动后回底按钮", "handler": "chat.scroll-bottom" },
     { "id": "chat.send-empty", "pageId": "chat", "label": "空消息发送提示", "handler": "chat.send-empty" },
     { "id": "chat.send-and-stop", "pageId": "chat", "label": "发送、逐字输出与停止", "handler": "chat.send-and-stop" },
+    { "id": "chat.agent-steps-expand", "pageId": "chat", "label": "展开 Agent 步骤明细", "handler": "chat.agent-steps-expand" },
     { "id": "chat.attachment-panel", "pageId": "chat", "label": "附件面板与入口数量", "handler": "chat.attachment-panel", "overlayId": "attachment-sheet" },
     { "id": "chat.add-image-silent", "pageId": "chat", "label": "静默添加图片附件", "handler": "chat.add-image-silent", "overlayId": "attachment-sheet" },
     { "id": "chat.image-preview", "pageId": "chat", "label": "图片预览与遮罩关闭", "handler": "chat.image-preview", "overlayId": "image-preview" },

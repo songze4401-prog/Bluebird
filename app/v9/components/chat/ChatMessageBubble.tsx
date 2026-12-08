@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  ActivityIndicator,
   Image,
   Pressable,
   StyleSheet,
@@ -10,8 +11,10 @@ import {
 import type { AudioSource } from 'expo-audio';
 
 import { V9Icon } from '../../assets/icons';
+import { AgentStepsList } from './AgentSteps';
 import { VoiceBubble } from './VoiceBubble';
 import type { V9ChatMessage } from '../../data/chat-mock';
+import { formatStepDuration, stepsOverview } from '../../data/agent-steps';
 import { formatTimecode } from '../../data/video-summary';
 import { V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
@@ -63,6 +66,8 @@ export function ChatMessageBubble({
   onImagePress,
   toolOpen = false,
   onToolToggle,
+  stepsOpen = false,
+  onStepsToggle,
   voiceAudioSource,
   hideVoiceText = false,
 }: {
@@ -71,11 +76,31 @@ export function ChatMessageBubble({
   onImagePress: () => void;
   toolOpen?: boolean;
   onToolToggle?: () => void;
+  stepsOpen?: boolean;
+  onStepsToggle?: () => void;
   voiceAudioSource?: AudioSource;
   hideVoiceText?: boolean;
 }) {
   const { colors, fontScale } = useV9();
   const fontSize = 14 * fontScale;
+
+  const steps = message.steps ?? [];
+  const overview = stepsOverview(steps);
+  const stepsRunning = overview.running > 0;
+  const stepsFailed = !stepsRunning && overview.failed > 0;
+  const stepsPending = !stepsRunning && !stepsFailed && overview.pending > 0;
+  const stepsLabel = stepsRunning
+    ? `执行中 ${overview.total - overview.running}/${overview.total}`
+    : stepsFailed
+      ? `${overview.total} 步 · ${overview.failed} 失败`
+      : stepsPending
+        ? `${overview.total} 步 · ${overview.pending} 待确认`
+        : `已完成 ${overview.total} 步`;
+  const stepsColor = stepsFailed ? colors.down : stepsPending ? colors.warn : colors.sec;
+  const stepsDuration =
+    !stepsRunning && overview.durationMs > 0
+      ? ` · ${formatStepDuration(overview.durationMs)}`
+      : '';
 
   return (
     <Pressable
@@ -91,9 +116,50 @@ export function ChatMessageBubble({
       onLongPress={onLongPress}
       style={[styles.message, message.role === 'user' ? styles.user : styles.assistant]}
     >
-      <Text style={[styles.meta, { color: colors.mut }]}>
-        {message.time}{message.favorite ? ' ★' : ''}
-      </Text>
+      <View
+        style={[
+          styles.metaRow,
+          message.role === 'user' ? styles.metaRowUser : styles.metaRowAssistant,
+        ]}
+      >
+        <Text style={[styles.meta, { color: colors.mut }]}>
+          {message.time}{message.favorite ? ' ★' : ''}
+        </Text>
+        {steps.length > 0 && (
+          <Pressable
+            testID={`chat:steps-toggle:${message.id}`}
+            accessibilityRole="button"
+            accessibilityState={{ expanded: stepsOpen }}
+            accessibilityLabel={`${stepsLabel}${stepsDuration}，点击${stepsOpen ? '收起' : '展开'}每一步`}
+            hitSlop={8}
+            onPress={onStepsToggle}
+            style={styles.stepsToggle}
+          >
+            {stepsRunning ? (
+              <ActivityIndicator size="small" color={colors.warn} style={styles.stepsSpinner} />
+            ) : (
+              <V9Icon
+                name={stepsFailed || stepsPending ? 'alert' : 'check'}
+                size={10}
+                strokeWidth={2.2}
+                color={stepsFailed ? colors.down : stepsPending ? colors.warn : colors.up}
+              />
+            )}
+            <Text style={[styles.stepsToggleText, { color: stepsColor }]}>
+              {stepsLabel}{stepsDuration}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+      {!!steps.length && stepsOpen && (
+        <View style={styles.stepsWrap}>
+          <AgentStepsList
+            steps={steps}
+            listTestID={`chat:steps-list:${message.id}`}
+            stepTestID={(index) => `chat:step:${message.id}:${index}`}
+          />
+        </View>
+      )}
       {message.images?.map((image, index) => (
         <MessageImage
           key={`${message.id}-image-${index}`}
@@ -191,6 +257,37 @@ const styles = StyleSheet.create({
   },
   meta: {
     fontSize: 10,
+  },
+  metaRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  metaRowUser: {
+    justifyContent: 'flex-end',
+  },
+  metaRowAssistant: {
+    justifyContent: 'flex-start',
+  },
+  stepsToggle: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 3,
+  },
+  stepsToggleText: {
+    fontSize: 10,
+    fontWeight: '600',
+    lineHeight: 12,
+  },
+  stepsSpinner: {
+    transform: [{ scale: 0.55 }],
+  },
+  stepsWrap: {
+    width: '100%',
+    marginTop: 2,
+    marginBottom: 2,
   },
   bubble: {
     maxWidth: '100%',

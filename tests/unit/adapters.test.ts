@@ -90,6 +90,34 @@ describe('toHistoryPage', () => {
     });
     expect(page.messages.map((item) => item.id)).toEqual(['m1', 'm2']);
   });
+
+  it('把历史行里的 toolSteps 映射成可展开的步骤', () => {
+    const page = toHistoryPage({
+      history: [
+        {
+          id: 'm3',
+          role: 'assistant',
+          content: '已经处理完。',
+          toolSteps: [
+            { name: 'web_search', ok: true, summary: '找到 8 条结果', durationMs: 820 },
+            { name: 'workspace_write', ok: false, summary: '写入被拒绝', durationMs: 40 },
+          ],
+        },
+      ],
+    });
+
+    expect(page.messages[0].steps).toEqual([
+      { name: 'web_search', ok: true, summary: '找到 8 条结果', durationMs: 820 },
+      { name: 'workspace_write', ok: false, summary: '写入被拒绝', durationMs: 40 },
+    ]);
+  });
+
+  it('历史行没有合法 toolSteps 时不产生空步骤数组', () => {
+    const page = toHistoryPage({
+      history: [{ id: 'm4', role: 'assistant', content: '普通回复', toolSteps: [{ name: '' }] }],
+    });
+    expect(page.messages[0].steps).toBeUndefined();
+  });
 });
 
 describe('parseResultFrame', () => {
