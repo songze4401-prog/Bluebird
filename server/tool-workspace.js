@@ -18,12 +18,20 @@
  *   同名备份保留最近 10 份；
  * - 监控：每次调用记 workspace.op.completed（工具名、相对路径、字节数、
  *   结果短码），不记录文件正文。
+ *
+ * P0（2026-12-08，代码工作区 C 方案）：扩展名扩到代码文件（CODE_EXTENSIONS）；
+ * 新增敏感目录/文件拒绝名单（DENY_SEGMENTS / DENY_BASENAMES / DENY_EXTENSIONS，
+ * 命中即 workspace_path_denied）；.trash 与 .history 同为工具保留区；list 隐藏
+ * 保留区与依赖目录、usage 跳过 .git / node_modules；create / overwrite 改原子写
+ * （append 保持追加语义）。
  */
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const monitoring = require('./monitoring');
 const workspacePending = require('./workspace-pending');
+// P0-4：create / overwrite 改原子写（只依赖 fs/path/crypto，可安全顶层 require）。
+const { writeFileAtomicSync } = require('./atomic-write');
 
 const LIMITS = Object.freeze({
   readMaxBytes: 64 * 1024,
@@ -35,20 +43,40 @@ const LIMITS = Object.freeze({
   pathMax: 512,
 });
 
-const TEXT_EXTENSIONS = Object.freeze([
-  '.md',
-  '.markdown',
-  '.txt',
-  '.json',
-  '.csv',
-  '.yaml',
-  '.yml',
-  '.js',
-  '.ts',
-  '.tsx',
-  '.html',
-  '.css',
+// P0-1：代码工作区扩容。读/写/编辑/移动/删除共用同一白名单。
+const CODE_EXTENSIONS = Object.freeze([
+  '.jsx', '.mjs', '.cjs', '.vue', '.py', '.go', '.rs', '.java', '.kt', '.swift',
+  '.c', '.h', '.cpp', '.hpp', '.cs', '.php', '.rb', '.sql', '.sh', '.toml',
+  '.xml', '.svg', '.scss', '.less', '.ini', '.cfg',
 ]);
+
+// 无后缀但合法的工程文件：extname 为 ''，不能走「自动补 .md」。
+const EXTENSIONLESS_ALLOW = Object.freeze([
+  'Dockerfile', 'Makefile', '.gitignore', '.editorconfig', '.prettierrc', '.eslintrc',
+]);
+
+const TEXT_EXTENSIONS = Object.freeze([
+  '.md', '.markdown', '.txt', '.json', '.csv', '.yaml', '.yml',
+  '.js', '.ts', '.tsx', '.html', '.css',
+  ...CODE_EXTENSIONS,
+]);
+
+// P0-2：敏感拒绝名单（硬编码，不接受 env 覆盖——放宽必须改代码并过评审）。
+const DENY_SEGMENTS = Object.freeze([
+  '.git', 'node_modules', '.ssh', '.aws', '.gnupg', '.venv', '__pycache__',
+]);
+const DENY_BASENAMES = Object.freeze([
+  '.env', '.npmrc', '.netrc', 'id_rsa', 'id_ed25519',
+  'credentials.json', '.git-credentials',
+]);
+const DENY_EXTENSIONS = Object.freeze(['.pem', '.key', '.p12', '.pfx', '.keystore']);
+
+// 工具保留区：只能由工具内部执行体写入，模型与文件页都不可直接访问。
+const RESERVED_SEGMENTS = Object.freeze(['.history', '.trash']);
+
+// list 隐藏 + usage 跳过的目录（.history/.trash 仍计入配额）。
+const HIDDEN_LIST_SEGMENTS = Object.freeze(['.history', '.trash', '.git', 'node_modules']);
+const SKIP_USAGE_DIRS = new Set(['.git', 'node_modules']);
 
 const { DATA_DIR } = require('./data-dir');
 // 工作区根目录可独立指定（BLUEBIRD_WORKSPACE_DIR，便于放到用户可见目录如桌面）；
@@ -112,8 +140,21 @@ function resolveWithinRoot(relPath) {
     throw toolError('workspace_path_outside', '路径不允许包含 `..` 段');
   }
   // Windows 文件系统大小写不敏感：.HISTORY 也会命中真实 .history，必须按小写判保留区。
-  if (segments.length && segments[0].toLowerCase() === '.history') {
-    throw toolError('workspace_path_reserved', '.history 是备份保留目录，工具不可写入');
+  // P0-2：保留区扩到 .history / .trash，并在其后插入敏感目录与敏感文件拒绝名单。
+  const lowered = segments.map(s => s.toLowerCase());
+  if (lowered.length && RESERVED_SEGMENTS.includes(lowered[0])) {
+    throw toolError('workspace_path_reserved', '.history / .trash 是工具保留目录，不可直接访问');
+  }
+  if (lowered.some(s => DENY_SEGMENTS.includes(s))) {
+    throw toolError('workspace_path_denied', '路径命中敏感目录拒绝名单（.git / node_modules / .ssh 等）');
+  }
+  const baseLower = lowered[lowered.length - 1] || '';
+  if (
+    DENY_BASENAMES.includes(baseLower) ||
+    baseLower.startsWith('.env.') ||
+    DENY_EXTENSIONS.includes(path.extname(baseLower))
+  ) {
+    throw toolError('workspace_path_denied', '路径命中敏感文件拒绝名单（密钥 / 凭据类文件）');
   }
   // NTFS 备用数据流（ADS）：`a.md:hidden.js` 的 extname 是 .js，能过白名单，
   // 但写入不可见、不计 usage，配额与审计双绕过——含 `:` 的相对路径一律拒绝。
@@ -158,16 +199,29 @@ function withDefaultMarkdownExtension(relativePath) {
   const segments = trimmed.split(/[\\/]/);
   const file = segments[segments.length - 1];
   if (!file || path.extname(file)) return relativePath;
+  // 敏感名先原样交给 resolveWithinRoot 的拒绝名单判定，不能被补成 .md 绕过
+  // （否则写 .npmrc 会落成 .npmrc.md，与 P0 的「敏感文件名硬拒」口径冲突）。
+  const baseLower = file.toLowerCase();
+  if (DENY_BASENAMES.includes(baseLower) || baseLower.startsWith('.env.')) return relativePath;
+  if (EXTENSIONLESS_ALLOW.includes(file)) return relativePath; // P0：工程文件保持原名
   segments[segments.length - 1] = `${file}.md`;
   return segments.join('/');
 }
 
 function assertTextExtension(absolutePath) {
-  const ext = path.extname(absolutePath).toLowerCase();
+  const base = path.basename(absolutePath);
+  const ext = path.extname(base).toLowerCase();
+  if (!ext) {
+    if (EXTENSIONLESS_ALLOW.includes(base)) return;
+    throw toolError(
+      'workspace_extension_not_allowed',
+      `无后缀文件只允许：${EXTENSIONLESS_ALLOW.join(' ')}`
+    );
+  }
   if (!TEXT_EXTENSIONS.includes(ext)) {
     throw toolError(
       'workspace_extension_not_allowed',
-      `只允许文本扩展名（${TEXT_EXTENSIONS.join(' ')}），收到「${ext || '(无后缀)'}」`
+      `只允许文本扩展名（${TEXT_EXTENSIONS.join(' ')}），收到「${ext}」`
     );
   }
 }
@@ -204,6 +258,7 @@ function scanWorkspaceUsage() {
     for (const entry of entries) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) {
+        if (SKIP_USAGE_DIRS.has(entry.name.toLowerCase())) continue; // P0：依赖目录不计入配额
         walk(full);
       } else if (entry.isFile()) {
         try {
@@ -394,7 +449,11 @@ const workspaceListDefinition = Object.freeze({
         recordOp({ tool: 'workspace_list', relPath: relativePath, status: 'failed', code: result.code });
         return result;
       }
-      const dirents = fs.readdirSync(absolutePath, { withFileTypes: true });
+      // P0：隐藏工具保留区、依赖目录与原子写临时文件（.tmp- 片段）。
+      const dirents = fs
+        .readdirSync(absolutePath, { withFileTypes: true })
+        .filter(entry => !HIDDEN_LIST_SEGMENTS.includes(entry.name.toLowerCase()))
+        .filter(entry => !entry.name.includes('.tmp-'));
       const entries = dirents
         .map(entry => {
           const full = path.join(absolutePath, entry.name);
@@ -698,9 +757,10 @@ async function executeWrite(args, { confirmed = false } = {}) {
 
       try {
         if (args.mode === 'append') {
+          // 追加语义无法原子化（会改变并发与备份语义），保持原样；已知残留风险见规格 P0-4。
           fs.appendFileSync(absolutePath, args.content, 'utf8');
         } else {
-          fs.writeFileSync(absolutePath, args.content, 'utf8');
+          writeFileAtomicSync(absolutePath, args.content);
         }
       } catch (error) {
         const result = toolError('workspace_io_failed', `写入失败：${error && error.code || 'io_error'}`);
@@ -826,6 +886,13 @@ function executeConfirmedWrite(args) {
 module.exports = {
   LIMITS,
   TEXT_EXTENSIONS,
+  // P0 新增导出：供 P1/P2 与测试复用同一份白名单/拒绝名单。
+  CODE_EXTENSIONS,
+  EXTENSIONLESS_ALLOW,
+  DENY_SEGMENTS,
+  DENY_BASENAMES,
+  DENY_EXTENSIONS,
+  RESERVED_SEGMENTS,
   WORKSPACE_ROOT,
   isEnabled,
   isAutoConfirmEnabled,
