@@ -208,6 +208,9 @@ export interface V9ChatSource {
    * 本次请求，不落盘、不进标题；老数据源可忽略该参数。空文本 + videoContext
    * 的纯视频消息服务端放行。
    *
+   * signal 用于“停止生成”：非流式请求同样可以中止在途 HTTP；未实现的数据源
+   * 忽略该参数时，停止按钮只会清理界面。
+   *
    * DEFERRED(F2b-请求级模型)：providerId / modelId 目前刻意不传，所有请求走
    * 服务端全局默认。服务端已支持请求级选择，恢复时在本接口加参数即可；
    * 详见 lib/adapters/chat.ts 的同名标记。此能力归档保留，不删除。
@@ -217,7 +220,8 @@ export interface V9ChatSource {
     text: string,
     imageIds?: string[],
     clientMessageId?: string,
-    videoContext?: string
+    videoContext?: string,
+    signal?: AbortSignal
   ): Promise<V9ChatReplyView>;
   /**
    * 流式发送：与 send 同参数，额外接收工具进度事件。

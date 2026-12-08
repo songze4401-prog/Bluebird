@@ -159,27 +159,17 @@ describe('Agent 工作流程：历史消息展开', () => {
   });
 });
 
-describe('Agent 工作流程：执行中实时步骤', () => {
-  it('tool_start/tool_end 逐条出现，done 后折叠成 pill', async () => {
-    let handlers:
-      | {
-          onToolEvent?: (event: {
-            type: 'tool_start' | 'tool_end';
-            name: string;
-            callId: string;
-            ok?: boolean;
-            summary?: string;
-          }) => void;
-        }
-      | undefined;
-    let resolveStream: ((reply: unknown) => void) | undefined;
-    const sendStream = jest.fn((...args: unknown[]) =>
-      new Promise((resolve) => {
-        handlers = args[5] as typeof handlers;
-        resolveStream = resolve;
-      })
+describe('Agent 工作流程：流式封印', () => {
+  it('数据源提供 sendStream 也只走非流式 send，完成后折叠成 pill', async () => {
+    const sendStream = jest.fn();
+    let resolveSend: ((reply: unknown) => void) | undefined;
+    const send = jest.fn(
+      () =>
+        new Promise((resolve) => {
+          resolveSend = resolve;
+        })
     );
-    const source = emptySource({ sendStream: sendStream as never });
+    const source = emptySource({ send, sendStream: sendStream as never });
 
     const utils = await renderWithSource(source);
     await act(async () => {
@@ -189,33 +179,13 @@ describe('Agent 工作流程：执行中实时步骤', () => {
     await fireEvent.changeText(utils.getByTestId('chat:input'), '帮我查一下');
     await fireEvent.press(utils.getByTestId('chat:send-button'));
 
-    await act(async () => {
-      handlers?.onToolEvent?.({
-        type: 'tool_start',
-        name: 'web_search',
-        callId: 'c1',
-      });
-    });
-
+    // 非流式请求在途：只有普通“正在回复”，没有逐条工具进度。
     expect(utils.getByTestId('chat:typing')).toBeTruthy();
-    expect(utils.getByTestId('chat:live-steps')).toBeTruthy();
-    expect(utils.getByTestId('chat:live-step:0')).toBeTruthy();
-    expect(utils.getByText('搜索网页')).toBeTruthy();
+    expect(utils.queryByTestId('chat:live-steps')).toBeNull();
 
     await act(async () => {
-      handlers?.onToolEvent?.({
-        type: 'tool_end',
-        name: 'web_search',
-        callId: 'c1',
-        ok: true,
-        summary: '找到 8 条结果',
-      });
-    });
-    expect(utils.getByText('找到 8 条结果')).toBeTruthy();
-
-    await act(async () => {
-      resolveStream?.({
-        id: 'm-a-live',
+      resolveSend?.({
+        id: 'm-a-sealed',
         text: '查到 8 条结果，结论如下。',
         persisted: true,
         toolSteps: [
@@ -223,31 +193,29 @@ describe('Agent 工作流程：执行中实时步骤', () => {
         ],
       });
       await Promise.resolve();
+      await Promise.resolve();
     });
 
+    expect(sendStream).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledTimes(1);
     expect(utils.queryByTestId('chat:typing')).toBeNull();
-    expect(utils.queryByTestId('chat:live-steps')).toBeNull();
     expect(utils.getByText('查到 8 条结果，结论如下。')).toBeTruthy();
     // 完成后默认折叠在时间戳右侧。
-    expect(utils.getByTestId('chat:steps-toggle:m-a-live')).toBeTruthy();
-    expect(utils.queryByTestId('chat:steps-list:m-a-live')).toBeNull();
+    expect(utils.getByTestId('chat:steps-toggle:m-a-sealed')).toBeTruthy();
+    expect(utils.queryByTestId('chat:steps-list:m-a-sealed')).toBeNull();
 
-    await fireEvent.press(utils.getByTestId('chat:steps-toggle:m-a-live'));
-    expect(utils.getByTestId('chat:steps-list:m-a-live')).toBeTruthy();
-    expect(utils.getByTestId('chat:step:m-a-live:0')).toBeTruthy();
+    await fireEvent.press(utils.getByTestId('chat:steps-toggle:m-a-sealed'));
+    expect(utils.getByTestId('chat:steps-list:m-a-sealed')).toBeTruthy();
   });
 
-  it('服务端不支持流式时回退到非流式 send', async () => {
+  it('数据源没有 sendStream 时同样走非流式 send', async () => {
     const send = jest.fn().mockResolvedValue({
       id: 'm-a-fallback',
       text: '非流式回复',
       persisted: true,
       toolSteps: [{ name: 'web_search', ok: true, summary: '找到 2 条结果', durationMs: 90 }],
     });
-    const source = emptySource({
-      send,
-      sendStream: jest.fn().mockResolvedValue(null),
-    });
+    const source = emptySource({ send });
 
     const utils = await renderWithSource(source);
     await act(async () => {
