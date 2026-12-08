@@ -25,6 +25,49 @@ export type LiveProvider = {
   models?: LiveModel[];
 };
 
+// 上游 /models 是 OpenAI 兼容接口，只返回模型 id，没有 name 字段。
+// 「读取接口模型」同步进来的 name 因此等于 id；模型页直接渲染 id 时，
+// 日期快照后缀、vendor 前缀和连字符混在一起很难读。这里做纯展示层兜底，
+// 不改任何持久化数据。
+const BRAND_CASE: Record<string, string> = {
+  qwen: 'Qwen',
+  deepseek: 'DeepSeek',
+  glm: 'GLM',
+  zhipu: 'ZHIPU',
+  kimi: 'Kimi',
+  stepfun: 'StepFun',
+  xing: 'Xing',
+  gui: 'GUI',
+};
+
+/** 模型 id → 可读名称（去 vendor 前缀 / 日期后缀，品牌大小写）。 */
+export function prettyModelName(id: string): string {
+  const raw = String(id || '').trim();
+  if (!raw) return '';
+
+  let value = raw;
+  // vendor 命名空间前缀：Xing/Xing4.1-Preview、vanchin/deepseek-v4-pro
+  const slash = value.lastIndexOf('/');
+  if (slash >= 0 && slash < value.length - 1) value = value.slice(slash + 1);
+  // 日期快照后缀：-2025-07-28 / -20250728 / -0813
+  value = value
+    .replace(/[-_]\d{4}-\d{2}-\d{2}$/i, '')
+    .replace(/[-_]\d{8}$/i, '')
+    .replace(/[-_]\d{4}$/i, '');
+  value = value.replace(/[_-]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (!value) return raw;
+
+  return value
+    .split(' ')
+    .map((word) => {
+      const lower = word.toLowerCase();
+      if (BRAND_CASE[lower]) return BRAND_CASE[lower];
+      if (/^v\d/i.test(word)) return word.toUpperCase();
+      return word.charAt(0).toUpperCase() + word.slice(1);
+    })
+    .join(' ');
+}
+
 export function toV9Model(
   raw: LiveModel,
   provider?: { id?: string; name?: string },
@@ -39,9 +82,14 @@ export function toV9Model(
           : `${Math.round(raw.contextWindow / 1000)}K`
       } 窗口声明`
     : '窗口未声明';
+  // 服务端/user 提供过真实名称时尊重它；只有「没名称」或「名称就是 id」
+  // （上游同步的占位）时才走展示美化。
+  const providedName = typeof raw.name === 'string' ? raw.name.trim() : '';
+  const name =
+    providedName && providedName !== raw.id ? providedName : prettyModelName(raw.id ?? '');
   return {
     id: raw.id ?? '',
-    name: raw.name ?? '',
+    name,
     // 描述格式与冻结 mock 一致：工具 · 视觉/文本 · 窗口声明
     description: `${caps.tools ? '工具' : '对话'} · ${modality} · ${window}`,
     providerId: provider?.id,
