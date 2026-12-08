@@ -68,6 +68,9 @@ export function ChatMessageBubble({
   onToolToggle,
   stepsOpen = false,
   onStepsToggle,
+  onConfirmPending,
+  onRejectPending,
+  pendingBusyId,
   voiceAudioSource,
   hideVoiceText = false,
 }: {
@@ -78,6 +81,10 @@ export function ChatMessageBubble({
   onToolToggle?: () => void;
   stepsOpen?: boolean;
   onStepsToggle?: () => void;
+  /** 待确认步骤的确认 / 取消回调；不传时步骤行不渲染按钮。 */
+  onConfirmPending?: (id: string) => void;
+  onRejectPending?: (id: string) => void;
+  pendingBusyId?: string | null;
   voiceAudioSource?: AudioSource;
   hideVoiceText?: boolean;
 }) {
@@ -157,6 +164,9 @@ export function ChatMessageBubble({
             steps={steps}
             listTestID={`chat:steps-list:${message.id}`}
             stepTestID={(index) => `chat:step:${message.id}:${index}`}
+            onConfirmPending={onConfirmPending}
+            onRejectPending={onRejectPending}
+            pendingBusyId={pendingBusyId}
           />
         </View>
       )}

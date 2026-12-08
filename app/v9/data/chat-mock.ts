@@ -106,6 +106,28 @@ export const V9_INITIAL_MESSAGES: V9ChatMessage[] = [
       label: '已整理 3 个分组',
       detail: '分组按最近使用时间倒序排列，点击任意一条可回到对应对话。',
     },
+    // P3：带一条待确认步骤，用于演示与自动验收「确认 / 取消」按钮。
+    // 刻意挂在既有消息上：新增消息条目会打破 chat.new-chat 的条数冻结断言。
+    steps: [
+      {
+        name: 'workspace_edit',
+        ok: true,
+        summary: '整理 history-groups.md 的分组标题',
+        durationMs: 96,
+      },
+      {
+        name: 'workspace_edit',
+        ok: false,
+        summary: '等待确认：history-groups.md（edit，128 字节）',
+        pendingConfirmation: {
+          id: 'wsw_test',
+          op: 'edit',
+          path: 'history-groups.md',
+          mode: 'edit',
+          bytes: 128,
+        },
+      },
+    ],
   },
   {
     id: 'm-user-3',

@@ -2,10 +2,11 @@
 
 import React from 'react';
 import { Animated } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 
 import { parseChatReply } from '../../app/v9/backend/chat-reply';
 import type { V9ChatSource } from '../../app/v9/backend/types';
+import { AgentStepsList } from '../../app/v9/components/chat/AgentSteps';
 import { ChatScreen } from '../../app/v9/screens/ChatScreen';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { V9Provider } from '../../app/v9/V9Provider';
@@ -263,5 +264,114 @@ describe('Agent 工作流程：执行中实时步骤', () => {
     expect(send).toHaveBeenCalled();
     expect(utils.getByText('非流式回复')).toBeTruthy();
     expect(utils.getByTestId('chat:steps-toggle:m-a-fallback')).toBeTruthy();
+  });
+});
+
+describe('Agent 工作流程：待确认步骤的确认与取消（P3）', () => {
+  function pendingSource(overrides: Partial<V9ChatSource> = {}): V9ChatSource {
+    return emptySource({
+      loadHistoryPage: jest.fn().mockResolvedValue({
+        messages: [
+          {
+            id: 'm-pending',
+            role: 'assistant',
+            text: '需要你确认一下。',
+            time: '14:40',
+            steps: [
+              {
+                name: 'workspace_edit',
+                ok: false,
+                summary: '等待确认：notes.md（edit，128 字节）',
+                pendingConfirmation: {
+                  id: 'wsw_test',
+                  op: 'edit',
+                  path: 'notes.md',
+                  mode: 'edit',
+                  bytes: 128,
+                },
+              },
+            ],
+          },
+        ],
+        hasMore: false,
+        nextCursor: null,
+      }),
+      ...overrides,
+    });
+  }
+
+  it('待确认行渲染确认 / 取消按钮；确认后调数据源、按钮消失、文案改为已确认执行', async () => {
+    const resolvePendingWrite = jest.fn().mockResolvedValue(undefined);
+    const utils = await renderWithSource(pendingSource({ resolvePendingWrite }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(utils.getByTestId('chat:steps-pending-confirm:wsw_test')).toBeTruthy();
+    expect(utils.getByTestId('chat:steps-pending-reject:wsw_test')).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.press(utils.getByTestId('chat:steps-pending-confirm:wsw_test'));
+      await Promise.resolve();
+    });
+
+    expect(resolvePendingWrite).toHaveBeenCalledWith('s1', 'wsw_test', 'confirm');
+    expect(utils.queryByTestId('chat:steps-pending-confirm:wsw_test')).toBeNull();
+    expect(utils.queryByTestId('chat:steps-pending-reject:wsw_test')).toBeNull();
+    expect(within(utils.getByTestId('v9-toast')).getByText('已确认执行')).toBeTruthy();
+  });
+
+  it('取消走 reject 分支，文案改为已取消', async () => {
+    const resolvePendingWrite = jest.fn().mockResolvedValue(undefined);
+    const utils = await renderWithSource(pendingSource({ resolvePendingWrite }));
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      fireEvent.press(utils.getByTestId('chat:steps-pending-reject:wsw_test'));
+      await Promise.resolve();
+    });
+
+    expect(resolvePendingWrite).toHaveBeenCalledWith('s1', 'wsw_test', 'reject');
+    expect(utils.queryByTestId('chat:steps-pending-reject:wsw_test')).toBeNull();
+    expect(within(utils.getByTestId('v9-toast')).getByText('已取消')).toBeTruthy();
+  });
+
+  it('数据源没有该方法时给出明确提示，不发请求', async () => {
+    const utils = await renderWithSource(pendingSource());
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    await act(async () => {
+      fireEvent.press(utils.getByTestId('chat:steps-pending-confirm:wsw_test'));
+      await Promise.resolve();
+    });
+
+    expect(within(utils.getByTestId('v9-toast')).getByText('当前数据源不支持确认操作')).toBeTruthy();
+  });
+
+  it('不传回调时步骤行不渲染按钮（纯展示场景零回归）', async () => {
+    const utils = await render(
+      <V9Provider>
+        <AgentStepsList
+          steps={[
+            {
+              name: 'workspace_write',
+              ok: false,
+              summary: '',
+              pendingConfirmation: { id: 'wsw_x', path: 'a.md', mode: 'create', bytes: 1 },
+            },
+          ]}
+          listTestID="plain-list"
+          stepTestID={(index) => `plain-step:${index}`}
+        />
+      </V9Provider>
+    );
+
+    expect(utils.getByTestId('plain-step:0')).toBeTruthy();
+    expect(utils.queryByTestId('chat:steps-pending-confirm:wsw_x')).toBeNull();
+    expect(utils.queryByTestId('chat:steps-pending-reject:wsw_x')).toBeNull();
   });
 });

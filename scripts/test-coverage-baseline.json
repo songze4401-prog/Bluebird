@@ -5,7 +5,7 @@
   "nodeTestSuiteTotal": 247,
   "frontend": {
     "suites": 38,
-    "tests": 524
+    "tests": 536
   },
   "nodeTestSuiteFiles": [
     "memory",

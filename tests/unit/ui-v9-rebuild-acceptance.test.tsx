@@ -767,7 +767,7 @@ describe('v9 自动验收清单完整性', () => {
   it('检查项 ID 唯一且数量与清单一致', () => {
     const ids = [...cards, ...functions].map((check) => check.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(cards).toHaveLength(57);
+    expect(cards).toHaveLength(58);
     expect(functions).toHaveLength(87);
   });
 

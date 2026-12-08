@@ -55,6 +55,36 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   const [stickers, setStickers] = useState<V9Sticker[]>([]);
   const [showStickers, setShowStickers] = useState(false);
   const [hideVoiceText, setHideVoiceText] = useState(false);
+  // P3：待确认步骤的本地已解决标记。服务端记录在确认/取消时已被消费，
+  // 这里只就地更新 UI，不重拉历史（重拉会丢当前滚动位置）。
+  const [resolvedPending, setResolvedPending] = useState<Record<string, 'confirmed' | 'rejected'>>({});
+  const [pendingBusyId, setPendingBusyId] = useState<string | null>(null);
+
+  const resolvePending = useCallback(
+    async (sessionId: string, id: string, action: 'confirm' | 'reject') => {
+      const source = chatSource;
+      if (!source || !id) return;
+      if (!source.resolvePendingWrite) {
+        // 老数据源没有该方法：不假装成功，明确告知不支持。
+        showToast('当前数据源不支持确认操作');
+        return;
+      }
+      setPendingBusyId(id);
+      try {
+        await source.resolvePendingWrite(sessionId, id, action);
+        setResolvedPending((previous) => ({
+          ...previous,
+          [id]: action === 'confirm' ? 'confirmed' : 'rejected',
+        }));
+        showToast(action === 'confirm' ? '已确认执行' : '已取消');
+      } catch {
+        showToast('操作失败，请重试');
+      } finally {
+        setPendingBusyId(null);
+      }
+    },
+    [chatSource, showToast]
+  );
 
   useEffect(() => {
     if (!voiceSource) return;
@@ -919,6 +949,16 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
         )}
         {messages.map((message) => {
           const isGreeting = message.id.startsWith('m-new-');
+          // P3：把本地已解决标记合并进步骤（不修改 store 里的原始消息）。
+          const resolvedSteps = message.steps?.map((step) =>
+            step.pendingConfirmation && resolvedPending[step.pendingConfirmation.id]
+              ? { ...step, resolved: resolvedPending[step.pendingConfirmation.id] }
+              : step
+          );
+          const renderMessage =
+            resolvedSteps && resolvedSteps !== message.steps
+              ? { ...message, steps: resolvedSteps }
+              : message;
           // 有失败或待确认步骤时默认展开一次，让用户不用点就能看到异常。
           const stepsDefaultOpen =
             message.steps?.some(
@@ -929,7 +969,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
           const stepsOpen = openStepIds[message.id] ?? stepsDefaultOpen;
           const content = (
             <ChatMessageBubble
-              message={message}
+              message={renderMessage}
               onLongPress={() => openMessageActions(message)}
               onImagePress={() => {
                 const image = message.images?.[0];
@@ -944,6 +984,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
                   [message.id]: !(previous[message.id] ?? stepsDefaultOpen),
                 }))
               }
+              onConfirmPending={(id) => resolvePending(sessionIdRef.current, id, 'confirm')}
+              onRejectPending={(id) => resolvePending(sessionIdRef.current, id, 'reject')}
+              pendingBusyId={pendingBusyId}
               voiceAudioSource={message.voice && !message.voice.muted && voiceSource
                 ? voiceSource.audioSource(message.voice.path)
                 : undefined}

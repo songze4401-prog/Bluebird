@@ -67,7 +67,8 @@
 
     { "id": "chat.agent-steps", "pageId": "chat", "label": "完成后折叠的 Agent 步骤", "testIDs": ["chat:steps-toggle:m-assistant-3"] },
     { "id": "chat.history-group-cards", "pageId": "chat", "label": "三个历史分组卡片", "setup": "history-drawer", "overlayId": "history-drawer", "testIDPrefix": "chat:history-group-card:", "expectedCount": 3 },
-    { "id": "chat.image-preview-card", "pageId": "chat", "label": "9:16 图片预览卡片", "setup": "image-preview", "overlayId": "image-preview", "manifestElementId": "image", "testIDs": ["chat:image-preview-image"] }
+    { "id": "chat.image-preview-card", "pageId": "chat", "label": "9:16 图片预览卡片", "setup": "image-preview", "overlayId": "image-preview", "manifestElementId": "image", "testIDs": ["chat:image-preview-image"] },
+    { "id": "chat.agent-steps-pending", "pageId": "chat", "label": "待确认步骤的确认与取消", "testIDs": ["chat:steps-pending-confirm:wsw_test", "chat:steps-pending-reject:wsw_test"] }
   ],
   "functions": [
     { "id": "shell.navigation", "pageId": "shell", "label": "四栏主导航切换", "handler": "shell.navigation" },

@@ -185,6 +185,17 @@ export interface V9ChatSource {
   getVideoJob?(jobId: string): Promise<V9VideoJobView>;
   /** 拉取视频画面分析时间线。可选：未实现时按空时间线处理。 */
   getVideoTimeline?(jobId: string): Promise<{ timeline: V9VideoTimelineEvent[]; partial?: boolean }>;
+  /**
+   * 解决一条待确认的工作区操作（写 / 编辑 / 移动 / 删除 / 命令执行）。
+   * 未实现时聊天页按「数据源不支持」处理：按钮照常渲染但点击不产生请求，
+   * 保证 mock 演示与老数据源零回归。
+   * 服务端 404（已处理）或 409（已过期 / 状态冲突）按「已消费」处理，不抛错。
+   */
+  resolvePendingWrite?(
+    sessionId: string,
+    confirmationId: string,
+    action: 'confirm' | 'reject'
+  ): Promise<void>;
   /** 表情包仓库；未实现时加号面板不显示表情包入口。 */
   listStickers?(): Promise<V9Sticker[]>;
   /** 发送表情包：走 /chat 的 stickerIds，不是 attachmentIds。 */
