@@ -63,7 +63,7 @@ export {
   MEMORY_TYPE_LABEL,
   toV9Memory,
 } from './memory';
-export { createModelSource, readProviderPayload, toV9Model } from './models';
+export { createModelSource, prettyModelName, readProviderPayload, toV9Model } from './models';
 export { createProfileSource, toProfileView } from './profile';
 export {
   APPROVAL_LABEL,
