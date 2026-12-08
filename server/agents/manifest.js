@@ -60,6 +60,11 @@ function taskContract({ maxGoalChars = 2000, tools = MEMORY_BOT_TOOLS } = {}) {
       deadlineMs: Object.freeze({ type: 'integer', min: 5000, max: 120000 }),
       priority: Object.freeze({ type: 'string', values: Object.freeze(['high', 'normal', 'low']) }),
       idempotencyKey: Object.freeze({ type: 'string', maxChars: 120 }),
+      // 请求清单（可选）：声明本任务打算写哪些工作区路径、跑哪些命令。
+      // 审批记录会冻结这份清单，运行层拒绝清单外的动作；不声明则维持原有
+      // 「工具级 + 字节上限」授权。两者都是字符串数组，避免给 validateSpec 加新类型。
+      writePaths: Object.freeze({ type: 'array', items: 'string', maxItems: 10 }),
+      execCommands: Object.freeze({ type: 'array', items: 'string', maxItems: 10 }),
     }),
     output: Object.freeze([
       'status',

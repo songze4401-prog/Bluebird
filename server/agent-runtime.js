@@ -31,6 +31,8 @@ const { tagModelMessage } = require('./context/projection');
 const crashHook = require('./agents/crash-hook');
 const failOpenPolicy = require('./agents/failopen-policy');
 const circuitBreaker = require('./agents/circuit-breaker');
+// ② 请求清单级授权：纯函数，判定「本次调用是否落在审批冻结的清单内」。
+const { planAllowsToolCall } = require('./agents/workspace-approval-plan');
 const { createChatCompletion } = require('./model-adapter');
 const monitoring = require('./monitoring');
 const memorySearchTool = require('./tool-memory-search');
@@ -662,6 +664,22 @@ async function executeToolCall(name, rawArgs, context) {
         code: 'write_scope_exceeded',
         error: `写入超出任务授权上限（${maxBytes} 字节，本次 ${bytes} 字节）`,
       };
+    }
+    // ② 请求清单级授权：审批冻结了路径 / 命令清单时，本次调用必须落在清单内。
+    // 未声明清单（null）→ 维持原有工具级授权，老任务不受影响。
+    const planVerdict = planAllowsToolCall(
+      { paths: writeAuth.paths, commands: writeAuth.commands },
+      def.name,
+      rawArgs && typeof rawArgs === 'object' ? rawArgs : {}
+    );
+    if (!planVerdict.ok) {
+      monitor.complete({
+        ok: false,
+        code: planVerdict.code,
+        durationMs: Date.now() - startedAt,
+        executed: false,
+      });
+      return { ok: false, code: planVerdict.code, error: planVerdict.error };
     }
   }
 

@@ -147,6 +147,29 @@ function validateContractInput(agent, taskType, input, { effectiveTools = null }
       normalized[name] = result.value;
     }
   }
+  // 请求清单：validateSpec 只管类型与条数，这里再补长度与格式。
+  if (Array.isArray(normalized.writePaths)) {
+    const paths = [];
+    for (const raw of normalized.writePaths) {
+      const value = String(raw).trim().replace(/^\.\//, '');
+      if (!value || value.length > 300) {
+        return { ok: false, code: 'invalid_task', field: 'writePaths', reason: 'invalid_item' };
+      }
+      if (!paths.includes(value)) paths.push(value);
+    }
+    normalized.writePaths = paths;
+  }
+  if (Array.isArray(normalized.execCommands)) {
+    const commands = [];
+    for (const raw of normalized.execCommands) {
+      const value = String(raw).trim();
+      if (!/^[a-z0-9._-]{1,32}$/i.test(value)) {
+        return { ok: false, code: 'invalid_task', field: 'execCommands', reason: 'invalid_item' };
+      }
+      if (!commands.includes(value)) commands.push(value);
+    }
+    normalized.execCommands = commands;
+  }
   const defaults = {
     context: '',
     contextRef: null,
@@ -154,6 +177,8 @@ function validateContractInput(agent, taskType, input, { effectiveTools = null }
     deadlineMs: agent.defaultTimeoutMs || 60000,
     priority: 'normal',
     idempotencyKey: null,
+    writePaths: null,
+    execCommands: null,
   };
   for (const [name, value] of Object.entries(defaults)) {
     if (normalized[name] === undefined || normalized[name] === null) {
@@ -723,6 +748,9 @@ function createRouter(overrides = {}) {
           ? input.requiredContextKeys
           : null,
       allowedTools: normalized.allowedTools,
+      // 请求清单（可选）：落库后供审批冻结与运行层校验。
+      writePaths: normalized.writePaths,
+      execCommands: normalized.execCommands,
       deadlineMs: normalized.deadlineMs,
       priority: normalized.priority,
       idempotencyKey: normalized.idempotencyKey,
@@ -812,11 +840,20 @@ function createRouter(overrides = {}) {
           botId: task.botId,
           operation: requiredOperation,
           payload: isExec
-            ? { producerTaskId: task.taskId, taskType: task.taskType }
+            ? {
+                producerTaskId: task.taskId,
+                taskType: task.taskType,
+                ...(Array.isArray(task.execCommands) && task.execCommands.length
+                  ? { execCommands: [...task.execCommands] }
+                  : {}),
+              }
             : {
                 producerTaskId: task.taskId,
                 taskType: task.taskType,
                 maxBytes: WRITE_SCOPE_MAX_BYTES,
+                ...(Array.isArray(task.writePaths) && task.writePaths.length
+                  ? { writePaths: [...task.writePaths] }
+                  : {}),
               },
           taskId: task.taskId,
           sessionId: task.sessionId,

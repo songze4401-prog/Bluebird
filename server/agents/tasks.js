@@ -724,6 +724,13 @@ function publicTask(task, { includeResult = true } = {}) {
     writeApprovalTools: Array.isArray(task.writeApprovalTools)
       ? task.writeApprovalTools.filter(name => typeof name === 'string')
       : null,
+    // 请求清单与审批冻结清单（② 请求清单级授权）。旧记录缺字段读作 null。
+    writePaths: Array.isArray(task.writePaths) ? [...task.writePaths] : null,
+    execCommands: Array.isArray(task.execCommands) ? [...task.execCommands] : null,
+    writeApprovalPaths: Array.isArray(task.writeApprovalPaths) ? [...task.writeApprovalPaths] : null,
+    writeApprovalCommands: Array.isArray(task.writeApprovalCommands)
+      ? [...task.writeApprovalCommands]
+      : null,
     // §16：来源引用与污点标签（只读）。旧记录缺字段读作 unknown，绝不默认"干净"。
     provenanceRefs: Array.isArray(task.provenanceRefs)
       ? task.provenanceRefs.map(item => ({ ...item }))
@@ -1102,6 +1109,9 @@ function createTask({
   workerSessionId = null,
   sessionId = null,
   allowedTools = null,
+  // 请求清单（可选）：声明本任务打算写哪些路径 / 跑哪些命令；审批会冻结它们。
+  writePaths = null,
+  execCommands = null,
   deadlineMs = 60000,
   priority = 'normal',
   contextRef = null,
@@ -1234,6 +1244,22 @@ function createTask({
       if (!tools.includes(name)) tools.push(name);
     }
   }
+
+  // 请求清单：只收字符串数组，去空去重；null / 空数组一律读作「未声明」。
+  const normalizePlanList = (input, maxItems, itemMaxChars) => {
+    if (!Array.isArray(input)) return null;
+    const out = [];
+    for (const item of input) {
+      if (typeof item !== 'string') continue;
+      const value = item.trim();
+      if (!value || value.length > itemMaxChars) continue;
+      if (!out.includes(value)) out.push(value);
+      if (out.length >= maxItems) break;
+    }
+    return out.length ? out : null;
+  };
+  const cleanWritePaths = normalizePlanList(writePaths, 10, 300);
+  const cleanExecCommands = normalizePlanList(execCommands, 10, 32);
 
   const cleanPriority = priority === null || priority === undefined ? 'normal' : String(priority);
   if (!PRIORITIES.includes(cleanPriority)) {
@@ -1465,6 +1491,12 @@ function createTask({
     writeApprovalId: null,
     writeApprovalScope: null,
     writeApprovalTools: null,
+    // 请求清单：任务自己声明的范围（null = 未声明）。
+    writePaths: cleanWritePaths,
+    execCommands: cleanExecCommands,
+    // 审批冻结的清单：批准那一刻的快照，运行层据此判定「本次调用 ⊆ 清单」。
+    writeApprovalPaths: null,
+    writeApprovalCommands: null,
     // §16：来源引用 + 污点并集；旧数据缺字段时由读取边界按 unknown 返回。
     provenanceRefs: cleanProvenanceRefs,
     taintLabels: cleanTaintLabels,
@@ -1879,6 +1911,20 @@ function updateTask(taskId, patch = {}) {
           .slice(0, 12)
           .map(name => name.slice(0, 40))
       : null;
+  }
+  if (patch.writeApprovalPaths !== undefined || patch.writeApprovalCommands !== undefined) {
+    const normalize = (input, itemMaxChars) =>
+      Array.isArray(input)
+        ? [...new Set(input.filter(item => typeof item === 'string' && item.trim()))]
+            .slice(0, 10)
+            .map(item => item.trim().slice(0, itemMaxChars))
+        : null;
+    if (patch.writeApprovalPaths !== undefined) {
+      task.writeApprovalPaths = normalize(patch.writeApprovalPaths, 300);
+    }
+    if (patch.writeApprovalCommands !== undefined) {
+      task.writeApprovalCommands = normalize(patch.writeApprovalCommands, 32);
+    }
   }
   if (patch.lease !== undefined) {
     if (patch.lease === null) {

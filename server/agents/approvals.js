@@ -199,13 +199,13 @@ const GATE_OPERATIONS = Object.freeze({
   // 审批记录不保存文件正文。
   'workspace.write': Object.freeze({
     risk: 'high',
-    allowedKeys: Object.freeze(['producerTaskId', 'taskType', 'maxBytes']),
+    allowedKeys: Object.freeze(['producerTaskId', 'taskType', 'maxBytes', 'writePaths']),
   }),
   // P2：命令执行的任务级授权。批准只授权「该任务可在工作区内执行白名单命令」，
   // 命令名/参数/cwd/超时仍由工具层逐次校验；审批记录不保存命令输出。
   'workspace.exec': Object.freeze({
     risk: 'high',
-    allowedKeys: Object.freeze(['producerTaskId', 'taskType', 'command', 'maxBytes']),
+    allowedKeys: Object.freeze(['producerTaskId', 'taskType', 'command', 'execCommands']),
   }),
 });
 
@@ -226,7 +226,18 @@ function validateGatePayload(gate, payload) {
     if (typeof item === 'string') value[key] = item.slice(0, 200);
     else if (typeof item === 'number' && Number.isFinite(item)) value[key] = item;
     else if (typeof item === 'boolean') value[key] = item;
-    else return { ok: false, error: key };
+    else if (Array.isArray(item)) {
+      // 请求清单：只收字符串数组，去空去重，最多 10 项（与任务契约上限一致）。
+      const list = [];
+      for (const entry of item) {
+        if (typeof entry !== 'string') continue;
+        const text = entry.trim();
+        if (!text) continue;
+        if (!list.includes(text)) list.push(text.slice(0, 300));
+        if (list.length >= 10) break;
+      }
+      if (list.length) value[key] = list;
+    } else return { ok: false, error: key };
   }
   if (!value.producerTaskId) return { ok: false, error: 'producerTaskId' };
   return { ok: true, value };
@@ -1758,6 +1769,16 @@ async function execute(approvalId, { actor = permissions.SINGLE_USER_ACTOR } = {
           record.operation === 'workspace.exec'
             ? [...WORKSPACE_COMMAND_TOOLS]
             : [...WORKSPACE_WRITE_TOOLS],
+        // ② 请求清单级授权：把批准那一刻的清单冻结到任务上，运行层拒绝清单外的动作。
+        // 未声明（payload 里没有）→ null，运行层维持原有「工具级 + 字节上限」授权。
+        writeApprovalPaths:
+          record.operation === 'workspace.write' && Array.isArray(record.payload && record.payload.writePaths)
+            ? [...record.payload.writePaths]
+            : null,
+        writeApprovalCommands:
+          record.operation === 'workspace.exec' && Array.isArray(record.payload && record.payload.execCommands)
+            ? [...record.payload.execCommands]
+            : null,
       });
       // waiting_approval → running 是状态机允许的唯一出口；runTask 以
       // resumeFromApproval 跳过 accepted/running 的重复迁移，直接接管本次运行。
