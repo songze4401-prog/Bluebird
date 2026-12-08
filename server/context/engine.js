@@ -15,6 +15,7 @@
 const { config: defaultConfig } = require('./config');
 const { selectHistory } = require('./history');
 const { buildHistorySummary } = require('./summary');
+const historySummary = require('../history-summary');
 const { retrieveMemory } = require('./retriever');
 const { retrieveKnowledge } = require('./knowledge');
 const { buildContext } = require('./builder');
@@ -171,9 +172,27 @@ async function runContextRuntime({
 
   let summary;
 
+  // 持久化滚动摘要：覆盖已被 1000 条保留上限裁掉、无法再出现在
+  // projectedMessages 里的旧消息。只读取，写入发生在聊天落盘之后。
+  let rollingSummary = { text: '', coveredIds: [] };
+
   if (planLayers.summary === false) {
     summary = { ok: true, rendered: '', sources: [], conflicts: [], count: 0 };
   } else {
+    try {
+      rollingSummary = historySummary.getSummary(sessionId);
+    } catch (_) {
+      rollingSummary = { text: '', coveredIds: [] };
+    }
+
+    if (rollingSummary.text && rollingSummary.coveredIds.length) {
+      const covered = new Set(rollingSummary.coveredIds);
+      // 已进入滚动摘要的消息不再重复参与本轮抽取式摘要。
+      selection.summaryInput = selection.summaryInput.filter(
+        message => !covered.has(message.id)
+      );
+    }
+
     try {
       summary = buildHistorySummary(selection.summaryInput, {
         config: effectiveConfig,
@@ -189,6 +208,19 @@ async function runContextRuntime({
       };
     }
   }
+
+  // 滚动摘要与本次摘要合并注入；sources 仍只保留本次摘要的来源，
+  // 保证 summary_sources_traceable 校验只追溯本轮的 decision。
+  if (rollingSummary.text) {
+    summary = {
+      ...summary,
+      rendered: historySummary.mergeSummaryText(
+        rollingSummary.text,
+        summary.rendered
+      ),
+    };
+  }
+
   trace.recordHistory(selection, summary);
 
   // 2026-11-23：常驻记忆默认开启；只有显式 BLUEBIRD_CORE_MEMORY=0 才关闭。

@@ -509,6 +509,8 @@ const {
   projectStoredMessages,
 } = require('./context/projection');
 const { config: contextConfig } = require('./context/config');
+// 进阶上下文压缩：持久化滚动摘要（覆盖 1000 条保留上限之外的旧消息）。
+const historySummary = require('./history-summary');
 
 // 情绪标签剥离：全量（/chat）与增量（/chat/stream）共用同一套规则。
 const { stripMoodTags, createMoodTagStripper } = require('./stream-strip');
@@ -1698,6 +1700,11 @@ function completeChatTurn({
     }
   }
 
+  // 进阶上下文压缩：落盘成功后把近期窗口之外的旧消息（含本轮刚被
+  // 1000 条上限裁掉的消息）渐进压缩成持久化滚动摘要，供后续轮次注入。
+  // 异步执行且失败只记日志，不影响已经返回的回复。
+  if (persisted) scheduleHistorySummary(sessionId, trimmedMessages);
+
   // Presence 联动：用户消息无论是否落盘都算一次真实互动；
   // Blue 的回复只有真正返回给客户端（非 clientGone）才开启等待计时。
   // 失败只记录日志，绝不影响聊天主流程。
@@ -1745,6 +1752,61 @@ function completeChatTurn({
     // 服务端统一时间，供前端展示，避免客户端时钟偏差
     createdAt: now,
   };
+}
+
+// 每会话同一时刻只跑一次压缩：避免快速连续对话时重复读-改-写摘要文件。
+// 若压缩尚未结束又来了新的裁剪消息，先入队，等本轮结束后再补一次，
+// 保证被裁掉的消息不会因为并发而漏压。
+const historySummaryInFlight = new Set();
+const historySummaryPending = new Map();
+
+function scheduleHistorySummary(sessionId, trimmedMessages = []) {
+  if (!sessionId) return;
+
+  if (historySummaryInFlight.has(sessionId)) {
+    const queued = historySummaryPending.get(sessionId) || [];
+    historySummaryPending.set(sessionId, queued.concat(trimmedMessages));
+    return;
+  }
+
+  historySummaryInFlight.add(sessionId);
+
+  setImmediate(() => {
+    try {
+      const messages = getMessages(sessionId) || [];
+      const result = historySummary.buildRollingSummary({
+        sessionId,
+        messages,
+        trimmedMessages,
+        config: contextConfig,
+      });
+
+      if (result.added > 0) {
+        historySummary.saveSummary(sessionId, {
+          text: result.text,
+          coveredIds: result.coveredIds,
+        });
+        console.log(
+          `[history-summary] session=${sessionId} added=${result.added}` +
+            ` sources=${result.sources} covered=${result.coveredIds.length}` +
+            ` tokens=${estimateTokens(result.text)}`
+        );
+      }
+    } catch (error) {
+      console.error(
+        `[history-summary] 压缩失败 session=${sessionId}:`,
+        error && error.message ? error.message : error
+      );
+    } finally {
+      historySummaryInFlight.delete(sessionId);
+
+      const queued = historySummaryPending.get(sessionId);
+      if (queued) {
+        historySummaryPending.delete(sessionId);
+        if (queued.length) scheduleHistorySummary(sessionId, queued);
+      }
+    }
+  });
 }
 
 // 长期记忆提取：响应完成后异步进行，失败只记日志。
@@ -1969,8 +2031,10 @@ app.post('/chat', requireAuth, async (req, res) => {
     // 不能让语音配置问题把已经生成的文字回复打成 500。
     let voice = null;
     try {
-      if (!clientGone && rawReply && voiceConfig.shouldSpeak(rawReply)) {
-        voice = await voiceTts.synthesize(rawReply, voiceConfig.getConfig());
+      // 用清洗后的可见正文合成语音：rawReply 里还带着 [mood:] / [remind:] 标签，
+      // 直接朗读会把标签内容念出来。
+      if (!clientGone && result.reply && voiceConfig.shouldSpeak(result.reply)) {
+        voice = await voiceTts.synthesize(result.reply, voiceConfig.getConfig());
       }
     } catch (error) {
       console.warn(`[voice] synthesis skipped: ${error.code || error.message}`);

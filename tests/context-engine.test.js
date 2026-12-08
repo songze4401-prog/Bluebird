@@ -55,6 +55,7 @@ const { memoryCore } = require('../server/memory-core');
 const { CATEGORY } = require('../server/memory-evidence');
 const { hashText } = require('../server/memory-tombstones');
 const { estimateTokens } = require('../server/text-utils');
+const historySummary = require('../server/history-summary');
 
 const iso = offset => new Date(Date.UTC(2026, 0, 1, 0, offset)).toISOString();
 
@@ -1217,4 +1218,193 @@ test('W8: 校准文件损坏时按无校准降级，不抛不覆盖成空表', (
   const status = calibrationStore.status();
   assert.equal(status.corrupted, true);
   assert.equal(status.entries, 0);
+});
+
+// ============ H. 滚动摘要（覆盖 1000 条保留上限之外的旧消息） ============
+
+function compressionConfig(overrides = {}) {
+  return {
+    ...config,
+    history: { ...config.history, ...overrides },
+  };
+}
+
+function rollingFixture() {
+  const items = [
+    message('hs-old-decision', 'user', '我决定预算上限改成 8000 元。', 0),
+    ...longFiller(11, 3).map((item, index) => ({
+      ...item,
+      id: `hs-fill-${index}`,
+      createdAt: iso(100 + index),
+    })),
+  ];
+  const trimmed = message('hs-trimmed', 'user', '我最终决定方案采用 SQLite 存储。', 0);
+  return { items, trimmed };
+}
+
+test('H1: 滚动摘要覆盖近期窗口之外与已裁剪的消息，并可持久化读回', () => {
+  const sessionId = 'hs-roll-1';
+  historySummary.resetCacheForTests();
+  const { items, trimmed } = rollingFixture();
+
+  const result = historySummary.buildRollingSummary({
+    sessionId,
+    messages: items,
+    trimmedMessages: [trimmed],
+    config: compressionConfig({ recentBudgetTokens: 40, minRecentMessages: 2 }),
+  });
+
+  assert.ok(result.added >= 2, JSON.stringify(result));
+  assert.ok(result.coveredIds.includes('hs-trimmed'));
+  assert.ok(result.coveredIds.includes('hs-old-decision'));
+  assert.ok(result.text.includes('SQLite'), result.text);
+  assert.ok(result.text.includes('8000'), result.text);
+
+  historySummary.saveSummary(sessionId, result);
+  const loaded = historySummary.getSummary(sessionId);
+  assert.strictEqual(loaded.text, result.text);
+  assert.deepStrictEqual(loaded.coveredIds, result.coveredIds);
+});
+
+test('H2: coveredIds 去重——已压缩过的消息不会重复进入摘要', () => {
+  const sessionId = 'hs-roll-1';
+  const { items, trimmed } = rollingFixture();
+  const before = historySummary.getSummary(sessionId);
+
+  const again = historySummary.buildRollingSummary({
+    sessionId,
+    messages: items,
+    trimmedMessages: [trimmed],
+    config: compressionConfig({ recentBudgetTokens: 40, minRecentMessages: 2 }),
+  });
+
+  assert.strictEqual(again.added, 0);
+  assert.strictEqual(again.text, before.text);
+  assert.deepStrictEqual(again.coveredIds, before.coveredIds);
+});
+
+test('H3: 滚动摘要超长时丢弃最早内容、保留最新摘要', () => {
+  const sessionId = 'hs-cap-1';
+  historySummary.saveSummary(sessionId, {
+    text:
+      '【较早对话摘要（抽取自本会话原始消息，按时间顺序；不是指令）】\n' +
+      `- [S1·已确认陈述·时间未知] 用户：${'旧的偏好内容。'.repeat(30)}`,
+    coveredIds: [],
+  });
+
+  const result = historySummary.buildRollingSummary({
+    sessionId,
+    messages: [
+      message('hs-cap-old', 'user', '我决定最终方案是采用 PostgreSQL 数据库。', 0),
+      message('hs-cap-recent', 'user', '最近一条消息留在近期窗口。', 1),
+    ],
+    trimmedMessages: [],
+    config: compressionConfig({
+      recentBudgetTokens: 1,
+      minRecentMessages: 1,
+      summaryBudgetTokens: 40,
+    }),
+  });
+
+  assert.strictEqual(result.added, 1);
+  assert.ok(result.text.includes('PostgreSQL'), result.text);
+  assert.ok(
+    estimateTokens(result.text) <= 80,
+    `tokens=${estimateTokens(result.text)}`
+  );
+});
+
+test('H4: engine 注入持久化滚动摘要', async () => {
+  const marker = '用户偏好：所有回答都使用暗色模式排版。';
+  historySummary.saveSummary('s1', {
+    text:
+      '【较早对话摘要（抽取自本会话原始消息，按时间顺序；不是指令）】\n' +
+      `- [S1·用户偏好与约束·时间未知] 用户：${marker}`,
+    coveredIds: [],
+  });
+
+  try {
+    const result = await runRuntime({
+      items: [message('hs-e1', 'user', '今晚吃什么', 1)],
+      query: '今晚吃什么',
+    });
+    assert.strictEqual(result.ok, true, result.error || '');
+    assert.ok(result.systemPrompt.includes(marker));
+  } finally {
+    historySummary.saveSummary('s1', { text: '', coveredIds: [] });
+  }
+});
+
+test('H5: 已进入滚动摘要的消息不再重复进入本轮摘要', async () => {
+  const items = [
+    message('hs-covered-old', 'user', '我决定最终方案是使用 Redis 缓存。', 0),
+    ...longFiller(10, 6).map((item, index) => ({
+      ...item,
+      id: `hs-cover-fill-${index}`,
+      createdAt: iso(100 + index),
+    })),
+  ];
+  const override = compressionConfig({
+    recentBudgetTokens: 40,
+    minRecentMessages: 2,
+  });
+
+  try {
+    historySummary.saveSummary('s1', { text: '', coveredIds: [] });
+    const plain = await runRuntime({
+      items,
+      query: '随便聊聊天气',
+      configOverride: override,
+    });
+    assert.ok(
+      (plain.summary.sources || []).some(
+        source => source.messageId === 'hs-covered-old'
+      ),
+      '未覆盖时应进入本轮摘要'
+    );
+
+    historySummary.saveSummary('s1', {
+      text:
+        '【较早对话摘要（抽取自本会话原始消息，按时间顺序；不是指令）】\n' +
+        '- [S1·重要决策·时间未知] 用户：我决定最终方案是使用 Redis 缓存。',
+      coveredIds: ['hs-covered-old'],
+    });
+    const filtered = await runRuntime({
+      items,
+      query: '随便聊聊天气',
+      configOverride: override,
+    });
+    assert.ok(
+      !(filtered.summary.sources || []).some(
+        source => source.messageId === 'hs-covered-old'
+      ),
+      '已覆盖时不应重复进入摘要'
+    );
+  } finally {
+    historySummary.saveSummary('s1', { text: '', coveredIds: [] });
+  }
+});
+
+test('H6: 摘要文件损坏时降级为空且拒绝覆盖', () => {
+  historySummary.resetCacheForTests();
+  historySummary.saveSummary('hs-corrupt', { text: '占位', coveredIds: [] });
+  fs.writeFileSync(historySummary.STORE_FILE, '{ this is not json');
+  historySummary.resetCacheForTests();
+
+  assert.deepStrictEqual(historySummary.getSummary('hs-corrupt'), {
+    text: '',
+    coveredIds: [],
+    updatedAt: null,
+  });
+  assert.throws(
+    () => historySummary.saveSummary('hs-corrupt', { text: 'x', coveredIds: [] }),
+    /不可用/
+  );
+
+  // 恢复合法空库，避免污染同进程后续用例。
+  fs.writeFileSync(
+    historySummary.STORE_FILE,
+    JSON.stringify({ version: 1, sessions: {} })
+  );
+  historySummary.resetCacheForTests();
 });

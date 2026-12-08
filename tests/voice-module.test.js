@@ -34,6 +34,18 @@ afterEach(() => {
   restoreFetch();
 });
 
+test('朗读文本剥离情绪与提醒标签', () => {
+  // 这些标签对用户不可见，也绝不能被 TTS 念出来。
+  assert.equal(
+    voiceTts.cleanSpeechText('[mood:calm]好的[remind:明早八点|提醒我喝水]'),
+    '好的'
+  );
+  assert.equal(
+    voiceTts.cleanSpeechText('[remind:十分钟后|提醒我喝水]到点了'),
+    '到点了'
+  );
+});
+
 test('默认配置：关闭、80 字阈值、音色白名单', () => {
   const config = voiceConfig.getConfig();
   assert.equal(config.enabled, false);
