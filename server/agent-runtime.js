@@ -260,6 +260,12 @@ workspaceExec.bindWorkspaceExec({
 if (workspaceExec.isEnabled()) {
   registerTool(workspaceExec.workspaceExecDefinition);
 }
+// P4：只读 git 工具。复用 exec 的双开关；只给主聊（MEMORY_BOT_TOOLS 不含它）。
+const workspaceGit = require('./tool-workspace-git');
+workspaceGit.bindWorkspaceGit({ workspace: workspaceTools });
+if (workspaceGit.isEnabled()) {
+  registerTool(workspaceGit.workspaceGitDefinition);
+}
 if (workspaceTools.isEnabled()) {
   registerTool(workspaceTools.workspaceListDefinition);
   registerTool(workspaceTools.workspaceReadDefinition);
