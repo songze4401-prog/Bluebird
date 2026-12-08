@@ -584,3 +584,106 @@ test('q. P2-5：工作区文件数上限独立于字节上限生效', () => {
   );
   assert.doesNotThrow(() => toolWorkspace.assertQuota(1, toolWorkspace.LIMITS.totalMaxFiles));
 });
+
+// ================= ⑤ P1：多 op 存储（§4.2） =================
+
+test('r. createPendingOp：edit / move / delete 三种 op 都能建记录且字段正确', () => {
+  const edit = workspacePending.createPendingOp({
+    sessionId: 's-op',
+    userId: null,
+    op: 'edit',
+    payload: { path: 'a.md', oldString: '旧', newString: '新', replaceAll: true },
+  });
+  assert.equal(edit.op, 'edit');
+  assert.equal(edit.path, 'a.md');
+  assert.equal(edit.oldString, '旧');
+  assert.equal(edit.newString, '新');
+  assert.equal(edit.replaceAll, true);
+  assert.equal(edit.bytes, Buffer.byteLength('新', 'utf8'));
+
+  const move = workspacePending.createPendingOp({
+    sessionId: 's-op',
+    userId: null,
+    op: 'move',
+    payload: { from: 'a.md', to: 'b.md' },
+  });
+  assert.equal(move.op, 'move');
+  assert.equal(move.from, 'a.md');
+  assert.equal(move.to, 'b.md');
+
+  const del = workspacePending.createPendingOp({
+    sessionId: 's-op',
+    userId: null,
+    op: 'delete',
+    payload: { path: 'b.md' },
+  });
+  assert.equal(del.op, 'delete');
+  assert.equal(del.path, 'b.md');
+
+  const stored = readStore().filter(item => item.sessionId === 's-op');
+  assert.deepEqual(
+    stored.map(item => item.op).sort(),
+    ['delete', 'edit', 'move'],
+    '落盘记录必须带 op'
+  );
+});
+
+test('s. createPendingOp：op 非法或 payload 不合规一律 workspace_pending_invalid', () => {
+  assert.throws(
+    () =>
+      workspacePending.createPendingOp({
+        sessionId: 's-bad',
+        userId: null,
+        op: 'chmod',
+        payload: { path: 'a.md' },
+      }),
+    error => error && error.code === 'workspace_pending_invalid'
+  );
+  assert.throws(
+    () =>
+      workspacePending.createPendingOp({
+        sessionId: 's-bad',
+        userId: null,
+        op: 'edit',
+        payload: { path: 'a.md', oldString: '', newString: 'x' },
+      }),
+    error => error && error.code === 'workspace_pending_invalid',
+    'oldString 为空必须拒绝'
+  );
+  assert.throws(
+    () =>
+      workspacePending.createPendingOp({
+        sessionId: 's-bad',
+        userId: null,
+        op: 'move',
+        payload: { from: 'a.md' },
+      }),
+    error => error && error.code === 'workspace_pending_invalid',
+    '缺 to 必须拒绝'
+  );
+});
+
+test('t. v1 记录读出时补 op:write，且不改写磁盘', () => {
+  const id = `wsw_${'ab'.repeat(12)}`;
+  writeStore([
+    {
+      id,
+      sessionId: 's-v1',
+      userId: null,
+      path: 'v1.md',
+      mode: 'create',
+      content: '旧记录',
+      bytes: 9,
+      createdAt: new Date().toISOString(),
+      expiresAt: new Date(Date.now() + 60 * 1000).toISOString(),
+    },
+  ]);
+
+  const found = workspacePending.getPendingWrite(id, { sessionId: 's-v1' });
+  assert.equal(found.status, 'ok');
+  assert.equal(found.record.op, 'write', 'v1 记录必须在内存补 op:write');
+
+  const onDisk = JSON.parse(fs.readFileSync(STORE_FILE, 'utf8'));
+  assert.equal(onDisk.pending[0].op, undefined, '读取不得回写磁盘（回滚时 v1 代码仍要能读）');
+  assert.equal(onDisk.schemaVersion, 1);
+});

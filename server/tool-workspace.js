@@ -893,6 +893,11 @@ module.exports = {
   DENY_BASENAMES,
   DENY_EXTENSIONS,
   RESERVED_SEGMENTS,
+  // P1 新增导出：ops 模块复用同一份沙箱/配额/备份实现，不复制逻辑。
+  assertTextExtension,
+  workspaceUsageSnapshot,
+  invalidateUsageCache,
+  backupStamp,
   WORKSPACE_ROOT,
   isEnabled,
   isAutoConfirmEnabled,

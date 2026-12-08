@@ -57,10 +57,13 @@ export type ToolStep = {
   };
   // 工作区写入确认凭据（仅 workspace_write 的 pending 流；服务端
   // sessions.js sanitizeToolSteps 白名单字段，只含元数据不含文件正文）
+  // P1 起 pending 覆盖 write/edit/move/delete：op 标明操作类型（缺省按 write 处理），
+  // mode 为展示标签（write 的三模式，或 edit / move / soft_delete / 命令名）。
   pendingConfirmation?: {
     id: string;
+    op?: string;
     path: string;
-    mode: 'create' | 'overwrite' | 'append';
+    mode: string;
     bytes: number;
   };
 };
@@ -77,8 +80,9 @@ export type ToolStepView = {
   durationMs?: number;
   pendingConfirmation?: {
     id: string;
+    op?: string;
     path: string;
-    mode: 'create' | 'overwrite' | 'append';
+    mode: string;
     bytes: number;
   };
   // 本地消费标记：确认/取消成功后由 useChatSession 就地更新，不落盘

@@ -27,6 +27,11 @@ const MEMORY_BOT_TOOLS = Object.freeze([
   'workspace_list',
   'workspace_read',
   'workspace_write',
+  // P1：结构化操作三工具。任务契约 maxItems 为 6，此处合计 6 项已满，
+  // 后续阶段不得再加（P4 的 workspace_git 只对主聊开放）。
+  'workspace_edit',
+  'workspace_move',
+  'workspace_delete',
   'knowledge_search',
   // 历史副作用标记载体：不暴露给模型（agents/runtime 的 allowedToolsFor 会过滤），
   // handler 对 agentId 非空仍硬闸拒绝；仅用于任务副作用判定。

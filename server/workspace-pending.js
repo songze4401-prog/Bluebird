@@ -32,6 +32,11 @@ const LIMITS = Object.freeze({
 
 const MODES = Object.freeze(['create', 'overwrite', 'append']);
 
+// P1：待确认记录从「只支持写入」升为多 op。v1 记录（无 op 字段）读出来按 write 处理，
+// 磁盘上不改写（回滚时 v1 代码仍能读自己写过的记录，只有新记录需要清库，见规格 §4.8）。
+const OPS = Object.freeze(['write', 'edit', 'move', 'delete', 'exec']);
+const SCHEMA_VERSION = 2;
+
 const { DATA_DIR } = require('./data-dir');
 const STORE_FILE = path.join(DATA_DIR, 'workspace-pending.json');
 
@@ -52,7 +57,10 @@ function loadStore() {
   try {
     const parsed = JSON.parse(raw);
     const list = Array.isArray(parsed && parsed.pending) ? parsed.pending : [];
-    return list.filter(item => item && typeof item === 'object' && typeof item.id === 'string');
+    return list
+      .filter(item => item && typeof item === 'object' && typeof item.id === 'string')
+      // v1 记录没有 op：只在内存补 write，不回写磁盘。
+      .map(item => (typeof item.op === 'string' && OPS.includes(item.op) ? item : { ...item, op: 'write' }));
   } catch (_) {
     // 损坏隔离：改名留证，按空库继续（与 memory/emotion 的 .corrupt-<ts> 同语义）。
     try {
@@ -69,7 +77,7 @@ function saveStore(list) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   writeFileAtomicSync(
     STORE_FILE,
-    `${JSON.stringify({ schemaVersion: 1, pending: list }, null, 2)}\n`
+    `${JSON.stringify({ schemaVersion: SCHEMA_VERSION, pending: list }, null, 2)}\n`
   );
 }
 
@@ -88,44 +96,132 @@ function persist(list) {
 }
 
 /**
- * 创建待确认写入。路径/模式/大小在这里预检（fail-fast 给模型清晰错误），
- * 确认执行时会用同一套沙箱逻辑重查（防 TOCTOU：创建到确认之间目录可能变化）。
+ * 校验各 op 的 payload，返回要展开进记录的字段（失败抛 workspace_pending_invalid）。
+ * 这里只做形状与上限校验：路径沙箱、扩展名白名单、配额仍由工具层在确认执行时重查
+ * （创建到确认之间目录可能变化，不能把预检当放行凭据）。
  */
-function createPendingWrite({ sessionId, userId, path: relPath, mode, content } = {}) {
+function validatePayload(op, payload) {
+  const data = payload && typeof payload === 'object' ? payload : {};
+  const isRelPath = value =>
+    typeof value === 'string' &&
+    value.trim().length > 0 &&
+    value.length <= LIMITS.pathMax &&
+    !value.includes('\0');
+
+  if (op === 'write') {
+    if (!isRelPath(data.path)) {
+      throw toolStoreError('workspace_pending_invalid', `path 必须是 1-${LIMITS.pathMax} 字符的相对路径`);
+    }
+    if (!MODES.includes(data.mode)) {
+      throw toolStoreError('workspace_pending_invalid', 'mode 必须是 create / overwrite / append');
+    }
+    if (typeof data.content !== 'string') {
+      throw toolStoreError('workspace_pending_invalid', 'content 必须是字符串');
+    }
+    const bytes = Buffer.byteLength(data.content, 'utf8');
+    if (bytes > LIMITS.contentMaxBytes) {
+      throw toolStoreError('workspace_pending_invalid', `content 超过单文件 ${LIMITS.contentMaxBytes} 字节上限`);
+    }
+    return { path: data.path, mode: data.mode, content: data.content, bytes };
+  }
+
+  if (op === 'edit') {
+    if (!isRelPath(data.path)) {
+      throw toolStoreError('workspace_pending_invalid', `path 必须是 1-${LIMITS.pathMax} 字符的相对路径`);
+    }
+    if (typeof data.oldString !== 'string' || !data.oldString) {
+      throw toolStoreError('workspace_pending_invalid', 'oldString 必须是非空字符串');
+    }
+    if (typeof data.newString !== 'string') {
+      throw toolStoreError('workspace_pending_invalid', 'newString 必须是字符串');
+    }
+    const oldBytes = Buffer.byteLength(data.oldString, 'utf8');
+    const newBytes = Buffer.byteLength(data.newString, 'utf8');
+    if (
+      oldBytes > LIMITS.contentMaxBytes ||
+      newBytes > LIMITS.contentMaxBytes ||
+      oldBytes + newBytes > LIMITS.contentMaxBytes
+    ) {
+      throw toolStoreError(
+        'workspace_pending_invalid',
+        `oldString 与 newString 合计不得超过 ${LIMITS.contentMaxBytes} 字节`
+      );
+    }
+    if (data.replaceAll !== undefined && typeof data.replaceAll !== 'boolean') {
+      throw toolStoreError('workspace_pending_invalid', 'replaceAll 必须是布尔值');
+    }
+    if (data.expectedVersion !== undefined && !/^[a-f0-9]{64}$/.test(String(data.expectedVersion))) {
+      throw toolStoreError('workspace_pending_invalid', 'expectedVersion 必须是 64 位小写十六进制 sha256');
+    }
+    return {
+      path: data.path,
+      oldString: data.oldString,
+      newString: data.newString,
+      replaceAll: data.replaceAll === true,
+      ...(data.expectedVersion ? { expectedVersion: String(data.expectedVersion) } : {}),
+      bytes: newBytes,
+    };
+  }
+
+  if (op === 'move') {
+    if (!isRelPath(data.from)) {
+      throw toolStoreError('workspace_pending_invalid', `from 必须是 1-${LIMITS.pathMax} 字符的相对路径`);
+    }
+    if (!isRelPath(data.to)) {
+      throw toolStoreError('workspace_pending_invalid', `to 必须是 1-${LIMITS.pathMax} 字符的相对路径`);
+    }
+    return { from: data.from, to: data.to, bytes: 0 };
+  }
+
+  if (op === 'delete') {
+    if (!isRelPath(data.path)) {
+      throw toolStoreError('workspace_pending_invalid', `path 必须是 1-${LIMITS.pathMax} 字符的相对路径`);
+    }
+    return { path: data.path, bytes: 0 };
+  }
+
+  if (op === 'exec') {
+    // P2 才注册该工具；存储层只校验形状，命令白名单由工具层在 P2 收紧。
+    if (typeof data.command !== 'string' || !data.command.trim()) {
+      throw toolStoreError('workspace_pending_invalid', 'command 必须是非空字符串');
+    }
+    return {
+      command: data.command,
+      args: Array.isArray(data.args) ? data.args.map(String) : [],
+      cwd: typeof data.cwd === 'string' && data.cwd.trim() ? data.cwd : '.',
+      timeoutMs: Number.isFinite(data.timeoutMs) ? Math.floor(data.timeoutMs) : 0,
+      bytes: 0,
+    };
+  }
+
+  throw toolStoreError('workspace_pending_invalid', 'op 非法');
+}
+
+/**
+ * 创建待确认操作（多 op 统一入口）。参数校验在这里做（fail-fast 给模型清晰错误），
+ * 确认执行时会用同一套沙箱逻辑重查（防 TOCTOU）。
+ */
+function createPendingOp({ sessionId, userId, op, payload } = {}) {
   if (typeof sessionId !== 'string' || !sessionId.trim()) {
     throw toolStoreError('workspace_pending_invalid', '缺少 sessionId');
   }
-  if (typeof relPath !== 'string' || !relPath.trim() || relPath.length > LIMITS.pathMax) {
-    throw toolStoreError('workspace_pending_invalid', `path 必须是 1-${LIMITS.pathMax} 字符的相对路径`);
+  if (!OPS.includes(op)) {
+    throw toolStoreError('workspace_pending_invalid', 'op 非法');
   }
-  if (relPath.includes('\0')) {
-    throw toolStoreError('workspace_pending_invalid', 'path 包含非法空字节');
-  }
-  if (!MODES.includes(mode)) {
-    throw toolStoreError('workspace_pending_invalid', 'mode 必须是 create / overwrite / append');
-  }
-  if (typeof content !== 'string') {
-    throw toolStoreError('workspace_pending_invalid', 'content 必须是字符串');
-  }
-  const bytes = Buffer.byteLength(content, 'utf8');
-  if (bytes > LIMITS.contentMaxBytes) {
-    throw toolStoreError('workspace_pending_invalid', `content 超过单文件 ${LIMITS.contentMaxBytes} 字节上限`);
-  }
+  const checked = validatePayload(op, payload);
 
   let list = purgeExpired(loadStore());
   const record = {
     id: `wsw_${crypto.randomBytes(12).toString('hex')}`,
     sessionId,
     userId: typeof userId === 'string' && userId ? userId : null,
-    path: relPath,
-    mode,
-    content,
-    bytes,
+    op,
+    ...checked,
     createdAt: nowIso(),
     expiresAt: new Date(Date.now() + LIMITS.ttlMs).toISOString(),
   };
 
-  // 单会话上限：同会话最旧的未确认写入被顶掉（模型连发多个写入时只留最近几条）。
+  // 单会话上限：同会话最旧的未确认记录被顶掉（模型连发多个操作时只留最近几条）。
   const sameSession = list.filter(item => item.sessionId === sessionId);
   if (sameSession.length >= LIMITS.perSessionMax) {
     list = list.filter(item => item !== sameSession[0]);
@@ -137,6 +233,18 @@ function createPendingWrite({ sessionId, userId, path: relPath, mode, content } 
   list.push(record);
   persist(list);
   return record;
+}
+
+/**
+ * 创建待确认写入（op:'write' 的薄封装）：让既有调用点与测试零改动。
+ */
+function createPendingWrite(args = {}) {
+  return createPendingOp({
+    sessionId: args.sessionId,
+    userId: args.userId,
+    op: 'write',
+    payload: { path: args.path, mode: args.mode, content: args.content },
+  });
 }
 
 /**
@@ -198,7 +306,10 @@ function toolStoreError(code, error) {
 module.exports = {
   LIMITS,
   MODES,
+  OPS,
+  SCHEMA_VERSION,
   STORE_FILE,
+  createPendingOp,
   createPendingWrite,
   getPendingWrite,
   consumePendingWrite,

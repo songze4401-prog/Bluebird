@@ -20,6 +20,13 @@ const { buildProfile, applyProfileFeedback } = require('../profile');
 const { logDataEvent } = require('../data-events');
 const monitoring = require('../monitoring');
 const toolWorkspace = require('../tool-workspace');
+const toolWorkspaceOps = require('../tool-workspace-ops');
+// ops 的依赖由运行层注入（它不直接 require tool-workspace / monitoring，避免入 SCC 圈）。
+// 这里再注入一次是幂等的：memory 路由也可能在不加载 agent-runtime 的场景被单独挂载。
+toolWorkspaceOps.bindWorkspaceOps({
+  workspace: toolWorkspace,
+  recordWorkspaceOp: payload => monitoring.recordWorkspaceOp(payload),
+});
 const workspacePending = require('../workspace-pending');
 
 function createMemoryRouter(deps) {
@@ -301,6 +308,17 @@ router.post('/memory/reject', requireAuth, async (req, res) =>
 // 归属），这两条路由是用户在聊天里「确认写入 / 取消」的执行端点。错误形状
 // 沿用 memory confirm 的 lifecycleWriteResponse 口径：404 / 403（明确不伪装
 // 成不存在）/ 409；写入在确认时重查沙箱与配额，未过则 409 带原短码。
+// P1：确认端点按 pending 记录的 op 分派执行体（不新增路由）。
+// 刻意在调用时读 toolWorkspace.executeConfirmedWrite，而不是加载时解构：
+// 既有测试会用 monkey-patch 替换它来验证 500 分支。
+const CONFIRMED_EXECUTORS = Object.freeze({
+  write: record => toolWorkspace.executeConfirmedWrite(record),
+  edit: record => toolWorkspaceOps.executeConfirmedEdit(record),
+  move: record => toolWorkspaceOps.executeConfirmedMove(record),
+  delete: record => toolWorkspaceOps.executeConfirmedDelete(record),
+  // exec：P2 落地后加入，P1 阶段不注册该键（未知 op 走 409）。
+});
+
 router.post('/workspace/pending/:id/confirm', requireAuth, async (req, res) => {
   const sessionId =
     req.body && typeof req.body.sessionId === 'string' ? req.body.sessionId : '';
@@ -333,11 +351,17 @@ router.post('/workspace/pending/:id/confirm', requireAuth, async (req, res) => {
         reason: 'forbidden',
       });
     }
-    const result = await toolWorkspace.executeConfirmedWrite({
-      path: outcome.record.path,
-      mode: outcome.record.mode,
-      content: outcome.record.content,
-    });
+    const record = outcome.record;
+    const op = typeof record.op === 'string' && record.op ? record.op : 'write';
+    const executor = CONFIRMED_EXECUTORS[op];
+    if (!executor) {
+      return res.status(409).json({
+        error: '未知的待确认操作类型，请重新发起',
+        code: 'workspace_pending_unknown_op',
+        reason: 'unknown_op',
+      });
+    }
+    const result = await executor(record);
     if (!result.ok) {
       // pending 已被消费：本次确认不可重试，文案明确「请重新发起」（oracle 低-4）。
       return res.status(409).json({
@@ -349,11 +373,15 @@ router.post('/workspace/pending/:id/confirm', requireAuth, async (req, res) => {
     }
     return res.json({
       ok: true,
-      id: outcome.record.id,
+      id: record.id,
+      op,
       path: result.path,
-      mode: result.mode,
-      bytes: result.bytes,
+      mode: result.mode !== undefined ? result.mode : record.mode,
+      bytes: result.bytes !== undefined ? result.bytes : record.bytes,
       backup: result.backup || null,
+      ...(result.from ? { from: result.from } : {}),
+      ...(result.to ? { to: result.to } : {}),
+      ...(result.trashPath ? { trashPath: result.trashPath } : {}),
       summary: result.summary,
     });
   } catch (error) {
@@ -402,13 +430,17 @@ router.post('/workspace/pending/:id/reject', requireAuth, (req, res) => {
     });
   }
   try {
+    // 取消事件按 op 记到对应工具名下（write/edit/move/delete），避免审计把编辑记成写入。
+    const rejectedTool = CONFIRMED_EXECUTORS[outcome.record.op] && outcome.record.op !== 'write'
+      ? `workspace_${outcome.record.op}`
+      : 'workspace_write';
     monitoring.recordWorkspaceOp({
-      tool: 'workspace_write',
-      path: String(outcome.record.path || '').slice(0, 200),
-      mode: outcome.record.mode || null,
+      tool: rejectedTool,
+      path: String(outcome.record.path || outcome.record.from || '').slice(0, 200),
+      mode: outcome.record.mode || outcome.record.op || null,
       bytes: Number.isFinite(outcome.record.bytes) ? outcome.record.bytes : null,
       status: 'cancelled',
-      code: 'workspace_write_rejected',
+      code: `${rejectedTool}_rejected`,
       confirmed: false,
     });
   } catch (_) {

@@ -370,7 +370,15 @@ test('p. 开关关闭时工具不注册（子进程验证两种开关态）', ()
     encoding: 'utf8',
   });
   const on = JSON.parse(fs.readFileSync(outPath, 'utf8'));
-  assert.deepEqual(on.sort(), ['workspace_list', 'workspace_read', 'workspace_write']);
+  // P1 起注册面扩到 6 个工具（新增 edit/move/delete 三件结构化操作）。
+  assert.deepEqual(on.sort(), [
+    'workspace_delete',
+    'workspace_edit',
+    'workspace_list',
+    'workspace_move',
+    'workspace_read',
+    'workspace_write',
+  ]);
 });
 
 test('q. 运行层确认往返：主聊建 pending 不落盘；worker/无来源仍 deny-only', async () => {
