@@ -13,6 +13,7 @@ const {
   checkSessionOwnership,
   createSession,
   getMessages,
+  updateMessageVoice,
   replaceMessages,
   deleteSession,
 } = require('../sessions');
@@ -410,6 +411,48 @@ router.post('/history/recall', requireAuth, async (req, res) => {
   } catch (error) {
     console.error('History recall error:', error);
     res.status(500).json({ error: '撤回失败' });
+  }
+});
+
+// 单条语音条的“转成文字 / 转回语音”：只改 muted，不触碰音频文件。
+router.patch('/history/voice', requireAuth, (req, res) => {
+  try {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const sessionId = resolveSessionId(req, 'body');
+    const messageId = typeof body.messageId === 'string' ? body.messageId : '';
+
+    if (!messageId) {
+      return res.status(400).json({ error: '缺少 messageId', code: 'invalid_message_id' });
+    }
+    if (typeof body.muted !== 'boolean') {
+      return res.status(400).json({ error: 'muted 必须是布尔值', code: 'invalid_muted' });
+    }
+    if (!getSessionForUser(sessionId, resolveUserId(req))) {
+      return res.status(404).json({ error: '会话不存在' });
+    }
+
+    const result = updateMessageVoice(sessionId, messageId, { muted: body.muted });
+
+    if (!result.ok) {
+      if (result.reason === 'store_unavailable') {
+        return storeUnavailable(res, '保存失败：聊天存储当前不可写');
+      }
+      return res.status(404).json({
+        error: '消息不存在或没有语音',
+        code: result.reason,
+      });
+    }
+
+    auditAction(req, 'history.voice_muted', {
+      target: 'history',
+      sessionId,
+      messageId,
+      muted: body.muted,
+    });
+    res.json({ ok: true, sessionId, messageId, voice: result.voice });
+  } catch (error) {
+    console.error('History voice update error:', error);
+    res.status(500).json({ error: '保存语音状态失败' });
   }
 });
 

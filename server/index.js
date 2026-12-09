@@ -337,6 +337,7 @@ const {
   createSession,
   getMessages,
   appendMessagesDetailed,
+  updateMessageVoice,
   replaceMessages,
   getAllMessages,
   deleteSession,
@@ -2038,6 +2039,23 @@ app.post('/chat', requireAuth, async (req, res) => {
       }
     } catch (error) {
       console.warn(`[voice] synthesis skipped: ${error.code || error.message}`);
+    }
+
+    // 语音条写入会话：/chat 响应里的 voice 只活在本次请求，历史重载后要能继续显示。
+    // 多段回复时 voice 与 ChatScreen 的挂载规则一致，只挂最后一段。
+    if (voice && Array.isArray(result.replies) && result.replies.length > 0) {
+      const lastReply = result.replies[result.replies.length - 1];
+      try {
+        const savedVoice = updateMessageVoice(ctx.sessionId, lastReply.id, {
+          url: voice.url,
+          muted: false,
+        });
+        if (!savedVoice.ok) {
+          console.warn(`[voice] metadata persist skipped: ${savedVoice.reason}`);
+        }
+      } catch (error) {
+        console.warn(`[voice] metadata persist failed: ${error.message}`);
+      }
     }
 
     if (recallLedger.ENABLED) {

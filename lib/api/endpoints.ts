@@ -18,6 +18,7 @@ export const API_PATHS = {
     (before ? `&before=${encodeURIComponent(before)}` : ''),
   historyClear: '/history/clear',
   historyRecall: '/history/recall',
+  historyVoice: '/history/voice',
 
   // 情绪 / 人格
   emotion: '/emotion',

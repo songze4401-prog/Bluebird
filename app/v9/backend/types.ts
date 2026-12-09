@@ -198,6 +198,8 @@ export interface V9ChatSource {
   ): Promise<void>;
   /** 表情包仓库；未实现时加号面板不显示表情包入口。 */
   listStickers?(): Promise<V9Sticker[]>;
+  /** 单条语音条“转成文字 / 转回语音”；未实现时只改本地内存。 */
+  setVoiceMuted?(sessionId: string, messageId: string, muted: boolean): Promise<void>;
   /** 发送表情包：走 /chat 的 stickerIds，不是 attachmentIds。 */
   sendSticker?(sessionId: string, stickerId: string, clientMessageId: string): Promise<V9ChatReplyView>;
   /**
