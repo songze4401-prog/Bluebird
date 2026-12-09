@@ -297,7 +297,8 @@ export function createChatSource(): V9ChatSource | undefined {
       text: string,
       imageIds?: string[],
       clientMessageId?: string,
-      videoContext?: string
+      videoContext?: string,
+      signal?: AbortSignal
     ) {
       // DEFERRED(F2b-请求级模型, 2026-12-05)：这里刻意不传 providerId / modelId。
       // 服务端 /chat 已支持请求级模型（见 server/index.js 的 requestedProviderId /
@@ -319,6 +320,8 @@ export function createChatSource(): V9ChatSource | undefined {
         }),
         // 与服务端 Agent 预算对齐（默认 90s、上限 120s）。
         timeoutMs: TIMEOUTS.chat,
+        // 停止生成：非流式请求同样可以中止在途 HTTP（apiFetch 会与超时合并）。
+        ...(signal ? { signal } : {}),
       });
       const payload: unknown = await response.json();
       return withReplyImages(parseChatReply(payload));

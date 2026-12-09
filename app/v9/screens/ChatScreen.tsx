@@ -25,6 +25,7 @@ import {
 } from '../data/chat-mock';
 import { formatVideoSummary, videoFailureMessage } from '../data/video-summary';
 import { applyToolStreamEvent, type V9AgentStep } from '../data/agent-steps';
+import { sendChatTurn } from '../data/chat-transport';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
 import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker } from '../backend/types';
@@ -379,48 +380,28 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       )
     );
 
-    // 表情包走 /chat 的 stickerIds；普通图片走 attachmentIds；视频分析走 videoContext。
-    const sendOnce = () =>
-      stickerId && chatSource.sendSticker
-        ? chatSource.sendSticker(sessionIdRef.current, stickerId, clientMessageId)
-        : chatSource.send(sessionIdRef.current, text, imageIds, clientMessageId, videoContext);
-
-    // 表情包没有工具步骤，保持非流式；其余消息优先走 /chat/stream，
-    // 这样执行中的 tool_start/tool_end 能逐条显示。
-    const sendStream = chatSource.sendStream?.bind(chatSource);
-    if (stickerId || !sendStream) {
-      sendOnce()
-        .then((reply) => applyReply(reply, messageId))
-        .catch((error: unknown) => failSend(error, messageId, clientMessageId));
-      return;
-    }
-
+    // 流式通道已封印（app/v9/data/chat-transport.ts）：只走非流式 /chat，
+    // 回复一次性出气泡，同时带回 voice。停止按钮保留：AbortSignal 会一路
+    // 传到 apiFetch，中止在途请求。
     const controller = new AbortController();
     abortRef.current = controller;
-    sendStream(
-      sessionIdRef.current,
-      text,
-      imageIds,
-      clientMessageId,
-      videoContext,
+
+    sendChatTurn(
+      chatSource,
+      {
+        sessionId: sessionIdRef.current,
+        text,
+        imageIds,
+        clientMessageId,
+        stickerId,
+        videoContext,
+      },
       {
         signal: controller.signal,
-        onToolEvent: (event) => {
-          setLiveSteps((previous) => applyToolStreamEvent(previous, event));
-        },
+        onToolEvent: (event) => setLiveSteps((previous) => applyToolStreamEvent(previous, event)),
       }
     )
-      .then((reply) => {
-        // null = 服务端没有流式能力且尚未产生内容：回退非流式是安全的。
-        if (!reply) {
-          abortRef.current = null;
-          sendOnce()
-            .then((done) => applyReply(done, messageId))
-            .catch((error: unknown) => failSend(error, messageId, clientMessageId));
-          return;
-        }
-        applyReply(reply, messageId);
-      })
+      .then((reply) => applyReply(reply, messageId))
       .catch((error: unknown) => {
         // 用户点停止时 stopGeneration 已清理界面，不再标记失败。
         if (controller.signal.aborted) return;
