@@ -7,6 +7,7 @@
 import type {
   V9ApprovalSource,
   V9ChatSource,
+  V9DeviceSource,
   V9FileSource,
   V9HistorySource,
   V9MemorySource,
@@ -17,6 +18,7 @@ import type {
 } from '../../app/v9/backend/types';
 
 import { createChatSource } from './chat';
+import { createDeviceSource } from './devices';
 import { createWorkspaceFileSource } from './files';
 import { createHistorySource } from './history';
 import { createMemorySource } from './memory';
@@ -35,6 +37,7 @@ export type LiveSources = {
   taskSource?: V9TaskSource;
   approvalSource?: V9ApprovalSource;
   voiceSource?: V9VoiceSource;
+  deviceSource?: V9DeviceSource;
 };
 
 export function createLiveSources(): LiveSources {
@@ -48,11 +51,18 @@ export function createLiveSources(): LiveSources {
     taskSource: createTaskSource(),
     approvalSource: createApprovalSource(),
     voiceSource: createVoiceSource(),
+    deviceSource: createDeviceSource(),
   };
 }
 
 // 纯映射函数与工厂一并导出：单测直接验证规则，不需要装配整个 Root。
 export { createChatSource, toHistoryPage } from './chat';
+export {
+  createDeviceSource,
+  DEVICE_STATUS_LABEL,
+  formatDeviceLastSeen,
+  toV9Device,
+} from './devices';
 export { createWorkspaceFileSource, toFileEntry } from './files';
 export { formatChatTime, formatFileDate, formatFileSize, agentBadge } from './format';
 export { createHistorySource, groupSessionsByDate } from './history';

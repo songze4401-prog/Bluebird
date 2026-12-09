@@ -88,6 +88,10 @@ export const API_PATHS = {
   profileWithInactive: '/profile?includeInactive=1',
   profileFeedback: '/profile/feedback',
 
+  // 设备中心
+  devices: '/devices',
+  deviceHeartbeat: '/devices/heartbeat',
+
   // 附件上传
   uploads: '/uploads/image',
   uploadImage: (id: string) => `/uploads/image/${encodeURIComponent(id)}`,
