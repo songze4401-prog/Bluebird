@@ -25,6 +25,7 @@ Expo ships breaking changes every SDK release. APIs you remember are likely rena
 | `启停单个服务商 POST /model-providers/:id/enabled` | 模型服务商 | 无 | 接口可用但界面没有开关；启停只能通过接口调用。 |
 | `待确认候选 GET /memory/pending` | 记忆 | 无 | 待确认候选有界面入口（Memory Center 的确认动作走 /memory/confirm），但没有独立的待确认列表界面。 |
 | `画像反馈 POST /profile/feedback` | 画像与反馈 | 无 | Memory Center 画像页的确认/否认/纠正；feedbackId 幂等，结果写审计。 v7 界面移除后暂无前端消费者。 |
+| `设备心跳 / 列表` | 设备中心 | 无 | 轮 1 只提供 API；轮 2 接入设备页后改为 ui:true 并登记 lib/adapters/devices.ts。 |
 | `读取 / 保存人格` | 人格设定 | 无 | 旧壳控制面板删除后暂无界面消费者；v7 编辑页的人设输入目前只落本机（ui-state），不写 /persona。 |
 | `读取 / 保存 / 重置策略` | Agent 策略 | 无 | 旧壳控制面板/工具页删除后暂无界面消费者；策略由服务端与 Agent 工具层使用。 |
 | `Bot 配置 / 凭证 / 会话 / 事件 / 审批 / 对话` | Memory Bot | 无 | 旧壳 Memory Bot 屏删除后暂无界面消费者；Bot 对话暂无界面入口。 |
@@ -219,10 +220,10 @@ Run lint and typecheck before declaring any task done.
 
 ### Tests
 
-173 files, 3115 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
+174 files, 3127 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
 
 ```bash
-node --test --test-concurrency=1 tests/memory.test.js tests/emotion.test.js tests/sticker-markers.test.js tests/streaming-segments.test.js tests/backup.test.js tests/context-engine.test.js tests/monitoring.test.js   # node:test suites (247)
+node --test --test-concurrency=1 tests/memory.test.js tests/emotion.test.js tests/sticker-markers.test.js tests/streaming-segments.test.js tests/backup.test.js tests/context-engine.test.js tests/devices.test.js tests/monitoring.test.js   # node:test suites (259)
 node tests/agent-approval-batch-appeal.test.js # 8
 node tests/agent-approval-owner-rota.test.js # 5
 node tests/agent-approval-policy.test.js   # 7

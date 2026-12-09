@@ -412,6 +412,7 @@ const { createSessionsRouter } = require('./routes/sessions');
 const { createUploadsRouter } = require('./routes/uploads');
 const { createModelProvidersRouter } = require('./routes/model-providers');
 const { createMemoryRouter } = require('./routes/memory');
+const { createDevicesRouter } = require('./routes/devices');
 const { createWorkspaceFilesRouter } = require('./routes/workspace-files');
 const { createVoiceRouter } = require('./routes/voice');
 const voiceConfig = require('./voice-config');
@@ -605,6 +606,8 @@ app.use(createMemoryRouter({
   auditAction,
   clearGuardError,
 }));
+// 设备中心：心跳登记 + 列表；只看本人设备，状态由服务端按心跳计算。
+app.use(createDevicesRouter({ requireAuth, resolveUserId, auditAction }));
 // 文件管理 UI 与 Agent 工具共用同一 Bluebird 工作区根目录及路径沙箱。
 app.use('/workspace', createWorkspaceFilesRouter({ requireAuth }));
 app.use(createVoiceRouter({ requireAuth }));
