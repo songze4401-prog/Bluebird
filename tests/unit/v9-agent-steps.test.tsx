@@ -169,7 +169,10 @@ describe('Agent 工作流程：流式封印', () => {
           resolveSend = resolve;
         })
     );
-    const source = emptySource({ send, sendStream: sendStream as never });
+    const source = emptySource({
+      send: send as unknown as V9ChatSource['send'],
+      sendStream: sendStream as never,
+    });
 
     const utils = await renderWithSource(source);
     await act(async () => {
