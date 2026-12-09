@@ -6,6 +6,8 @@
 const fs = require('fs');
 const path = require('path');
 const voiceConfig = require('./voice-config');
+const { stripMoodTags } = require('./stream-strip');
+const { stripRemindTags } = require('./remind-strip');
 const { assertPublicUrl, createPinnedFetch } = require('./model-adapter');
 
 const ENDPOINTS = Object.freeze({
@@ -73,15 +75,26 @@ function writeBinaryAtomic(target, bytes) {
   }
 }
 
+/**
+ * 朗读前先剥掉不可见标签：情绪标签与定时提醒标签。
+ * /chat 已改用 result.reply（已清洗），这里再做一层兜底，保证直接调用
+ * /voice/tts 时也不会把 [mood:...] / [remind:...] 读出来。
+ */
+function cleanSpeechText(text) {
+  const withoutMood = stripMoodTags(String(text == null ? '' : text)).reply;
+  return stripRemindTags(withoutMood).reply;
+}
+
 async function synthesize(text, config = voiceConfig.getConfig(), { force = false } = {}) {
-  const content = voiceConfig.speakableText(text);
+  const speechText = cleanSpeechText(text);
+  const content = voiceConfig.speakableText(speechText);
   if (!content) throw ttsError('voice_empty_text', '没有可朗读的文本', 400);
   if (Array.from(content).length > MAX_CHARS) {
     throw ttsError('voice_text_too_long', `文本超过 ${MAX_CHARS} 字符上限`, 400);
   }
   if (!config.apiKey) throw ttsError('voice_key_missing', '未配置千问语音 API Key', 400);
 
-  const target = voiceConfig.audioFile(text, config);
+  const target = voiceConfig.audioFile(speechText, config);
   if (!force && fs.existsSync(target) && fs.statSync(target).size > 0) {
     return {
       url: `/voice/audio/${path.basename(target)}`,
@@ -146,6 +159,7 @@ async function synthesize(text, config = voiceConfig.getConfig(), { force = fals
 
 module.exports = {
   synthesize,
+  cleanSpeechText,
   ENDPOINTS,
   MAX_CHARS,
   ttsError,

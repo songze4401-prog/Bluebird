@@ -76,6 +76,29 @@ test('parseRemindTime 不受进程时区影响（CI 是 UTC，本机 GMT+8）', 
   }
 });
 
+test('parseRemindTime 支持相对时间', () => {
+  const cases = [
+    ['十分钟以后', '2026-12-02T23:10:00.000Z'],
+    ['10分钟后', '2026-12-02T23:10:00.000Z'],
+    ['半小时后', '2026-12-02T23:30:00.000Z'],
+    ['两个小时后', '2026-12-03T01:00:00.000Z'],
+    ['一刻钟后', '2026-12-02T23:15:00.000Z'],
+  ];
+  for (const [text, expected] of cases) {
+    const d = parseRemindTime(text, NOW, 'Asia/Shanghai');
+    assert.equal(d && d.toISOString(), expected, text);
+  }
+});
+
+test('parseRemindTime 的凌晨不会被加成下午', () => {
+  // 北京时间 00:00，凌晨一点在 1 小时后；旧实现会加成 13:00。
+  const earlyNow = new Date('2026-12-02T16:00:00.000Z');
+  const one = parseRemindTime('凌晨一点', earlyNow, 'Asia/Shanghai');
+  assert.equal(one && one.toISOString(), '2026-12-02T17:00:00.000Z');
+  const minute = parseRemindTime('凌晨1点56分', earlyNow, 'Asia/Shanghai');
+  assert.equal(minute && minute.toISOString(), '2026-12-02T17:56:00.000Z');
+});
+
 test('parseRemindTime 解析不了返回 null', () => {
   assert.equal(parseRemindTime('', NOW), null);
   assert.equal(parseRemindTime('改天吧', NOW), null);

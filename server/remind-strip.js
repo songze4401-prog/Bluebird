@@ -88,6 +88,10 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
   const raw = text.trim().toLowerCase();
   if (!raw) return null;
 
+  // 相对时间优先：十分钟以后 / 10分钟后 / 半小时后 / 两个小时后 / 一刻钟后。
+  const relative = parseRelativeTime(raw, now);
+  if (relative) return relative;
+
   // 默认基准：按用户时区的"今天"。全程用墙上时间的数字运算，
   // 最后一次性转 UTC——绝不能用进程本地时区构造 Date（CI 是 UTC，本机是 GMT+8，
   // 同一串输入会算出差 8 小时的结果）。
@@ -97,12 +101,12 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
 
   // 先把日期词剥掉再解析时刻，否则"下周一9点"的"一9"会被当成 1:09。
   // 保留时段词（上午/下午/晚上）用于 12 小时制换算。
-  const periodInRaw = /(下午|晚上|晚|中午|早上|早晨|上午)/.exec(raw)?.[1] || '';
+  const periodInRaw = /(下午|晚上|晚|中午|早上|早晨|上午|凌晨|半夜)/.exec(raw)?.[1] || '';
   const timeText = raw
     .replace(/下?\s*(周|星期)\s*[一二三四五六日天1-7]/g, '')
     .replace(/(\d{1,2}|[一二三四五六七八九十]+)\s*月\s*(\d{1,2}|[一二三四五六七八九十]+)\s*[日号]/g, '')
     .replace(/明早|明晚|明天|明日|后天|今晚|今夜|今天/g, '')
-    .replace(/(上午|早上|早晨|下午|晚上|晚|中午)/g, '');
+    .replace(/(上午|早上|早晨|下午|晚上|晚|中午|凌晨|半夜)/g, '');
 
   // 时刻：支持 八点 / 八点半 / 8:30 / 20:00
   const timeMatch = timeText.match(/(\d{1,2}|[一二三四五六七八九十]+)\s*[:：]?\s*(\d{1,2})?\s*(点|时)/);
@@ -112,6 +116,11 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
     hour = cnNumber(timeMatch[1]);
     if (timeMatch[2] != null) minute = Number(timeMatch[2]);
     else if (/点半|时半/.test(timeText)) minute = 30;
+    else {
+      // "凌晨1点56分"：分钟在“点”之后，timeMatch 的第二组是空的。
+      const minuteMatch = timeText.match(/(?:点|时)\s*(\d{1,2}|[一二三四五六七八九十]+)\s*分/);
+      if (minuteMatch) minute = cnNumber(minuteMatch[1]) ?? 0;
+    }
   } else {
     const hmMatch = timeText.match(/(\d{1,2})\s*[:：]\s*(\d{2})/);
     if (hmMatch) {
@@ -123,6 +132,8 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
 
   if ((periodInRaw === '下午' || periodInRaw === '晚上' || periodInRaw === '晚') && hour < 12) hour += 12;
   if (periodInRaw === '中午' && hour < 11) hour += 12;
+  // 凌晨/半夜：12 点归零，其余保持 1-5 点，绝不再加 12。
+  if ((periodInRaw === '凌晨' || periodInRaw === '半夜') && hour === 12) hour = 0;
   if (!periodInRaw && hour > 0 && hour < 6) hour += 12; // "八点" 默认晚上？见下方说明
 
   // 日期偏移
@@ -169,6 +180,23 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
   }
 
   return result;
+}
+
+// 相对时间："十分钟以后" / "10分钟后" / "半小时后" / "两个小时后" / "一刻钟后"。
+// 返回绝对 Date；不是相对表达时返回 null，交给后面的口语钟点解析。
+function parseRelativeTime(raw, now) {
+  if (/一刻钟(?:以)?后/.test(raw)) {
+    return new Date(now.getTime() + 15 * 60 * 1000);
+  }
+  const match = raw.match(
+    /(\d{1,4}|[一二三四五六七八九十两]+|半)\s*个?\s*(分钟|分|小时|钟头|钟)\s*(?:以)?后/
+  );
+  if (!match) return null;
+  const amount = match[1] === '半' ? 0.5 : cnNumber(match[1]);
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  // 注意不能只用 /钟/ 判断小时："分钟" 里也含"钟"。
+  const unitMinutes = match[2] === '小时' || match[2] === '钟头' || match[2] === '钟' ? 60 : 1;
+  return new Date(now.getTime() + amount * unitMinutes * 60 * 1000);
 }
 
 // 把目标时区的"墙上时间"转成真实 UTC 时间戳。
