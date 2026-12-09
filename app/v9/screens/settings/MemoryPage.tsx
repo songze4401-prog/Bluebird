@@ -163,6 +163,34 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
     setItems((previous) => previous.map((memory) => memory.id === id ? update(memory) : memory));
   }
 
+  // 画像 tab 渲染的是 /profile 派生视图，不是 items；治理动作成功后必须同步，
+  // 否则服务端已经删除/归档，页面仍保留旧行，看起来像操作没生效。
+  function removeFromProfileView(id: string, wasActive: boolean) {
+    setProfileView((previous) => {
+      if (!previous) return previous;
+      const groups = previous.groups
+        .map((group) => ({
+          ...group,
+          items: group.items.filter((memory) => memory.id !== id),
+        }))
+        .filter((group) => group.items.length > 0);
+      return {
+        ...previous,
+        groups,
+        activeCount: Math.max(0, previous.activeCount - (wasActive ? 1 : 0)),
+      };
+    });
+  }
+
+  async function refreshProfileView() {
+    if (!profileSource) return;
+    try {
+      setProfileView(await profileSource.load());
+    } catch {
+      // 刷新失败保留本地乐观更新，不打扰用户。
+    }
+  }
+
   // 注入真实数据源时先落服务端；未注入时保持冻结 mock 的本地行为。
   async function applyServerAction(
     memory: V9Memory,
@@ -184,6 +212,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
   async function resolveActionFor(memory: V9Memory, action: 'confirm') {
     if (!(await applyServerAction(memory, action))) return;
     updateMemory(memory.id, (item) => ({ ...item, status: '活跃', updatedAt: new Date().toISOString() }));
+    void refreshProfileView();
     showToast('已确认，这条记忆现在参与检索');
   }
 
@@ -197,6 +226,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
     if (action === 'confirm') {
       if (!(await applyServerAction(selected, 'confirm'))) return;
       updateMemory(selected.id, (memory) => ({ ...memory, status: '活跃', updatedAt: new Date().toISOString() }));
+      void refreshProfileView();
       setSelected(null);
       showToast('已确认，这条记忆现在参与检索');
       return;
@@ -213,8 +243,11 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
     }
     if (action === 'delete') {
       setItems((previous) => previous.filter((memory) => memory.id !== selected.id));
+      removeFromProfileView(selected.id, memoryIsEffective(selected, expired));
+      void refreshProfileView();
     } else {
       updateMemory(selected.id, (memory) => ({ ...memory, status: '已归档', updatedAt: new Date().toISOString() }));
+      void refreshProfileView();
     }
     const messages: Record<string, string> = {
       reject: '已拒绝，这条候选不会进入记忆中心',
