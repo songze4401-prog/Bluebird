@@ -27,10 +27,10 @@ flowchart LR
   subgraph EDGE["HTTP 边界 server/index.js（已实现）"]
     direction TB
     AUTH["Bearer 鉴权 · CORS 白名单<br/>限流 · 受控 JSON 错误"]
-    CORE_ROUTES["核心路由族<br/>/chat · /sessions · /history<br/>/memory · /persona · /emotion · /presence"]
+    CORE_ROUTES["核心路由族<br/>/chat · /sessions · /history<br/>/memory · /persona · /emotion · /presence · /devices"]
     SESSIONS["会话存储 sessions.js<br/>多会话 · 游标分页 · 上限"]
     MEDIA["媒体与贴纸<br/>uploads.js · sticker-repo.js"]
-    AUX["人格 / 情绪 / 在线状态<br/>persona · emotion · presence"]
+    AUX["人格 / 情绪 / 在线状态 / 设备<br/>persona · emotion · presence · devices"]
     AGENT_ROUTES["Agent API<br/>/agents/* · /agent-tasks<br/>/agent-approvals · /agent-results"]
     RET_MON_ROUTES["/retrieval/* · /monitoring/* · /agent-policy"]
     LOCK["单实例锁 .bluebird.lock<br/>single-instance.js"]
@@ -137,7 +137,7 @@ flowchart LR
     direction TB
     S_SESS[("sessions.json<br/>会话与消息（权威）")]
     S_MEM[("memory.json<br/>长期记忆")]
-    S_CONF[("persona / emotion / presence<br/>api-configs / api-keys")]
+    S_CONF[("persona / emotion / presence / devices<br/>api-configs / api-keys")]
     S_AGENT[("agents/*<br/>tasks · sessions · events<br/>approvals · routing")]
     S_IDX[("retrieval/index.json<br/>派生索引，可重建")]
     S_MON[("monitoring/*<br/>指标 / Trace / 告警")]
@@ -206,6 +206,7 @@ flowchart LR
 | Agent Runtime | `server/agents/*`、`scripts/bluebird-watchdog.js`、`scripts/bluebird-supervisor.js` | Router、Task Contract、租约/状态机、Worker、工具网关、结果投递、Watchdog/Supervisor | 四阶段已实现；checkpoint 不可续跑、多进程未启用、OS 调度未安装 |
 | 可观测性 | `server/monitoring/*`、`docs/observability.md`、`backup.js`、`scripts/bluebird-*` | 指标/Trace/健康/告警、备份、恢复演练 | 已实现；**灾备离机验证与 agent store 演练未覆盖** |
 | 数据存储 | `server/data/*`、`atomic-write.js`、`corruption.js` | JSON 权威存储、原子写、损坏隔离、上传与贴纸库 | 已实现；单写者、全文件重写 |
+| 设备中心 | `server/devices.js`、`server/routes/devices.js`、`lib/device-identity.ts`、`lib/device-heartbeat.ts`、`lib/adapters/devices.ts` | 设备登记/心跳、服务端在线状态（90s/10min TTL）、设备页本机与多设备展示 | 轮 1–2 已实现；只存展示元数据，不存 IP/硬件 ID；远程注销未实现 |
 | 外部依赖 | DeepSeek / 自定义 OpenAI 兼容 Provider、Embedding/Reranker Provider、OS 调度 | 模型与向量能力、服务托管 | Provider 接口已实现；Embedding 生产未验证；OS 调度由部署方接入 |
 
 ## 关键依赖关系
@@ -217,6 +218,7 @@ flowchart LR
 5. **持久化边界**：所有 JSON 写入经过 `atomic-write.js`，启动由单实例锁保证单写者；任务/会话/索引都不支持多进程并发写。
 6. **监督链**：Watchdog 只读任务 Store 与锁文件；仅在服务锁缺失或 pid 已死时执行离线恢复；通过 `intake-pause.json` 影响 Router 接单。
 7. **前端契约**：REST 统一走 `apiFetch`（Bearer + 超时 + AbortSignal），聊天与 Agent 结果分别使用 XHR SSE / 结果流；端点只在 `lib/api/endpoints.ts` 构造。
+8. **设备链**：设备页 / `useDeviceHeartbeat` → `lib/device-identity`（安装 UUID + expo-device）→ `POST /devices/heartbeat` → `server/devices.js`（`devices.json`）→ `GET /devices` → `lib/adapters/devices`；状态由服务端按 90 秒/10 分钟 TTL 计算，前端只做展示。
 
 ## 薄弱环节
 

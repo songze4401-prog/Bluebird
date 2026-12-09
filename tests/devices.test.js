@@ -264,6 +264,51 @@ test('HTTP：心跳 200、列表 200、非法体 400', async () => {
   }
 });
 
+test('HTTP：两台设备分别登记，列表按最后活跃排序', async () => {
+  const running = await startApp(makeApp());
+  try {
+    const postHeartbeat = (body) =>
+      fetch(`${running.base}/devices/heartbeat`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+
+    const first = await postHeartbeat({
+      deviceId: ID_1,
+      name: 'Pixel 7',
+      platform: 'android',
+      appState: 'foreground',
+    });
+    assert.equal(first.status, 200);
+
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    const second = await postHeartbeat({
+      deviceId: ID_2,
+      name: 'iPhone 15',
+      platform: 'ios',
+      appState: 'foreground',
+    });
+    assert.equal(second.status, 200);
+
+    const response = await fetch(`${running.base}/devices`);
+    assert.equal(response.status, 200);
+    const body = await response.json();
+    assert.equal(body.devices.length, 2);
+    assert.deepEqual(
+      body.devices.map((device) => device.id),
+      [ID_2, ID_1]
+    );
+    assert.equal(
+      body.devices.every((device) => device.status === 'online'),
+      true
+    );
+  } finally {
+    await running.close();
+  }
+});
+
 test('HTTP：requireAuth 拒绝时返回 401', async () => {
   const running = await startApp(
     makeApp({
