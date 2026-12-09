@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react';
 import { AppState, type AppStateStatus } from 'react-native';
 
 import { apiFetch, TIMEOUTS } from './api/client';
+import { isApiError } from './api/errors';
 import { API_PATHS } from './api/endpoints';
 import { isLive } from './adapters/live';
 import {
@@ -56,7 +57,7 @@ export function useDeviceHeartbeat(): void {
       } catch (error) {
         // 设备中心被关闭时不再反复重试；其他网络错误交给下一次心跳。
         if (
-          error &&
+          isApiError(error) &&
           (error.status === 404 ||
             error.code === 'devices_disabled')
         ) {
@@ -84,7 +85,9 @@ export function useDeviceHeartbeat(): void {
       }
     };
 
-    const initial = appStateOf(AppState.currentState);
+    // 冷启动瞬间 AppState.currentState 可能为 null，按前台处理。
+    const current = AppState.currentState as AppStateStatus | null;
+    const initial = appStateOf(current ?? 'active');
     void send(initial);
     if (initial === 'foreground') startTimer();
 
