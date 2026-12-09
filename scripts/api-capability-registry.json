@@ -109,6 +109,14 @@
           "consumers": [
             "hooks/useChatSession.ts"
           ]
+        },
+        {
+          "name": "单条语音静音状态",
+          "probe": "API_PATHS.historyVoice",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/chat.ts"
+          ]
         }
       ]
     },

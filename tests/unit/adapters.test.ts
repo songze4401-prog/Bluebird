@@ -121,6 +121,37 @@ describe('toHistoryPage', () => {
     });
     expect(page.messages[0].steps).toBeUndefined();
   });
+
+  it('把历史行里的 voice / muted 映射成语音条', () => {
+    const url = `/voice/audio/${'a'.repeat(64)}.wav`;
+    const page = toHistoryPage({
+      history: [
+        {
+          id: 'm5',
+          role: 'assistant',
+          content: '这是一条语音回复',
+          voice: { url, muted: true },
+        },
+      ],
+    });
+
+    expect(page.messages[0].voice).toEqual({ path: url, muted: true });
+  });
+
+  it('非法 voice URL 不进历史消息', () => {
+    const page = toHistoryPage({
+      history: [
+        {
+          id: 'm6',
+          role: 'assistant',
+          content: '非法语音地址',
+          voice: { url: 'https://evil.example/a.wav', muted: false },
+        },
+      ],
+    });
+
+    expect(page.messages[0].voice).toBeUndefined();
+  });
 });
 
 describe('parseResultFrame', () => {

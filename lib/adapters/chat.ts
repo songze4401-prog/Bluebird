@@ -40,7 +40,11 @@ type HistoryRow = {
   }>;
   /** Agent 工具执行摘要（历史接口会原样返回）。 */
   toolSteps?: unknown;
+  /** 语音条元数据：服务端只存自己的音频路径。 */
+  voice?: { url?: unknown; muted?: unknown };
 };
+
+const VOICE_URL_RE = /^\/voice\/audio\/[a-f0-9]{64}\.wav$/;
 
 /**
  * 表情包图片地址：走独立只读路由，并把 token 放 query。
@@ -102,11 +106,21 @@ export function toHistoryPage(payload: unknown): V9HistoryPage {
     .map((row): V9ChatMessage => {
       const images = attachmentsToImages(row.attachments);
       const steps = toAgentSteps(row.toolSteps);
+      const voice =
+        row.voice &&
+        typeof row.voice.url === 'string' &&
+        VOICE_URL_RE.test(row.voice.url)
+          ? {
+              path: row.voice.url,
+              muted: row.voice.muted === true,
+            }
+          : undefined;
       return {
         id: row.id ?? '',
         role: (row.role === 'user' ? 'user' : 'assistant') as V9ChatRole,
         text: row.content ?? '',
         time: formatChatTime(row.createdAt ?? ''),
+        ...(voice ? { voice } : {}),
         ...(images.length
           ? {
               images: images.map(image => ({
@@ -219,6 +233,12 @@ export function createChatSource(): V9ChatSource | undefined {
           name: row.name || '表情包',
           imageUrl: stickerImageUrl(row.id as string),
         }));
+    },
+    async setVoiceMuted(sessionId: string, messageId: string, muted: boolean) {
+      await apiFetch(API_PATHS.historyVoice, {
+        method: 'PATCH',
+        body: JSON.stringify({ sessionId, messageId, muted }),
+      });
     },
     async resolvePendingWrite(sessionId: string, confirmationId: string, action: 'confirm' | 'reject') {
       const path =

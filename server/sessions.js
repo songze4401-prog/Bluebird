@@ -791,6 +791,9 @@ function cloneMessage(item) {
       step && typeof step === 'object' ? { ...step } : step
     );
   }
+  if (item.voice && typeof item.voice === 'object') {
+    copy.voice = { ...item.voice };
+  }
   return copy;
 }
 
@@ -967,6 +970,17 @@ function sanitizeReceiptStatus(value) {
   return typeof value === 'string' && RECEIPT_STATUSES.has(value) ? value : undefined;
 }
 
+// 语音元数据只接受服务端自己的音频路径（/voice/audio/<sha256>.wav），
+// 防止会话文件被塞入任意 URL；muted 是单条消息的“转成文字”开关。
+const VOICE_URL_RE = /^\/voice\/audio\/[a-f0-9]{64}\.wav$/;
+
+function sanitizeVoice(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const url = typeof value.url === 'string' ? value.url.trim() : '';
+  if (!VOICE_URL_RE.test(url)) return null;
+  return { url, muted: value.muted === true };
+}
+
 function appendMessagesDetailed(sessionId, messages) {
   const current = loadStore();
   const meta = findMeta(sessionId);
@@ -979,6 +993,7 @@ function appendMessagesDetailed(sessionId, messages) {
     const attachments = sanitizeAttachments(item.attachments);
     const toolSteps = sanitizeToolSteps(item.toolSteps);
     const receiptStatus = sanitizeReceiptStatus(item.receiptStatus);
+    const voice = sanitizeVoice(item.voice);
 
     return {
       id: item.id || crypto.randomUUID(),
@@ -991,6 +1006,8 @@ function appendMessagesDetailed(sessionId, messages) {
       ...(toolSteps ? { toolSteps } : {}),
       // W1：只有新 Agent 轮次显式写入；旧消息保持无字段
       ...(receiptStatus ? { receiptStatus } : {}),
+      // 语音条：只有真正合成成功的 assistant 消息才带
+      ...(voice ? { voice } : {}),
     };
   });
 
@@ -1013,7 +1030,36 @@ function appendMessagesDetailed(sessionId, messages) {
   return { messages: stamped, trimmed };
 }
 
-// 兼容旧调用方：只返回本次追加的消息；裁剪明细由 appendMessagesDetailed 提供。
+// 更新单条 assistant 消息的语音元数据（首次挂载或切换 muted）。
+// 只允许合并到已有语音条上：没有合法 voice.url 时返回 voice_missing。
+function updateMessageVoice(sessionId, messageId, patch = {}) {
+  const current = loadStore();
+
+  if (!findMeta(sessionId)) return { ok: false, reason: 'not_found' };
+
+  const list = current.messages[sessionId] || [];
+  const index = list.findIndex(
+    item => item && item.id === messageId && item.role === 'assistant'
+  );
+  if (index < 0) return { ok: false, reason: 'not_found' };
+
+  const target = list[index];
+  const nextVoice = sanitizeVoice({ ...(target.voice || {}), ...(patch || {}) });
+  if (!nextVoice) return { ok: false, reason: 'voice_missing' };
+
+  const nextList = list.slice();
+  nextList[index] = { ...target, voice: nextVoice };
+  current.messages[sessionId] = nextList;
+
+  if (!saveStore({ dirtySessionId: sessionId })) {
+    // 落盘失败：恢复原数组，避免内存与磁盘分叉
+    current.messages[sessionId] = list;
+    return { ok: false, reason: 'store_unavailable' };
+  }
+
+  return { ok: true, voice: nextVoice };
+}
+
 function appendMessages(sessionId, messages) {
   return appendMessagesDetailed(sessionId, messages).messages;
 }
@@ -1101,6 +1147,7 @@ module.exports = {
   getMessages,
   appendMessages,
   appendMessagesDetailed,
+  updateMessageVoice,
   replaceMessages,
   getAllMessages,
   deleteSession,

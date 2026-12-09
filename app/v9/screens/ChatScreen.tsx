@@ -315,7 +315,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
           }
         : {}),
       ...(index === segments.length - 1 && reply.voice
-        ? { voice: { path: reply.voice.url } }
+        ? { voice: { path: reply.voice.url, muted: false } }
         : {}),
       // 工具步骤与服务端落盘规则一致：只挂在本轮最后一条 assistant 消息上。
       ...(index === segments.length - 1 && reply.toolSteps?.length
@@ -1113,6 +1113,17 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
             setOverlay(null);
             setSelectedMessageId(null);
             showToast(willMute ? '已转成文字' : '已转回语音');
+            if (chatSource?.setVoiceMuted) {
+              void chatSource
+                .setVoiceMuted(sessionIdRef.current, selectedMessage.id, willMute)
+                .catch(() => {
+                  // 落盘失败：恢复原来的显示状态，避免下次重载又跳回去。
+                  setMessages((previous) => previous.map((item) => item.id === selectedMessage.id && item.voice
+                    ? { ...item, voice: { ...item.voice, muted: !willMute } }
+                    : item));
+                  showToast('语音状态保存失败');
+                });
+            }
           }}
         />
       )}
