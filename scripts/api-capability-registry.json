@@ -43,6 +43,11 @@
       "mountExpr": "app.use(createMemoryRouter"
     },
     {
+      "file": "server/routes/devices.js",
+      "mount": "",
+      "mountExpr": "app.use(createDevicesRouter"
+    },
+    {
       "file": "server/routes/workspace-files.js",
       "mount": "/workspace",
       "mountExpr": "app.use('/workspace', createWorkspaceFilesRouter"
@@ -217,6 +222,20 @@
           "ui": false,
           "consumers": [],
           "note": "Memory Center 画像页的确认/否认/纠正；feedbackId 幂等，结果写审计。 v7 界面移除后暂无前端消费者。"
+        }
+      ]
+    },
+    {
+      "id": "devices",
+      "title": "设备中心",
+      "prefix": "/devices",
+      "capabilities": [
+        {
+          "name": "设备心跳 / 列表",
+          "probe": "API_PATHS.devices",
+          "ui": false,
+          "consumers": [],
+          "note": "轮 1 只提供 API；轮 2 接入设备页后改为 ui:true 并登记 lib/adapters/devices.ts。"
         }
       ]
     },

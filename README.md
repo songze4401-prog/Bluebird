@@ -51,7 +51,7 @@ npx expo start             # Metro :8081
 ## Quality gates
 
 ```bash
-npm test                    # backend: auto-discovers tests/*.test.js (173 files / 3115 checks)
+npm test                    # backend: auto-discovers tests/*.test.js (174 files / 3127 checks)
 npm run test:unit -- --ci   # frontend: 38 suites / 536 cases
 npx tsc --noEmit            # TypeScript
 npm run lint                # Expo ESLint
