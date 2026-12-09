@@ -44,7 +44,7 @@ const CUSTOM_PROMPT_MAX_CHARS = 4000;
 
 // 后端系统提示词上限：内置默认约 1.6k 字，8000 字给用户留出充分改写空间，
 // 同时避免整套提示词挤占上下文预算。
-const SYSTEM_PROMPT_MAX_CHARS = 8000;
+const SYSTEM_PROMPT_MAX_CHARS = 12000;
 
 function clampInt(value, fallback) {
   const n = typeof value === 'number' ? value : Number(value);
