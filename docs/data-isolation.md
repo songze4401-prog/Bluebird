@@ -72,5 +72,6 @@ npm run check:data
 
 - `server/data-dir.js` —— 唯一解析入口
 - `server/single-instance.js` —— 启动锁，使用同一入口
+- `server/devices.js` —— 设备中心 `devices.json`，与 sessions/memory 共用同一数据目录；损坏时降级空列表并拒绝写入
 - `scripts/check-data-isolation.js` —— 只读诊断
 - `tests/data-dir.test.js` —— 纯函数测试 + 防回退扫描

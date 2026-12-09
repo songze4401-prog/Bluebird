@@ -311,3 +311,6 @@ testID 兼容：
 | 轮 0 | 本文档 | 立项 + 决策批准 | **完成（2026-12-09，D3–D7 已批准）** | 本文件 §0 / §8 |
 | 轮 1 | `feat/device-center-r1` | 后端 `devices` 存储 + `POST /devices/heartbeat`、`GET /devices` + 状态计算 + 损坏隔离/上限/开关 | **完成（本地全门禁绿）** | `tests/devices.test.js` 12 例；backend 3127/3127、nodeSuite 259/259、runner 2868/2868、frontend 536/536；api-capabilities / scc-baseline 全绿 |
 | 轮 2 | `feat/device-center-r2`（stacked on 轮 1） | 前端设备身份（UUID + AsyncStorage）、`expo-device` 信息、30 秒心跳、`V9DeviceSource`、设备页真实列表/在线状态/本机降级 | **完成（本地全门禁绿）** | `tests/unit/ui-v9-rebuild-devices.test.tsx` 5 例；frontend 541/541、suites 39/39；verify:v9 通过；全量门禁通过 |
+| 轮 3 | `feat/device-center-r3`（stacked on 轮 2） | 双设备 HTTP 联调、架构/数据目录文档、基线与全量门禁收尾 | **完成（本地全门禁绿）** | `tests/devices.test.js` 13 例（含双设备 HTTP）；backend 3128/3128、nodeSuite 260/260、runner 2868/2868、frontend 541/541；临时后端联调：2 台在线，iPhone 转后台后列表为 `Pixel:online, iPhone:background` |
+
+轮 3 联调使用临时 `BLUEBIRD_DATA_DIR` + `PORT=3011` 启动真实 `server/index.js`，验证了 Bearer 鉴权、JSON body、心跳 upsert、列表排序与后台状态；未触碰 `server/data`。临时进程与目录已清理。
