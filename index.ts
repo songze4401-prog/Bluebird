@@ -10,6 +10,7 @@ import { WorkspaceFilesScreen } from './app/v9/screens/WorkspaceFilesScreen';
 import { SettingsScreen } from './app/v9/screens/settings/SettingsScreen';
 import type { V9MainPageId } from './app/v9/navigation';
 import { createLiveSources, type LiveSources } from './lib/adapters';
+import { useDeviceHeartbeat } from './lib/device-heartbeat';
 
 // v9 为默认 UI。SafeAreaProvider 必须位于最外层：
 // 原生端是官方推荐做法，web 端则是必需 —— 缺少它时 SafeAreaView 会抛
@@ -42,6 +43,7 @@ function renderPage(id: V9MainPageId, sources: LiveSources) {
       modelSource: sources.modelSource,
       profileSource: sources.profileSource,
       voiceSource: sources.voiceSource,
+      deviceSource: sources.deviceSource,
     });
   }
   return null;
@@ -50,6 +52,8 @@ function renderPage(id: V9MainPageId, sources: LiveSources) {
 function Root() {
   // 装配一次，避免每次渲染重建数据源导致 MemoryPage 反复拉取。
   const sources = useMemo(createLiveSources, []);
+  // 设备心跳独立于页面：前台 30 秒一次，后台立即停止；失败静默。
+  useDeviceHeartbeat();
   return React.createElement(
     V9ErrorBoundary,
     null,

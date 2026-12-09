@@ -338,3 +338,30 @@ export interface V9ApprovalSource {
   listPending(): Promise<V9ApprovalView[]>;
   decide(id: string, action: 'approve' | 'reject'): Promise<void>;
 }
+
+export type V9DeviceStatus = 'online' | 'background' | 'offline';
+
+/** 设备中心展示视图；状态由服务端按心跳计算，前端只做展示。 */
+export interface V9DeviceView {
+  id: string;
+  name: string;
+  model: string;
+  system: string;
+  appVersion: string;
+  status: V9DeviceStatus;
+  statusLabel: string;
+  lastSeenAt: string | null;
+  lastSeenLabel: string;
+  isCurrent: boolean;
+  /** 设备服务不可用/未启用时的本机降级提示。 */
+  notice?: string;
+}
+
+/**
+ * 设备页数据源。list 负责拉取设备列表；后端不可用时由 adapter 返回本机降级项。
+ * local 用于列表失败时单独取本机信息。
+ */
+export interface V9DeviceSource {
+  list(): Promise<V9DeviceView[]>;
+  local?(): Promise<V9DeviceView>;
+}

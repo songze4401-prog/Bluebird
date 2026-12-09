@@ -233,9 +233,11 @@
         {
           "name": "设备心跳 / 列表",
           "probe": "API_PATHS.devices",
-          "ui": false,
-          "consumers": [],
-          "note": "轮 1 只提供 API；轮 2 接入设备页后改为 ui:true 并登记 lib/adapters/devices.ts。"
+          "ui": true,
+          "consumers": [
+            "lib/adapters/devices.ts"
+          ],
+          "note": "设置 > 设备：lib/adapters/devices.ts 拉取列表；心跳由 lib/device-heartbeat.ts 调用。"
         }
       ]
     },

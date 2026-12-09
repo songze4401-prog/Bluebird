@@ -4,7 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { ConnectionDetailPage, ConnectionsPage } from './ConnectionPages';
 import { MemoryPage } from './MemoryPage';
 import { VoicePage } from './VoicePage';
-import type { V9MemorySource, V9ModelSource, V9ProfileSource, V9VoiceSource } from '../../backend/types';
+import type { V9DeviceSource, V9MemorySource, V9ModelSource, V9ProfileSource, V9VoiceSource } from '../../backend/types';
 import { SystemPage } from './MemorySystemPages';
 import { CustomModelPage, ModelPage } from './ModelPages';
 import {
@@ -25,7 +25,7 @@ import { useV9 } from '../../V9Provider';
 
 type Section = V9SettingsSection | 'main';
 
-export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource }) {
+export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource }) {
   const {
     colors,
     themePreference,
@@ -88,7 +88,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
   if (section === 'skills') return <SkillsPage onBack={back} />;
   if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} />;
   if (section === 'profile') return <ProfilePage onBack={back} onOpenAvatar={() => openSection('avatar')} onSaved={() => setSection('main')} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;
-  if (section === 'devices') return <DevicesPage onBack={back} />;
+  if (section === 'devices') return <DevicesPage onBack={back} deviceSource={deviceSource} />;
   if (section === 'wallpaper') return <WallpaperPage onBack={back} />;
   if (section === 'avatar') return <AvatarPage onBack={back} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;
   if (section === 'account') return <AccountPage onBack={back} />;

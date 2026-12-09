@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
@@ -7,6 +7,7 @@ import { V9Icon, type V9IconName } from '../../assets/icons';
 import { V9Wallpaper } from '../../components/primitives/Wallpaper';
 import { SettingsCard, SettingsPage, SettingsRow, SettingsToggle } from '../../components/settings/SettingsPrimitives';
 import type { V9FontSize, V9WallpaperId } from '../../theme';
+import type { V9DeviceSource, V9DeviceView } from '../../backend/types';
 import { useV9 } from '../../V9Provider';
 
 export function SkillsPage({ onBack }: { onBack: () => void }) {
@@ -110,18 +111,112 @@ export function ProfilePage({
   );
 }
 
-export function DevicesPage({ onBack }: { onBack: () => void }) {
+const MOCK_DEVICES: V9DeviceView[] = [
+  {
+    id: 'mock-device',
+    name: 'SK-20260226TTFJ',
+    model: '',
+    system: '',
+    appVersion: '',
+    status: 'online',
+    statusLabel: '在线',
+    lastSeenAt: null,
+    lastSeenLabel: '',
+    isCurrent: true,
+  },
+];
+
+function deviceStatusColor(status: V9DeviceView['status']) {
+  if (status === 'background') return '#b7791f';
+  if (status === 'offline') return '#8a8f8a';
+  return '#2f7d50';
+}
+
+export function DevicesPage({ onBack, deviceSource }: { onBack: () => void; deviceSource?: V9DeviceSource }) {
   const { colors } = useV9();
   const [menuOpen, setMenuOpen] = useState(false);
+  const [devices, setDevices] = useState<V9DeviceView[]>(deviceSource ? [] : MOCK_DEVICES);
+  const [loading, setLoading] = useState(Boolean(deviceSource));
+
+  // 注入真实数据源时异步加载；失败时显示本机降级项，未注入时保持冻结 mock。
+  useEffect(() => {
+    if (!deviceSource) return;
+
+    let cancelled = false;
+
+    deviceSource.list()
+      .then((list) => {
+        if (cancelled) return;
+        setDevices(list.length ? list : MOCK_DEVICES);
+      })
+      .catch(async () => {
+        try {
+          const local = deviceSource.local ? await deviceSource.local() : null;
+          if (!cancelled) {
+            setDevices(local ? [{ ...local, notice: '设备服务暂不可用' }] : MOCK_DEVICES);
+          }
+        } catch {
+          if (!cancelled) setDevices(MOCK_DEVICES);
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [deviceSource]);
+
   return (
     <SettingsPage testID="settings:devices:screen" title="设备" onBack={onBack}>
       <SettingsCard testID="settings:devices:card" style={styles.deviceCard}>
-        <View testID="settings:devices:row" style={styles.deviceRow}>
-          <View style={[styles.deviceIcon, { backgroundColor: colors.soft }]}><V9Icon name="desktop" size={20} color={colors.ink} /></View>
-          <View style={styles.deviceMain}><Text style={[styles.deviceName, { color: colors.ink }]}>SK-20260226TTFJ</Text><View style={styles.deviceStateRow}><View style={styles.deviceDot} /><Text style={[styles.deviceState, { color: colors.ink }]}>在线</Text></View></View>
-          <Pressable testID="settings:devices:menu" accessibilityRole="button" accessibilityLabel="设备更多操作" onPress={() => setMenuOpen((open) => !open)} style={[styles.more, { backgroundColor: colors.surface, borderColor: colors.line }]}><V9Icon name="menu-lines" size={20} color={colors.ink} /></Pressable>
-          {menuOpen && <Pressable testID="settings:devices:logout" accessibilityRole="button" onPress={() => setMenuOpen(false)} style={styles.popover}><View style={styles.deviceWarn}><Text style={styles.deviceWarnText}>!</Text></View><Text style={styles.deleteText}>退出设备</Text></Pressable>}
-        </View>
+        {devices.map((device, index) => {
+          const meta = [
+            device.model,
+            device.system,
+            device.appVersion ? `v${device.appVersion}` : '',
+          ].filter(Boolean).join(' · ');
+
+          return (
+            <View
+              key={device.id}
+              testID={device.isCurrent ? 'settings:devices:row' : `settings:devices:row:${device.id}`}
+              style={[styles.deviceRow, index > 0 && { borderTopWidth: 1, borderTopColor: colors.line }]}
+            >
+              <View style={[styles.deviceIcon, { backgroundColor: colors.soft }]}>
+                <V9Icon name="desktop" size={20} color={colors.ink} />
+              </View>
+              <View style={styles.deviceMain}>
+                <View style={styles.deviceNameRow}>
+                  <Text style={[styles.deviceName, { color: colors.ink }]} numberOfLines={1}>{device.name}</Text>
+                  {device.isCurrent && <Text style={[styles.currentBadge, { color: colors.ink, backgroundColor: colors.soft }]}>本机</Text>}
+                </View>
+                {!!meta && <Text style={[styles.deviceMeta, { color: colors.ink }]} numberOfLines={1}>{meta}</Text>}
+                <View style={styles.deviceStateRow}>
+                  <View style={[styles.deviceDot, { backgroundColor: deviceStatusColor(device.status) }]} />
+                  <Text testID={`settings:devices:status:${device.id}`} style={[styles.deviceState, { color: colors.ink }]}>
+                    {device.statusLabel}{device.lastSeenLabel ? ` · ${device.lastSeenLabel}` : ''}
+                  </Text>
+                </View>
+                {device.notice ? <Text style={styles.deviceNotice}>{device.notice}</Text> : null}
+              </View>
+              {device.isCurrent && (
+                <Pressable testID="settings:devices:menu" accessibilityRole="button" accessibilityLabel="设备更多操作" onPress={() => setMenuOpen((open) => !open)} style={[styles.more, { backgroundColor: colors.surface, borderColor: colors.line }]}>
+                  <V9Icon name="menu-lines" size={20} color={colors.ink} />
+                </Pressable>
+              )}
+              {device.isCurrent && menuOpen && (
+                <Pressable testID="settings:devices:logout" accessibilityRole="button" onPress={() => setMenuOpen(false)} style={styles.popover}>
+                  <View style={styles.deviceWarn}><Text style={styles.deviceWarnText}>!</Text></View>
+                  <Text style={styles.deleteText}>退出设备（暂未启用）</Text>
+                </Pressable>
+              )}
+            </View>
+          );
+        })}
+        {loading && <Text style={[styles.deviceMeta, styles.deviceLoading, { color: colors.ink }]}>检查中…</Text>}
+        {!loading && devices.length === 0 && <Text style={[styles.deviceMeta, styles.deviceLoading, { color: colors.ink }]}>暂无设备</Text>}
       </SettingsCard>
     </SettingsPage>
   );
@@ -296,7 +391,12 @@ const styles = StyleSheet.create({
   deviceRow: { minHeight: 72, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12 },
   deviceIcon: { width: 34, height: 34, alignItems: 'center', justifyContent: 'center', borderRadius: 11 },
   deviceMain: { flex: 1, gap: 5 },
-  deviceName: { fontSize: 14, fontWeight: '700' },
+  deviceNameRow: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  deviceName: { flexShrink: 1, fontSize: 14, fontWeight: '700' },
+  currentBadge: { overflow: 'hidden', borderRadius: 999, paddingHorizontal: 6, paddingVertical: 2, fontSize: 9, fontWeight: '700' },
+  deviceMeta: { fontSize: 10 },
+  deviceNotice: { fontSize: 9, color: '#b7791f' },
+  deviceLoading: { paddingHorizontal: 12, paddingBottom: 12 },
   deviceStateRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
   deviceState: { fontSize: 10 },
   deviceDot: { width: 7, height: 7, borderRadius: 3.5, backgroundColor: '#2f7d50' },
