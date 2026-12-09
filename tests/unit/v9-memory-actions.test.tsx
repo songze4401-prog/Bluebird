@@ -2,10 +2,10 @@
 
 import React from 'react';
 import { Animated } from 'react-native';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 
 import type { V9Memory, V9MemoryStatus } from '../../app/v9/data/settings-mock';
-import type { V9MemorySource } from '../../app/v9/backend/types';
+import type { V9MemorySource, V9ProfileSource } from '../../app/v9/backend/types';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { MemoryPage } from '../../app/v9/screens/settings/MemoryPage';
 import { V9Provider } from '../../app/v9/V9Provider';
@@ -142,5 +142,45 @@ describe('v9 记忆治理动作', () => {
 
     await waitFor(() => expect(source.archive).toHaveBeenCalledWith('mem-live-1'));
     expect(utils.getByText('已归档，不再参与记忆检索')).toBeTruthy();
+  });
+
+  it('画像页行内删除后立即从画像视图移除', async () => {
+    const source = makeSource();
+    const profileSource: V9ProfileSource = {
+      load: jest
+        .fn()
+        .mockResolvedValueOnce({
+          activeCount: 1,
+          digest: '',
+          groups: [{ type: '偏好', items: [ITEMS[0]] }],
+          feedback: [],
+        })
+        .mockResolvedValue({
+          activeCount: 0,
+          digest: '',
+          groups: [],
+          feedback: [],
+        }),
+    };
+    const utils = await render(
+      <V9Provider>
+        <MemoryPage onBack={jest.fn()} memorySource={source} profileSource={profileSource} />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    await fireEvent.press(utils.getByTestId('settings:memory:tabs:profile'));
+    await waitFor(() =>
+      expect(utils.getByTestId('settings:memory:profile-row:mem-live-1')).toBeTruthy()
+    );
+
+    const row = utils.getByTestId('settings:memory:profile-row:mem-live-1');
+    await fireEvent.press(within(row).getByText('删除'));
+    await fireEvent.press(utils.getByTestId('settings:memory:confirm-yes'));
+
+    await waitFor(() => expect(source.remove).toHaveBeenCalledWith('mem-live-1'));
+    await waitFor(() =>
+      expect(utils.queryByTestId('settings:memory:profile-row:mem-live-1')).toBeNull()
+    );
   });
 });
