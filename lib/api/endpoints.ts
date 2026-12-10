@@ -114,6 +114,14 @@ export const API_PATHS = {
   chat: '/chat',
   chatStream: '/chat/stream',
 
+  // 微信 ClawBot 通道
+  wechatStatus: '/wechat/status',
+  wechatLoginQr: '/wechat/login/qr',
+  wechatLoginQrStatus: (qrcode: string, verifyCode?: string) =>
+    `/wechat/login/qr/status?qrcode=${encodeURIComponent(qrcode)}` +
+    (verifyCode ? `&verifyCode=${encodeURIComponent(verifyCode)}` : ''),
+  wechatDisconnect: '/wechat/disconnect',
+
   // 视频画面分析（裸流上传后按任务轮询）
   videoJobs: '/video/jobs',
   videoJob: (id: string) => `/video/jobs/${encodeURIComponent(id)}`,

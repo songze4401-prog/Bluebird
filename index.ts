@@ -45,6 +45,7 @@ function renderPage(id: V9MainPageId, sources: LiveSources) {
       profileSource: sources.profileSource,
       voiceSource: sources.voiceSource,
       deviceSource: sources.deviceSource,
+      wechatSource: sources.wechatSource,
     });
   }
   return null;

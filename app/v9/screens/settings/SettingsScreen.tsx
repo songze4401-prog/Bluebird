@@ -1,10 +1,11 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ConnectionDetailPage, ConnectionsPage } from './ConnectionPages';
 import { MemoryPage } from './MemoryPage';
 import { VoicePage } from './VoicePage';
-import type { V9DeviceSource, V9MemorySource, V9ModelSource, V9ProfileSource, V9VoiceSource } from '../../backend/types';
+import { WechatClawBotPage } from './WechatPage';
+import type { V9DeviceSource, V9MemorySource, V9ModelSource, V9ProfileSource, V9VoiceSource, V9WechatSource, V9WechatStatus } from '../../backend/types';
 import { SystemPage } from './MemorySystemPages';
 import { CustomModelPage, ModelPage } from './ModelPages';
 import {
@@ -25,7 +26,7 @@ import { useV9 } from '../../V9Provider';
 
 type Section = V9SettingsSection | 'main';
 
-export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource }) {
+export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource, wechatSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource; wechatSource?: V9WechatSource }) {
   const {
     colors,
     themePreference,
@@ -44,6 +45,50 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
   const [notify, setNotify] = useState(true);
   const [connections, setConnections] = useState<V9Connection[]>(V9_CONNECTIONS);
   const [connectionId, setConnectionId] = useState<V9ConnectionId | null>(null);
+
+  const handleWechatStatus = useCallback((next: V9WechatStatus) => {
+    setConnections(previous =>
+      previous.map(connection =>
+        connection.id === 'wechat'
+          ? {
+              ...connection,
+              connected: next.connected,
+              account: next.connected ? next.account?.botId || '已连接' : '未连接',
+            }
+          : connection
+      )
+    );
+  }, []);
+
+  // 微信连接状态以服务端为准：进入设置页时同步一次，避免列表一直显示“未连接”。
+  useEffect(() => {
+    if (!wechatSource) return;
+    let alive = true;
+    wechatSource
+      .status()
+      .then(next => {
+        if (!alive) return;
+        setConnections(previous =>
+          previous.map(connection =>
+            connection.id === 'wechat'
+              ? {
+                  ...connection,
+                  connected: next.connected,
+                  account: next.connected
+                    ? next.account?.botId || '已连接'
+                    : '未连接',
+                }
+              : connection
+          )
+        );
+      })
+      .catch(() => {
+        // 状态读取失败时保持默认“未连接”，不阻塞设置页其他入口。
+      });
+    return () => {
+      alive = false;
+    };
+  }, [wechatSource]);
 
   function openSection(next: Section) {
     setConnectionId(null);
@@ -68,11 +113,26 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
   }
 
   function toggleConnection(id: V9ConnectionId) {
+    // 微信不能靠本地开关假装连接，统一进入真实连接页。
+    if (id === 'wechat') {
+      setConnectionId('wechat');
+      return;
+    }
     const current = connections.find((connection) => connection.id === id);
     if (!current) return;
     const nextConnected = !current.connected;
     setConnections((previous) => previous.map((connection) => connection.id === id ? { ...connection, connected: nextConnected } : connection));
     showToast(`${current.name} ${nextConnected ? '已连接' : '已断开'}`);
+  }
+
+  if (connectionId === 'wechat') {
+    return (
+      <WechatClawBotPage
+        onBack={back}
+        wechatSource={wechatSource}
+        onStatusChange={handleWechatStatus}
+      />
+    );
   }
 
   if (connectionId) {
