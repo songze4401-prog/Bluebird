@@ -8,6 +8,8 @@
  * 安全边界：只允许查询 parentSessionId === 当前会话的任务，跨会话一律按
  * task_not_found 处理，不回显任务内容。
  */
+const { progressText, isTerminalStatus, truncate } = require('./call-prompt');
+
 function validate(args) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
     return { ok: false, error: '参数必须是 JSON 对象' };
@@ -54,6 +56,7 @@ const definition = Object.freeze({
     if (!task || task.parentSessionId !== sessionId) {
       return { ok: false, code: 'task_not_found', error: '任务不存在或不属于当前会话' };
     }
+    const terminal = isTerminalStatus(task.status);
     return {
       ok: true,
       taskId: task.taskId,
@@ -62,6 +65,12 @@ const definition = Object.freeze({
       status: task.status,
       errorCode: task.errorCode || null,
       updatedAt: task.updatedAt || null,
+      goal: truncate(task.goal, 80),
+      createdAt: task.createdAt || null,
+      progressText: progressText(task),
+      resultSummary: terminal
+        ? truncate(task.result && task.result.summary ? task.result.summary : '', 200)
+        : null,
       summary: `任务 ${task.taskId} 当前状态：${task.status}`,
     };
   },

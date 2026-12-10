@@ -1,0 +1,54 @@
+/// <reference types="jest" />
+
+import React from 'react';
+import { fireEvent, render } from '@testing-library/react-native';
+
+import type { V9CallSource } from '../../app/v9/backend/types';
+import { CallOverlay } from '../../app/v9/components/call/CallOverlay';
+import { V9Provider } from '../../app/v9/V9Provider';
+
+jest.mock('react-native-safe-area-context', () =>
+  jest.requireActual('react-native-safe-area-context/jest/mock').default
+);
+
+function source(): V9CallSource {
+  return {
+    transcribe: jest.fn().mockResolvedValue({ text: '帮我查天气', durationMs: 1000 }),
+    turn: jest.fn().mockResolvedValue({
+      ok: true,
+      callId: 'c1',
+      reply: '好，我去查。',
+      replies: [{ id: 'm1', text: '好，我去查。' }],
+      voice: null,
+      toolSteps: null,
+      tasks: [],
+      model: 'Qwen',
+      providerId: 'p',
+      sessionId: 's1',
+    }),
+  };
+}
+
+test('通话弹层渲染初始状态并显示挂断', async () => {
+  const onClose = jest.fn();
+  const view = await render(
+    <V9Provider>
+      <CallOverlay callSource={source()} sessionId="s1" onClose={onClose} />
+    </V9Provider>
+  );
+  expect(view.getByTestId('call:overlay')).toBeTruthy();
+  expect(view.getByText('准备好了就说')).toBeTruthy();
+  expect(view.getByText('音频只用于本次识别，不保存；挂断不会取消已派任务。')).toBeTruthy();
+
+  fireEvent.press(view.getByTestId('call:hangup'));
+  expect(onClose).toHaveBeenCalled();
+});
+
+test('未连接后端时给出明确提示，不展示可录音按钮状态', async () => {
+  const view = await render(
+    <V9Provider>
+      <CallOverlay sessionId="s1" onClose={() => {}} />
+    </V9Provider>
+  );
+  expect(view.getByText('通话服务未连接：配置 EXPO_PUBLIC_API_URL 后可用。')).toBeTruthy();
+});

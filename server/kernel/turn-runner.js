@@ -267,8 +267,29 @@ function receiptStatusFor(agentOn, toolSteps) {
  * @param {{ path: 'chat'|'stream' }} options
  * @returns {{ ctx, path, agentGate, agentOn, agentSwitchOn, agentToolsSupported }}
  */
+/**
+ * 回合运行参数：普通聊天保持原值；通话用更短回复、更低温度、更短超时。
+ * 抽成纯函数，便于测试固定「path!=='call' 不受影响」。
+ */
+function resolveTurnSettings(path) {
+  if (path === 'call') {
+    return { isCall: true, switchOn: true, temperature: 0.4, maxTokens: 400, timeout: 20000 };
+  }
+  return {
+    isCall: false,
+    switchOn: agentToolsEnabled(),
+    temperature: 0.8,
+    maxTokens: 8192,
+    timeout: 90000,
+  };
+}
+
 function prepareTurn(ctx, { path }) {
   const isStream = path === 'stream';
+  // 通话回合（path='call'）不读全局开关：通话端点自身已做鉴权与配额，
+  // 且它的工具白名单是独立收紧的。普通 /chat、/chat/stream 行为不变。
+  const settings = resolveTurnSettings(path);
+  const isCall = settings.isCall;
 
   monitoring.recordModelRoute({
     requested: ctx.modelRoute.requested,
@@ -293,7 +314,7 @@ function prepareTurn(ctx, { path }) {
   // 2026-11-23：V4.1 Flash 实测同时支持视觉与工具，带图不再关闭工具。
   // 任一不满足都走下方原路径，行为与改造前逐字节一致。
   noteSwitchObservation();
-  const agentSwitchOn = agentToolsEnabled();
+  const agentSwitchOn = settings.switchOn;
   const agentToolsSupported = supportsTools(ctx.providerId, ctx.modelId);
   const agentGate = evaluateAgentGate({
     switchOn: agentSwitchOn,
@@ -343,7 +364,7 @@ function prepareTurn(ctx, { path }) {
     );
   }
 
-  return { ctx, path, agentGate, agentOn, agentSwitchOn, agentToolsSupported };
+  return { ctx, path, agentGate, agentOn, agentSwitchOn, agentToolsSupported, settings };
 }
 
 /**
@@ -358,6 +379,8 @@ function prepareTurn(ctx, { path }) {
  */
 async function executeTurn(turn, hooks = {}) {
   const { ctx, agentOn, path } = turn;
+  // executeTurn 由 /chat、/chat/stream、/call 共用：设置随 turn 带过来，避免再次读环境。
+  const settings = turn.settings || resolveTurnSettings(path);
   const isClientGone = typeof hooks.isClientGone === 'function' ? hooks.isClientGone : () => false;
   const abortSignal = hooks.abortSignal;
   const onDelta = typeof hooks.onDelta === 'function' ? hooks.onDelta : null;
@@ -384,13 +407,15 @@ async function executeTurn(turn, hooks = {}) {
       userText: ctx.userText,
       userMessageId: ctx.userMessageId,
       getTask: getAgentTask,
-      temperature: 0.8,
-      maxTokens: 8192,
-      timeout: 90000,
+      // 通话：更低的随机性、更短回复、更短超时；普通聊天保持原参数。
+      temperature: settings.temperature,
+      maxTokens: settings.maxTokens,
+      timeout: settings.timeout,
       isClientGone,
       abortSignal,
       messages: ctx.requestMessages,
       policy: ctx.agentPolicy,
+      ...(path === 'call' && hooks.callTools ? { callTools: hooks.callTools } : {}),
       forcedToolNames: ctx.ledgerForcedTools || [],
       onRequest: requestMeta => recordSentForContext(ctx, requestMeta),
     };
@@ -576,6 +601,7 @@ function sanitizeReply(ctx, rawReply, toolSteps) {
 }
 
 module.exports = {
+  resolveTurnSettings,
   prepareTurn,
   executeTurn,
   sanitizeReply,

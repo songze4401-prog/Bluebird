@@ -79,7 +79,9 @@ export async function apiFetch(
 
   headers.set('Authorization', `Bearer ${API_TOKEN}`);
 
-  if (rest.body !== undefined && !headers.has('Content-Type')) {
+  const isFormData =
+    typeof FormData !== 'undefined' && rest.body instanceof FormData;
+  if (rest.body !== undefined && !isFormData && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
 

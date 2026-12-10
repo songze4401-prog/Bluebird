@@ -20,6 +20,10 @@ export const API_PATHS = {
   historyRecall: '/history/recall',
   historyVoice: '/history/voice',
 
+  // 通话（P1）
+  callAsr: '/call/asr',
+  callTurn: '/call/turn',
+
   // 情绪 / 人格
   emotion: '/emotion',
   persona: '/persona',

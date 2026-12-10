@@ -26,6 +26,7 @@ function renderPage(id: V9MainPageId, sources: LiveSources) {
       historySource: sources.historySource,
       chatSource: sources.chatSource,
       voiceSource: sources.voiceSource,
+      callSource: sources.callSource,
     });
   }
   if (id === 'tasks') {

@@ -8,10 +8,12 @@ import { useV9 } from '../../V9Provider';
 export function ChatIdentity({
   onHistory,
   onNewChat,
+  onCall,
   onProfile,
 }: {
   onHistory: () => void;
   onNewChat: () => void;
+  onCall: () => void;
   onProfile: () => void;
 }) {
   const { colors, avatarUri } = useV9();
@@ -30,6 +32,15 @@ export function ChatIdentity({
         </Pressable>
         <View testID="chat:header-divider" style={styles.divider} />
         <View style={styles.grow} />
+        <Pressable
+          testID="chat:call-button"
+          accessibilityRole="button"
+          accessibilityLabel="打电话"
+          onPress={onCall}
+          style={styles.action}
+        >
+          <V9Icon name="phone" size={22} strokeWidth={1.9} color={colors.ink} />
+        </Pressable>
         <Pressable
           testID="chat:new-chat-button"
           accessibilityRole="button"
@@ -78,7 +89,7 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 22,
     top: 0,
-    width: 152,
+    width: 196,
     height: V9_SIZES.navHeight,
     flexDirection: 'row',
     alignItems: 'center',

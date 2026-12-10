@@ -38,6 +38,8 @@ const memoryRememberTool = require('./tool-memory-remember');
 const knowledgeSearchTool = require('./tool-knowledge-search');
 const delegateToBotTool = require('./tool-dispatch-bot');
 const taskStatusTool = require('./tool-task-status');
+const cancelBotTaskTool = require('./tool-cancel-bot-task');
+const decideBotApprovalTool = require('./tool-decide-bot-approval');
 const { truncateText } = require('./text-utils');
 const { buildPolicyInstruction } = require('./agent-policy');
 const { parseTextualToolCalls, stripToolProtocolText } = require('./textual-tool-calls');
@@ -141,6 +143,7 @@ function registerTool(definition) {
     risk,
     failOpenEligible,
     pendingConfirmation,
+    callOnly,
   } = definition;
 
   if (!TOOL_NAME_RE.test(name || '')) {
@@ -186,6 +189,7 @@ function registerTool(definition) {
     ...definition,
     risk: resolvedRisk,
     failOpenEligible: failOpenEligible === true,
+    callOnly: callOnly === true,
   });
 }
 
@@ -203,8 +207,15 @@ function policyAllowsTool(policy, name) {
 // 转成 OpenAI Chat Completions 的 tools 入参格式。
 // 传入策略时只暴露服务端已注册且被策略允许的工具；不能靠策略注册新工具。
 function listToolSpecs(policy = null) {
+  const explicitlyAllowed = policy && policy.tools ? policy.tools.allowedTools : null;
   return [...tools.values()]
     .filter(def => policyAllowsTool(policy, def.name))
+    // 通话专用工具只在策略显式列出时暴露；普通聊天 allowedTools=null 时不出现。
+    .filter(
+      def =>
+        !def.callOnly ||
+        (Array.isArray(explicitlyAllowed) && explicitlyAllowed.includes(def.name))
+    )
     .map(def => ({
       type: 'function',
       function: {
@@ -215,8 +226,10 @@ function listToolSpecs(policy = null) {
     }));
 }
 
-function listToolMetadata() {
-  return [...tools.values()].map(def => ({
+function listToolMetadata({ includeCallOnly = false } = {}) {
+  return [...tools.values()]
+    .filter(def => includeCallOnly || !def.callOnly)
+    .map(def => ({
     name: def.name,
     description: def.description,
     readOnly: def.readOnly === true,
@@ -231,6 +244,8 @@ registerTool(memoryRememberTool.definition);
 registerTool(knowledgeSearchTool.definition);
 registerTool(delegateToBotTool.definition);
 registerTool(taskStatusTool.definition);
+registerTool(cancelBotTaskTool.definition);
+registerTool(decideBotApprovalTool.definition);
 // 轮 W：web 工具（DeepSeek Tools API，与对话 provider 共用同一把钥匙）。
 // 钥匙未配置则不注册——模型不声明也不派发（DSH readiness 口径）。
 const webTools = require('./tool-web');
@@ -529,6 +544,20 @@ async function executeToolCall(name, rawArgs, context) {
       executed: false,
     });
     return { ok: false, code: 'unknown_tool', error: `未注册的工具：${name}` };
+  }
+
+  // 通话专用工具的二次防线：即使模型凭空说出名字，非通话策略也不执行。
+  if (def.callOnly) {
+    const allowed = policy && policy.tools ? policy.tools.allowedTools : null;
+    if (!Array.isArray(allowed) || !allowed.includes(def.name)) {
+      monitor.complete({
+        ok: false,
+        code: 'tool_not_allowed',
+        durationMs: 0,
+        executed: false,
+      });
+      return { ok: false, code: 'tool_not_allowed', error: `当前策略不允许工具：${def.name}` };
+    }
   }
 
   // Worker 工具权限网关：任务声明的工具集合由 Worker Runtime 注入，
@@ -1044,6 +1073,8 @@ async function runAgentTurn({
   userMessageId = null,
   // 只读任务状态查询由组合层注入，避免工具模块依赖任务业务层。
   getTask = null,
+  // 通话专用动作（取消任务 / 审批裁决）；普通聊天不传，行为不变。
+  callTools = null,
   // 记忆作用域与对话作用域分开：委派任务用父主控会话作为记忆 scope，
   // 但工具轨迹、任务日志仍属于 Bot 自己的 session。
   memoryScopeSessionId = null,
@@ -1164,6 +1195,7 @@ async function runAgentTurn({
       userText,
       userMessageId,
       getTask,
+      callTools,
       cache,
       abortSignal,
       policy: activePolicy,
@@ -1670,7 +1702,9 @@ async function runAgentTurn({
 }
 
 function listToolRegistry() {
-  return [...tools.values()].map(def => ({
+  return [...tools.values()]
+    .filter(def => !def.callOnly)
+    .map(def => ({
     name: def.name,
     description: def.description,
     read_only: def.readOnly === true,
