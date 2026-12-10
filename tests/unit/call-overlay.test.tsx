@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 import React from 'react';
-import { fireEvent, render } from '@testing-library/react-native';
+import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import type { V9CallSource } from '../../app/v9/backend/types';
 import { CallOverlay } from '../../app/v9/components/call/CallOverlay';
@@ -34,6 +34,8 @@ function source(): V9CallSource {
       count: 1,
     }),
     subscribeResults: jest.fn().mockResolvedValue(undefined),
+    end: jest.fn().mockResolvedValue({ ok: true, callId: 'c1', pendingResults: 0 }),
+    pending: jest.fn().mockResolvedValue({ ok: true, callId: 'c1', count: 0, items: [] }),
   };
 }
 
@@ -50,6 +52,21 @@ test('通话弹层渲染初始状态并显示挂断', async () => {
 
   fireEvent.press(view.getByTestId('call:hangup'));
   expect(onClose).toHaveBeenCalled();
+});
+
+test('挂断会上报结束时间，但不取消任务', async () => {
+  const callSource = source();
+  const view = await render(
+    <V9Provider>
+      <CallOverlay callSource={callSource} sessionId="s1" onClose={() => {}} />
+    </V9Provider>
+  );
+
+  fireEvent.press(view.getByTestId('call:hangup'));
+  await waitFor(() => expect(callSource.end).toHaveBeenCalledTimes(1));
+  expect(callSource.end).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1' }));
+  // 没有任何取消任务的调用路径：数据源上根本没有 cancel 能力。
+  expect(Object.keys(callSource)).not.toContain('cancelTask');
 });
 
 test('未连接后端时给出明确提示，不展示可录音按钮状态', async () => {

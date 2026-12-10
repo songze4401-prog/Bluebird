@@ -426,7 +426,33 @@ export interface V9CallAnnounceResult {
   voiceError?: string;
 }
 
-/** 通话数据源：识别用户语音、提交前台回合、把任务结果压成播报稿、订阅结果流。 */
+/** 一条「通话以来完成、但没在通话里听到」的结果。 */
+export interface V9CallPendingItem {
+  taskId: string;
+  status: string;
+  summary: string;
+  finishedAt: string | null;
+}
+
+/** 挂断回执：pendingResults 是挂断那一刻还没播出去的条数。 */
+export interface V9CallEndResult {
+  ok: boolean;
+  callId: string | null;
+  startedAt?: string | null;
+  endedAt?: string | null;
+  durationMs?: number;
+  pendingResults: number;
+}
+
+/** 进入对话页时的提示数据；ack 表示「已展示给用户，别再重复提示」。 */
+export interface V9CallPendingResult {
+  ok: boolean;
+  callId: string | null;
+  count: number;
+  items: V9CallPendingItem[];
+}
+
+/** 通话数据源：识别用户语音、提交前台回合、把任务结果压成播报稿、订阅结果流、结束后提示。 */
 export interface V9CallSource {
   transcribe(uri: string, mime: string): Promise<V9CallAsrResult>;
   turn(input: V9CallTurnInput): Promise<V9CallTurnResult>;
@@ -441,4 +467,8 @@ export interface V9CallSource {
     onEvent: (events: V9AgentResultEvent[]) => void,
     signal: AbortSignal
   ): Promise<void>;
+  /** 结束通话：只记结束时间，不取消任务（老数据源可不实现）。 */
+  end?(input: { sessionId: string; callId: string }): Promise<V9CallEndResult>;
+  /** 通话结果待提示：进入对话页时问一次（老数据源可不实现）。 */
+  pending?(sessionId: string, options?: { ack?: boolean }): Promise<V9CallPendingResult>;
 }

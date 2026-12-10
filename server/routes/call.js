@@ -39,6 +39,7 @@ function createCallRouter(deps) {
     voiceTts,
     voiceAsr,
     classifyError,
+    callLedger = null,
     callTools = null,
     // 测试缝隙：默认用模板生成播报稿；单测可注入固定文案。
     announceText = buildAnnouncement,
@@ -146,6 +147,22 @@ function createCallRouter(deps) {
 
       const { ctx } = prepared;
       const { clientMessageId, idemFingerprint, sessionId } = ctx;
+
+      // 记录通话起点：/call/end 与 /call/pending 靠它判断「这轮通话以来完成的任务」。
+      // 台账失败只影响事后提示，不影响本次回合。
+      if (callLedger) {
+        try {
+          const record = callLedger.touch({
+            sessionId,
+            callId: faux.callMode.callId || undefined,
+            at: userMessageReceivedAt,
+          });
+          // 客户端没带 callId 时用台账生成的那个，后续 announce/end 才接得上。
+          if (record && !faux.callMode.callId) faux.callMode.callId = record.callId;
+        } catch (error) {
+          console.warn(`[call] ledger touch failed: ${error.message}`);
+        }
+      }
       const idem = idempotency.check(clientMessageId, idemFingerprint);
       if (idem.state === 'conflict') {
         res.status(409).json({
@@ -333,6 +350,19 @@ function createCallRouter(deps) {
         console.warn(`[call] announce tts skipped: ${voiceError}`);
       }
 
+      // 记下这轮通话里播过的任务：下次进入对话页不再重复提示。
+      if (callLedger && typeof body.callId === 'string' && body.callId.trim()) {
+        try {
+          callLedger.markAnnounced({
+            sessionId,
+            callId: body.callId.trim(),
+            taskIds: owned.map(task => task.taskId),
+          });
+        } catch (error) {
+          console.warn(`[call] ledger announce failed: ${error.message}`);
+        }
+      }
+
       auditAction(req, 'call.announce', { target: 'voice' });
       res.json({
         ok: true,
@@ -341,6 +371,92 @@ function createCallRouter(deps) {
         taskIds: owned.map(task => task.taskId),
         count: owned.length,
         ...(voiceError ? { voiceError } : {}),
+      });
+    } catch (error) {
+      const mapped = mapError(error);
+      res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  /**
+   * 结束通话（P3）：只记结束时间 + 回一份「还欠着的播报条数」。
+   * 不取消任何任务（决策 4）：挂断只是本地停止，任务继续跑。
+   */
+  router.post('/end', requireAuth, async (req, res) => {
+    try {
+      const body = req.body || {};
+      const sessionId =
+        typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+      if (!sessionId) {
+        res.status(400).json({ error: '缺少 sessionId', code: 'call_session_required' });
+        return;
+      }
+      const callId = typeof body.callId === 'string' ? body.callId.trim() : '';
+
+      if (!callLedger) {
+        // 没装台账时如实回 0，不编造条数。
+        res.json({ ok: true, callId: callId || null, pendingResults: 0 });
+        return;
+      }
+
+      const result = callLedger.end({
+        sessionId,
+        callId: callId || undefined,
+        tasks: tasks.listTasksScoped({ parentSessionId: sessionId, limit: 100 }),
+      });
+
+      auditAction(req, 'call.end', { target: 'voice' });
+      res.json({
+        ok: true,
+        callId: result.callId,
+        startedAt: result.startedAt || null,
+        endedAt: result.endedAt,
+        durationMs: result.durationMs || 0,
+        pendingResults: result.pendingResults || 0,
+      });
+    } catch (error) {
+      const mapped = mapError(error);
+      res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  /**
+   * 通话结果待提示（P3）：进入对话页时问一次「通话以来完成、还没听到的有几件」。
+   * `ack=1` 表示前端已把提示展示给用户，服务端钉住「已提示到哪」。
+   */
+  router.get('/pending', requireAuth, (req, res) => {
+    try {
+      const sessionId =
+        typeof req.query.sessionId === 'string' ? req.query.sessionId.trim() : '';
+      if (!sessionId) {
+        res.status(400).json({ error: '缺少 sessionId', code: 'call_session_required' });
+        return;
+      }
+
+      if (!callLedger) {
+        res.json({ ok: true, count: 0, items: [], callId: null });
+        return;
+      }
+
+      const scoped = tasks.listTasksScoped({ parentSessionId: sessionId, limit: 100 });
+      const result = callLedger.pending({ sessionId, tasks: scoped });
+
+      const ack = req.query.ack === '1' || req.query.ack === 'true';
+      if (ack && result.callId && result.count > 0) {
+        callLedger.ack({
+          sessionId,
+          callId: result.callId,
+          until: result.lastFinishedAtMs || 0,
+        });
+      }
+
+      res.json({
+        ok: true,
+        callId: result.callId,
+        count: result.count,
+        items: result.items,
+        startedAt: result.startedAt || null,
+        endedAt: result.endedAt || null,
       });
     } catch (error) {
       const mapped = mapError(error);

@@ -30,6 +30,7 @@ import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
 import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker, V9CallSource } from '../backend/types';
 import { CallOverlay } from '../components/call/CallOverlay';
+import { CallPendingBanner } from '../components/call/CallPendingBanner';
 import { errorMessageWithHint, isApiError } from '../backend/errors';
 
 type ChatOverlay = 'history' | 'attach' | 'call' | 'message-actions' | 'recall' | 'image-preview' | null;
@@ -41,7 +42,7 @@ const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
 const TEMPLATE_THREAD_TOP_PADDING = 98;
 
 export function ChatScreen({ historySource, chatSource, voiceSource, callSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource }) {
-  const { colors, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
+  const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
   const messages = chatMessages;
   // 已加载会话的即时守卫。用 ref 而不是闭包里的 state：
   // loadSession 被首屏 effect 依赖，若把它做成随 loadedSessionId 变化的回调，
@@ -101,6 +102,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   const [overlay, setOverlay] = useState<ChatOverlay>(null);
   // 通话会话 id 在打开瞬间固化，避免 render 里直接读 ref。
   const [callSessionId, setCallSessionId] = useState('default');
+  // 通话后提示（P3）：通话以来完成、但用户没在通话里听到的结果条数。
+  const [callPending, setCallPending] = useState<number | null>(null);
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ source: ImageSourcePropType; name: string } | null>(null);
   const [toolOpen, setToolOpen] = useState(false);
@@ -257,6 +260,29 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     });
     return () => { cancelled = true; };
   }, [chatSource, loadSession]);
+
+  // 通话后提示：每次回到对话页问一次服务端「通话以来有没有没听到的结果」。
+  // ack=1 让服务端记住「已提示到哪」，同一条结果不会每次进来都弹；
+  // 只提示、不播报——通话中的播报只在通话里发生。
+  useEffect(() => {
+    if (view !== 'chat') return;
+    const source = callSource;
+    if (!source || !source.pending) return;
+    if (!loadedSessionId) return;
+    let cancelled = false;
+    source
+      .pending(loadedSessionId, { ack: true })
+      .then((result) => {
+        if (cancelled) return;
+        if (result && result.count > 0) setCallPending(result.count);
+      })
+      .catch(() => {
+        /* 提示取不到不影响聊天 */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [callSource, loadedSessionId, view]);
 
   const scrollToBottomWithOffset = useCallback((offset: number) => {
     if (Platform.OS === 'web') {
@@ -884,6 +910,16 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           setView('settings');
         }}
       />
+      {callPending !== null && callPending > 0 && (
+        <CallPendingBanner
+          count={callPending}
+          onOpen={() => {
+            setCallPending(null);
+            setView('tasks');
+          }}
+          onDismiss={() => setCallPending(null)}
+        />
+      )}
       <ScrollView
         ref={scrollRef}
         testID="chat:thread"

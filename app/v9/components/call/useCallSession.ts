@@ -92,6 +92,8 @@ export function useCallSession({
   const sseRef = useRef<AbortController | null>(null);
   /** 播报结束后是否自动回到倾听：只有「刚聊完一轮」才自动开麦。 */
   const resumeRef = useRef<'idle' | 'listen'>('idle');
+  /** 这一轮通话是否已经报过结束；再开口说话会重置，允许「挂断—又说—再挂断」。 */
+  const endedRef = useRef(false);
 
   // 给 AppState / 定时器回调读最新阶段；render 期间不写 ref。
   useEffect(() => {
@@ -297,6 +299,9 @@ export function useCallSession({
       });
       setReply(turn.reply);
 
+      // 又说了一轮：这通电话还没结束，允许下次挂断再报一次结束。
+      endedRef.current = false;
+
       if (turn.tasks && turn.tasks.length) {
         queueRef.current = noteTurnTasks(queueRef.current, turn.tasks, Date.now());
         syncQueue();
@@ -327,8 +332,20 @@ export function useCallSession({
     void finishTurn();
   }, [finishTurn, phase]);
 
+  // 报结束：只记结束时间，不取消任务；失败不影响挂断本身（服务端也算不出更多）。
+  const postEnd = useCallback(() => {
+    if (!callSource || !callSource.end || endedRef.current) return;
+    endedRef.current = true;
+    void callSource
+      .end({ sessionId, callId })
+      .catch(() => {
+        /* 结束时间没记上只影响下次进入的提示，不阻断挂断 */
+      });
+  }, [callId, callSource, sessionId]);
+
   const hangup = useCallback(() => {
     clearPoll();
+    postEnd();
     setPhase('idle');
     // 挂断只停本地：停录音、停播放、断开结果流；不取消任何任务（决策 4）。
     sseRef.current?.abort();
@@ -340,7 +357,14 @@ export function useCallSession({
     if (recorder.isRecording) {
       recorder.stop().catch(() => {});
     }
-  }, [clearPoll, player, recorder]);
+  }, [clearPoll, player, postEnd, recorder]);
+
+  // 弹层被关掉（返回键 / 切页）也要报结束，否则下次进入算不出「通话以来」。
+  const postEndRef = useRef(postEnd);
+  useEffect(() => {
+    postEndRef.current = postEnd;
+  }, [postEnd]);
+  useEffect(() => () => postEndRef.current(), []);
 
   // 结果流：任务完成/失败由服务端 push；snapshot 重连时按 taskId 去重覆盖。
   useEffect(() => {

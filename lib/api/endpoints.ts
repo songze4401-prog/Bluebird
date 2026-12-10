@@ -24,6 +24,9 @@ export const API_PATHS = {
   callAsr: '/call/asr',
   callTurn: '/call/turn',
   callAnnounce: '/call/announce',
+  callEnd: '/call/end',
+  callPending: (sessionId: string, options: { ack?: boolean } = {}) =>
+    `/call/pending?sessionId=${encodeURIComponent(sessionId)}${options.ack ? '&ack=1' : ''}`,
 
   // 情绪 / 人格
   emotion: '/emotion',
