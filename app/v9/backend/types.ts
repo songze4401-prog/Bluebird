@@ -410,8 +410,35 @@ export interface V9CallTurnResult {
   sessionId: string;
 }
 
-/** 通话数据源：识别用户语音、提交前台回合。 */
+export interface V9CallAnnounceInput {
+  sessionId: string;
+  callId?: string;
+  taskIds: string[];
+}
+
+/** 播报稿与语音；voice 为 null 表示合成失败，调用方用 text 走通用 TTS 兜底。 */
+export interface V9CallAnnounceResult {
+  ok: boolean;
+  text: string;
+  voice: V9CallVoice | null;
+  taskIds: string[];
+  count: number;
+  voiceError?: string;
+}
+
+/** 通话数据源：识别用户语音、提交前台回合、把任务结果压成播报稿、订阅结果流。 */
 export interface V9CallSource {
   transcribe(uri: string, mime: string): Promise<V9CallAsrResult>;
   turn(input: V9CallTurnInput): Promise<V9CallTurnResult>;
+  announce(input: V9CallAnnounceInput): Promise<V9CallAnnounceResult>;
+  /**
+   * 订阅本会话的结果流（任务完成/失败）。
+   * v9 源码不得相对引用仓库根部的 lib/，所以订阅能力由数据源注入。
+   * signal abort 时停止订阅。
+   */
+  subscribeResults(
+    sessionId: string,
+    onEvent: (events: V9AgentResultEvent[]) => void,
+    signal: AbortSignal
+  ): Promise<void>;
 }

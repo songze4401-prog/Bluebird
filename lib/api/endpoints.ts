@@ -23,6 +23,7 @@ export const API_PATHS = {
   // 通话（P1）
   callAsr: '/call/asr',
   callTurn: '/call/turn',
+  callAnnounce: '/call/announce',
 
   // 情绪 / 人格
   emotion: '/emotion',

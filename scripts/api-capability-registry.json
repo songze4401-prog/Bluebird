@@ -638,6 +638,15 @@
             "lib/adapters/call.ts"
           ],
           "note": "通话专用前台回合：固定工具白名单、短回复、通话 system 块；回复与 TTS 一起返回。"
+        },
+        {
+          "name": "POST /call/announce 结果播报",
+          "probe": "API_PATHS.callAnnounce",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/call.ts"
+          ],
+          "note": "按任务结果生成 ≤200 字口语稿并合成语音；只读任务、按会话归属校验、不写会话。"
         }
       ]
     }

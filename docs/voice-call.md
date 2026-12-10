@@ -1,8 +1,8 @@
-# 语音通话与通话派任务（P1）
+# 语音通话与通话派任务（P1–P2）
 
 对话页左上角电话图标 → 弹层通话。轮次制半双工：录音 → 上传识别 → 前台短回复 → TTS 播放；用户口头派活时前台立刻 `delegate_to_bot`，后台子代理执行，结果另行播报（P2）。
 
-本版本只做 P1 骨架；不做真双工、WebRTC、端侧识别、通话录音回放。
+已完成 P1 骨架与 P2 结果播报；不做真双工、WebRTC、端侧识别、通话录音回放。
 
 ## 接口
 
@@ -10,8 +10,9 @@
 |---|---|---|
 | POST | `/call/asr` | `multipart/form-data`，字段 `audio`；返回 `{ ok, text, durationMs, elapsedMs }` |
 | POST | `/call/turn` | `{ sessionId, callId?, text, clientMessageId? }`；落盘用户话与回复，附 TTS |
+| POST | `/call/announce` | `{ sessionId, callId?, taskIds }`；读任务生成 ≤200 字口语稿并合成语音 |
 
-两个端点都挂 `requireAuth`。ASR 不落盘、不写会话；通话音频只用一次。
+三个端点都挂 `requireAuth`。ASR 不落盘、不写会话；通话音频只用一次；announce 只读任务、不写会话。
 
 ## 通话回合
 
@@ -33,6 +34,25 @@
 
 P0 实测：网关里名为 `Qwen` 的旧条码已 404，当前可用 `qwen4-35b-a3b`；`Qwen` 保留在配置里但不会被优先选中。
 
+## 结果播报（P2）
+
+`/call/announce` 是唯一播报入口，服务端只读任务字段（`status` / `goal` / `result.summary` / `errorCode`），模板化成口语稿：
+
+- 完成：`<目标>，结果出来了：<摘要>`；失败：`<目标>没查成，<原因>`；超时 / 取消 / 还在查各有对应说法。
+- 多条一次播报合并为「有 N 件事：…」；单次最多 4 条，整稿硬限制 200 字（TTS 上限 600）。
+- 错误码不外抛英文，统一翻成「额度不够 / 你刚才没同意 / 超时了…」，未知码退「出了点问题」。
+- 跨会话任务一律 404 `call_task_not_found`：通话只能听到自己派出去的事。
+- 合成失败仍返回文字稿，附 `voiceError`，端侧退到通用 TTS 朗读兜底稿。
+
+端侧队列（`app/v9/components/call/call-queue.ts`，纯函数）固定四条规则：
+
+1. **不插嘴**：只有 `idle` 才开口，`listening/thinking/speaking` 一律排队。
+2. **合并窗口 2s**：第一个结果到达后 2 秒内到齐的一批合成一次播报。
+3. **还在查**：任务 running 超过 10 秒且空闲，主动播一次，每个任务只一次。
+4. **长结果先问**：`summary` 超过 200 字先问「现在方便听吗」，肯定答复后才播；答非所问最多再问一次，问满两次直接播，避免结果永远卡住。
+
+结果通过 `lib/adapters/tasks.ts` 的 `subscribeAgentResults(sessionId, onEvent, signal)` 订阅；挂断时 abort，不取消任务。
+
 ## 录音与 VAD（端侧）
 
 - `expo-audio` 录音，`RecordingPresets.HIGH_QUALITY` + `isMeteringEnabled`。
@@ -49,4 +69,6 @@ P0 实测：网关里名为 `Qwen` 的旧条码已 404，当前可用 `qwen4-35b
 - 新增 `tests/call-*.test.js` 与 `tests/unit/call-*.test.ts(x)`。
 - P0 已实测：ASR 200（0.72s 音频 645ms）、TTS 短句 774–1174ms、真实千问派任务成功（任务 running）。
 - 已知环境问题：本机以「后台进程」方式启动服务时，模型网关的 pinned fetch 连不上上游（前台同一代码可通），属运行环境网络差异，不影响前台运行的常规部署；排查时先在终端前台启动服务验证。
-- P2 播报队列、P3 取消/审批/挂断提示在后续阶段实现；`/call/end`、`/call/pending` 尚未提供。
+- P2 已实现：结果订阅、合并播报、还在查、长结果确认、失败必播。
+- P3 取消/审批已具备工具，挂断提示（`/call/end`、`/call/pending`）尚未提供。
+- 播报延迟取决于任务完成时刻；端侧每秒轮询一次队列，最坏多等 1 秒。

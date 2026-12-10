@@ -26,6 +26,14 @@ function source(): V9CallSource {
       providerId: 'p',
       sessionId: 's1',
     }),
+    announce: jest.fn().mockResolvedValue({
+      ok: true,
+      text: '查天气，结果出来了：晴。',
+      voice: null,
+      taskIds: ['t1'],
+      count: 1,
+    }),
+    subscribeResults: jest.fn().mockResolvedValue(undefined),
   };
 }
 
