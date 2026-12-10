@@ -147,6 +147,10 @@ test('get_bot_task_status：只读注册，且只允许查询本会话派发的�
     status: 'running',
     errorCode: null,
     updatedAt: '2026-11-26T00:00:00.000Z',
+    goal: '',
+    createdAt: null,
+    progressText: '正在处理',
+    resultSummary: null,
     summary: '任务 task_owned 当前状态：running',
   });
 

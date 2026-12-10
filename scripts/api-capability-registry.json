@@ -56,6 +56,11 @@
       "file": "server/routes/skills.js",
       "mount": "/skills",
       "mountExpr": "app.use('/skills', createSkillsRouter({ requireAuth }))"
+    },
+    {
+      "file": "server/routes/call.js",
+      "mount": "/call",
+      "mountExpr": "app.use('/call', createCallRouter"
     }
   ],
   "families": [
@@ -608,6 +613,31 @@
           "ui": false,
           "consumers": [],
           "note": "写 persona.enabledSkills（走 saveConfig 全量校验），重启后仍生效。 v7 界面移除后暂无前端消费者。"
+        }
+      ]
+    },
+    {
+      "id": "call",
+      "title": "语音通话",
+      "prefix": "/call",
+      "capabilities": [
+        {
+          "name": "POST /call/asr 语音识别",
+          "probe": "API_PATHS.callAsr",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/call.ts"
+          ],
+          "note": "multipart 上传音频，服务端用千问 ASR 识别；不落盘、不写会话。"
+        },
+        {
+          "name": "POST /call/turn 通话回合",
+          "probe": "API_PATHS.callTurn",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/call.ts"
+          ],
+          "note": "通话专用前台回合：固定工具白名单、短回复、通话 system 块；回复与 TTS 一起返回。"
         }
       ]
     }

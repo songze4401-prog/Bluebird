@@ -28,10 +28,11 @@ import { applyToolStreamEvent, type V9AgentStep } from '../data/agent-steps';
 import { sendChatTurn } from '../data/chat-transport';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
-import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker } from '../backend/types';
+import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker, V9CallSource } from '../backend/types';
+import { CallOverlay } from '../components/call/CallOverlay';
 import { errorMessageWithHint, isApiError } from '../backend/errors';
 
-type ChatOverlay = 'history' | 'attach' | 'message-actions' | 'recall' | 'image-preview' | null;
+type ChatOverlay = 'history' | 'attach' | 'call' | 'message-actions' | 'recall' | 'image-preview' | null;
 
 const TEMPLATE_KEYBOARD_SCROLL_OFFSET = 272;
 const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
@@ -39,7 +40,7 @@ const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
 // 假状态栏移除后从原 128 减去其 30px 高度，保持消息与导航的间距不变。
 const TEMPLATE_THREAD_TOP_PADDING = 98;
 
-export function ChatScreen({ historySource, chatSource, voiceSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource }) {
+export function ChatScreen({ historySource, chatSource, voiceSource, callSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource }) {
   const { colors, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
   const messages = chatMessages;
   // 已加载会话的即时守卫。用 ref 而不是闭包里的 state：
@@ -98,6 +99,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
   const [sending, setSending] = useState(false);
   const [typing, setTyping] = useState(false);
   const [overlay, setOverlay] = useState<ChatOverlay>(null);
+  // 通话会话 id 在打开瞬间固化，避免 render 里直接读 ref。
+  const [callSessionId, setCallSessionId] = useState('default');
   const [selectedMessageId, setSelectedMessageId] = useState<string | null>(null);
   const [preview, setPreview] = useState<{ source: ImageSourcePropType; name: string } | null>(null);
   const [toolOpen, setToolOpen] = useState(false);
@@ -871,6 +874,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
       <ChatIdentity
         onHistory={openHistory}
         onNewChat={newChat}
+        onCall={() => {
+          setCallSessionId(sessionIdRef.current);
+          setOverlay('call');
+        }}
         onProfile={() => {
           // 冻结模板：点头像进设置 > 编辑页，返回时回聊天。
           setProfileFromChat(true);
@@ -1088,6 +1095,14 @@ export function ChatScreen({ historySource, chatSource, voiceSource }: { history
             showToast(`已删除对话：${title}`);
             return true;
           }}
+        />
+      )}
+      {overlay === 'call' && (
+        <CallOverlay
+          callSource={callSource}
+          voiceSource={voiceSource}
+          sessionId={callSessionId}
+          onClose={() => setOverlay(null)}
         />
       )}
       {overlay === 'message-actions' && selectedMessage && (

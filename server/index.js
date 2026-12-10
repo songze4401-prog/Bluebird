@@ -416,8 +416,13 @@ const { createMemoryRouter } = require('./routes/memory');
 const { createDevicesRouter } = require('./routes/devices');
 const { createWorkspaceFilesRouter } = require('./routes/workspace-files');
 const { createVoiceRouter } = require('./routes/voice');
+const { createCallRouter } = require('./routes/call');
 const voiceConfig = require('./voice-config');
 const voiceTts = require('./voice-tts');
+const voiceAsr = require('./voice-asr');
+const callPrompt = require('./call-prompt');
+const { resolveCallModel } = require('./call-model');
+const agentTasks = require('./agents/tasks');
 const recallLedger = require('./retrieval/recall-ledger');
 
 // 多模态图片模块：上传校验 / 存储 / 读取 / 表情包索引
@@ -614,6 +619,33 @@ app.use(createDevicesRouter({ requireAuth, resolveUserId, auditAction }));
 // 文件管理 UI 与 Agent 工具共用同一 Bluebird 工作区根目录及路径沙箱。
 app.use('/workspace', createWorkspaceFilesRouter({ requireAuth }));
 app.use(createVoiceRouter({ requireAuth }));
+
+// 通话：ASR（multipart 裸流）+ 前台回合。回合走独立 path='call'，
+// 工具白名单与参数只在通话内收紧，不影响普通聊天。
+app.use('/call', createCallRouter({
+    requireAuth,
+    auditAction,
+    resolveCallModel,
+    prepareChatRequest,
+    prepareTurn,
+    executeTurn,
+    sanitizeReply,
+    completeChatTurn,
+    updateMessageVoice,
+    idempotency,
+    tasks: agentTasks,
+    voiceConfig,
+    voiceTts,
+    voiceAsr,
+    classifyError,
+    callTools: {
+      cancelTask: agentRuntime.cancelTask,
+      getApproval: agentApprovals.getApproval,
+      approve: agentApprovals.approve,
+      reject: agentApprovals.reject,
+    },
+  })
+);
 
 app.get('/', (req, res) => {
   res.json({
@@ -822,6 +854,9 @@ app.put('/agent-policy', requireAuth, (req, res) => {
 // ---- /chat 与 /chat/stream 共享的内部流程 ----
 // 两条路由的差异只在模型调用方式（一次性 / 流式）与响应形式（JSON / SSE），
 // 前置校验、上下文组装、清洗分条、落盘、presence、记忆提取完全一致。
+
+// 通话前台模型：优先选已配置 Key 且声明 tools 的 Qwen；找不到再退其它可用工具模型。
+// 只影响通话端点，不改全局默认模型。
 
 // 前置：解析参数 + 校验 + 组装 systemPrompt。
 // 校验失败返回 { error: [status, body] }，路由直接回 JSON（此时未切 SSE）；
@@ -1146,6 +1181,31 @@ async function prepareChatRequest(req) {
         ]
       : []),
   ];
+
+  // 通话模式追加两块：通话规则（critical）与本会话未终态任务摘要（有任务才加）。
+  // 只在 /call/turn 设置的 req.callMode 下生效，普通 /chat 不触发。
+  if (req.callMode) {
+    baseSystemBlocks.push({
+      id: 'call-core',
+      kind: 'call',
+      priority: 95,
+      critical: true,
+      text: callPrompt.CALL_CORE_TEXT,
+    });
+    const tasksText =
+      typeof req.callMode.buildTasksBlock === 'function'
+        ? req.callMode.buildTasksBlock(sessionId) || ''
+        : '';
+    if (tasksText) {
+      baseSystemBlocks.push({
+        id: 'call-tasks',
+        kind: 'call-tasks',
+        priority: 60,
+        critical: false,
+        text: tasksText,
+      });
+    }
+  }
 
   // Agent 工具循环会在请求内追加 tool 消息：按工具 schema + 每轮结果预留
   // 输入预算。这是保守上界；轮数仍由 agent-runtime 的 MAX_ROUNDS 控制。

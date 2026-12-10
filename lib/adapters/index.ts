@@ -6,6 +6,7 @@
  */
 import type {
   V9ApprovalSource,
+  V9CallSource,
   V9ChatSource,
   V9DeviceSource,
   V9FileSource,
@@ -17,6 +18,7 @@ import type {
   V9VoiceSource,
 } from '../../app/v9/backend/types';
 
+import { createCallSource } from './call';
 import { createChatSource } from './chat';
 import { createDeviceSource } from './devices';
 import { createWorkspaceFileSource } from './files';
@@ -32,6 +34,7 @@ export type LiveSources = {
   modelSource?: V9ModelSource;
   historySource?: V9HistorySource;
   chatSource?: V9ChatSource;
+  callSource?: V9CallSource;
   profileSource?: V9ProfileSource;
   fileSource?: V9FileSource;
   taskSource?: V9TaskSource;
@@ -46,6 +49,7 @@ export function createLiveSources(): LiveSources {
     modelSource: createModelSource(),
     historySource: createHistorySource(),
     chatSource: createChatSource(),
+    callSource: createCallSource(),
     profileSource: createProfileSource(),
     fileSource: createWorkspaceFileSource(),
     taskSource: createTaskSource(),
@@ -56,6 +60,7 @@ export function createLiveSources(): LiveSources {
 }
 
 // 纯映射函数与工厂一并导出：单测直接验证规则，不需要装配整个 Root。
+export { createCallSource } from './call';
 export { createChatSource, toHistoryPage } from './chat';
 export {
   createDeviceSource,

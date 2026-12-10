@@ -371,3 +371,47 @@ export interface V9DeviceSource {
   list(): Promise<V9DeviceView[]>;
   local?(): Promise<V9DeviceView>;
 }
+
+/** 通话里派出的任务摘要（只读视图，不暴露内部 checkpoint）。 */
+export interface V9CallTask {
+  taskId: string;
+  status: string;
+  goal: string;
+}
+
+export interface V9CallAsrResult {
+  text: string;
+  durationMs: number | null;
+  elapsedMs?: number;
+}
+
+export interface V9CallTurnInput {
+  sessionId: string;
+  callId?: string;
+  text: string;
+  clientMessageId?: string;
+}
+
+export interface V9CallVoice {
+  url: string;
+  cached?: boolean;
+}
+
+export interface V9CallTurnResult {
+  ok: boolean;
+  callId: string;
+  reply: string;
+  replies: { id: string; text: string }[];
+  voice: V9CallVoice | null;
+  toolSteps: { name: string; ok: boolean }[] | null;
+  tasks: V9CallTask[];
+  model: string;
+  providerId: string;
+  sessionId: string;
+}
+
+/** 通话数据源：识别用户语音、提交前台回合。 */
+export interface V9CallSource {
+  transcribe(uri: string, mime: string): Promise<V9CallAsrResult>;
+  turn(input: V9CallTurnInput): Promise<V9CallTurnResult>;
+}
