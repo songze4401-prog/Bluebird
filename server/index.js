@@ -417,6 +417,7 @@ const { createDevicesRouter } = require('./routes/devices');
 const { createWorkspaceFilesRouter } = require('./routes/workspace-files');
 const { createVoiceRouter } = require('./routes/voice');
 const { createCallRouter } = require('./routes/call');
+const callLedger = require('./call-ledger');
 const voiceConfig = require('./voice-config');
 const voiceTts = require('./voice-tts');
 const voiceAsr = require('./voice-asr');
@@ -638,6 +639,7 @@ app.use('/call', createCallRouter({
     voiceTts,
     voiceAsr,
     classifyError,
+    callLedger,
     callTools: {
       cancelTask: agentRuntime.cancelTask,
       getApproval: agentApprovals.getApproval,

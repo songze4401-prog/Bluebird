@@ -9,6 +9,8 @@ import type {
   V9CallAnnounceInput,
   V9CallAnnounceResult,
   V9CallAsrResult,
+  V9CallEndResult,
+  V9CallPendingResult,
   V9CallSource,
   V9CallTurnInput,
   V9CallTurnResult,
@@ -71,6 +73,24 @@ export function createCallSource(): V9CallSource | undefined {
         timeoutMs: TIMEOUTS.chat,
       });
       return (await response.json()) as V9CallAnnounceResult;
+    },
+
+    // 挂断：只报结束时间，不取消任务（决策 4）。服务端靠它算「还欠着的播报条数」。
+    async end(input: { sessionId: string; callId: string }): Promise<V9CallEndResult> {
+      const response = await apiFetch(API_PATHS.callEnd, {
+        method: 'POST',
+        body: JSON.stringify({ sessionId: input.sessionId, callId: input.callId }),
+      });
+      return (await response.json()) as V9CallEndResult;
+    },
+
+    // 进入对话页时问一次；ack 让服务端把「已提示到哪」钉住，下次不再重复弹。
+    async pending(
+      sessionId: string,
+      options: { ack?: boolean } = {}
+    ): Promise<V9CallPendingResult> {
+      const response = await apiFetch(API_PATHS.callPending(sessionId, options));
+      return (await response.json()) as V9CallPendingResult;
     },
 
     // 结果流复用任务页同一套订阅（含 snapshot 去重与退避重连）；v9 只拿注入能力。

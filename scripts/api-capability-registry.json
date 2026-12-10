@@ -647,6 +647,24 @@
             "lib/adapters/call.ts"
           ],
           "note": "按任务结果生成 ≤200 字口语稿并合成语音；只读任务、按会话归属校验、不写会话。"
+        },
+        {
+          "name": "POST /call/end 结束通话",
+          "probe": "API_PATHS.callEnd",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/call.ts"
+          ],
+          "note": "只记结束时间并回「还欠着的播报条数」，不取消任何任务。"
+        },
+        {
+          "name": "GET /call/pending 通话结果待提示",
+          "probe": "API_PATHS.callPending",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/call.ts"
+          ],
+          "note": "进入对话页时问一次：通话以来完成、没在通话里播报过的结果条数；ack=1 记住已提示到哪。"
         }
       ]
     }
