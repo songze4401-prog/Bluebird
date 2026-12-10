@@ -5,6 +5,9 @@
  * 音频用 multipart 上传，避免把几十秒音频 base64 塞进 JSON。
  */
 import type {
+  V9AgentResultEvent,
+  V9CallAnnounceInput,
+  V9CallAnnounceResult,
   V9CallAsrResult,
   V9CallSource,
   V9CallTurnInput,
@@ -13,6 +16,7 @@ import type {
 import { API_PATHS } from '../api/endpoints';
 import { apiFetch, TIMEOUTS } from '../api/client';
 
+import { subscribeAgentResults } from './tasks';
 import { isLive } from './live';
 
 export function createCallSource(): V9CallSource | undefined {
@@ -54,6 +58,28 @@ export function createCallSource(): V9CallSource | undefined {
         timeoutMs: TIMEOUTS.chat,
       });
       return (await response.json()) as V9CallTurnResult;
+    },
+
+    async announce(input: V9CallAnnounceInput): Promise<V9CallAnnounceResult> {
+      const response = await apiFetch(API_PATHS.callAnnounce, {
+        method: 'POST',
+        body: JSON.stringify({
+          sessionId: input.sessionId,
+          callId: input.callId,
+          taskIds: input.taskIds,
+        }),
+        timeoutMs: TIMEOUTS.chat,
+      });
+      return (await response.json()) as V9CallAnnounceResult;
+    },
+
+    // 结果流复用任务页同一套订阅（含 snapshot 去重与退避重连）；v9 只拿注入能力。
+    async subscribeResults(
+      sessionId: string,
+      onEvent: (events: V9AgentResultEvent[]) => void,
+      signal: AbortSignal
+    ): Promise<void> {
+      await subscribeAgentResults(sessionId, onEvent, signal);
     },
   };
 }

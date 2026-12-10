@@ -10,6 +10,11 @@ const {
   isTerminalStatus,
   buildTaskBlock,
 } = require('../call-prompt');
+const {
+  ANNOUNCE_MAX_CHARS,
+  ANNOUNCE_MAX_TASKS,
+  buildAnnouncement,
+} = require('../call-announce');
 
 /**
  * 通话端点（P1）。
@@ -35,6 +40,8 @@ function createCallRouter(deps) {
     voiceAsr,
     classifyError,
     callTools = null,
+    // 测试缝隙：默认用模板生成播报稿；单测可注入固定文案。
+    announceText = buildAnnouncement,
   } = deps;
 
   const router = express.Router();
@@ -251,6 +258,91 @@ function createCallRouter(deps) {
     } catch (error) {
       if (idemTx) idemTx.reject(error);
       if (clientGone) return;
+      const mapped = mapError(error);
+      res.status(mapped.status).json(mapped.body);
+    }
+  });
+
+  /**
+   * 把任务结果压成口语播报稿（+ 语音）。
+   * 只读任务；不写会话、不改任务状态——结果本身已由 result-delivery 落过盘。
+   * 失败 / 超时 / 取消同样给稿，不允许空串（否则通话里会静默丢结果）。
+   */
+  router.post('/announce', requireAuth, async (req, res) => {
+    try {
+      const body = req.body || {};
+      const sessionId =
+        typeof body.sessionId === 'string' ? body.sessionId.trim() : '';
+      if (!sessionId) {
+        res.status(400).json({ error: '缺少 sessionId', code: 'call_session_required' });
+        return;
+      }
+
+      const rawIds = Array.isArray(body.taskIds) ? body.taskIds : [];
+      const taskIds = [
+        ...new Set(
+          rawIds
+            .filter(id => typeof id === 'string')
+            .map(id => id.trim())
+            .filter(Boolean)
+        ),
+      ].slice(0, ANNOUNCE_MAX_TASKS);
+      if (!taskIds.length) {
+        res.status(400).json({
+          error: '缺少 taskIds（非空字符串数组）',
+          code: 'call_task_ids_required',
+        });
+        return;
+      }
+
+      // 跨会话任务一律当作不存在：通话只能播报自己派出去的事。
+      const owned = [];
+      for (const taskId of taskIds) {
+        const task = tasks.getTask(taskId);
+        if (!task) continue;
+        if (task.parentSessionId !== sessionId) continue;
+        owned.push(task);
+      }
+      if (!owned.length) {
+        res.status(404).json({
+          error: '没有属于当前会话的任务',
+          code: 'call_task_not_found',
+        });
+        return;
+      }
+
+      const text = announceText(owned, { maxChars: ANNOUNCE_MAX_CHARS });
+      if (!text) {
+        res.status(502).json({
+          error: '任务结果为空，无法播报',
+          code: 'call_announce_empty',
+        });
+        return;
+      }
+
+      // 语音合成失败不阻断播报：前端拿 text 走本地兜底（通用 TTS 端点）。
+      let voice = null;
+      let voiceError = null;
+      try {
+        const config = voiceConfig.getConfig();
+        if (config && config.enabled !== false && config.mode !== 'off') {
+          voice = await voiceTts.synthesize(text, config);
+        }
+      } catch (error) {
+        voiceError = (error && error.code) || 'voice_failed';
+        console.warn(`[call] announce tts skipped: ${voiceError}`);
+      }
+
+      auditAction(req, 'call.announce', { target: 'voice' });
+      res.json({
+        ok: true,
+        text,
+        voice,
+        taskIds: owned.map(task => task.taskId),
+        count: owned.length,
+        ...(voiceError ? { voiceError } : {}),
+      });
+    } catch (error) {
       const mapped = mapError(error);
       res.status(mapped.status).json(mapped.body);
     }

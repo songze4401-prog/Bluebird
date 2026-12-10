@@ -13,6 +13,7 @@ const PHASE_TEXT: Record<string, string> = {
   listening: '我在听，说完停一下',
   thinking: '正在处理',
   speaking: '正在播报',
+  announcing: '正在播报结果',
   error: '出了点问题',
 };
 
@@ -32,8 +33,17 @@ export function CallOverlay({
   onClose: () => void;
 }) {
   const { colors } = useV9();
-  const { phase, error, transcript, reply, startListening, stopAndSend, hangup } =
-    useCallSession({ callSource, voiceSource, sessionId });
+  const {
+    phase,
+    error,
+    transcript,
+    reply,
+    announceText,
+    pendingCount,
+    startListening,
+    stopAndSend,
+    hangup,
+  } = useCallSession({ callSource, voiceSource, sessionId });
 
   const primary =
     phase === 'idle'
@@ -84,6 +94,19 @@ export function CallOverlay({
           <Text testID="call:reply" style={[styles.body, { color: colors.ink }]}>
             {reply || '—'}
           </Text>
+          {announceText ? (
+            <>
+              <Text style={[styles.label, { color: colors.mut, marginTop: 10 }]}>播报</Text>
+              <Text testID="call:announce" style={[styles.body, { color: colors.ink }]}>
+                {announceText}
+              </Text>
+            </>
+          ) : null}
+          {pendingCount > 0 ? (
+            <Text testID="call:pending" style={[styles.pending, { color: colors.mut }]}>
+              还有 {pendingCount} 个结果待播报
+            </Text>
+          ) : null}
         </View>
 
         {error ? (
@@ -185,6 +208,7 @@ const styles = StyleSheet.create({
   },
   label: { fontSize: 12, marginBottom: 4 },
   body: { fontSize: 15, lineHeight: 22 },
+  pending: { marginTop: 8, fontSize: 12 },
   error: { marginTop: 12, color: '#b23a2f', fontSize: 13 },
   actions: { marginTop: 16 },
   primary: {
