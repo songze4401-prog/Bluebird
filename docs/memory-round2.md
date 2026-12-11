@@ -30,7 +30,7 @@
 
 补充规则：
 
-- 临时状态：心情/情绪词，或 `identity/preference/relationship` 带今天/明天/临时/短期等标记 → `temporary_state` 拒绝；显式 `validTo` 的事件不按此拒绝。
+- 临时状态：心情/情绪词，或 `identity/preference/relationship` 带今天/明天/临时/短期等标记 → `temporary_state` 拒绝；`rule` 不因时间词降级；显式 `validTo` 的事件不按此拒绝。
 - 事件时间/适用条件：候选与旧条目都有 `eventAt` 且不同，或都有 `condition` 且不同 → 不合并、不取代，创建独立事实。
 - 来源：自动提取 `sourceType=user`；Agent 候选 `sourceType=agent`，`sourceQuote` 可选——填写时必须逐字出现在当前用户消息（防编造），不填时正文由模型概括；`model/tool` 来源不得直接写入。
 - 会话：冲突只能在当前会话可见的条目中裁决；跨会话私有目标拒绝 `unauthorized_target`。

@@ -35,6 +35,8 @@ const ALLOWED_TYPES = new Set([
   'fact',
   'goal',
   'relationship',
+  // 用户明确要求长期遵守的规则/禁忌：与普通偏好分开，常驻记忆里单独预算、优先渲染。
+  'rule',
 ]);
 
 
@@ -65,6 +67,7 @@ const MIN_CONTENT_SCORE = 0.1;
 // 类型权重只调整同等相关度下的次序；时间衰减只作用于事件型事实，
 // 且下限 0.85，仍有效的稳定事实不会因时间流逝被排除。
 const TYPE_WEIGHTS = Object.freeze({
+  rule: 1.3,
   identity: 1.15,
   preference: 1.1,
   goal: 1.05,
@@ -81,7 +84,7 @@ const STATUS_WEIGHTS = Object.freeze({
   [STATUS_PENDING]: 0.6,
   [STATUS_CONTESTED]: 0,
 });
-const STABLE_DECAY_TYPES = new Set(['identity', 'preference', 'relationship']);
+const STABLE_DECAY_TYPES = new Set(['identity', 'preference', 'relationship', 'rule']);
 const TIME_FILTER_FIELDS = new Set(['valid', 'created', 'updated']);
 const SEARCHABLE_STATUSES = new Set([
   STATUS_ACTIVE,
@@ -183,6 +186,7 @@ function isSensitive(text) {
 }
 
 const SUMMARY_TYPE_ORDER = [
+  'rule',
   'identity',
   'relationship',
   'goal',

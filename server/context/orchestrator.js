@@ -135,7 +135,7 @@ function planForIntent(intent) {
       return {
         intent,
         layers: layers({
-          memoryTypes: ['fact', 'goal', 'identity', 'preference'],
+          memoryTypes: ['fact', 'goal', 'identity', 'preference', 'rule'],
           knowledgeSources: ['document', 'code'],
         }),
         budgets: {
@@ -154,7 +154,7 @@ function planForIntent(intent) {
       return {
         intent,
         layers: layers({
-          memoryTypes: ['fact', 'goal', 'identity', 'preference'],
+          memoryTypes: ['fact', 'goal', 'identity', 'preference', 'rule'],
           knowledgeSources: ['document', 'web'],
         }),
         budgets: {

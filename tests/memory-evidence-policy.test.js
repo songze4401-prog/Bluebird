@@ -683,6 +683,9 @@ test('P0-2：两条裁决路径共用 TEMPORARY_RE，判定一致', () => {
     ['最近在学做饭', 'preference', true, CATEGORY.TEMPORARY_STATE],
     ['今天喜欢喝冰红茶', 'preference', true, CATEGORY.TEMPORARY_STATE],
     ['这几天喜欢喝冰红茶', 'preference', true, CATEGORY.TEMPORARY_STATE],
+    // 规则是用户明确要求长期遵守的约束，正文里的软时间词不能把它降级成临时状态。
+    ['现在起所有改动必须从 main 建分支', 'rule', false, CATEGORY.LONG_TERM_PREFERENCE],
+    ['最近不要主动合并 PR', 'rule', false, CATEGORY.LONG_TERM_PREFERENCE],
   ];
   for (const [content, type, temporary, category] of cases) {
     const item = { content, type };

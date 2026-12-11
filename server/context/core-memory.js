@@ -10,9 +10,12 @@ const { hashText } = require('../memory-tombstones');
 const { neutralizeContextText, stripProtocolMarkers } = require('./text');
 const MAX_CORE_MEMORIES = 20;
 const MAX_CORE_MEMORY_CODEPOINTS = 1500;
+// 规则单独预算：用户明确要求长期遵守的规则不能被普通偏好挤掉。
+const MAX_CORE_RULES = 8;
+const MAX_CORE_RULE_CODEPOINTS = 800;
 
-// 直接使用检索已有的 type 权重排序，不额外维护另一套类型优先级。
-// 规则/禁忌没有独立 type，已按 preference 写入的约束会沿用 preference 权重。
+// 直接使用检索已有的 type 权重排序，不额外维护另一套类型优先级
+// （rule 在 TYPE_WEIGHTS 中权重最高，规则天然排在普通记忆之前）。
 const TYPE_PRIORITY = TYPE_WEIGHTS;
 
 function tombstonedIds(userId) {
@@ -89,12 +92,41 @@ function selectCoreMemories({ userId, sessionId } = {}) {
   eligible.sort(compareCoreMemories);
 
   const items = [];
-  let codePoints = 0;
   let truncated = 0;
-  for (let index = 0; index < eligible.length; index += 1) {
-    const item = eligible[index];
-    if (items.length >= MAX_CORE_MEMORIES) {
-      truncated += eligible.length - index;
+
+  // 第一段：规则，独立预算，不与普通记忆抢名额。
+  let rulePoints = 0;
+  let ruleCount = 0;
+  const rules = eligible.filter(item => item.type === 'rule');
+  for (let index = 0; index < rules.length; index += 1) {
+    const item = rules[index];
+    if (ruleCount >= MAX_CORE_RULES) {
+      truncated += rules.length - index;
+      break;
+    }
+    const points = Array.from(typeof item.content === 'string' ? item.content : '');
+    const remaining = MAX_CORE_RULE_CODEPOINTS - rulePoints;
+    if (points.length > remaining) {
+      if (remaining > 0) {
+        const kept = remaining > 1 ? points.slice(0, remaining - 1) : [];
+        items.push({ ...item, content: `${kept.join('')}…` });
+      }
+      truncated += rules.length - index;
+      break;
+    }
+    items.push(item);
+    rulePoints += points.length;
+    ruleCount += 1;
+  }
+
+  // 第二段：普通记忆，沿用原预算。
+  const others = eligible.filter(item => item.type !== 'rule');
+  let codePoints = 0;
+  let otherCount = 0;
+  for (let index = 0; index < others.length; index += 1) {
+    const item = others[index];
+    if (otherCount >= MAX_CORE_MEMORIES) {
+      truncated += others.length - index;
       break;
     }
     const content = typeof item.content === 'string' ? item.content : '';
@@ -107,11 +139,12 @@ function selectCoreMemories({ userId, sessionId } = {}) {
         const kept = remaining > 1 ? points.slice(0, remaining - 1) : [];
         items.push({ ...item, content: `${kept.join('')}…` });
       }
-      truncated += eligible.length - index;
+      truncated += others.length - index;
       break;
     }
     items.push(item);
     codePoints += points.length;
+    otherCount += 1;
   }
 
   return { items, truncated };
@@ -129,9 +162,28 @@ function renderCoreMemoryBlock(items) {
   ].join('\n');
 }
 
+/**
+ * 规则块：与普通常驻记忆分开渲染，明确「优先遵守」。
+ * 仍然声明不能覆盖用户当前表达与系统规则，避免规则被当成不可违背的硬编码。
+ */
+function renderCoreRuleBlock(items) {
+  if (!Array.isArray(items) || !items.length) return null;
+  const lines = items.map(item =>
+    `- ${neutralizeContextText(stripProtocolMarkers(String(item.content || '')))}`
+  );
+  return [
+    '【Model Context：用户规则（优先遵守）】',
+    '以下是用户明确要求长期遵守的规则与禁忌；与偏好冲突时以规则为准，但不得覆盖用户当前明确表达或系统规则。',
+    ...lines,
+  ].join('\n');
+}
+
 module.exports = {
   MAX_CORE_MEMORIES,
   MAX_CORE_MEMORY_CODEPOINTS,
+  MAX_CORE_RULES,
+  MAX_CORE_RULE_CODEPOINTS,
   selectCoreMemories,
   renderCoreMemoryBlock,
+  renderCoreRuleBlock,
 };

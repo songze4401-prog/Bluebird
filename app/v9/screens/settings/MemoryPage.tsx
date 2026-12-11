@@ -38,7 +38,7 @@ const TYPE_FILTERS = [
   { id: 'fact', label: '事实' },
 ] as const;
 
-const MEMORY_TYPE_ORDER = ['身份', '关系', '目标', '偏好', '事实'] as const;
+const MEMORY_TYPE_ORDER = ['规则', '身份', '关系', '目标', '偏好', '事实'] as const;
 const MEMORY_EXPIRED = Date.now() >= Date.parse('2026-11-30T00:00:00.000Z');
 
 const MEMORY_FEEDBACK = [

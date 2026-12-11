@@ -122,11 +122,13 @@ function measureRequest({
     systemTokens,
     historyTokens: history.reduce((sum, item) => sum + item.tokens, 0),
     currentTokens: current ? current.tokens : 0,
-    // 上下文块（记忆/知识/摘要/历史摘录）的 Token 归属。
+    // 上下文块（记忆/知识/摘要/历史摘录）的 Token 归属；规则块也属于记忆类。
     blocks,
     blockTokensByKind,
     memoryTokens:
-      (blockTokensByKind.memory || 0) + (blockTokensByKind.core_memory || 0),
+      (blockTokensByKind.memory || 0) +
+      (blockTokensByKind.core_memory || 0) +
+      (blockTokensByKind.core_rule || 0),
     knowledgeTokens: blockTokensByKind.knowledge || 0,
     rawInputTokens,
     estimatedInputTokens,
