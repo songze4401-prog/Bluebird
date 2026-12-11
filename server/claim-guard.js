@@ -24,6 +24,14 @@ const TASK_STATUS_SUCCESS_RE =
   /(?:已|已经)(?:成功)?(?:查询|查看|检查)(?:了|过|完成)?(?:任务|Bot|机器人|状态|进度)|(?:任务|Bot|机器人)[^\n。！？]{0,10}(?:状态|进度)[^\n。！？]{0,6}(?:已查询|已查|查询成功|显示)/i;
 const SEARCH_FAILURE_RE =
   /(?:检索|搜索|搜查|查询|搜|查)[^\n。！？]{0,10}(?:失败|没成功|未成功|没能|无法)|(?:没有|没|未)(?:检索|搜索|查询|搜|查)(?:到|过|成功)?/i;
+// memory_search 归在 memory 组，但它确实执行了一次检索；不认领「查了/搜了」
+// 会让普通的查询回执被判成零回执（2026-12-11 实锤：回复被整段替换）。
+const MEMORY_SEARCH_SUCCESS_RE = new RegExp(
+  '(?:记忆|信息|记录).{0,6}(?:检索|查询|搜索)(?:已)?成功' +
+    '|(?:检索|查询|搜索)(?:记忆|信息|记录).{0,4}(?:已)?成功' +
+    `|${SEARCH_SUCCESS_RE.source}`,
+  'i'
+);
 const FETCH_FAILURE_RE =
   /(?:抓取|获取|打开|读取|下载)[^\n。！？]{0,10}(?:失败|没成功|未成功|没能|无法)|(?:没有|没|未)(?:抓取|获取|读取)(?:到|过|成功)?/i;
 const SKILL_READ_FAILURE_RE =
@@ -67,7 +75,7 @@ const SUCCESS_PATTERNS = Object.freeze({
     // 2026-11-23：保存/写入必须紧邻「记忆/偏好/信息」才算记忆声明；
     // 否则「文件已保存」会被误判成记忆成功声明（跨工具误报）。
     remember: /(?:已|已经).{0,4}(?:记住|记下)(?:了)?|(?:记忆|偏好|信息|画像).{0,10}(?:已保存|已写入|保存成功|写入成功|更新成功)|(?:已|已经)(?:成功)?(?:保存|写入|记录)(?:了)?.{0,4}(?:记忆|偏好|信息)/i,
-    search: /(?:记忆|信息|记录).{0,6}(?:检索|查询|搜索)(?:已)?成功|(?:检索|查询|搜索)(?:记忆|信息|记录).{0,4}(?:已)?成功/i,
+    search: MEMORY_SEARCH_SUCCESS_RE,
   },
   search: { search: SEARCH_SUCCESS_RE, fetch: FETCH_SUCCESS_RE },
   skill: { read: SKILL_READ_SUCCESS_RE },
@@ -330,10 +338,17 @@ function detectClaimMismatch(reply, toolSteps, { userText = '' } = {}) {
   if (missing) {
     const hasOperation = steps.some(step => {
       const info = getToolInfo(step);
+      if (!info) return false;
+      if (info.group === missing.toolGroup && info.operation === missing.toolOperation) {
+        return true;
+      }
+      // memory_search 归在 memory 组，但它确实执行了一次检索；
+      // 不认领会让“查了/搜了”被判成零回执（2026-12-11 实测误伤）。
       return (
-        info &&
-        info.group === missing.toolGroup &&
-        info.operation === missing.toolOperation
+        missing.toolGroup === 'search' &&
+        missing.toolOperation === 'search' &&
+        info.group === 'memory' &&
+        info.operation === 'search'
       );
     });
     if (!hasOperation) return missing;
@@ -344,21 +359,6 @@ function detectClaimMismatch(reply, toolSteps, { userText = '' } = {}) {
 // 2026-11-23：默认开启；只有显式 BLUEBIRD_CLAIM_GUARD=0 才关闭（排障/成本敏感时）。
 function claimGuardEnabled() {
   return String(process.env.BLUEBIRD_CLAIM_GUARD || '1').trim() !== '0';
-}
-
-function buildDeliveryNotice(mismatch, toolSteps, previousReply = '') {
-  const steps = Array.isArray(toolSteps) ? toolSteps : [];
-  const lines = ['【服务端完成校验】'];
-  if (!steps.length) {
-    lines.push('本轮没有任何工具回执，不能确认“已完成/已创建/已发送/已派发”。');
-  } else {
-    for (const step of steps) {
-      const summary = neutralizeContextText(String(step.summary || '').slice(0, 240));
-      lines.push(`- ${step.name}: ok=${step.ok === true}${step.code ? ` code=${step.code}` : ''}${summary ? ` — ${summary}` : ''}`);
-    }
-  }
-  lines.push('请按实际回执判断；未完成项需要重新执行。');
-  return lines.join('\n');
 }
 
 function buildCorrectionInstruction(mismatch, toolSteps, previousReply = '') {
@@ -428,18 +428,12 @@ async function reconcileClaim({
     return { reply: correctedReply.trim(), mismatch, retried: true, retrySucceeded: true };
   }
 
-  if (mismatch && mismatch.bType === 'no_receipt') {
-    return {
-      reply: buildDeliveryNotice(mismatch, toolSteps, reply),
-      mismatch,
-      retried: typeof retry === 'function',
-      retrySucceeded: false,
-    };
-  }
-  const notice = buildDeliveryNotice(mismatch, toolSteps, reply);
-  const base = typeof correctedReply === 'string' && correctedReply.trim() ? correctedReply.trim() : reply;
+  // 用户可见内容只保留模型自己的回复：重写非空就用重写版，否则保留原回复。
+  // 服务端核对结论只进监控与日志，绝不再替换或追加到消息正文（2026-12-12 调整）。
+  const finalReply =
+    typeof correctedReply === 'string' && correctedReply.trim() ? correctedReply.trim() : reply;
   return {
-    reply: `${base}${base && !/[\n\s]$/.test(base) ? '\n\n' : ''}${notice}`,
+    reply: finalReply,
     mismatch,
     retried: typeof retry === 'function',
     retrySucceeded: false,
@@ -477,6 +471,5 @@ module.exports = {
   detectClaimMismatch,
   detectNoReceiptClaim,
   buildCorrectionInstruction,
-  buildDeliveryNotice,
   reconcileClaim,
 };
