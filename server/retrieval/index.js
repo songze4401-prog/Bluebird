@@ -17,7 +17,7 @@ const { createEmbeddingProvider } = require('./embedding');
 const { createRerankerProvider } = require('./reranker');
 const engine = require('./engine');
 const { collectMemoryChunks, sourceIdsForMemory } = require('./connectors/memory');
-const { collectConversationChunks } = require('./connectors/conversation');
+const { collectConversationChunks, collectUserConversationChunks } = require('./connectors/conversation');
 const { ingestDocument } = require('./connectors/document');
 const { ingestWeb } = require('./connectors/web');
 const { ingestCode } = require('./connectors/code');
@@ -307,11 +307,74 @@ function syncAllConversations({ force = false } = {}) {
       keep.add(source.id);
       continue;
     }
-    const sessionId = source.id.slice('conversation:'.length);
+    // 两种前缀都要保留：conversation:<id> 是会话内通道，conversation-user:<id> 是跨会话通道。
+    const sessionId = source.id.replace(/^conversation(?:-user)?:/, '');
     if (existing.has(sessionId)) keep.add(source.id);
   }
   const pruned = store.pruneMissingSources(keep);
   return { scanned: list.length, synced, failed, pruned };
+}
+
+/**
+ * 跨会话通道：把该用户最近的历史会话建成 user 级索引。
+ * 与 syncConversation 使用不同 sourceId 前缀（conversation-user:），互不覆盖。
+ */
+function syncUserConversations(
+  userId,
+  { excludeSessionId = '', maxSessions = 50, force = false } = {}
+) {
+  if (!config.enabled) return { status: 'disabled', sessions: 0 };
+  const owner = typeof userId === 'string' ? userId.trim() : '';
+  if (!owner) return { status: 'skipped', reason: 'user_required', sessions: 0 };
+
+  const collected = collectUserConversationChunks(owner, {
+    excludeSessionId,
+    maxSessions,
+    maxChunkChars: config.limits.maxChunkChars,
+  });
+
+  let synced = 0;
+  let failed = 0;
+
+  for (const item of collected.items) {
+    const key = `user:${item.sessionId}`;
+    const signature = `${item.source.sourceVersion}:${item.chunks.length}`;
+    const previous = syncState.conversations.get(key);
+    if (!force && previous && previous.signature === signature) {
+      synced += 1;
+      continue;
+    }
+
+    try {
+      store.upsertSource({
+        source: item.source,
+        chunks: item.chunks,
+        reason: 'conversation_user_sync',
+      });
+      syncState.conversations.set(key, {
+        signature,
+        status: 'ok',
+        lastAt: new Date().toISOString(),
+        errorCode: null,
+      });
+      synced += 1;
+    } catch (error) {
+      failed += 1;
+      syncState.conversations.set(key, {
+        signature,
+        status: 'failed',
+        lastAt: new Date().toISOString(),
+        errorCode: (error && error.code) || 'conversation_user_sync_failed',
+      });
+    }
+  }
+
+  return {
+    status: failed ? 'partial' : 'ok',
+    sessions: collected.sessions,
+    synced,
+    failed,
+  };
 }
 
 async function search(options = {}) {
@@ -346,7 +409,11 @@ async function search(options = {}) {
     return failure(categoryPlan.error, { status: 'failed', evidence: [], citations: [], trace: null });
   }
 
-  let sources = engine.normalizeSources(options.sources, { sessionId });
+  let sources = engine.normalizeSources(options.sources, {
+    sessionId,
+    userId,
+    crossSession: options.crossSession === true,
+  });
   if (sources && sources.error) {
     return failure(sources.error, { status: 'failed', evidence: [], citations: [], trace: null });
   }
@@ -383,6 +450,12 @@ async function search(options = {}) {
   }
   if (sources.includes('conversation') && sessionId) {
     sync.conversation = syncConversation(sessionId);
+  } else if (sources.includes('conversation') && userId && options.crossSession === true) {
+    // 跨会话兜底：只在该用户的历史会话里找，并排除当前会话（已在上下文里）。
+    sync.conversation = syncUserConversations(userId, {
+      excludeSessionId: options.excludeSessionId,
+      maxSessions: options.maxSessions,
+    });
   }
 
   // 向量补齐必须服从本次检索 deadline：它是派生数据的增量维护，
