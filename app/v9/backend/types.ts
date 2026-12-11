@@ -452,11 +452,41 @@ export interface V9CallPendingResult {
   items: V9CallPendingItem[];
 }
 
+/** 实时识别的一句定稿。 */
+export interface V9CallSentence {
+  text: string;
+  sentenceId: number | null;
+  beginTime: number | null;
+  endTime: number | null;
+}
+
+/** 实时识别事件：partial 是当前句增量，sentence 是句末定稿。 */
+export interface V9CallStreamHandlers {
+  onReady: (event: { sampleRate: number }) => void;
+  onPartial: (event: { text: string; sentenceId: number | null }) => void;
+  onSentence: (event: V9CallSentence) => void;
+  onDone: (event: { text: string; sentences: V9CallSentence[] }) => void;
+  onError: (event: { code: string; message: string }) => void;
+  onClose: () => void;
+}
+
+/** 实时识别句柄：音频上行、结束、放弃。 */
+export interface V9CallStream {
+  sendAudio: (chunk: ArrayBuffer) => void;
+  finish: () => void;
+  cancel: () => void;
+}
+
 /** 通话数据源：识别用户语音、提交前台回合、把任务结果压成播报稿、订阅结果流、结束后提示。 */
 export interface V9CallSource {
   transcribe(uri: string, mime: string): Promise<V9CallAsrResult>;
   turn(input: V9CallTurnInput): Promise<V9CallTurnResult>;
   announce(input: V9CallAnnounceInput): Promise<V9CallAnnounceResult>;
+  /**
+   * 实时识别流：麦克风常开、边说边出字、句末由服务端判定。
+   * 数据源不支持实时（老后端 / 无 API 地址）时返回 null，调用方回落到轮次制。
+   */
+  stream?(sessionId: string, handlers: V9CallStreamHandlers): V9CallStream | null;
   /**
    * 订阅本会话的结果流（任务完成/失败）。
    * v9 源码不得相对引用仓库根部的 lib/，所以订阅能力由数据源注入。
