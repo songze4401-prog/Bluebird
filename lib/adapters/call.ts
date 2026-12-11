@@ -12,11 +12,16 @@ import type {
   V9CallEndResult,
   V9CallPendingResult,
   V9CallSource,
+  V9CallSentence,
+  V9CallStream,
+  V9CallStreamHandlers,
   V9CallTurnInput,
   V9CallTurnResult,
 } from '../../app/v9/backend/types';
 import { API_PATHS } from '../api/endpoints';
-import { apiFetch, TIMEOUTS } from '../api/client';
+import { API_BASE, apiFetch, TIMEOUTS } from '../api/client';
+import { API_TOKEN } from '../constants';
+import { Platform } from 'react-native';
 
 import { subscribeAgentResults } from './tasks';
 import { isLive } from './live';
@@ -100,6 +105,103 @@ export function createCallSource(): V9CallSource | undefined {
       signal: AbortSignal
     ): Promise<void> {
       await subscribeAgentResults(sessionId, onEvent, signal);
+    },
+
+    /**
+     * 实时识别：麦克风 PCM 经 WebSocket 上行，服务端桥接流式转写。
+     * 原生端用 Authorization 头；Web 端 WebSocket 不支持自定义头，改用 query。
+     */
+    stream(sessionId: string, handlers: V9CallStreamHandlers): V9CallStream | null {
+      if (!API_BASE) return null;
+
+      const base = API_BASE.replace(/^http/i, 'ws');
+      const useQueryToken = Platform.OS === 'web';
+      const url = useQueryToken
+        ? `${base}/call/stream?token=${encodeURIComponent(API_TOKEN)}`
+        : `${base}/call/stream`;
+
+      let socket: WebSocket;
+      try {
+        // React Native 的 WebSocket 支持第三个参数传 headers，DOM 类型里没有。
+        socket = new (WebSocket as unknown as {
+          new (
+            url: string,
+            protocols?: string | string[],
+            options?: { headers?: Record<string, string> }
+          ): WebSocket;
+        })(
+          url,
+          undefined,
+          useQueryToken ? undefined : { headers: { Authorization: `Bearer ${API_TOKEN}` } }
+        );
+      } catch (_) {
+        return null;
+      }
+
+      socket.onopen = () => {
+        socket.send(JSON.stringify({ type: 'start', sessionId }));
+      };
+
+      socket.onmessage = event => {
+        let message: Record<string, unknown>;
+        try {
+          message = JSON.parse(String(event.data));
+        } catch (_) {
+          return;
+        }
+        const text = typeof message.text === 'string' ? message.text : '';
+        const sentenceId = typeof message.sentenceId === 'number' ? message.sentenceId : null;
+
+        if (message.type === 'ready') {
+          handlers.onReady({
+            sampleRate: typeof message.sampleRate === 'number' ? message.sampleRate : 16000,
+          });
+        } else if (message.type === 'partial') {
+          handlers.onPartial({ text, sentenceId });
+        } else if (message.type === 'sentence') {
+          handlers.onSentence({
+            text,
+            sentenceId,
+            beginTime: typeof message.beginTime === 'number' ? message.beginTime : null,
+            endTime: typeof message.endTime === 'number' ? message.endTime : null,
+          });
+        } else if (message.type === 'done') {
+          const sentences = Array.isArray(message.sentences) ? message.sentences : [];
+          handlers.onDone({
+            text,
+            sentences: sentences as V9CallSentence[],
+          });
+        } else if (message.type === 'error') {
+          handlers.onError({
+            code: typeof message.code === 'string' ? message.code : 'call_stream_failed',
+            message: typeof message.message === 'string' ? message.message : '实时识别失败',
+          });
+        }
+      };
+
+      socket.onerror = () => {
+        handlers.onError({ code: 'call_stream_socket', message: '实时识别连接失败' });
+      };
+
+      socket.onclose = () => {
+        handlers.onClose();
+      };
+
+      return {
+        sendAudio(chunk: ArrayBuffer) {
+          if (socket.readyState === 1) socket.send(chunk);
+        },
+        finish() {
+          if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'finish' }));
+        },
+        cancel() {
+          try {
+            socket.close();
+          } catch (_) {
+            /* 已关闭 */
+          }
+        },
+      };
     },
   };
 }

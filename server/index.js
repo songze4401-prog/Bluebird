@@ -417,6 +417,7 @@ const { createDevicesRouter } = require('./routes/devices');
 const { createWorkspaceFilesRouter } = require('./routes/workspace-files');
 const { createVoiceRouter } = require('./routes/voice');
 const { createCallRouter } = require('./routes/call');
+const { createCallStream } = require('./call-stream');
 const callLedger = require('./call-ledger');
 const voiceConfig = require('./voice-config');
 const voiceTts = require('./voice-tts');
@@ -2833,8 +2834,13 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`Bluebird API running on port ${server.address().port}`);
 });
 
+// 通话实时识别：WebSocket 上行 PCM，桥接 DashScope 流式转写。
+// 与 /call/asr 的整段上传并存，后者保留给旧客户端与降级路径。
+const callStream = createCallStream({ server });
+
 installShutdownHooks(server, {
   onShutdown: () => {
+    callStream.close();
     proactiveReminders.stop();
     // 运行中的视频任务回退为 queued，下次启动重跑；不在这里判取消
     videoJobs.shutdown();
