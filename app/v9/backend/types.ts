@@ -190,12 +190,13 @@ export interface V9ChatSource {
    * 未实现时聊天页按「数据源不支持」处理：按钮照常渲染但点击不产生请求，
    * 保证 mock 演示与老数据源零回归。
    * 服务端 404（已处理）或 409（已过期 / 状态冲突）按「已消费」处理，不抛错。
+   * 返回服务端写入会话的执行回执消息（用于就地插入聊天流）；无可展示回执时为 null。
    */
   resolvePendingWrite?(
     sessionId: string,
     confirmationId: string,
     action: 'confirm' | 'reject'
-  ): Promise<void>;
+  ): Promise<V9ChatMessage | null>;
   /** 表情包仓库；未实现时加号面板不显示表情包入口。 */
   listStickers?(): Promise<V9Sticker[]>;
   /** 单条语音条“转成文字 / 转回语音”；未实现时只改本地内存。 */
