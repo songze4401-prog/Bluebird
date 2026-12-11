@@ -615,6 +615,9 @@ app.use(createMemoryRouter({
   resolveUserId,
   auditAction,
   clearGuardError,
+  // 工作区确认回执回填会话：模型下一轮才能看到真实执行结果，不再重复发起。
+  appendSessionMessages: appendMessagesDetailed,
+  getSessionMessages: getMessages,
 }));
 // 设备中心：心跳登记 + 列表；只看本人设备，状态由服务端按心跳计算。
 app.use(createDevicesRouter({ requireAuth, resolveUserId, auditAction }));

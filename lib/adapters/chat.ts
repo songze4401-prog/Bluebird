@@ -91,6 +91,28 @@ function withReplyImages(reply: ParsedChatReply): ParsedChatReply {
 const VIDEO_UPLOAD_TIMEOUT_MS = 10 * 60_000;
 
 /**
+ * 待确认操作成功后服务端返回的回执行 → 聊天消息（纯函数）。
+ * 只接受带 id 与正文的消息；缺字段时返回 null，界面不插入空气泡。
+ */
+export function toPendingReceiptMessage(value: unknown): V9ChatMessage | null {
+  const row = (value ?? {}) as {
+    id?: unknown;
+    role?: unknown;
+    content?: unknown;
+    createdAt?: unknown;
+  };
+  if (typeof row.id !== 'string' || !row.id) return null;
+  const text = typeof row.content === 'string' ? row.content : '';
+  if (!text.trim()) return null;
+  return {
+    id: row.id,
+    role: row.role === 'user' ? 'user' : 'assistant',
+    text,
+    time: formatChatTime(typeof row.createdAt === 'string' ? row.createdAt : ''),
+  };
+}
+
+/**
  * `/history` 响应 → 一页历史（纯函数）。
  *
  * 服务端分页契约：`{ history, hasMore, nextCursor }`，其中 nextCursor 是
@@ -246,10 +268,17 @@ export function createChatSource(): V9ChatSource | undefined {
           ? API_PATHS.workspacePendingConfirm(confirmationId)
           : API_PATHS.workspacePendingReject(confirmationId);
       try {
-        await apiFetch(path, { method: 'POST', body: JSON.stringify({ sessionId }) });
+        const response = await apiFetch(path, {
+          method: 'POST',
+          body: JSON.stringify({ sessionId }),
+        });
+        // 服务端会把执行结果写成一条会话回执；就地插入聊天流，避免用户
+        // 只看到「已确认」却看不到输出，也避免模型下一轮重复发起。
+        const payload = (await response.json().catch(() => null)) as { receipt?: unknown } | null;
+        return toPendingReceiptMessage(payload && payload.receipt);
       } catch (error) {
         // pending 已被处理（404）或已过期/冲突（409）：按已消费收尾，避免按钮「点了没反应」。
-        if (error instanceof ApiError && (error.status === 404 || error.status === 409)) return;
+        if (error instanceof ApiError && (error.status === 404 || error.status === 409)) return null;
         throw error;
       }
     },

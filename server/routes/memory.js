@@ -40,9 +40,36 @@ function createMemoryRouter(deps) {
     resolveUserId,
     auditAction,
     clearGuardError,
+    // 会话回执注入（可选）：确认发生在对话之外，不回填会话的话模型下一轮
+    // 仍只看到 pending，会反复发起同一操作。测试/独立挂载可不传。
+    appendSessionMessages = null,
+    getSessionMessages = null,
   } = deps;
 
   const router = express.Router();
+
+  // 追加一条幂等的工作区回执；失败只告警，不影响确认结果本身。
+  const appendWorkspaceReceipt = (sessionId, receipt) => {
+    if (!receipt || typeof appendSessionMessages !== 'function') return null;
+    try {
+      if (typeof getSessionMessages === 'function') {
+        const existing = getSessionMessages(sessionId, 50) || [];
+        if (existing.some(message => message && message.id === receipt.id)) return null;
+      }
+      const appended = appendSessionMessages(sessionId, [receipt]);
+      const list = Array.isArray(appended)
+        ? appended
+        : appended && Array.isArray(appended.messages)
+          ? appended.messages
+          : null;
+      return list && list.length ? list[0] : null;
+    } catch (error) {
+      console.warn(
+        `[workspace-receipt] 回执写入失败: code=${(error && error.code) || 'io_error'}`
+      );
+      return null;
+    }
+  };
 
 router.post('/memory/clear', requireAuth, async (req, res) => {
   const guard = clearGuardError(req);
@@ -377,6 +404,10 @@ router.post('/workspace/pending/:id/confirm', requireAuth, async (req, res) => {
         reason: result.code,
       });
     }
+    const receipt = appendWorkspaceReceipt(
+      sessionId,
+      workspacePending.buildConfirmReceipt(record, result)
+    );
     return res.json({
       ok: true,
       id: record.id,
@@ -389,6 +420,7 @@ router.post('/workspace/pending/:id/confirm', requireAuth, async (req, res) => {
       ...(result.to ? { to: result.to } : {}),
       ...(result.trashPath ? { trashPath: result.trashPath } : {}),
       summary: result.summary,
+      receipt: receipt || null,
     });
   } catch (error) {
     // Express 5 会转发 async rejection，但错误中间件的默认形状不一定符合
@@ -452,7 +484,17 @@ router.post('/workspace/pending/:id/reject', requireAuth, (req, res) => {
   } catch (_) {
     /* 监控失败不影响取消结果 */
   }
-  return res.json({ ok: true, id: outcome.record.id, cancelled: true, summary: '已取消该写入' });
+  const receipt = appendWorkspaceReceipt(
+    sessionId,
+    workspacePending.buildCancelReceipt(outcome.record)
+  );
+  return res.json({
+    ok: true,
+    id: outcome.record.id,
+    cancelled: true,
+    summary: '已取消该写入',
+    receipt: receipt || null,
+  });
 });
 
 router.post('/memory/archive', requireAuth, async (req, res) =>

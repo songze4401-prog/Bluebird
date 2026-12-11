@@ -388,19 +388,32 @@ describe('resolvePendingWrite', () => {
     (apiFetch as jest.Mock).mockReset();
   });
 
-  it('确认走 confirm 端点，请求体带 sessionId', async () => {
-    (apiFetch as jest.Mock).mockResolvedValue({ ok: true });
+  it('确认走 confirm 端点，并把会话回执映射成聊天消息', async () => {
+    (apiFetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        ok: true,
+        receipt: {
+          id: 'workspace-result-wsw_abc',
+          role: 'assistant',
+          content: '【工作区回执】命令执行已执行',
+          createdAt: '2026-12-12T00:00:00.000Z',
+        },
+      }),
+    });
     const source = createChatSource()!;
-    await source.resolvePendingWrite!('s1', 'wsw_abc', 'confirm');
+    const receipt = await source.resolvePendingWrite!('s1', 'wsw_abc', 'confirm');
 
     expect(apiFetch).toHaveBeenCalledWith('/workspace/pending/wsw_abc/confirm', {
       method: 'POST',
       body: JSON.stringify({ sessionId: 's1' }),
     });
+    expect(receipt?.id).toBe('workspace-result-wsw_abc');
+    expect(receipt?.text).toContain('【工作区回执】');
   });
 
   it('取消走 reject 端点', async () => {
-    (apiFetch as jest.Mock).mockResolvedValue({ ok: true });
+    (apiFetch as jest.Mock).mockResolvedValue({ ok: true, json: async () => ({ ok: true, receipt: null }) });
     const source = createChatSource()!;
     await source.resolvePendingWrite!('s1', 'wsw_abc', 'reject');
 
@@ -414,10 +427,10 @@ describe('resolvePendingWrite', () => {
     const source = createChatSource()!;
 
     (apiFetch as jest.Mock).mockRejectedValueOnce(new ApiError('已处理', { status: 404 }));
-    await expect(source.resolvePendingWrite!('s1', 'wsw_a', 'confirm')).resolves.toBeUndefined();
+    await expect(source.resolvePendingWrite!('s1', 'wsw_a', 'confirm')).resolves.toBeNull();
 
     (apiFetch as jest.Mock).mockRejectedValueOnce(new ApiError('已过期', { status: 409 }));
-    await expect(source.resolvePendingWrite!('s1', 'wsw_b', 'reject')).resolves.toBeUndefined();
+    await expect(source.resolvePendingWrite!('s1', 'wsw_b', 'reject')).resolves.toBeNull();
   });
 
   it('其他错误（如 500）照常抛出，界面据此提示失败', async () => {
