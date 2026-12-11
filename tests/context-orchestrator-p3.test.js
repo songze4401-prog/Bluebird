@@ -130,6 +130,7 @@ test('调度计划：chitchat 关闭记忆/知识，memory_query 关闭知识', 
     'goal',
     'identity',
     'preference',
+    'rule',
   ]);
 
   const review = planForIntent(INTENTS.REVIEW);

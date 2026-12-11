@@ -174,18 +174,19 @@ function classifyCategory(candidate = {}, provenance) {
   ) {
     return CATEGORY.BEHAVIOR_PATTERN;
   }
-  if (MOOD_RE.test(text)) return CATEGORY.TEMPORARY_STATE;
+  if (type !== 'rule' && MOOD_RE.test(text)) return CATEGORY.TEMPORARY_STATE;
   if (candidate.explicitCorrection === true) {
     if (type === 'identity' || type === 'relationship') return CATEGORY.STABLE_FACT;
-    if (type === 'preference') return CATEGORY.LONG_TERM_PREFERENCE;
+    if (type === 'preference' || type === 'rule') return CATEGORY.LONG_TERM_PREFERENCE;
     if (type === 'goal' || DECISION_RE.test(text)) return CATEGORY.PROJECT_DECISION;
     return CATEGORY.STABLE_FACT;
   }
   // 「我最近喜欢喝冰红茶了」这类带软时间词的偏好是长期事实，
-  // 不能因为一个「最近」就被归成临时状态。
+  // 不能因为一个「最近」就被归成临时状态；规则同理，不能被时间词降级。
   if (
     TEMPORARY_RE.test(text) &&
     type !== 'goal' &&
+    type !== 'rule' &&
     !isDurablePreference(text, type)
   ) {
     return CATEGORY.TEMPORARY_STATE;
@@ -194,7 +195,7 @@ function classifyCategory(candidate = {}, provenance) {
     return CATEGORY.STABLE_FACT;
   }
   // 偏好优先于“方案/选择”等词：否则“喜欢某个方案”会被误判为项目决策。
-  if (type === 'preference') return CATEGORY.LONG_TERM_PREFERENCE;
+  if (type === 'preference' || type === 'rule') return CATEGORY.LONG_TERM_PREFERENCE;
   if (type === 'goal' || DECISION_RE.test(text)) {
     return CATEGORY.PROJECT_DECISION;
   }

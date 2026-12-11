@@ -49,3 +49,17 @@ export async function getRecordingPermissionsAsync() {
 export async function setAudioModeAsync() {
   return undefined;
 }
+
+// 实时通话用：PCM 采集流。测试里不真的开麦，只保证 hook 能拿到 start/stop。
+export function useAudioStream(_options: { onBuffer?: (buffer: unknown) => void } = {}) {
+  return {
+    stream: {
+      start: jest.fn().mockResolvedValue(undefined),
+      stop: jest.fn(),
+      sampleRate: 16000,
+      channels: 1,
+      isStreaming: false,
+    },
+    isStreaming: false,
+  };
+}

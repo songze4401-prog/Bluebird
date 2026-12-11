@@ -860,6 +860,19 @@ async function main() {
     httpForeign.status === 403 && httpForeign.json.code === 'forbidden'
   );
 
+  // 规则有独立分节：不能落进 other，也不能让 buildProfile 因缺 key 抛错。
+  seed([
+    entry({ id: 'rule-1', content: '所有代码改动必须先从 main 建分支', type: 'rule' }),
+  ]);
+  const ruleProfile = buildProfile(false);
+  check(
+    '规则单独分节且不落入 other',
+    ruleProfile.sections.rules.length === 1 &&
+      ruleProfile.sections.rules[0].memoryId === 'rule-1' &&
+      ruleProfile.sections.other.length === 0 &&
+      ruleProfile.sectionLabels.rules === '规则'
+  );
+
   if (typeof server.closeAllConnections === 'function') server.closeAllConnections();
   await new Promise(resolve => server.close(resolve));
   await new Promise(resolve => setTimeout(resolve, 150));

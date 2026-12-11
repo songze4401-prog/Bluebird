@@ -171,14 +171,14 @@ test('W2: 有其它工具回执但缺目标操作回执 → no_receipt', () => {
   assert.equal(mismatch && mismatch.toolGroup, 'file');
 });
 
-test('W2: 零工具假成功经 reconcile 后返回服务端完成校验，不落假声明', async () => {
+test('W2: 零工具假成功经 reconcile 后仍返回模型回复，不替换成服务端文案', async () => {
   const result = await claimGuard.reconcileClaim({
     reply: 'b-step2.txt 已经创建好了。',
     toolSteps: [],
     userText: '创建 b-step2.txt',
     enabled: true,
   });
-  assert.match(result.reply, /【服务端完成校验】/);
-  assert.match(result.reply, /没有任何工具回执/);
+  assert.equal(result.reply, 'b-step2.txt 已经创建好了。');
   assert.equal(result.retrySucceeded, false);
+  assert.equal(result.mismatch && result.mismatch.bType, 'no_receipt');
 });

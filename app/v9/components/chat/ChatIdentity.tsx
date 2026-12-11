@@ -31,16 +31,16 @@ export function ChatIdentity({
           <V9Icon name="menu-lines" size={23} strokeWidth={1.9} color={colors.ink} />
         </Pressable>
         <View testID="chat:header-divider" style={styles.divider} />
-        <View style={styles.grow} />
         <Pressable
           testID="chat:call-button"
           accessibilityRole="button"
           accessibilityLabel="打电话"
           onPress={onCall}
-          style={styles.action}
+          style={[styles.action, styles.callAction]}
         >
-          <V9Icon name="phone" size={22} strokeWidth={1.9} color={colors.ink} />
+          <V9Icon name="phone" size={23} strokeWidth={1.9} color={colors.ink} />
         </Pressable>
+        <View style={styles.grow} />
         <Pressable
           testID="chat:new-chat-button"
           accessibilityRole="button"
@@ -89,28 +89,34 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 22,
     top: 0,
-    width: 196,
+    // 宽度按三个动作按钮（菜单 / 电话 / 新对话）重算：保持原来 196 左右
+    // 的胶囊长度，靠压缩按钮尺寸与右边距腾出均匀间距，不靠把胶囊拉长。
+    width: 198,
     height: V9_SIZES.navHeight,
     flexDirection: 'row',
     alignItems: 'center',
     paddingLeft: 46,
-    paddingRight: 8,
+    paddingRight: 4,
     borderRadius: V9_SIZES.navHeight / 2,
   },
   action: {
-    width: 37,
-    height: 37,
+    width: 36,
+    height: 36,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 18.5,
+    borderRadius: 18,
+  },
+  callAction: {
+    marginLeft: 6,
   },
   newAction: {
-    marginRight: 10,
+    marginLeft: 6,
+    marginRight: 4,
   },
   divider: {
     width: 1.5,
     height: 20,
-    marginHorizontal: 6,
+    marginHorizontal: 5,
     borderRadius: 1,
   },
   grow: {

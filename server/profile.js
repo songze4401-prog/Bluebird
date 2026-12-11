@@ -39,6 +39,7 @@ const FEEDBACK_REASON_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,79}$/;
 const FEEDBACK_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,119}$/;
 
 const SECTION_ORDER = Object.freeze([
+  'rules',
   'identity',
   'preferences',
   'goals',
@@ -48,6 +49,7 @@ const SECTION_ORDER = Object.freeze([
 ]);
 
 const SECTION_LABELS = Object.freeze({
+  rules: '规则',
   identity: '身份',
   preferences: '偏好',
   goals: '目标',
@@ -57,6 +59,7 @@ const SECTION_LABELS = Object.freeze({
 });
 
 const TYPE_SECTION = Object.freeze({
+  rule: 'rules',
   identity: 'identity',
   preference: 'preferences',
   goal: 'goals',
@@ -369,6 +372,7 @@ function buildProfile({ userId, now = Date.now(), includeInactive = false } = {}
   }
 
   const sections = {
+    rules: [],
     identity: [],
     preferences: [],
     goals: [],

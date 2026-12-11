@@ -1,11 +1,11 @@
 {
   "version": 1,
   "updateRule": "新增/删除 tests/*.test.js 或改变用例数时，必须在同一变更中更新 files、backendTotal、nodeTestSuiteTotal、runnerTotal、frontend；不得只改总数或删除条目。nodeTestSuiteFiles 只包含由 node --test 七套命令执行的文件；runnerFiles 包含 CI 自定义 runner 逐文件执行的 135 个条目（format 为 node 的 94 个走 node --test 单文件、custom 的 41 个直接执行脚本，两者都按单文件退出码判定）。CI 清单必须覆盖所有 files 条目，verify-test-coverage.js 会检查。文档里的所有计数由 scripts/sync-doc-counts.js 从本文件生成，不要手工改数字。",
-  "backendTotal": 3203,
-  "nodeTestSuiteTotal": 285,
+  "backendTotal": 3229,
+  "nodeTestSuiteTotal": 286,
   "frontend": {
-    "suites": 44,
-    "tests": 569
+    "suites": 46,
+    "tests": 580
   },
   "nodeTestSuiteFiles": [
     "memory",
@@ -94,6 +94,7 @@
     "call-end",
     "call-model",
     "call-prompt",
+    "call-stream",
     "call-tools",
     "call-turn",
     "chat-abort",
@@ -161,6 +162,7 @@
     "retrieval",
     "retrieval-additions",
     "retrieval-api",
+    "retrieval-cross-session",
     "retrieval-embeddings",
     "session-ownership",
     "session-scope-e2e",
@@ -174,6 +176,8 @@
     "video-api",
     "video-ask-api",
     "video-ask-jobs",
+    "tool-result-message",
+    "tool-result-store",
     "video-deep",
     "video-deep-jobs",
     "video-ffmpeg",
@@ -572,7 +576,7 @@
     },
     "context-engine": {
       "format": "node",
-      "count": 68,
+      "count": 69,
       "runner": false
     },
     "context-engine-e2e": {
@@ -867,7 +871,7 @@
     },
     "profile-p5": {
       "format": "custom",
-      "count": 44,
+      "count": 45,
       "runner": true
     },
     "real-model-regression": {
@@ -1109,7 +1113,27 @@
       "format": "node",
       "count": 14,
       "runner": true
+    },
+    "call-stream": {
+      "format": "node",
+      "count": 5,
+      "runner": true
+    },
+    "tool-result-message": {
+      "format": "node",
+      "count": 5,
+      "runner": true
+    },
+    "tool-result-store": {
+      "format": "node",
+      "count": 9,
+      "runner": true
+    },
+    "retrieval-cross-session": {
+      "format": "node",
+      "count": 5,
+      "runner": true
     }
   },
-  "runnerTotal": 2918
+  "runnerTotal": 2943
 }

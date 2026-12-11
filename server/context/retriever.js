@@ -238,7 +238,9 @@ async function fetchMemory({
     const keptResults =
       threshold > 0
         ? found.results.filter(result => {
-            if (result.type === 'identity') return true;
+            // identity 与 rule 不受无答案阈值约束：前者是身份事实，后者是
+            // 用户明确要求长期遵守的约束，漏掉的代价高于多带一条。
+            if (result.type === 'identity' || result.type === 'rule') return true;
             const relevance = Number.isFinite(result.relevance)
               ? result.relevance
               : result.score;

@@ -20,6 +20,7 @@ export const MEMORY_STATUS_LABEL: Record<string, V9MemoryStatus> = {
 };
 
 export const MEMORY_TYPE_LABEL: Record<string, V9MemoryType> = {
+  rule: '规则',
   identity: '身份',
   relationship: '关系',
   goal: '目标',

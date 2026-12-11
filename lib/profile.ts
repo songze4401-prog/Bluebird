@@ -11,6 +11,7 @@ import { reasonLabel } from './memory-center';
 // 自带字段构造一个只读 MemoryItem，仍可打开现有的记忆详情/治理界面。
 
 export const PROFILE_SECTION_ORDER = [
+  'rules',
   'identity',
   'preferences',
   'goals',
@@ -20,6 +21,7 @@ export const PROFILE_SECTION_ORDER = [
 ] as const;
 
 export const PROFILE_SECTION_DEFAULT_LABELS: Record<string, string> = {
+  rules: '规则',
   identity: '身份',
   preferences: '偏好',
   goals: '目标',

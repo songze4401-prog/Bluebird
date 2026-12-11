@@ -422,6 +422,7 @@ const wechatContext = require('./wechat-context');
 const wechatIlink = require('./wechat-ilink');
 const { createWechatMonitor } = require('./wechat-monitor');
 const { createCallRouter } = require('./routes/call');
+const { createCallStream } = require('./call-stream');
 const callLedger = require('./call-ledger');
 const voiceConfig = require('./voice-config');
 const voiceTts = require('./voice-tts');
@@ -1633,23 +1634,29 @@ function completeChatTurn({
 }) {
   const { sessionId, userText, userMessageId, attachments, personaConfig } = ctx;
 
-  // W2：交付前最后一道校验。即使前面的 Claim Guard 因没有工具调用/重试失败
-  // 没改写，也不能把“已创建/已发送/已派发”直接落盘。
+  // W2：交付前最后一道校验。即使用户可见内容只保留模型回复，也要把
+  // 未获回执支持的完成声明记进监控，避免“看起来正常”的假完成无人发现。
   const deliveryMismatch = claimGuard.detectClaimMismatch(
     rawReply,
     Array.isArray(toolSteps) ? toolSteps : [],
     { userText }
   );
-  if (
-    claimGuard.claimGuardEnabled() &&
-    deliveryMismatch &&
-    !String(rawReply).includes('【服务端完成校验】')
-  ) {
-    const notice = claimGuard.buildDeliveryNotice(deliveryMismatch, toolSteps, rawReply);
-    rawReply =
-      deliveryMismatch.bType === 'no_receipt'
-        ? notice
-        : `${String(rawReply).trim()}\n\n${notice}`;
+  if (claimGuard.claimGuardEnabled() && deliveryMismatch) {
+    monitoring.recordEvent({
+      event_name: monitoring.EVENTS.CLAIM_MISMATCH,
+      component: 'agent',
+      status: 'partial_success',
+      level: 'warn',
+      error_category: 'tool',
+      session_ref: sessionId,
+      attributes: {
+        a_type: deliveryMismatch.aType,
+        b_type: deliveryMismatch.bType,
+        tool_group: deliveryMismatch.toolGroup,
+        retry_succeeded: false,
+        stage: 'delivery',
+      },
+    });
     console.warn(
       `[delivery-claim-guard] session=${sessionId} type=${deliveryMismatch.aType}/${deliveryMismatch.bType}`
     );
@@ -2930,8 +2937,13 @@ const server = app.listen(PORT, '0.0.0.0', () => {
   }
 });
 
+// 通话实时识别：WebSocket 上行 PCM，桥接 DashScope 流式转写。
+// 与 /call/asr 的整段上传并存，后者保留给旧客户端与降级路径。
+const callStream = createCallStream({ server });
+
 installShutdownHooks(server, {
   onShutdown: () => {
+    callStream.close();
     proactiveReminders.stop();
     wechatMonitor.stop();
     // 运行中的视频任务回退为 queued，下次启动重跑；不在这里判取消

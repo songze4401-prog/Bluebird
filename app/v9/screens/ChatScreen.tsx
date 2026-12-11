@@ -29,7 +29,7 @@ import { sendChatTurn } from '../data/chat-transport';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
 import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker, V9CallSource } from '../backend/types';
-import { CallOverlay } from '../components/call/CallOverlay';
+import { CallScreen } from '../components/call/CallScreen';
 import { CallPendingBanner } from '../components/call/CallPendingBanner';
 import { errorMessageWithHint, isApiError } from '../backend/errors';
 
@@ -1134,7 +1134,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         />
       )}
       {overlay === 'call' && (
-        <CallOverlay
+        <CallScreen
           callSource={callSource}
           voiceSource={voiceSource}
           sessionId={callSessionId}

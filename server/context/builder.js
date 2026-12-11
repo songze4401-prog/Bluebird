@@ -20,7 +20,7 @@ const {
   dedupeRetrievalItems,
   findHistoryConflict,
 } = require('./coverage');
-const { renderCoreMemoryBlock } = require('./core-memory');
+const { renderCoreMemoryBlock, renderCoreRuleBlock } = require('./core-memory');
 
 function applyTtlPolicy(item, config) {
   const status = item.freshness && item.freshness.status;
@@ -221,14 +221,29 @@ function buildContext({
   });
 
   const blocks = [];
-  const coreMemoryBlock = renderCoreMemoryBlock(coreMemoryItems);
+  // 规则块单独成块并给予更高生存优先级：规则正文很短（≤800 字），
+  // 被裁掉等于用户明确要求长期遵守的约束失效，因此只让摘要排在它前面。
+  const coreRuleItems = coreMemoryItems.filter(item => item.type === 'rule');
+  const coreRuleBlock = renderCoreRuleBlock(coreRuleItems);
+  if (coreRuleBlock) {
+    blocks.push({
+      id: 'core-rules',
+      kind: 'core_rule',
+      priority: 45,
+      text: coreRuleBlock,
+      itemIds: coreRuleItems.map(item => `memory:${item.id}`),
+    });
+  }
+
+  const corePlainItems = coreMemoryItems.filter(item => item.type !== 'rule');
+  const coreMemoryBlock = renderCoreMemoryBlock(corePlainItems);
   if (coreMemoryBlock) {
     blocks.push({
       id: 'core-memory',
       kind: 'core_memory',
       priority: 35,
       text: coreMemoryBlock,
-      itemIds: coreMemoryItems.map(item => `memory:${item.id}`),
+      itemIds: corePlainItems.map(item => `memory:${item.id}`),
     });
   }
 
