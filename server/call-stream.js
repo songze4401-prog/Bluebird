@@ -156,6 +156,11 @@ function createCallStream(options = {}) {
       upstream = null;
       try {
         target.removeAllListeners();
+        // ws 在 CONNECTING 阶段被 close() 时，会在下一个 tick 异步 emit('error')
+        //（"WebSocket was closed before the connection was established"）。
+        // 上面刚移除全部监听，这个 error 就没有接收者，会升级成未捕获异常把
+        // 整个进程打挂；因此关闭前必须补一个吞掉错误的监听。
+        target.on('error', () => {});
         target.close();
       } catch (_) {
         /* 已关闭 */
