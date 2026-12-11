@@ -1549,23 +1549,29 @@ function completeChatTurn({
 }) {
   const { sessionId, userText, userMessageId, attachments, personaConfig } = ctx;
 
-  // W2：交付前最后一道校验。即使前面的 Claim Guard 因没有工具调用/重试失败
-  // 没改写，也不能把“已创建/已发送/已派发”直接落盘。
+  // W2：交付前最后一道校验。即使用户可见内容只保留模型回复，也要把
+  // 未获回执支持的完成声明记进监控，避免“看起来正常”的假完成无人发现。
   const deliveryMismatch = claimGuard.detectClaimMismatch(
     rawReply,
     Array.isArray(toolSteps) ? toolSteps : [],
     { userText }
   );
-  if (
-    claimGuard.claimGuardEnabled() &&
-    deliveryMismatch &&
-    !String(rawReply).includes('【服务端完成校验】')
-  ) {
-    const notice = claimGuard.buildDeliveryNotice(deliveryMismatch, toolSteps, rawReply);
-    rawReply =
-      deliveryMismatch.bType === 'no_receipt'
-        ? notice
-        : `${String(rawReply).trim()}\n\n${notice}`;
+  if (claimGuard.claimGuardEnabled() && deliveryMismatch) {
+    monitoring.recordEvent({
+      event_name: monitoring.EVENTS.CLAIM_MISMATCH,
+      component: 'agent',
+      status: 'partial_success',
+      level: 'warn',
+      error_category: 'tool',
+      session_ref: sessionId,
+      attributes: {
+        a_type: deliveryMismatch.aType,
+        b_type: deliveryMismatch.bType,
+        tool_group: deliveryMismatch.toolGroup,
+        retry_succeeded: false,
+        stage: 'delivery',
+      },
+    });
     console.warn(
       `[delivery-claim-guard] session=${sessionId} type=${deliveryMismatch.aType}/${deliveryMismatch.bType}`
     );

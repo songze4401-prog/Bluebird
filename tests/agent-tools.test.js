@@ -1478,16 +1478,16 @@ async function main() {
   resetScript();
   scripted.push({ toolCalls: [tc('claim_fail_call', 'memory_search', { query: '猫' })] });
   scripted.push({ content: '[calm] 记忆查询失败。' });
-  scripted.push({ content: '[calm] 记忆查询失败。' });
+  scripted.push({ content: '[calm] 还是没有查到，记忆查询失败。' });
   const unresolved = await req('/chat', {
     method: 'POST',
     body: { message: '再次查询猫的记忆' },
   });
   check(
-    '二次生成仍矛盾时追加服务端完成校验',
+    '二次生成仍矛盾时保留模型回复，不追加服务端校验',
     unresolved.status === 200 &&
-      unresolved.json.reply.includes('【服务端完成校验】') &&
-      unresolved.json.reply.includes('请按实际回执判断')
+      unresolved.json.reply.includes('还是没有查到') &&
+      !unresolved.json.reply.includes('【服务端完成校验】')
   );
 
   process.env.BLUEBIRD_CLAIM_GUARD = '1';
