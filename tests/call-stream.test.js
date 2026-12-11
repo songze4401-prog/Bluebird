@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const http = require('node:http');
+const net = require('node:net');
 const os = require('node:os');
 const path = require('node:path');
 const { WebSocketServer, WebSocket } = require('ws');
@@ -248,6 +249,30 @@ test('上游 task-failed 时向客户端返回 error', async () => {
   server.stream.close();
   server.server.close();
   upstream.wss.close();
+});
+
+test('上游仍在校验握手时客户端断开：不产生未捕获异常', async () => {
+  // 只接受 TCP 连接、不完成 WebSocket 握手，让上游一直停在 CONNECTING。
+  const hanging = net.createServer(socket => socket.on('error', () => {}));
+  await new Promise(resolve => hanging.listen(0, '127.0.0.1', resolve));
+
+  const server = await startServer(`ws://127.0.0.1:${hanging.address().port}`);
+  const client = await connect(server.url);
+  client.send(JSON.stringify({ type: 'start', sessionId: 's-pending' }));
+  await new Promise(resolve => setTimeout(resolve, 50));
+
+  client.terminate();
+  // ws 关闭 CONNECTING 连接时错误在下一个 tick 才 emit，必须等待才能复现。
+  await new Promise(resolve => setTimeout(resolve, 100));
+
+  // 进程仍存活且服务可用：还能再建立连接。
+  const again = await connect(server.url);
+  again.terminate();
+  await new Promise(resolve => setTimeout(resolve, 50));
+
+  server.stream.close();
+  server.server.close();
+  hanging.close();
 });
 
 test('cancel 后不再转发音频', async () => {
