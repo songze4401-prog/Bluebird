@@ -74,7 +74,16 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       }
       setPendingBusyId(id);
       try {
-        await source.resolvePendingWrite(sessionId, id, action);
+        const receipt = await source.resolvePendingWrite(sessionId, id, action);
+        // 服务端把执行结果写成了会话回执：就地在聊天流末尾展示，
+        // 不重拉历史（避免丢滚动位置），同时下一轮模型也能在历史里看到。
+        if (receipt) {
+          setMessages((previous) =>
+            previous.some((message) => message.id === receipt.id)
+              ? previous
+              : [...previous, receipt]
+          );
+        }
         setResolvedPending((previous) => ({
           ...previous,
           [id]: action === 'confirm' ? 'confirmed' : 'rejected',
