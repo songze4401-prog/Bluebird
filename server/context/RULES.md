@@ -37,7 +37,7 @@ Agent 工具循环在上下文组装之后运行：工具调用与工具结果�
 
 `BLUEBIRD_CONTEXT_ORCHESTRATOR=0` 时退回 general 全量计划（回滚开关），
 不是第二套上下文链路。chitchat 关闭记忆/知识与摘要；memory_query 关闭知识；
-project/execution 选择 fact/goal/identity/preference 与 document/code；
+project/execution 选择 fact/goal/identity/preference/rule 与 document/code；
 review 使用 episodic only；fact_query 使用 document/web 且无答案阈值 0.08。
 
 ## 3. 消息与数据契约（projection v4）

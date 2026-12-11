@@ -83,7 +83,7 @@ export const V9_CONNECTIONS: V9Connection[] = [
 ];
 
 export type V9MemoryStatus = '活跃' | '待确认' | '冲突待裁决' | '历史版本' | '已归档' | '已过期';
-export type V9MemoryType = '偏好' | '身份' | '目标' | '关系' | '事实';
+export type V9MemoryType = '偏好' | '身份' | '目标' | '关系' | '事实' | '规则';
 
 export interface V9Memory {
   id: string;

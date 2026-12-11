@@ -45,7 +45,7 @@ digest 不变，任何一次反馈成功后 digest 改变。
   "feedbackId": "可选，幂等键，最多 120 字符的安全字符",
   "reason": "可选，安全短码，最多 80 字符",
   "content": "correct 必填，最多 100 字",
-  "type": "可选，identity/preference/fact/goal/relationship",
+  "type": "可选，identity/preference/fact/goal/relationship/rule",
   "keywords": ["可选，最多 5 个字符串"],
   "confidence": 0.95
 }
@@ -112,7 +112,7 @@ digest 不变，任何一次反馈成功后 digest 改变。
 node tests/profile-p5.test.js
 ```
 
-44 项检查覆盖：五类分节、来源贡献、digest 重建、pending/contested 分离、
+45 项检查覆盖：分节（含规则）、来源贡献、digest 重建、pending/contested 分离、
 confirm（pending/active/contested）、deny（active/pending、墓碑、重启）、
 correct（active/pending、来源追加、旧来源防复活、幂等）、输入校验、用户隔离、
 反馈历史隐私与 HTTP 鉴权/错误码。测试使用独立临时目录，不读写 `server/data`。

@@ -36,6 +36,7 @@ const {
   findHistoryConflict,
 } = require('../server/context/coverage');
 const {
+  buildContext,
   adjudicateMemory,
   applyTtlPolicy,
 } = require('../server/context/builder');
@@ -49,7 +50,7 @@ const {
   resetBreaker,
 } = require('../server/context/retriever');
 const { createTrace } = require('../server/context/trace');
-const { selectCoreMemories, MAX_CORE_MEMORIES, MAX_CORE_MEMORY_CODEPOINTS } = require('../server/context/core-memory');
+const { selectCoreMemories, MAX_CORE_MEMORIES, MAX_CORE_MEMORY_CODEPOINTS, MAX_CORE_RULES } = require('../server/context/core-memory');
 const memory = require('../server/memory');
 const { memoryCore } = require('../server/memory-core');
 const { CATEGORY } = require('../server/memory-evidence');
@@ -928,6 +929,44 @@ test('F14: 默认开启；显式 0 关闭；启用后不依赖检索命中，且
     memoryCore().setMemoryList([]);
     memoryCore().setTombstones([]);
   }
+});
+
+test('F15: 规则有独立预算、排在常驻记忆之前且单独成块', () => {
+  const many = Array.from({ length: 25 }, (_, index) =>
+    coreEntry(`many-${index}`, `身份${String(index).padStart(2, '0')}`, 'identity', 'user-a', 's1')
+  );
+  const rules = [
+    coreEntry('rule-1', '所有代码改动必须先从 main 建分支。', 'rule', 'user-a', 's1', CATEGORY.LONG_TERM_PREFERENCE),
+    coreEntry('rule-2', '不允许主动合并 PR。', 'rule', 'user-a', 's1', CATEGORY.LONG_TERM_PREFERENCE),
+  ];
+  memoryCore().setMemoryList([...many, ...rules]);
+  const selected = selectCoreMemories({ userId: 'user-a', sessionId: 's1' });
+
+  // 规则不占普通记忆的 20 条名额：两条规则都在，普通身份记忆仍保留满额。
+  assert.deepStrictEqual(selected.items.slice(0, 2).map(item => item.id), ['rule-1', 'rule-2']);
+  assert.strictEqual(selected.items.filter(item => item.type === 'identity').length, MAX_CORE_MEMORIES);
+
+  // 规则自身也有上限，超出的计入 truncated 而不是挤掉普通记忆。
+  memoryCore().setMemoryList(Array.from({ length: MAX_CORE_RULES + 3 }, (_, index) =>
+    coreEntry(`rule-${index}`, `规则${index}`, 'rule', 'user-a', 's1', CATEGORY.LONG_TERM_PREFERENCE)
+  ));
+  const cappedRules = selectCoreMemories({ userId: 'user-a', sessionId: 's1' });
+  assert.strictEqual(cappedRules.items.length, MAX_CORE_RULES);
+  assert.strictEqual(cappedRules.truncated, 3);
+
+  const built = buildContext({ coreMemoryItems: selected.items, config });
+  const ruleBlock = built.blocks.find(block => block.kind === 'core_rule');
+  const memoryBlock = built.blocks.find(block => block.kind === 'core_memory');
+  assert.ok(ruleBlock && memoryBlock);
+  assert.ok(ruleBlock.text.includes('用户规则'));
+  assert.ok(ruleBlock.text.includes('所有代码改动必须先从 main 建分支'));
+  assert.ok(!ruleBlock.text.includes('身份00'), '规则块不得混入普通常驻记忆');
+  assert.ok(!memoryBlock.text.includes('不允许主动合并 PR'), '普通常驻记忆块不得重复规则');
+  assert.ok(ruleBlock.priority > memoryBlock.priority, '规则块应比普通常驻记忆更难被裁剪');
+  assert.ok(ruleBlock.itemIds.includes('memory:rule-1'));
+  assert.ok(!memoryBlock.itemIds.includes('memory:rule-1'));
+
+  memoryCore().setMemoryList([]);
 });
 
 function coreEntry(id, content, type, userId, sessionId, category = CATEGORY.STABLE_FACT, confidence = 0.9, updatedAt = '2026-01-01T00:00:00.000Z') {

@@ -13,7 +13,7 @@ const DEFAULT_RULES = Object.freeze({
   conflictMin: 0.3,
 });
 
-const LONG_TERM_TYPES = new Set(['identity', 'preference', 'relationship']);
+const LONG_TERM_TYPES = new Set(['identity', 'preference', 'relationship', 'rule']);
 // 单一事实源：memory-evidence.js 也复用这份正则。保留「最近|这几天」是
 // 更保守的判定——这两词单独出现时按临时状态处理；但「最近/现在喜欢 X」
 // 是稳定偏好（见 commit a9fbafc），由下面的 isDurablePreference 统一豁免。
@@ -23,6 +23,8 @@ const MOOD_RE = /(心情|情绪|有点累|累了|困了|饿了|开心|难过|生
 const PREFERENCE_RE = /(喜欢|喜爱|爱喝|爱吃|爱用|偏爱|偏好|不喜欢|讨厌)/;
 const SOFT_RECENCY_RE = /最近|现在/g;
 function isDurablePreference(text, type) {
+  // 规则是用户明确要求长期遵守的约束，不能因为正文里的「现在/最近」被判成临时状态。
+  if (type === 'rule') return true;
   if (type !== 'preference' || !PREFERENCE_RE.test(String(text || ''))) return false;
   return !TEMPORARY_RE.test(String(text || '').replace(SOFT_RECENCY_RE, ''));
 }

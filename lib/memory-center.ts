@@ -14,6 +14,7 @@ export type MemoryStatus =
   | 'archived';
 
 export const MEMORY_TYPE_LABELS: Record<string, string> = {
+  rule: '规则',
   identity: '身份',
   preference: '偏好',
   fact: '事实',
@@ -22,6 +23,7 @@ export const MEMORY_TYPE_LABELS: Record<string, string> = {
 };
 
 export const MEMORY_TYPE_ORDER = [
+  'rule',
   'identity',
   'relationship',
   'goal',
