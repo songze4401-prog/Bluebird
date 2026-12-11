@@ -41,6 +41,7 @@ const taskStatusTool = require('./tool-task-status');
 const cancelBotTaskTool = require('./tool-cancel-bot-task');
 const decideBotApprovalTool = require('./tool-decide-bot-approval');
 const readToolResultTool = require('./tool-read-result');
+const searchPastMessagesTool = require('./tool-search-past-messages');
 const { TOOL_RESULT_MAX, buildToolMessageContent } = require('./tool-result-message');
 const { truncateText } = require('./text-utils');
 const { buildPolicyInstruction } = require('./agent-policy');
@@ -247,6 +248,7 @@ registerTool(taskStatusTool.definition);
 registerTool(cancelBotTaskTool.definition);
 registerTool(decideBotApprovalTool.definition);
 registerTool(readToolResultTool.definition);
+registerTool(searchPastMessagesTool.definition);
 // 轮 W：web 工具（DeepSeek Tools API，与对话 provider 共用同一把钥匙）。
 // 钥匙未配置则不注册——模型不声明也不派发（DSH readiness 口径）。
 const webTools = require('./tool-web');

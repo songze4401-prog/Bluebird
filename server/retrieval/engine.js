@@ -80,7 +80,7 @@ function fail(errorCode, error, status = 'failed') {
   };
 }
 
-function normalizeSources(raw, { sessionId = null, allowed = null } = {}) {
+function normalizeSources(raw, { sessionId = null, allowed = null, userId = null, crossSession = false } = {}) {
   if (raw === undefined || raw === null || raw === '') {
     if (sessionId) return [...DEFAULT_SOURCES];
     return ['document', 'web', 'code'];
@@ -93,7 +93,11 @@ function normalizeSources(raw, { sessionId = null, allowed = null } = {}) {
       return { error: 'invalid_source' };
     }
     if (allowed && !allowed.includes(item)) continue;
-    if ((item === 'memory' || item === 'conversation') && !sessionId) {
+    if (item === 'conversation') {
+      // 会话内通道要求 sessionId；跨会话通道要求可信 userId 且显式开启，
+      // 两者都没有时仍按原来的 session_required 拒绝。
+      if (!sessionId && !(crossSession && userId)) return { error: 'session_required' };
+    } else if (item === 'memory' && !sessionId) {
       return { error: 'session_required' };
     }
     if (!result.includes(item)) result.push(item);
