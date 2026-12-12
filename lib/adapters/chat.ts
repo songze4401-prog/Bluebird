@@ -306,6 +306,17 @@ export function createChatSource(): V9ChatSource | undefined {
       if (!id) throw new Error((payload as { error?: string })?.error || 'image upload failed');
       return id;
     },
+    async uploadFile(dataUrl: string, name: string) {
+      const response = await apiFetch(API_PATHS.uploadFile, {
+        method: 'POST',
+        body: JSON.stringify({ file: dataUrl, name }),
+        timeoutMs: 60_000,
+      });
+      const payload: unknown = await response.json();
+      const id = (payload as { id?: string })?.id;
+      if (!id) throw new Error((payload as { error?: string })?.error || 'file upload failed');
+      return id;
+    },
     async uploadVideo(uri, mime, name) {
       // 裸流上传：expo-file-system 的 uploadAsync 直接把本地文件以二进制
       // body 发出，不读进 JS 内存；Authorization 必须自带（全局鉴权拦截）。
@@ -348,7 +359,7 @@ export function createChatSource(): V9ChatSource | undefined {
       clientMessageId?: string,
       videoContext?: string,
       signal?: AbortSignal,
-      options?: { deviceContext?: string }
+      options?: { deviceContext?: string; fileIds?: string[] }
     ) {
       // DEFERRED(F2b-请求级模型, 2026-12-05)：这里刻意不传 providerId / modelId。
       // 服务端 /chat 已支持请求级模型（见 server/index.js 的 requestedProviderId /
@@ -367,6 +378,8 @@ export function createChatSource(): V9ChatSource | undefined {
           ...(clientMessageId ? { clientMessageId } : {}),
           // 视频画面分析摘要：服务端以独立 user 消息块注入本次请求，不落盘。
           ...(videoContext ? { videoContext } : {}),
+          // 文件附件：服务端按 id 取出元信息/文本预览注入本次请求，不落盘。
+          ...(options?.fileIds && options.fileIds.length ? { fileIds: options.fileIds } : {}),
           // 设备上下文（日历/通讯录/位置/文件名）：同样只注入本次请求，不落盘。
           ...(options?.deviceContext ? { deviceContext: options.deviceContext } : {}),
         }),

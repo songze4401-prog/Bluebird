@@ -12,6 +12,9 @@ const {
   readImageBuffer,
   listStickers,
   deleteImage,
+  saveFile,
+  getFileMeta,
+  readFileBuffer,
 } = require('../uploads');
 const {
   StickerRepoError,
@@ -110,6 +113,40 @@ router.delete('/uploads/image/:id', requireAuth, (req, res) => {
 
   auditAction(req, 'attachment.delete', { target: 'attachment' });
   res.json({ ok: true, id });
+});
+
+// ================= 普通文件（非图片） =================
+// 与图片上传同构：base64 JSON 提交、服务端 UUID 命名、参数校验。
+// 文件只允许本机用户下载（requireAuth），不做公开静态目录。
+
+router.post('/uploads/file', requireAuth, (req, res) => {
+  try {
+    const { file, name } = req.body || {};
+    const meta = saveFile({ dataUrl: file, name });
+
+    res.json({ ok: true, ...meta });
+  } catch (error) {
+    if (error instanceof UploadError) {
+      return res.status(error.status).json({ error: error.message });
+    }
+    console.error('File upload error:', error);
+    res.status(500).json({ error: '文件上传失败' });
+  }
+});
+
+router.get('/uploads/file/:id', requireAuth, (req, res) => {
+  const id = String(req.params.id || '');
+  const buf = readFileBuffer(id);
+
+  if (!buf) {
+    return res.status(404).json({ error: '文件不存在' });
+  }
+
+  const meta = getFileMeta(id);
+  res.setHeader('Content-Type', meta ? meta.mime : 'application/octet-stream');
+  res.setHeader('Content-Length', buf.length);
+  res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  res.end(buf);
 });
 
 // 表情包库列表：供前端选择器使用；q 为可选关键词（匹配名称）。

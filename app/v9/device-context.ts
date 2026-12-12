@@ -61,6 +61,8 @@ export type DeviceConnectResult = {
   files?: string[];
   directoryUri?: string | null;
   error?: string;
+  /** 权限被系统永久拒绝：只能去系统设置里手动开启。 */
+  needsSettings?: boolean;
 };
 
 const MAX_OUTPUT_CHARS = 4000;
@@ -87,6 +89,37 @@ export function detectDeviceIntent(text: string): DeviceKind[] {
 
 function isGranted(status: { granted?: boolean; status?: string } | null | undefined): boolean {
   return Boolean(status?.granted) || status?.status === 'granted';
+}
+
+/**
+ * 权限被拒时的提示：系统已禁止再次询问（canAskAgain=false）时，
+ * 必须明确引导去系统设置，否则再点也不会弹窗，看起来像「点了没反应」。
+ */
+function deniedMessage(
+  permission: { canAskAgain?: boolean } | null | undefined,
+  label: string
+): string {
+  return permission?.canAskAgain === false
+    ? `${label}权限已被系统禁止，请到系统设置里允许后重试`
+    : `没有获得${label}权限`;
+}
+
+/**
+ * 运行环境缺少原生模块（典型：expo-calendar 在 Expo Go 里不可用）时，
+ * 原始报错是英文的 "Cannot find native module"，直接透给用户等于没说。
+ */
+function unavailableMessage(kind: DeviceKind): string {
+  return kind === 'calendar'
+    ? '当前是 Expo Go 运行环境，不包含 expo-calendar 原生模块；日历连接需要开发构建（development build）'
+    : '当前运行环境缺少对应的原生模块，请改用开发构建（development build）后重试';
+}
+
+function friendlyConnectError(error: unknown, kind: DeviceKind): string {
+  const raw = error instanceof Error ? error.message : String(error || '');
+  if (/Cannot find native module|not available on|UnavailabilityError/i.test(raw)) {
+    return unavailableMessage(kind);
+  }
+  return raw || '授权失败';
 }
 
 function formatEventStart(value: string | Date): string {
@@ -117,14 +150,26 @@ export async function saveDeviceConnections(state: DeviceConnections): Promise<v
 
 async function connectCalendar(): Promise<DeviceConnectResult> {
   const permission = await requestCalendarPermissionsAsync();
-  if (!isGranted(permission)) return { ok: false, error: '没有获得日历权限' };
+  if (!isGranted(permission)) {
+    return {
+      ok: false,
+      error: deniedMessage(permission, '日历'),
+      needsSettings: permission?.canAskAgain === false,
+    };
+  }
   const calendars = await getCalendarsAsync(EntityTypes.EVENT);
   return { ok: true, account: `已授权 · ${calendars.length} 个日历` };
 }
 
 async function connectContacts(): Promise<DeviceConnectResult> {
   const permission = await requestContactsPermissionsAsync();
-  if (!isGranted(permission)) return { ok: false, error: '没有获得通讯录权限' };
+  if (!isGranted(permission)) {
+    return {
+      ok: false,
+      error: deniedMessage(permission, '通讯录'),
+      needsSettings: permission?.canAskAgain === false,
+    };
+  }
   const page = await getContactsAsync({ pageSize: CONTACTS_LIMIT, fields: [Fields.Name] });
   const count = page.data?.length ?? 0;
   return { ok: true, account: `已授权 · 已读取 ${count} 位联系人` };
@@ -132,7 +177,13 @@ async function connectContacts(): Promise<DeviceConnectResult> {
 
 async function connectLocation(): Promise<DeviceConnectResult> {
   const permission = await requestForegroundPermissionsAsync();
-  if (!isGranted(permission)) return { ok: false, error: '没有获得定位权限' };
+  if (!isGranted(permission)) {
+    return {
+      ok: false,
+      error: deniedMessage(permission, '定位'),
+      needsSettings: permission?.canAskAgain === false,
+    };
+  }
   const position = await getCurrentPositionAsync({ accuracy: Accuracy.Balanced });
   const { latitude, longitude } = position.coords;
   return { ok: true, account: `已授权 · ${latitude.toFixed(3)}, ${longitude.toFixed(3)}` };
@@ -174,7 +225,7 @@ export async function connectDevice(kind: DeviceKind): Promise<DeviceConnectResu
     if (kind === 'files') return await connectFiles();
     return { ok: false, error: '暂不支持' };
   } catch (error) {
-    return { ok: false, error: error instanceof Error ? error.message : '授权失败' };
+    return { ok: false, error: friendlyConnectError(error, kind) };
   }
 }
 

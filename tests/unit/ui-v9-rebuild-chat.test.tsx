@@ -1,9 +1,10 @@
 /// <reference types="jest" />
 
 import React from 'react';
-import { Animated, StyleSheet } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { Animated, Pressable, StyleSheet, Text } from 'react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
+import type { V9ChatSource } from '../../app/v9/backend/types';
 import { ChatScreen } from '../../app/v9/screens/ChatScreen';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { V9Provider } from '../../app/v9/V9Provider';
@@ -232,4 +233,144 @@ describe('v9 聊天主页面', () => {
     expect(utils.getByTestId('chat:history-drawer')).toBeTruthy();
     expect(utils.getAllByTestId(/chat:history-item:/)).toHaveLength(5);
   });
+
+  it('首屏先占位，真实历史落地后直接显示最新对话', async () => {
+    const source = makeChatSource();
+    // 手动控制首屏返回时机，才能稳定断言"历史没回来时盖住列表"。
+    let resolvePage: (page: {
+      messages: { id: string; role: 'user' | 'assistant'; text: string; time: string }[];
+      hasMore: boolean;
+      nextCursor: string | null;
+    }) => void = () => undefined;
+    (source.loadHistoryPage as jest.Mock).mockReturnValue(
+      new Promise((resolve) => {
+        resolvePage = resolve;
+      })
+    );
+
+    const utils = await render(
+      <V9Provider>
+        <ChatScreen chatSource={source} />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    // 历史还没回来时先盖住列表，避免闪出模板对话。
+    expect(utils.getByTestId('chat:thread-placeholder')).toBeTruthy();
+
+    await act(async () => {
+      resolvePage({
+        messages: [
+          { id: 'm-history-1', role: 'user', text: '更早的一条', time: '12:00' },
+          { id: 'm-history-2', role: 'assistant', text: '最新的一条', time: '12:01' },
+        ],
+        hasMore: false,
+        nextCursor: null,
+      });
+    });
+
+    // 反向列表：数据一落地就停在最新一条，不需要再触发滚动或等待稳定。
+    expect(utils.queryByTestId('chat:thread-placeholder')).toBeNull();
+    expect(utils.getAllByTestId(/chat:message:/)).toHaveLength(2);
+    // 数据第 0 项是最新一条（视觉底部）。
+    expect(utils.getByTestId('chat:thread').props.data[0].key).toBe('m-history-2');
+  });
+
+  it('从其它页面返回（重新挂载）时直接显示已加载的对话，不卡在加载占位', async () => {
+    const source = makeChatSource();
+
+    // 用一个外层开关模拟「去连接页 → 回对话页」：V9Provider 不卸载，
+    // 只有 ChatScreen 重新挂载——正是 Context 里会话已加载、组件却新建的场景。
+    function Harness() {
+      const [visible, setVisible] = React.useState(true);
+      return (
+        <>
+          {visible ? <ChatScreen chatSource={source} /> : <Text testID="other-page">连接页</Text>}
+          <Pressable testID="nav-toggle" onPress={() => setVisible((value) => !value)} />
+        </>
+      );
+    }
+
+    const utils = await render(
+      <V9Provider>
+        <Harness />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/)).toHaveLength(20));
+
+    await fireEvent.press(utils.getByTestId('nav-toggle'));
+    expect(utils.getByTestId('other-page')).toBeTruthy();
+    await fireEvent.press(utils.getByTestId('nav-toggle'));
+
+    // 会话已加载过：消息立即在，占位不能重新出现（否则永久停在“正在加载对话…”）。
+    expect(utils.queryByTestId('chat:thread-placeholder')).toBeNull();
+    expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0);
+  });
+
+  it('没有更早历史时不显示「加载更早消息」入口', async () => {
+    const source = makeChatSource();
+    (source.loadHistoryPage as jest.Mock).mockResolvedValue({
+      messages: [{ id: 'm-only', role: 'user', text: '只有一条', time: '12:00' }],
+      hasMore: false,
+      nextCursor: null,
+    });
+    const utils = await render(
+      <V9Provider>
+        <ChatScreen chatSource={source} />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/)).toHaveLength(1));
+    expect(utils.queryByTestId('chat:load-older')).toBeNull();
+  });
+
+  it('点击「加载更早消息」会按游标取上一页', async () => {
+    const source = makeChatSource();
+    // 一页两条：入口在视觉顶部，但仍在首屏渲染范围内，可直接点击。
+    (source.loadHistoryPage as jest.Mock).mockResolvedValue({
+      messages: [
+        { id: 'm-early', role: 'user', text: '更早的一条', time: '12:00' },
+        { id: 'm-late', role: 'assistant', text: '最新的一条', time: '12:01' },
+      ],
+      hasMore: true,
+      nextCursor: 'cursor-old',
+    });
+    const utils = await render(
+      <V9Provider>
+        <ChatScreen chatSource={source} />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/)).toHaveLength(2));
+    await fireEvent.press(utils.getByTestId('chat:load-older'));
+
+    await waitFor(() => expect(source.loadOlder).toHaveBeenCalledWith('s1', 'cursor-old'));
+  });
 });
+
+function makeChatSource(): V9ChatSource {
+  const messages = Array.from({ length: 20 }, (_, index) => ({
+    id: `m-history-${index + 1}`,
+    role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+    text: `历史消息 ${index + 1}`,
+    time: '12:00',
+  }));
+
+  return {
+    loadHistory: jest.fn().mockResolvedValue(messages),
+    loadHistoryPage: jest.fn().mockResolvedValue({
+      messages,
+      hasMore: true,
+      nextCursor: 'cursor-old',
+    }),
+    loadOlder: jest.fn().mockResolvedValue({ messages: [], hasMore: false, nextCursor: null }),
+    uploadImage: jest.fn().mockResolvedValue('img-1'),
+    send: jest.fn(),
+    newSession: jest.fn().mockResolvedValue('s1'),
+    latestSessionId: jest.fn().mockResolvedValue('s1'),
+  };
+}

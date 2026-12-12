@@ -3,17 +3,18 @@
 /* global __dirname */
 
 /**
- * 云岫 Bluebird — 多模态图片模块（上传 / 校验 / 存储 / 读取）
+ * 云岫 Bluebird — 多模态附件模块（图片 / 普通文件：上传 / 校验 / 存储 / 读取）
  *
  * 职责：
- * - 接收前端 base64 dataURL 图片，校验后落到数据目录；
+ * - 接收前端 base64 dataURL，校验后落到数据目录；
  * - 表情包（kind=sticker）同时登记进 stickers.json 索引，供 AI 回复引用；
- * - 读取时按内容魔数判定类型，不信任客户端声明的 MIME 与文件名。
+ * - 普通文件保留扩展名落盘、登记 files.json 索引，文本类附带内容预览；
+ * - 读取时按内容魔数判定图片类型，不信任客户端声明的 MIME 与文件名。
  *
  * 安全策略：
- * - 文件名用 UUID，服务端重新推导扩展名（魔数 → ext），杜绝路径遍历；
- * - 类型白名单 + 文件头魔数双重校验，文本改后缀冒充图片直接拒绝；
- * - 大小上限 MAX_IMAGE_BYTES，超限拒绝；
+ * - 文件名用 UUID，图片扩展名由魔数推导、文件扩展名走白名单，杜绝路径遍历；
+ * - 图片类型白名单 + 文件头魔数双重校验，文本改后缀冒充图片直接拒绝；
+ * - 大小上限 MAX_IMAGE_BYTES / MAX_FILE_BYTES，超限拒绝；
  * - 落盘沿用 atomic-write 的同款策略（tmp 带 pid → fsync → rename），
  *   但本模块写的是二进制：writeFileDurable 固定 utf8 会破坏图片字节，
  *   因此这里用 Buffer 版私有实现，不改动 JSON 模块共用的 atomic-write.js。
@@ -30,6 +31,30 @@ const { DATA_DIR } = require('./data-dir');
 const UPLOAD_ROOT = path.join(DATA_DIR, 'uploads');
 const STICKERS_FILE = path.join(DATA_DIR, 'stickers.json');
 const STICKERS_VERSION = 1;
+
+// 普通文件（非图片）上传：与图片共用 uploads 根目录，但独立子目录与索引，
+// 避免和图片的按月扫描逻辑互相干扰。
+const FILE_ROOT = path.join(UPLOAD_ROOT, 'files');
+const FILE_INDEX_FILE = path.join(UPLOAD_ROOT, 'files.json');
+const FILE_INDEX_VERSION = 1;
+// 单个文件上限 10MB：base64 后约 13.3MB，/uploads/file 的 json limit 放到 14MB。
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+// 索引只保留最近 500 条：文件本身仍留在磁盘，超限只丢弃元信息。
+const MAX_FILE_INDEX = 500;
+// 文本附件进模型上下文的上限：超过 512KB 不读、截断到 6000 字。
+const TEXT_PREVIEW_MAX_BYTES = 512 * 1024;
+const TEXT_PREVIEW_CHARS = 6000;
+// 只按扩展名放行纯文本格式，避免读二进制当文本塞进模型上下文。
+const TEXT_EXTS = new Set([
+  'txt', 'md', 'markdown', 'csv', 'tsv', 'json', 'jsonl', 'log', 'yaml', 'yml',
+  'js', 'mjs', 'cjs', 'jsx', 'ts', 'tsx', 'py', 'rb', 'go', 'java', 'kt', 'rs',
+  'c', 'h', 'cpp', 'hpp', 'cs', 'php', 'swift', 'sh', 'bash', 'zsh', 'sql',
+  'html', 'htm', 'css', 'scss', 'less', 'xml', 'svg', 'ini', 'conf', 'toml',
+  'env', 'properties', 'diff', 'patch',
+]);
+const EXT_RE = /^[a-z0-9]{1,8}$/;
+const MIME_RE = /^[a-z0-9][a-z0-9.+-]{0,63}\/[a-z0-9][a-z0-9.+-]{0,63}$/i;
+const FILE_DATA_URL_RE = /^data:([^,]*);base64,([A-Za-z0-9+/=\s]+)$/;
 
 // 单张图片上限 5MB：base64 后约 6.7MB，/uploads/image 路由的 json limit
 // 相应放到 8MB。表情包通常远小于此。
@@ -338,9 +363,194 @@ function deleteImage(id) {
   return true;
 }
 
+// ================= 普通文件（非图片） =================
+// 与图片的区别：文件按原始字节落盘（保留扩展名，供用户下载/服务端按类型
+// 读取），元信息登记在 files.json 索引里；图片依赖魔数推导扩展名、没有索引。
+
+const FILE_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function fileMonthFolder(now = new Date()) {
+  const y = now.getFullYear();
+  const m = String(now.getMonth() + 1).padStart(2, '0');
+  return `${y}-${m}`;
+}
+
+/** 扩展名白名单化：只保留 1–8 位字母数字，其余一律按 bin 存。 */
+function fileExt(name) {
+  const ext = path.extname(typeof name === 'string' ? name : '').slice(1).toLowerCase();
+  return EXT_RE.test(ext) ? ext : 'bin';
+}
+
+/** MIME 只做展示与下载头，客户端声明非法时退回 octet-stream。 */
+function normalizeFileMime(mime) {
+  // 去掉 charset 等参数：只保留 type/subtype。
+  const value =
+    typeof mime === 'string' ? mime.split(';')[0].trim().toLowerCase() : '';
+  return MIME_RE.test(value) ? value : 'application/octet-stream';
+}
+
+function loadFileIndex() {
+  try {
+    const parsed = JSON.parse(fs.readFileSync(FILE_INDEX_FILE, 'utf8'));
+    if (parsed && Array.isArray(parsed.files)) {
+      return {
+        version: FILE_INDEX_VERSION,
+        files: parsed.files.filter(
+          item => item && typeof item.id === 'string' && typeof item.file === 'string'
+        ),
+      };
+    }
+  } catch (_) {
+    /* 不存在或损坏：按空索引处理；文件本身仍在磁盘，可人工恢复 */
+  }
+  return { version: FILE_INDEX_VERSION, files: [] };
+}
+
+function saveFileIndex(store) {
+  writeBufferDurable(
+    FILE_INDEX_FILE,
+    Buffer.from(JSON.stringify(store, null, 2), 'utf8')
+  );
+}
+
+/** 索引项 → 对外元信息（不含内部相对路径） */
+function publicFileMeta(meta) {
+  return {
+    id: meta.id,
+    name: meta.name,
+    mime: meta.mime,
+    size: meta.size,
+    createdAt: meta.createdAt,
+    ...(meta.textPreview ? { textPreview: meta.textPreview } : {}),
+    ...(meta.textTruncated ? { textTruncated: true } : {}),
+  };
+}
+
+function findFileEntry(id) {
+  if (typeof id !== 'string' || !FILE_ID_RE.test(id)) return null;
+  return loadFileIndex().files.find(item => item.id === id) || null;
+}
+
+/**
+ * 读取文本预览：只对白名单扩展名、且不超过 512KB 的文件生效。
+ * 含 NUL 字节视为二进制（扩展名说谎），直接放弃预览。
+ */
+function readTextPreview(filePath, size, ext) {
+  if (!TEXT_EXTS.has(ext) || size > TEXT_PREVIEW_MAX_BYTES) return null;
+
+  let text;
+  try {
+    text = fs.readFileSync(filePath, 'utf8');
+  } catch (_) {
+    return null;
+  }
+
+  text = text.replace(/^\uFEFF/, '');
+  if (text.includes('\u0000')) return null;
+
+  const trimmed = text.trim();
+  if (!trimmed) return null;
+
+  return trimmed.length > TEXT_PREVIEW_CHARS
+    ? { textPreview: trimmed.slice(0, TEXT_PREVIEW_CHARS), textTruncated: true }
+    : { textPreview: trimmed };
+}
+
+/**
+ * 保存一个普通文件。
+ *
+ * @param {object} input
+ * @param {string} input.dataUrl  data:<mime>;base64,....
+ * @param {string} [input.name]   原始文件名（仅展示 + 推导扩展名）
+ * @returns {{id, name, mime, size, createdAt, textPreview?, textTruncated?}}
+ */
+function saveFile({ dataUrl, name }) {
+  if (typeof dataUrl !== 'string' || !dataUrl.trim()) {
+    throw new UploadError(400, '缺少文件数据');
+  }
+
+  const matched = FILE_DATA_URL_RE.exec(dataUrl.trim());
+  if (!matched) {
+    throw new UploadError(400, '文件格式不支持：只接受 base64 dataURL');
+  }
+
+  let buf;
+  try {
+    buf = Buffer.from(matched[2].replace(/\s+/g, ''), 'base64');
+  } catch (_) {
+    throw new UploadError(400, '文件 base64 解码失败');
+  }
+
+  if (!buf.length) {
+    throw new UploadError(400, '文件内容为空');
+  }
+  if (buf.length > MAX_FILE_BYTES) {
+    throw new UploadError(
+      413,
+      `文件超过大小上限（${Math.floor(MAX_FILE_BYTES / 1024 / 1024)}MB）`
+    );
+  }
+
+  const id = crypto.randomUUID();
+  const ext = fileExt(name);
+  // 相对路径只由服务端生成：目录按年月，文件名是 UUID + 白名单扩展名。
+  const relFile = `${fileMonthFolder()}/${id}.${ext}`;
+  const filePath = path.join(FILE_ROOT, relFile);
+  writeBufferDurable(filePath, buf);
+
+  const displayName =
+    typeof name === 'string' && name.trim()
+      ? path.basename(name.trim()).slice(0, 120)
+      : `${id}.${ext}`;
+
+  const meta = {
+    id,
+    name: displayName,
+    mime: normalizeFileMime(matched[1]),
+    size: buf.length,
+    file: relFile,
+    createdAt: new Date().toISOString(),
+    ...(readTextPreview(filePath, buf.length, ext) || {}),
+  };
+
+  const store = loadFileIndex();
+  store.files.push(meta);
+  if (store.files.length > MAX_FILE_INDEX) {
+    store.files = store.files.slice(-MAX_FILE_INDEX);
+  }
+  saveFileIndex(store);
+
+  return publicFileMeta(meta);
+}
+
+function getFileMeta(id) {
+  const entry = findFileEntry(id);
+  if (!entry) return null;
+
+  const filePath = path.join(FILE_ROOT, entry.file);
+  try {
+    if (!fs.statSync(filePath).isFile()) return null;
+  } catch (_) {
+    return null;
+  }
+
+  return publicFileMeta(entry);
+}
+
+function readFileBuffer(id) {
+  const entry = findFileEntry(id);
+  if (!entry) return null;
+  try {
+    return fs.readFileSync(path.join(FILE_ROOT, entry.file));
+  } catch (_) {
+    return null;
+  }
+}
+
 module.exports = {
   UploadError,
   MAX_IMAGE_BYTES,
+  MAX_FILE_BYTES,
   KIND_IMAGE,
   KIND_STICKER,
   saveImage,
@@ -349,4 +559,7 @@ module.exports = {
   readImageDataUrl,
   listStickers,
   deleteImage,
+  saveFile,
+  getFileMeta,
+  readFileBuffer,
 };

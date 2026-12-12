@@ -1,6 +1,7 @@
-import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react';
-import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ImageSourcePropType, type ScrollViewInstance } from 'react-native';
+import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Animated, FlatList, Platform, Pressable, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import { readAsStringAsync } from 'expo-file-system/legacy';
 
 import { V9Icon } from '../assets/icons';
@@ -36,8 +37,17 @@ import { errorMessageWithHint, isApiError } from '../backend/errors';
 
 type ChatOverlay = 'history' | 'attach' | 'call' | 'message-actions' | 'recall' | 'image-preview' | null;
 
-const TEMPLATE_KEYBOARD_SCROLL_OFFSET = 272;
-const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
+/**
+ * 反向列表的一行。数组顺序 = 视觉顺序的反向：
+ * 第 0 项贴在输入框上方（最新），最后一项在视觉顶部（更早）。
+ */
+type ThreadRow =
+  | { key: string; kind: 'message'; message: V9ChatMessage }
+  | { key: string; kind: 'typing' }
+  | { key: string; kind: 'load-older' };
+
+// 与服务端 MAX_FILE_BYTES 对齐：超限的文件不读进内存，直接提示。
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
 // thread 顶部留白，避开顶部导航胶囊。
 // 假状态栏移除后从原 128 减去其 30px 高度，保持消息与导航的间距不变。
 const TEMPLATE_THREAD_TOP_PADDING = 98;
@@ -128,18 +138,19 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   const [loadingOlder, setLoadingOlder] = useState(false);
   const olderCursorRef = useRef<string | null>(null);
   const loadingOlderRef = useRef(false);
-  const scrollOffsetRef = useRef(0);
-  const restoreScrollRef = useRef<{ y: number; oldHeight: number } | null>(null);
-  const scrollRef = useRef<ScrollViewInstance>(null);
-  const threadContentHeightRef = useRef(0);
-  const threadViewportHeightRef = useRef(0);
+  // 反向列表：偏移 0 就是最新一条，滚动/定位都只围绕这个原点。
+  const scrollRef = useRef<FlatList<ThreadRow>>(null);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
   // 视频分析轮询定时器：与文本生成的 timers 分开，切会话/卸载时统一清。
   const videoTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const streamTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const activeAssistantId = useRef<string | null>(null);
-  const sessionIdRef = useRef('default');
-  const pendingInitialScrollRef = useRef(false);
+  const sessionIdRef = useRef(loadedSessionId ?? 'default');
+  // 首屏先盖住列表，等真实历史替换模板后再显示：避免闪模板对话。
+  // 会话已在 Context 里加载过（如从连接页返回、组件重新挂载）时直接显示：
+  // 反向列表天然停在最新一条，不需要任何补滚。
+  const [threadRevealed, setThreadRevealed] = useState(!chatSource || loadedSessionId !== null);
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idCounter = useRef(0);
 
   function nextId(prefix: string) {
@@ -157,6 +168,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     timers.current.forEach(clearTimeout);
     if (streamTimer.current) clearInterval(streamTimer.current);
     videoTimers.current.forEach(clearTimeout);
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
   }, []);
 
   const selectedMessage = messages.find((message) => message.id === selectedMessageId) ?? null;
@@ -180,19 +192,45 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   }
 
   const scrollToBottom = useCallback(() => {
-    scrollRef.current?.scrollToEnd({ animated: true });
+    // 反向列表的偏移 0 = 最新一条。
+    scrollRef.current?.scrollToOffset({ offset: 0, animated: true });
+  }, []);
+
+  /** 首屏定位完成后一次性显示列表；兜底计时器也在这里清掉。 */
+  const revealThread = useCallback(() => {
+    if (revealTimerRef.current) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    setThreadRevealed(true);
   }, []);
 
   // 加载指定会话的消息；live 模式切会话和首屏共用。
   const loadSession = useCallback((id: string, isCurrent: () => boolean = () => true) => {
     if (!chatSource) return;
     // 同一会话已从服务端加载过：切页面回来时保留本地状态（含语音气泡）。
-    if (loadedSessionIdRef.current === id) return;
+    // 此时消息已在 Context 里，必须顺手摘掉首屏遮罩——本函数是"首屏显示"
+    // 的唯一入口，直接 return 会让占位永久停留。
+    if (loadedSessionIdRef.current === id) {
+      revealThread();
+      return;
+    }
+    // 首屏（还没加载过任何会话）才盖住列表；切会话保留当前画面，避免闪。
+    const firstLoad = loadedSessionIdRef.current === null;
     // 先写 ref 再发请求：同一 tick 内重复调用不会打出两次 loadHistory。
     loadedSessionIdRef.current = id;
     setLoadedSessionId(id);
     // 切会话时清掉上一条会话残留的实时步骤。
     setLiveSteps([]);
+    if (firstLoad) {
+      setThreadRevealed(false);
+      if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+      // 兜底：定位异常时最多盖 3 秒，不能让用户一直看占位。
+      revealTimerRef.current = setTimeout(() => {
+        revealTimerRef.current = null;
+        setThreadRevealed(true);
+      }, 3000);
+    }
     // live 数据源实现了分页接口时取带元数据的首屏；mock 数据源仍走旧接口。
     const pagePromise = chatSource.loadHistoryPage
       ? chatSource.loadHistoryPage(id)
@@ -207,20 +245,22 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         setMessages(page.messages);
         setHasMoreHistory(page.hasMore);
         olderCursorRef.current = page.nextCursor;
-        restoreScrollRef.current = null;
-        // 真机上 requestAnimationFrame 太早，列表还没测量完；等 onContentSizeChange 再滚。
-        if (page.messages.length > 0) pendingInitialScrollRef.current = true;
+        // 反向列表：数据一落地就停在最新一条，直接显示即可，
+        // 不需要再补滚，也不会出现"从顶部跳到底部"。
+        revealThread();
       }
     }).catch(() => {
       // 静默回退 mock；翻页状态也要清掉，不要沿用上一个会话的游标。
       setHasMoreHistory(false);
       olderCursorRef.current = null;
+      revealThread();
     });
     // scrollToBottom 不在本函数体内使用，不应作为依赖；两个 setter 来自
     // useState，引用稳定，放进依赖只为满足 exhaustive-deps 且不改变回调身份。
-  }, [chatSource, setLoadedSessionId, setMessages]);
+  }, [chatSource, revealThread, setLoadedSessionId, setMessages]);
 
-  // 取更早的一页并 prepend。用 ref 做并发守卫，避免滚到顶部时连续触发多次。
+  // 取更早的一页。反向列表把更早消息追加到数组尾部（视觉顶部），
+  // 视口不会被顶走，因此不需要记录/还原滚动位置。
   const loadOlderMessages = useCallback(() => {
     if (!chatSource?.loadOlder || !hasMoreHistory || loadingOlderRef.current) return;
     const beforeId = olderCursorRef.current || messages[0]?.id;
@@ -228,19 +268,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
 
     loadingOlderRef.current = true;
     setLoadingOlder(true);
-    // 记下 prepend 前的滚动位置；内容变高后在 onContentSizeChange 里补回去，
-    // 否则用户会被"顶"到新加载的消息处，看不到刚才在看的那一带。
-    restoreScrollRef.current = {
-      y: scrollOffsetRef.current,
-      oldHeight: threadContentHeightRef.current,
-    };
 
     const id = sessionIdRef.current;
     chatSource.loadOlder(id, beforeId).then((page) => {
-      if (sessionIdRef.current !== id) {
-        restoreScrollRef.current = null;
-        return;
-      }
+      if (sessionIdRef.current !== id) return;
       setMessages((previous) => {
         const seen = new Set(previous.map((message) => message.id));
         const fresh = page.messages.filter((message) => !seen.has(message.id));
@@ -249,7 +280,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       setHasMoreHistory(page.hasMore);
       olderCursorRef.current = page.nextCursor;
     }).catch(() => {
-      restoreScrollRef.current = null;
+      /* 失败保留原列表，按钮可再点一次重试 */
     }).finally(() => {
       loadingOlderRef.current = false;
       setLoadingOlder(false);
@@ -294,22 +325,15 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     };
   }, [callSource, loadedSessionId, view]);
 
-  const scrollToBottomWithOffset = useCallback((offset: number) => {
-    if (Platform.OS === 'web') {
-      const scrollable = (scrollRef.current as unknown as { getScrollableNode?: () => HTMLElement | null } | null)?.getScrollableNode?.();
-      if (scrollable) {
-        scrollRef.current?.scrollTo({ y: Math.max(0, scrollable.scrollHeight - scrollable.clientHeight - offset), animated: false });
-        return;
-      }
-    }
-    const y = Math.max(0, threadContentHeightRef.current - threadViewportHeightRef.current - offset);
-    scrollRef.current?.scrollTo({ y, animated: false });
+  /** 键盘/面板展开时把视口钉在最新一条（反向列表的偏移 0）。 */
+  const scrollToLatest = useCallback((animated: boolean) => {
+    scrollRef.current?.scrollToOffset({ offset: 0, animated });
   }, []);
 
   useEffect(() => {
     if (!keyboardOpen) return;
-    requestAnimationFrame(() => scrollToBottomWithOffset(Platform.OS === 'web' ? TEMPLATE_KEYBOARD_SCROLL_OFFSET : 0));
-  }, [keyboardOpen, scrollToBottomWithOffset]);
+    requestAnimationFrame(() => scrollToLatest(false));
+  }, [keyboardOpen, scrollToLatest]);
 
   function stopGeneration() {
     abortRef.current?.abort();
@@ -405,16 +429,18 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     stickerId?: string;
     /** 随消息视频的画面分析摘要；服务端注入本次请求，不落盘、不进气泡。 */
     videoContext?: string;
+    /** 已上传文件 id：服务端把文件内容注入本次请求，不落盘、不进气泡。 */
+    fileIds?: string[];
   }) {
     if (!chatSource) return;
-    const { messageId, text, imageIds, clientMessageId, stickerId, videoContext } = options;
+    const { messageId, text, imageIds, clientMessageId, stickerId, videoContext, fileIds } = options;
     setSending(true);
     setTyping(true);
     setLiveSteps([]);
     setMessages((previous) =>
       previous.map((message) =>
         message.id === messageId
-          ? { ...message, failed: false, clientMessageId, attachmentIds: imageIds, videoContext }
+          ? { ...message, failed: false, clientMessageId, attachmentIds: imageIds, fileIds, videoContext }
           : message
       )
     );
@@ -445,6 +471,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         clientMessageId,
         stickerId,
         videoContext,
+        fileIds,
         deviceContext: deviceContext || undefined,
       },
       {
@@ -470,6 +497,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       imageIds: message.attachmentIds ?? [],
       clientMessageId: message.clientMessageId,
       videoContext: message.videoContext,
+      fileIds: message.fileIds ?? [],
     });
   }
 
@@ -516,6 +544,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         attachment.type === 'image' && !!attachment.source
     );
     const videoAttachments = attachments.filter((attachment) => attachment.type === 'video');
+    // 只有上传成功的文件才随消息发出（mock 文件没有 fileId，不参与请求）。
+    const fileAttachments = attachments.filter(
+      (attachment): attachment is V9ChatAttachment & { fileId: string } =>
+        attachment.type === 'file' && !!attachment.fileId
+    );
 
     // 视频还在裸流上传中（还没有 jobId）时先拦住，避免发出没有任务的空视频。
     // 仅 live 数据源生效：mock 演示 chip 没有上传链路，不该被拦。
@@ -534,6 +567,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     const imageIds = attachments
       .filter((attachment) => attachment.type === 'image' && !!attachment.uploadId)
       .map((attachment) => attachment.uploadId as string);
+    const fileIds = fileAttachments.map((attachment) => attachment.fileId);
     // 幂等键在发送那一刻生成；失败重试时必须复用同一个值。
     const clientMessageId = makeClientMessageId();
     const userMessage: V9ChatMessage = {
@@ -550,7 +584,14 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         name: attachment.name,
         durationMs: attachment.durationMs,
       })),
+      // 文件只展示文件名/大小；真正的引用走 fileIds（服务端注入内容，不落盘）。
+      files: fileAttachments.map((attachment) => ({
+        name: attachment.name,
+        size: attachment.size,
+        mime: attachment.mime,
+      })),
       attachmentIds: imageIds,
+      fileIds,
       clientMessageId,
     };
     // 注入真实数据源时走真 API；以下内容与 mock 分支完全隔离。
@@ -564,10 +605,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         (attachment): attachment is V9ChatAttachment & { uploadJobId: string } =>
           attachment.type === 'video' && !!attachment.uploadJobId
       );
-      // 没有视频时维持原路径：文字立即交给模型。
+      // 没有视频时维持原路径：文字（或文件附件）立即交给模型。
       if (videoJobs.length === 0) {
-        if (text) {
-          performSend({ messageId: userId, text, imageIds, clientMessageId });
+        if (text || fileIds.length) {
+          performSend({ messageId: userId, text, imageIds, clientMessageId, fileIds });
         }
         return;
       }
@@ -589,14 +630,15 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         if (remaining > 0) return;
         if (sessionIdRef.current !== sessionAtSend) return;
         const videoContext = summaries.length ? summaries.join('\n\n') : undefined;
-        // 纯视频分析失败（无文字、无摘要）没有可发的内容，失败气泡已示。
-        if (!text && !videoContext) return;
+        // 纯视频分析失败（无文字、无摘要、无文件）没有可发的内容，失败气泡已示。
+        if (!text && !videoContext && !fileIds.length) return;
         performSend({
           messageId: userId,
           text,
           imageIds,
           clientMessageId,
           videoContext,
+          fileIds,
         });
       };
       for (const attachment of videoJobs) {
@@ -689,6 +731,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         return;
       }
       setAttachments((previous) => [...previous, { ...V9_DEMO_ATTACHMENT, id: nextId('image') }]);
+    } else if (chatSource?.uploadFile && Platform.OS !== 'web') {
+      // 真机走系统文件选择器：选中即上传，拿到服务端 id 后再入待发列表。
+      // 无 chatSource / 老数据源没有 uploadFile 时保持下面的 mock chip 行为。
+      await pickFiles();
     } else {
       setAttachments((previous) => [
         ...previous,
@@ -697,6 +743,58 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       showToast('已添加');
     }
     setOverlay(null);
+  }
+
+  /** 文件选择 + 逐个上传。超过容量/大小上限的条目跳过并提示，不阻塞其它文件。 */
+  async function pickFiles() {
+    const source = chatSource;
+    if (!source?.uploadFile) return;
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        multiple: true,
+        copyToCacheDirectory: true,
+      });
+      const assets = result.assets ?? [];
+      if (result.canceled || assets.length === 0) return;
+
+      const room = 4 - attachments.length;
+      if (room <= 0) {
+        showToast('最多 4 个');
+        return;
+      }
+      if (assets.length > room) showToast('最多 4 个');
+
+      for (const asset of assets.slice(0, room)) {
+        // 与服务端同样的硬上限：超限的文件不读进内存。
+        if (typeof asset.size === 'number' && asset.size > MAX_FILE_BYTES) {
+          showToast('文件超过 10MB');
+          continue;
+        }
+        try {
+          const base64 = await readAsStringAsync(asset.uri, { encoding: 'base64' });
+          // 部分平台的 mimeType 带 charset 参数，dataURL 里只保留 type/subtype。
+          const mime = (asset.mimeType || 'application/octet-stream').split(';')[0].trim()
+            || 'application/octet-stream';
+          const name = asset.name || '文件';
+          const fileId = await source.uploadFile(`data:${mime};base64,${base64}`, name);
+          setAttachments((previous) => [
+            ...previous,
+            {
+              id: nextId('file'),
+              type: 'file',
+              name,
+              mime,
+              size: asset.size ?? undefined,
+              fileId,
+            },
+          ]);
+        } catch {
+          showToast('文件上传失败');
+        }
+      }
+    } catch {
+      showToast('文件选择失败');
+    }
   }
 
   /** 视频附件：与图片完全分开——走 /video/jobs 裸流上传，禁止 base64 读进内存。 */
@@ -839,10 +937,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         // 新会话没有更早历史，清掉翻页状态。
         setHasMoreHistory(false);
         olderCursorRef.current = null;
-        restoreScrollRef.current = null;
         setToolOpen(false);
         setOverlay(null);
-        scrollRef.current?.scrollTo({ y: 0, animated: false });
+        scrollToLatest(false);
         showToast('已新建对话');
       }).catch(() => showToast('新建对话失败'));
       return;
@@ -852,7 +949,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     ]);
     setToolOpen(false);
     setOverlay(null);
-    scrollRef.current?.scrollTo({ y: 0, animated: false });
+    scrollToLatest(false);
   }
 
   function openHistory() {
@@ -908,6 +1005,140 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     setOverlay('image-preview');
   }
 
+  // 反向渲染：数组头部 = 视觉底部（最新一条）。列表天然停在最新处，
+  // 切 tab 回来/重新挂载都不会从顶部开始，也不需要任何补滚。
+  const threadRows = useMemo<ThreadRow[]>(() => {
+    const rows: ThreadRow[] = messages
+      .slice()
+      .reverse()
+      .map((message) => ({ key: message.id, kind: 'message' as const, message }));
+
+    if (typing) rows.unshift({ key: 'chat-typing', kind: 'typing' });
+    if (hasMoreHistory) rows.push({ key: 'chat-load-older', kind: 'load-older' });
+
+    return rows;
+  }, [messages, typing, hasMoreHistory]);
+
+  // 气泡内部状态（步骤展开、待确认忙碌等）不在 data 里，必须经 extraData 触发重渲染。
+  const threadExtraData = useMemo(
+    () => ({
+      openStepIds,
+      toolOpen,
+      pendingBusyId,
+      resolvedPending,
+      hideVoiceText,
+      liveSteps,
+      loadingOlder,
+    }),
+    [openStepIds, toolOpen, pendingBusyId, resolvedPending, hideVoiceText, liveSteps, loadingOlder]
+  );
+
+  function renderThreadRow({ item }: { item: ThreadRow }) {
+    if (item.kind === 'typing') {
+      return liveSteps.length > 0 ? (
+        <View testID="chat:typing" style={styles.liveTyping}>
+          <Text style={[styles.typingText, { color: colors.mut }]}>正在处理</Text>
+          <AgentStepsList
+            steps={liveSteps}
+            listTestID="chat:live-steps"
+            stepTestID={(index) => `chat:live-step:${index}`}
+          />
+        </View>
+      ) : (
+        <View testID="chat:typing" style={styles.typing}>
+          <Text style={[styles.typingText, { color: colors.mut }]}>正在回复</Text>
+          <View style={[styles.dot, { backgroundColor: colors.mut }]} />
+          <View style={[styles.dot, styles.dotDelay, { backgroundColor: colors.mut }]} />
+          <View style={[styles.dot, styles.dotDelay2, { backgroundColor: colors.mut }]} />
+        </View>
+      );
+    }
+
+    if (item.kind === 'load-older') {
+      return (
+        <Pressable
+          testID="chat:load-older"
+          accessibilityRole="button"
+          disabled={loadingOlder}
+          onPress={loadOlderMessages}
+          style={styles.loadOlder}
+        >
+          <Text style={[styles.loadOlderText, { color: colors.mut }]}>
+            {loadingOlder ? '正在加载更早消息…' : '加载更早消息'}
+          </Text>
+        </Pressable>
+      );
+    }
+
+    const message = item.message;
+    const isGreeting = message.id.startsWith('m-new-');
+    // P3：把本地已解决标记合并进步骤（不修改 store 里的原始消息）。
+    const resolvedSteps = message.steps?.map((step) =>
+      step.pendingConfirmation && resolvedPending[step.pendingConfirmation.id]
+        ? { ...step, resolved: resolvedPending[step.pendingConfirmation.id] }
+        : step
+    );
+    const renderMessage =
+      resolvedSteps && resolvedSteps !== message.steps
+        ? { ...message, steps: resolvedSteps }
+        : message;
+    // 有失败或待确认步骤时默认展开一次，让用户不用点就能看到异常。
+    const stepsDefaultOpen =
+      message.steps?.some(
+        (step) =>
+          step.running !== true &&
+          (step.pendingConfirmation !== undefined || step.ok !== true)
+      ) ?? false;
+    const stepsOpen = openStepIds[message.id] ?? stepsDefaultOpen;
+    const content = (
+      <ChatMessageBubble
+        message={renderMessage}
+        onLongPress={() => openMessageActions(message)}
+        onImagePress={() => {
+          const image = message.images?.[0];
+          if (image) openImagePreview(image.source, image.name);
+        }}
+        toolOpen={toolOpen}
+        onToolToggle={() => setToolOpen((open) => !open)}
+        stepsOpen={stepsOpen}
+        onStepsToggle={() =>
+          setOpenStepIds((previous) => ({
+            ...previous,
+            [message.id]: !(previous[message.id] ?? stepsDefaultOpen),
+          }))
+        }
+        onConfirmPending={(id) => resolvePending(sessionIdRef.current, id, 'confirm')}
+        onRejectPending={(id) => resolvePending(sessionIdRef.current, id, 'reject')}
+        pendingBusyId={pendingBusyId}
+        voiceAudioSource={message.voice && !message.voice.muted && voiceSource
+          ? voiceSource.audioSource(message.voice.path)
+          : undefined}
+        hideVoiceText={hideVoiceText}
+      />
+    );
+
+    return (
+      <Fragment>
+        {isGreeting ? <View testID="chat:greeting">{content}</View> : content}
+        {message.failed && (
+          <Pressable
+            testID={`chat:retry:${message.id}`}
+            accessibilityRole="button"
+            onPress={() => retryMessage(message)}
+            style={styles.retryRow}
+          >
+            <Text style={[styles.retryText, { color: colors.mut }]}>发送失败 · 点击重试</Text>
+          </Pressable>
+        )}
+        {message.id === 'm-assistant-1' && toolOpen && (
+          <Text testID="chat:tool-detail:toolDetail" style={[styles.toolDetail, { color: colors.mut }]}>
+            {message.tool?.detail}
+          </Text>
+        )}
+      </Fragment>
+    );
+  }
+
   const threadPaddingBottom = overlay === 'attach'
     ? V9_SIZES.attachmentSheet + 92
     : keyboardOpen
@@ -942,144 +1173,42 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onDismiss={() => setCallPending(null)}
         />
       )}
-      <ScrollView
+      <FlatList
         ref={scrollRef}
         testID="chat:thread"
-        style={styles.thread}
-        contentContainerStyle={[styles.threadContent, { paddingBottom: threadPaddingBottom }]}
+        style={[styles.thread, !threadRevealed && styles.threadHidden]}
+        contentContainerStyle={[styles.threadContent, { paddingTop: threadPaddingBottom }]}
+        // 反向列表：数据第 0 项贴在输入框上方（最新一条），
+        // 首屏/重新挂载天然停在最新处，不需要补滚。
+        inverted
+        data={threadRows}
+        keyExtractor={(row) => row.key}
+        extraData={threadExtraData}
+        // 聊天一屏通常十几条；首次多渲染几屏，避免虚拟化把内容切成空白。
+        initialNumToRender={20}
+        maxToRenderPerBatch={20}
+        // 反向列表在 Android 上的裁剪计算容易把可见消息裁没，聊天量级不大，
+        // 直接关掉裁剪换取稳定显示。
+        removeClippedSubviews={false}
         showsVerticalScrollIndicator={false}
-        onScroll={(event) => {
-          const { contentOffset, contentSize, layoutMeasurement } = event.nativeEvent;
-          scrollOffsetRef.current = contentOffset.y;
-          setShowScrollBottom(contentSize.height - contentOffset.y - layoutMeasurement.height > 80);
-          // 滚到顶部附近自动取更早一页；按钮也可手动触发。
-          if (contentOffset.y <= 60 && hasMoreHistory && !loadingOlderRef.current) {
-            loadOlderMessages();
-          }
-        }}
         scrollEventThrottle={16}
-        onLayout={(event) => { threadViewportHeightRef.current = event.nativeEvent.layout.height; }}
-        onContentSizeChange={(_width, height) => {
-          threadContentHeightRef.current = height;
-          // prepend 更早消息后把视口补回原来的内容：否则用户会被推到新消息处。
-          const restore = restoreScrollRef.current;
-          if (restore && height >= restore.oldHeight) {
-            restoreScrollRef.current = null;
-            if (height > restore.oldHeight) {
-              scrollRef.current?.scrollTo({
-                y: restore.y + (height - restore.oldHeight),
-                animated: false,
-              });
-              return;
-            }
-          }
-          // 真实历史加载完毕后首次布局才滚，确保真机上 50 条消息已测量完成。
-          if (pendingInitialScrollRef.current && height > 0) {
-            pendingInitialScrollRef.current = false;
-            scrollRef.current?.scrollToEnd({ animated: false });
-          }
+        onScroll={(event) => {
+          // 反向列表：偏移 0 是最新一条，数值越大离底部越远。
+          setShowScrollBottom(event.nativeEvent.contentOffset.y > 80);
         }}
-      >
-        {hasMoreHistory && (
-          <Pressable
-            testID="chat:load-older"
-            accessibilityRole="button"
-            disabled={loadingOlder}
-            onPress={loadOlderMessages}
-            style={styles.loadOlder}
-          >
-            <Text style={[styles.loadOlderText, { color: colors.mut }]}>
-              {loadingOlder ? '正在加载更早消息…' : '加载更早消息'}
-            </Text>
-          </Pressable>
-        )}
-        {messages.map((message) => {
-          const isGreeting = message.id.startsWith('m-new-');
-          // P3：把本地已解决标记合并进步骤（不修改 store 里的原始消息）。
-          const resolvedSteps = message.steps?.map((step) =>
-            step.pendingConfirmation && resolvedPending[step.pendingConfirmation.id]
-              ? { ...step, resolved: resolvedPending[step.pendingConfirmation.id] }
-              : step
-          );
-          const renderMessage =
-            resolvedSteps && resolvedSteps !== message.steps
-              ? { ...message, steps: resolvedSteps }
-              : message;
-          // 有失败或待确认步骤时默认展开一次，让用户不用点就能看到异常。
-          const stepsDefaultOpen =
-            message.steps?.some(
-              (step) =>
-                step.running !== true &&
-                (step.pendingConfirmation !== undefined || step.ok !== true)
-            ) ?? false;
-          const stepsOpen = openStepIds[message.id] ?? stepsDefaultOpen;
-          const content = (
-            <ChatMessageBubble
-              message={renderMessage}
-              onLongPress={() => openMessageActions(message)}
-              onImagePress={() => {
-                const image = message.images?.[0];
-                if (image) openImagePreview(image.source, image.name);
-              }}
-              toolOpen={toolOpen}
-              onToolToggle={() => setToolOpen((open) => !open)}
-              stepsOpen={stepsOpen}
-              onStepsToggle={() =>
-                setOpenStepIds((previous) => ({
-                  ...previous,
-                  [message.id]: !(previous[message.id] ?? stepsDefaultOpen),
-                }))
-              }
-              onConfirmPending={(id) => resolvePending(sessionIdRef.current, id, 'confirm')}
-              onRejectPending={(id) => resolvePending(sessionIdRef.current, id, 'reject')}
-              pendingBusyId={pendingBusyId}
-              voiceAudioSource={message.voice && !message.voice.muted && voiceSource
-                ? voiceSource.audioSource(message.voice.path)
-                : undefined}
-              hideVoiceText={hideVoiceText}
-            />
-          );
-          return (
-            <Fragment key={message.id}>
-              {isGreeting ? <View testID="chat:greeting">{content}</View> : content}
-              {message.failed && (
-                <Pressable
-                  testID={`chat:retry:${message.id}`}
-                  accessibilityRole="button"
-                  onPress={() => retryMessage(message)}
-                  style={styles.retryRow}
-                >
-                  <Text style={[styles.retryText, { color: colors.mut }]}>发送失败 · 点击重试</Text>
-                </Pressable>
-              )}
-              {message.id === 'm-assistant-1' && toolOpen && (
-                <Text testID="chat:tool-detail:toolDetail" style={[styles.toolDetail, { color: colors.mut }]}>
-                  {message.tool?.detail}
-                </Text>
-              )}
-            </Fragment>
-          );
-        })}
-        {typing && (
-          liveSteps.length > 0 ? (
-            <View testID="chat:typing" style={styles.liveTyping}>
-              <Text style={[styles.typingText, { color: colors.mut }]}>正在处理</Text>
-              <AgentStepsList
-                steps={liveSteps}
-                listTestID="chat:live-steps"
-                stepTestID={(index) => `chat:live-step:${index}`}
-              />
-            </View>
-          ) : (
-            <View testID="chat:typing" style={styles.typing}>
-              <Text style={[styles.typingText, { color: colors.mut }]}>正在回复</Text>
-              <View style={[styles.dot, { backgroundColor: colors.mut }]} />
-              <View style={[styles.dot, styles.dotDelay, { backgroundColor: colors.mut }]} />
-              <View style={[styles.dot, styles.dotDelay2, { backgroundColor: colors.mut }]} />
-            </View>
-          )
-        )}
-      </ScrollView>
+        onEndReached={() => {
+          // 反向列表的"末尾"就是视觉顶部：滚到那里自动取更早一页。
+          if (!threadRevealed) return;
+          if (hasMoreHistory) loadOlderMessages();
+        }}
+        onEndReachedThreshold={0.2}
+        renderItem={renderThreadRow}
+      />
+      {!threadRevealed && (
+        <View testID="chat:thread-placeholder" pointerEvents="none" style={styles.threadPlaceholder}>
+          <Text style={[styles.threadPlaceholderText, { color: colors.mut }]}>正在加载对话…</Text>
+        </View>
+      )}
       {showScrollBottom && (
         <View style={styles.scrollBottomWrap}>
           <Pressable
@@ -1103,7 +1232,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         onStop={stopGeneration}
         onAttach={() => {
           setOverlay('attach');
-          requestAnimationFrame(() => scrollToBottomWithOffset(Platform.OS === 'web' ? TEMPLATE_ATTACH_SCROLL_OFFSET : 0));
+          requestAnimationFrame(() => scrollToLatest(false));
         }}
         onRemoveAttachment={(index) => setAttachments((previous) => previous.filter((_, itemIndex) => itemIndex !== index))}
         onImagePress={(index) => {
@@ -1225,9 +1354,15 @@ const styles = StyleSheet.create({
     ...FILL,
   },
   threadContent: {
-    paddingTop: TEMPLATE_THREAD_TOP_PADDING,
+    // 反向列表里 paddingTop 落在视觉底部：给输入框/面板留出避让空间；
+    // paddingBottom 则落在视觉顶部，避开顶部导航胶囊。
+    paddingTop: 124,
+    paddingBottom: TEMPLATE_THREAD_TOP_PADDING,
     paddingHorizontal: 18,
   },
+  threadHidden: { opacity: 0 },
+  threadPlaceholder: { ...FILL, alignItems: 'center', justifyContent: 'center' },
+  threadPlaceholderText: { fontSize: 12 },
   toolDetail: {
     width: '86%',
     alignSelf: 'flex-start',

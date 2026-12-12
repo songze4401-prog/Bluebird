@@ -66,6 +66,7 @@ export function ChatComposer({
             <View
               key={attachment.id}
               testID={`chat:pending-attachment:${index}`}
+              accessibilityLabel={attachment.type === 'image' ? '图片附件' : attachment.name}
               style={[styles.pendingItem, attachment.type === 'image' && styles.pendingImage, { backgroundColor: colors.surface }]}
             >
               {attachment.type === 'image' && attachment.source ? (

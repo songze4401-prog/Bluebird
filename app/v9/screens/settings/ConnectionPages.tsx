@@ -16,12 +16,15 @@ export function ConnectionsPage({
   onOpen,
   onToggle,
   onAdd,
+  busyId = null,
 }: {
   onBack: () => void;
   connections: V9Connection[];
   onOpen: (id: V9Connection['id']) => void;
   onToggle: (id: V9Connection['id']) => void;
   onAdd: () => void;
+  /** 正在请求系统权限的连接：对应行显示「连接中…」并禁止重复点击。 */
+  busyId?: V9Connection['id'] | null;
 }) {
   const { colors } = useV9();
   const apps = connections.filter((connection) => APP_CONNECTION_IDS.has(connection.id));
@@ -36,24 +39,25 @@ export function ConnectionsPage({
     >
       <SettingsCard testID="settings:connections:apps-card" style={styles.card}>
         {apps.map((connection) => (
-          <ConnectionRow key={connection.id} connection={connection} onOpen={() => onOpen(connection.id)} onToggle={() => onToggle(connection.id)} />
+          <ConnectionRow key={connection.id} connection={connection} onOpen={() => onOpen(connection.id)} onToggle={() => onToggle(connection.id)} busy={busyId === connection.id} />
         ))}
       </SettingsCard>
       <SettingsCard testID="settings:connections:system-card" style={styles.card}>
         {system.map((connection) => (
-          <ConnectionRow key={connection.id} connection={connection} onOpen={() => onOpen(connection.id)} onToggle={() => onToggle(connection.id)} />
+          <ConnectionRow key={connection.id} connection={connection} onOpen={() => onOpen(connection.id)} onToggle={() => onToggle(connection.id)} busy={busyId === connection.id} />
         ))}
       </SettingsCard>
     </SettingsPage>
   );
 }
 
-function ConnectionRow({ connection, onOpen, onToggle }: { connection: V9Connection; onOpen: () => void; onToggle: () => void }) {
+function ConnectionRow({ connection, onOpen, onToggle, busy = false }: { connection: V9Connection; onOpen: () => void; onToggle: () => void; busy?: boolean }) {
   const { colors } = useV9();
   const iconTone = connection.id === 'github' || connection.id === 'qqmail' || connection.id === 'gmail'
     ? connection.id
     : 'system';
   const tone = CONNECTION_ICON_STYLES[iconTone];
+  const label = busy ? '连接中…' : connection.connected ? '断开' : '连接';
   return (
     <View style={[styles.row, { borderBottomColor: colors.line }]}>
       <Pressable testID={`settings:connections:row:${connection.id}`} accessibilityRole="button" onPress={onOpen} style={styles.rowMain}>
@@ -65,8 +69,17 @@ function ConnectionRow({ connection, onOpen, onToggle }: { connection: V9Connect
         </View>
         {connection.connected && <View testID={`settings:connections:dot:${connection.id}`} style={styles.dot} />}
       </Pressable>
-      <Pressable testID={`settings:connections:toggle:${connection.id}`} accessibilityRole="button" onPress={onToggle} style={[styles.connect, connection.connected && styles.connectSmall, { backgroundColor: connection.connected ? colors.soft : colors.card }]}>
-        <Text style={[styles.connectText, { color: connection.connected ? colors.ink : colors.on }]}>{connection.connected ? '断开' : '连接'}</Text>
+      <Pressable
+        testID={`settings:connections:toggle:${connection.id}`}
+        accessibilityRole="button"
+        accessibilityState={{ disabled: busy, busy }}
+        // 胶囊本身较窄，补一点命中区域，避免只能点中文字。
+        hitSlop={6}
+        disabled={busy}
+        onPress={onToggle}
+        style={[styles.connect, connection.connected && styles.connectSmall, { backgroundColor: connection.connected ? colors.soft : colors.card }]}
+      >
+        <Text style={[styles.connectText, { color: connection.connected ? colors.ink : colors.on }]}>{label}</Text>
       </Pressable>
     </View>
   );
@@ -84,11 +97,14 @@ export function ConnectionDetailPage({
   onBack,
   onToggle,
   onAdd,
+  busy = false,
 }: {
   connection: V9Connection;
   onBack: () => void;
   onToggle: () => void;
   onAdd: () => void;
+  /** 正在请求系统权限：按钮显示「连接中…」并禁止重复点击。 */
+  busy?: boolean;
 }) {
   const { colors } = useV9();
   const screenId = connection.id.startsWith('system-')
@@ -99,7 +115,11 @@ export function ConnectionDetailPage({
   const iconTone = connection.id === 'github' || connection.id === 'qqmail' || connection.id === 'gmail'
     ? connection.id
     : 'system';
-  const toggleLabel = connection.connected ? '断开连接' : `连接 ${connection.name}`;
+  const toggleLabel = busy
+    ? '连接中…'
+    : connection.connected
+      ? '断开连接'
+      : `连接 ${connection.name}`;
 
   return (
     <SettingsPage
@@ -128,6 +148,8 @@ export function ConnectionDetailPage({
           <Pressable
             testID={`settings:connection-${connection.id}:toggle`}
             accessibilityRole="button"
+            accessibilityState={{ disabled: busy, busy }}
+            disabled={busy}
             onPress={onToggle}
             style={[
               styles.detailButton,

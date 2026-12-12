@@ -104,6 +104,9 @@ export const API_PATHS = {
   // 附件上传
   uploads: '/uploads/image',
   uploadImage: (id: string) => `/uploads/image/${encodeURIComponent(id)}`,
+  // 普通文件（非图片）
+  uploadFile: '/uploads/file',
+  fileUpload: (id: string) => `/uploads/file/${encodeURIComponent(id)}`,
 
   // 表情包仓库
   stickerRepo: '/sticker-repo',
