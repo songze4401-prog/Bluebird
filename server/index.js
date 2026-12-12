@@ -413,6 +413,9 @@ const idempotency = require('./idempotency');
 // ---- 路由族（健康度审计 R3b：按域拆出，deps 显式注入）----
 const { createSessionsRouter } = require('./routes/sessions');
 const { createUploadsRouter } = require('./routes/uploads');
+const { createDocLibrary } = require('./doc-library');
+const { extractDocument } = require('./doc-parse');
+const { DATA_DIR } = require('./data-dir');
 const { createModelProvidersRouter } = require('./routes/model-providers');
 const { createMemoryRouter } = require('./routes/memory');
 const { createDevicesRouter } = require('./routes/devices');
@@ -445,6 +448,7 @@ const {
   listStickers,
   deleteImage,
   getFileMeta,
+  readFileBuffer,
 } = require('./uploads');
 
 // 表情包仓库：用户与 AI 共享的自包含模块（sha256 去重 / 物理删除 / 候选列表）。
@@ -685,7 +689,15 @@ app.use(createSessionsRouter({
   clearGuardError,
   releaseOrphanAttachments,
 }));
-app.use(createUploadsRouter({ requireAuth, auditAction }));
+const docLibrary = createDocLibrary({
+  dataDir: DATA_DIR,
+  readFileBuffer,
+  getFileMeta,
+  extractDocument,
+  ingestDocumentText: retrieval.ingestDocumentText,
+  removeSource: retrieval.removeSource,
+});
+app.use(createUploadsRouter({ requireAuth, auditAction, docLibrary }));
 app.use(createModelProvidersRouter({ requireAuth, auditAction }));
 app.use(createMemoryRouter({
   requireAuth,
@@ -2965,6 +2977,19 @@ if (!retrievalStatus.enabled) {
   console.log('[retrieval] 统一检索已关闭（BLUEBIRD_RETRIEVAL=0）');
 } else {
   console.log(`[retrieval] 统一检索状态：${retrievalStatus.state || 'unknown'}`);
+}
+
+// 长文档恢复：进程被杀时停在 parsing 的记录重置为 queued 重新入队。
+// 恢复失败只降级，不阻止服务启动。
+try {
+  const docRecovered = docLibrary.recover();
+  if (docRecovered) {
+    console.log(`[docs] 恢复未完成解析记录 ${docRecovered} 条，重新入队`);
+  }
+} catch (error) {
+  console.error(
+    `[docs] 文档恢复失败，服务继续启动：code=${(error && error.code) || 'recovery_error'}`
+  );
 }
 // 拿到锁之后再初始化监控：初始化失败只降级，不影响聊天主链路。
 monitoring.initMonitoring();
