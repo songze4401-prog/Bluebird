@@ -6,6 +6,10 @@ import { SettingsCard, SettingsPage } from '../../components/settings/SettingsPr
 import type { V9Connection } from '../../data/settings-mock';
 import { useV9 } from '../../V9Provider';
 
+// 应用类连接固定在第一栏：按 id 归类而不是按固定下标切片，
+// 后续新增连接或调整顺序不会把邮箱挤到系统栏里。
+const APP_CONNECTION_IDS = new Set(['wechat', 'github', 'qqmail', 'gmail']);
+
 export function ConnectionsPage({
   onBack,
   connections,
@@ -20,8 +24,8 @@ export function ConnectionsPage({
   onAdd: () => void;
 }) {
   const { colors } = useV9();
-  const apps = connections.slice(0, 3);
-  const system = connections.slice(3);
+  const apps = connections.filter((connection) => APP_CONNECTION_IDS.has(connection.id));
+  const system = connections.filter((connection) => !APP_CONNECTION_IDS.has(connection.id));
 
   return (
     <SettingsPage
