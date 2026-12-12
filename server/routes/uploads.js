@@ -15,7 +15,13 @@ const {
   saveFile,
   getFileMeta,
   readFileBuffer,
+  deleteFile,
 } = require('../uploads');
+const { createDocLibrary } = require('../doc-library');
+const { extractDocument, DOC_TEXT_EXTS, PDF_EXTS, DOCX_EXTS, XLSX_EXTS } = require('../doc-parse');
+const { config: docConfig } = require('../doc-config');
+const { DATA_DIR } = require('../data-dir');
+const retrieval = require('../retrieval');
 const {
   StickerRepoError,
   SEMANTIC_AUTO: STICKER_SEMANTIC_AUTO,
@@ -59,6 +65,26 @@ function createUploadsRouter(deps) {
   } = deps;
 
   const router = express.Router();
+
+  const docLibrary =
+    deps.docLibrary ||
+    createDocLibrary({
+      dataDir: DATA_DIR,
+      readFileBuffer,
+      getFileMeta,
+      extractDocument,
+      ingestDocumentText: retrieval.ingestDocumentText,
+      removeSource: retrieval.removeSource,
+    });
+
+  function isParseableExt(ext) {
+    return (
+      DOC_TEXT_EXTS.has(ext) ||
+      PDF_EXTS.has(ext) ||
+      DOCX_EXTS.has(ext) ||
+      XLSX_EXTS.has(ext)
+    );
+  }
 
 router.post('/uploads/image', requireAuth, (req, res) => {
     try {
@@ -124,7 +150,16 @@ router.post('/uploads/file', requireAuth, (req, res) => {
     const { file, name } = req.body || {};
     const meta = saveFile({ dataUrl: file, name });
 
-    res.json({ ok: true, ...meta });
+    const ext = (meta.name.match(/\.([a-z0-9]+)$/i) || [, ''])[1].toLowerCase();
+    const response = { ok: true, ...meta };
+    if (docConfig.enabled && isParseableExt(ext)) {
+      const enqueued = docLibrary.enqueue(meta.id);
+      if (enqueued.ok) {
+        response.document = enqueued.document;
+      }
+    }
+
+    res.json(response);
   } catch (error) {
     if (error instanceof UploadError) {
       return res.status(error.status).json({ error: error.message });
@@ -147,6 +182,35 @@ router.get('/uploads/file/:id', requireAuth, (req, res) => {
   res.setHeader('Content-Length', buf.length);
   res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
   res.end(buf);
+});
+
+// ================= 长文档解析状态 =================
+
+// 文档解析状态：无记录返回 document:null（老文件/非文档）。
+router.get('/uploads/file/:id/document', requireAuth, (req, res) => {
+  const id = String(req.params.id || '');
+  const record = docLibrary.getDocument(id);
+  res.json({ ok: true, document: docLibrary.publicView(record) });
+});
+
+// 重新解析：重置为 queued 并重新入队，用于修复失败或更新解析器后重建。
+router.post('/uploads/file/:id/document/reparse', requireAuth, (req, res) => {
+  const id = String(req.params.id || '');
+  const result = docLibrary.reparse(id);
+  if (!result.ok) {
+    return res.status(404).json({ error: '文档记录不存在' });
+  }
+  res.json({ ok: true, document: result.document });
+});
+
+// 删除文件：原文件 + files.json + 文档记录 + 归一化文本 + 检索 source。
+// 历史消息只存文件名字符串，不阻止删除。
+router.delete('/uploads/file/:id', requireAuth, (req, res) => {
+  const id = String(req.params.id || '');
+  docLibrary.remove(id);
+  deleteFile(id);
+  auditAction(req, 'attachment.delete', { target: 'file' });
+  res.json({ ok: true, id });
 });
 
 // 表情包库列表：供前端选择器使用；q 为可选关键词（匹配名称）。

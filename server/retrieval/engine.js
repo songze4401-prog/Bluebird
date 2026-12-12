@@ -119,6 +119,8 @@ function createPlan({
   maxEvidence,
   purpose = 'api_search',
   categories = [],
+  sourceIds = null,
+  excludeSourceIds = null,
 }) {
   const text = typeof query === 'string' ? query.trim() : '';
   if (!text) return { error: 'query_required' };
@@ -150,6 +152,16 @@ function createPlan({
       typeof userId === 'string' && userId.trim() ? userId.trim() : null,
     sources,
     sourceSet: new Set(sources),
+    sourceIdSet: new Set(
+      Array.isArray(sourceIds)
+        ? sourceIds.filter(id => typeof id === 'string' && id).slice(0, 8)
+        : []
+    ),
+    excludeSourceIdSet: new Set(
+      Array.isArray(excludeSourceIds)
+        ? excludeSourceIds.filter(id => typeof id === 'string' && id)
+        : []
+    ),
     purpose,
     categories,
     limit: normalizedLimit,
@@ -230,6 +242,10 @@ function ageAllows(chunk, plan, config) {
 
 function policyCheck(chunk, plan, config) {
   if (!plan.sourceSet.has(chunk.sourceType)) return 'source_filtered';
+  if (plan.sourceIdSet.size && !plan.sourceIdSet.has(chunk.sourceId)) {
+    return 'source_filtered';
+  }
+  if (plan.excludeSourceIdSet.has(chunk.sourceId)) return 'source_excluded';
   if (!scopeAllows(chunk, plan)) return 'scope_denied';
   if (!statusAllows(chunk)) return 'status_not_active';
   if (!validityAllows(chunk, plan)) return 'outside_validity';

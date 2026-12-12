@@ -12,6 +12,7 @@ import type {
   V9HistoryPage,
   V9VideoJobView,
   V9VideoTimelineEvent,
+  V9DocumentView,
 } from '../../app/v9/backend/types';
 import { toAgentSteps } from '../../app/v9/data/agent-steps';
 import type { V9ToolStreamEvent } from '../../app/v9/data/agent-steps';
@@ -315,7 +316,15 @@ export function createChatSource(): V9ChatSource | undefined {
       const payload: unknown = await response.json();
       const id = (payload as { id?: string })?.id;
       if (!id) throw new Error((payload as { error?: string })?.error || 'file upload failed');
-      return id;
+      const document = (payload as { document?: V9DocumentView })?.document;
+      return { id, document };
+    },
+    async getDocumentStatus(fileId: string) {
+      const response = await apiFetch(API_PATHS.fileDocument(fileId), {
+        timeoutMs: 10_000,
+      });
+      const payload: unknown = await response.json();
+      return (payload as { document?: V9DocumentView | null })?.document ?? null;
     },
     async uploadVideo(uri, mime, name) {
       // 裸流上传：expo-file-system 的 uploadAsync 直接把本地文件以二进制

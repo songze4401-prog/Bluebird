@@ -132,6 +132,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   // 执行中的实时步骤（来自 /chat/stream 的 tool_start/tool_end），完成后清空。
   const [liveSteps, setLiveSteps] = useState<V9AgentStep[]>([]);
   const abortRef = useRef<AbortController | null>(null);
+  // 文档解析轮询定时器：按附件 id 存，移除 chip 或就绪/失败时清理。
+  const docPollTimers = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map());
   const [showScrollBottom, setShowScrollBottom] = useState(false);
   // 历史向前翻页：服务端一页最多 200 条，更早的要用 before 游标逐页取。
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
@@ -168,6 +170,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     timers.current.forEach(clearTimeout);
     if (streamTimer.current) clearInterval(streamTimer.current);
     videoTimers.current.forEach(clearTimeout);
+    docPollTimers.current.forEach(clearTimeout);
     if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
   }, []);
 
@@ -601,51 +604,73 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       setAttachments([]);
       setOverlay(null);
       scrollToBottom();
-      const videoJobs = videoAttachments.filter(
-        (attachment): attachment is V9ChatAttachment & { uploadJobId: string } =>
-          attachment.type === 'video' && !!attachment.uploadJobId
-      );
-      // 没有视频时维持原路径：文字（或文件附件）立即交给模型。
-      if (videoJobs.length === 0) {
-        if (text || fileIds.length) {
-          performSend({ messageId: userId, text, imageIds, clientMessageId, fileIds });
+
+      const proceed = () => {
+        const videoJobs = videoAttachments.filter(
+          (attachment): attachment is V9ChatAttachment & { uploadJobId: string } =>
+            attachment.type === 'video' && !!attachment.uploadJobId
+        );
+        // 没有视频时维持原路径：文字（或文件附件）立即交给模型。
+        if (videoJobs.length === 0) {
+          if (text || fileIds.length) {
+            performSend({ messageId: userId, text, imageIds, clientMessageId, fileIds });
+          }
+          return;
         }
+        // 有视频：文字先扣住，等画面分析结束后再交给模型（解析完再回）。
+        // 分析摘要走 videoContext 由服务端注入本次请求——不落盘、不进标题、
+        // 不出现在用户气泡里；失败时按失败原因决定是否仍发文字。
+        // 注：切会话后不再发送，避免结果串到别的会话。
+        const sessionAtSend = sessionIdRef.current;
+        let remaining = videoJobs.length;
+        const summaries: string[] = [];
+        const finishOne = (
+          result: { ok: boolean; summary?: string },
+          name: string
+        ) => {
+          remaining -= 1;
+          if (result.ok && result.summary) {
+            summaries.push(`【${name}】\n${result.summary}`);
+          }
+          if (remaining > 0) return;
+          if (sessionIdRef.current !== sessionAtSend) return;
+          const videoContext = summaries.length ? summaries.join('\n\n') : undefined;
+          // 纯视频分析失败（无文字、无摘要、无文件）没有可发的内容，失败气泡已示。
+          if (!text && !videoContext && !fileIds.length) return;
+          performSend({
+            messageId: userId,
+            text,
+            imageIds,
+            clientMessageId,
+            videoContext,
+            fileIds,
+          });
+        };
+        for (const attachment of videoJobs) {
+          runVideoAnalysis(attachment.uploadJobId, attachment.name, (result) => {
+            finishOne(result, attachment.name);
+          });
+        }
+      };
+
+      // 文档仍在解析：插入占位气泡，最多等 15s，就绪后自动发出。
+      const parsingFiles = fileAttachments.filter(
+        (attachment) => attachment.docStatus === 'queued' || attachment.docStatus === 'parsing'
+      );
+      if (parsingFiles.length === 0) {
+        proceed();
         return;
       }
-      // 有视频：文字先扣住，等画面分析结束后再交给模型（解析完再回）。
-      // 分析摘要走 videoContext 由服务端注入本次请求——不落盘、不进标题、
-      // 不出现在用户气泡里；失败时按失败原因决定是否仍发文字。
-      // 注：切会话后不再发送，避免结果串到别的会话。
-      const sessionAtSend = sessionIdRef.current;
-      let remaining = videoJobs.length;
-      const summaries: string[] = [];
-      const finishOne = (
-        result: { ok: boolean; summary?: string },
-        name: string
-      ) => {
-        remaining -= 1;
-        if (result.ok && result.summary) {
-          summaries.push(`【${name}】\n${result.summary}`);
-        }
-        if (remaining > 0) return;
-        if (sessionIdRef.current !== sessionAtSend) return;
-        const videoContext = summaries.length ? summaries.join('\n\n') : undefined;
-        // 纯视频分析失败（无文字、无摘要、无文件）没有可发的内容，失败气泡已示。
-        if (!text && !videoContext && !fileIds.length) return;
-        performSend({
-          messageId: userId,
-          text,
-          imageIds,
-          clientMessageId,
-          videoContext,
-          fileIds,
-        });
-      };
-      for (const attachment of videoJobs) {
-        runVideoAnalysis(attachment.uploadJobId, attachment.name, (result) => {
-          finishOne(result, attachment.name);
-        });
-      }
+      const placeholderId = nextId('m-assistant');
+      setMessages((previous) => [
+        ...previous,
+        { id: placeholderId, role: 'assistant', text: '正在解析文档…', time: v9Timestamp() },
+      ]);
+      waitForDocuments(parsingFiles, 15_000).then(({ allReady }) => {
+        setMessages((previous) => previous.filter((message) => message.id !== placeholderId));
+        if (!allReady) showToast('部分文档未解析完成，已按可用内容发送');
+        proceed();
+      });
       return;
     }
 
@@ -776,18 +801,23 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           const mime = (asset.mimeType || 'application/octet-stream').split(';')[0].trim()
             || 'application/octet-stream';
           const name = asset.name || '文件';
-          const fileId = await source.uploadFile(`data:${mime};base64,${base64}`, name);
+          const attachmentId = nextId('file');
+          const uploaded = await source.uploadFile(`data:${mime};base64,${base64}`, name);
           setAttachments((previous) => [
             ...previous,
             {
-              id: nextId('file'),
+              id: attachmentId,
               type: 'file',
               name,
               mime,
               size: asset.size ?? undefined,
-              fileId,
+              fileId: uploaded.id,
+              docStatus: uploaded.document?.status ?? 'queued',
             },
           ]);
+          if (uploaded.document && source.getDocumentStatus) {
+            pollDocumentStatus(attachmentId, uploaded.id);
+          }
         } catch {
           showToast('文件上传失败');
         }
@@ -795,6 +825,111 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     } catch {
       showToast('文件选择失败');
     }
+  }
+
+  /** 停止某附件的文档轮询并清理定时器。 */
+  function stopDocPoll(attachmentId: string) {
+    const timer = docPollTimers.current.get(attachmentId);
+    if (timer) {
+      clearTimeout(timer);
+      docPollTimers.current.delete(attachmentId);
+    }
+  }
+
+  /**
+   * 轮询文档解析状态：首次 500ms、之后 800ms，最长 90s。
+   * ready/failed/无记录即停；移除 chip 时由 onRemoveAttachment 清理。
+   */
+  function pollDocumentStatus(attachmentId: string, fileId: string) {
+    const source = chatSource;
+    if (!source?.getDocumentStatus) return;
+    const timers = docPollTimers.current;
+    if (timers.has(attachmentId)) return;
+    let polls = 0;
+    const maxPolls = Math.ceil(90_000 / 800);
+    const tick = async () => {
+      if (!timers.has(attachmentId)) return;
+      polls += 1;
+      try {
+        const doc = await source.getDocumentStatus!(fileId);
+        if (!doc) {
+          stopDocPoll(attachmentId);
+          return;
+        }
+        setAttachments((previous) =>
+          previous.map((attachment) =>
+            attachment.id === attachmentId
+              ? {
+                  ...attachment,
+                  docStatus: doc.status,
+                  pages: doc.pages,
+                  chunkCount: doc.chunkCount,
+                  docError: doc.error ?? undefined,
+                }
+              : attachment
+          )
+        );
+        if (doc.status === 'ready' || doc.status === 'failed') {
+          stopDocPoll(attachmentId);
+          return;
+        }
+      } catch {
+        /* 轮询失败继续重试，不阻塞聊天 */
+      }
+      if (polls >= maxPolls) {
+        stopDocPoll(attachmentId);
+        return;
+      }
+      const timer = setTimeout(tick, 800);
+      timers.set(attachmentId, timer);
+    };
+    const timer = setTimeout(tick, 500);
+    timers.set(attachmentId, timer);
+  }
+
+  /**
+   * 发送时等待文档解析就绪：逐个轮询到 ready/failed，最长 timeoutMs。
+   * 返回是否全部就绪；超时/失败仍按可用内容发送。
+   */
+  async function waitForDocuments(
+    attachments: (V9ChatAttachment & { fileId: string })[],
+    timeoutMs: number
+  ) {
+    const source = chatSource;
+    if (!source?.getDocumentStatus) return { allSettled: true };
+    const deadline = Date.now() + timeoutMs;
+    const results = await Promise.all(
+      attachments.map(async (attachment) => {
+        let status = attachment.docStatus;
+        while (Date.now() < deadline) {
+          try {
+            const doc = await source.getDocumentStatus!(attachment.fileId);
+            if (doc) {
+              status = doc.status;
+              setAttachments((previous) =>
+                previous.map((a) =>
+                  a.id === attachment.id
+                    ? {
+                        ...a,
+                        docStatus: doc.status,
+                        pages: doc.pages,
+                        chunkCount: doc.chunkCount,
+                        docError: doc.error ?? undefined,
+                      }
+                    : a
+                )
+              );
+              if (doc.status === 'ready' || doc.status === 'failed') return status;
+            }
+          } catch {
+            /* 继续重试 */
+          }
+          await new Promise((resolve) => setTimeout(resolve, 400));
+        }
+        return status;
+      })
+    );
+    return { allReady: results.every((s) => s === 'ready') };
   }
 
   /** 视频附件：与图片完全分开——走 /video/jobs 裸流上传，禁止 base64 读进内存。 */
@@ -1234,7 +1369,13 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           setOverlay('attach');
           requestAnimationFrame(() => scrollToLatest(false));
         }}
-        onRemoveAttachment={(index) => setAttachments((previous) => previous.filter((_, itemIndex) => itemIndex !== index))}
+        onRemoveAttachment={(index) =>
+          setAttachments((previous) => {
+            const target = previous[index];
+            if (target?.type === 'file') stopDocPoll(target.id);
+            return previous.filter((_, itemIndex) => itemIndex !== index);
+          })
+        }
         onImagePress={(index) => {
           const attachment = attachments[index];
           if (attachment?.source) openImagePreview(attachment.source, attachment.name);

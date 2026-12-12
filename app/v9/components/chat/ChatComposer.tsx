@@ -80,7 +80,22 @@ export function ChatComposer({
                   <Image source={attachment.source} style={styles.pendingImageInner} resizeMode="cover" />
                 </Pressable>
               ) : (
-                <V9Icon name="file" size={20} color={colors.mut} />
+                <View style={styles.pendingFileIcon}>
+                  <V9Icon name="file" size={20} color={colors.mut} />
+                  {attachment.type === 'file' && attachment.docStatus === 'failed' && (
+                    <View
+                      testID={`chat:doc-status:${attachment.id}`}
+                      style={[styles.docStatusDot, { backgroundColor: colors.down }]}
+                    />
+                  )}
+                  {attachment.type === 'file' &&
+                    (attachment.docStatus === 'queued' || attachment.docStatus === 'parsing') && (
+                      <View
+                        testID={`chat:doc-status:${attachment.id}`}
+                        style={[styles.docStatusDot, { backgroundColor: colors.mut }]}
+                      />
+                    )}
+                </View>
               )}
               <Pressable
                 testID={`chat:remove-attachment:${index}`}
@@ -212,6 +227,21 @@ const styles = StyleSheet.create({
   pendingImageInner: {
     width: '100%',
     height: '100%',
+  },
+  pendingFileIcon: {
+    position: 'relative',
+    width: 28,
+    height: 28,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  docStatusDot: {
+    position: 'absolute',
+    bottom: -2,
+    right: -4,
+    width: 8,
+    height: 8,
+    borderRadius: 4,
   },
   remove: {
     position: 'absolute',

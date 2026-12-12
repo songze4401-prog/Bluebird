@@ -547,6 +547,25 @@ function readFileBuffer(id) {
   }
 }
 
+/**
+ * 删除普通文件：移除磁盘文件与 files.json 条目。
+ * 文档记录/派生文本/检索索引由 doc-library 在调用方联动清理。
+ */
+function deleteFile(id) {
+  const entry = findFileEntry(id);
+  if (!entry) return false;
+  try {
+    fs.rmSync(path.join(FILE_ROOT, entry.file), { force: true });
+  } catch (_) {
+    /* 文件可能已不存在，继续清理索引 */
+  }
+  const store = loadFileIndex();
+  const before = store.files.length;
+  store.files = store.files.filter(item => item.id !== id);
+  if (store.files.length !== before) saveFileIndex(store);
+  return true;
+}
+
 module.exports = {
   UploadError,
   MAX_IMAGE_BYTES,
@@ -562,4 +581,5 @@ module.exports = {
   saveFile,
   getFileMeta,
   readFileBuffer,
+  deleteFile,
 };

@@ -222,6 +222,13 @@ export function ChatMessageBubble({
                 {formatFileSize(file.size)}
               </Text>
             )}
+            {(typeof file.pages === 'number' || typeof file.chunkCount === 'number') && (
+              <Text style={[styles.sentVideoDuration, { color: colors.sec }]}>
+                {typeof file.pages === 'number' ? `${file.pages} 页` : ''}
+                {typeof file.pages === 'number' && typeof file.chunkCount === 'number' ? ' · ' : ''}
+                {typeof file.chunkCount === 'number' ? `${file.chunkCount} 段` : ''}
+              </Text>
+            )}
           </View>
         </View>
       ))}
