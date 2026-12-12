@@ -151,6 +151,7 @@ function createDocLibrary(deps) {
     record.pages = extracted.pages;
     record.chars = extracted.text.length;
     record.outline = extracted.outline;
+    record.format = extracted.format;
     record.truncated = Boolean(extracted.truncated);
 
     ensureDirs();

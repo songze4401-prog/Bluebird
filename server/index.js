@@ -414,6 +414,7 @@ const idempotency = require('./idempotency');
 const { createSessionsRouter } = require('./routes/sessions');
 const { createUploadsRouter } = require('./routes/uploads');
 const { createDocLibrary } = require('./doc-library');
+const { createDocContext } = require('./doc-context');
 const { extractDocument } = require('./doc-parse');
 const { DATA_DIR } = require('./data-dir');
 const { createModelProvidersRouter } = require('./routes/model-providers');
@@ -697,6 +698,19 @@ const docLibrary = createDocLibrary({
   ingestDocumentText: retrieval.ingestDocumentText,
   removeSource: retrieval.removeSource,
 });
+const docContext = createDocContext({
+  getDocument: docLibrary.getDocument,
+  readText: record => {
+    if (!record || !record.textFile) return null;
+    try {
+      const fs = require('fs');
+      return fs.readFileSync(path.join(DATA_DIR, record.textFile), 'utf8');
+    } catch (_) {
+      return null;
+    }
+  },
+  searchForContext: retrieval.searchForContext,
+});
 app.use(createUploadsRouter({ requireAuth, auditAction, docLibrary }));
 app.use(createModelProvidersRouter({ requireAuth, auditAction }));
 app.use(createMemoryRouter({
@@ -965,54 +979,7 @@ app.put('/agent-policy', requireAuth, (req, res) => {
 // 通话前台模型：优先选已配置 Key 且声明 tools 的 Qwen；找不到再退其它可用工具模型。
 // 只影响通话端点，不改全局默认模型。
 
-// 文件附件注入：只拼文本块的元信息 + 文本内容，不拼成用户原文。
-// 多个文件共享一个总字数上限，避免一条消息塞爆上下文窗口。
-const FILE_CONTEXT_MAX_CHARS = 16000;
-
-function formatFileSize(bytes) {
-  const size = Number(bytes) || 0;
-  if (size < 1024) return `${size}B`;
-  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)}KB`;
-  return `${(size / 1024 / 1024).toFixed(1)}MB`;
-}
-
-function buildFileContextBlock(files) {
-  const lines = [];
-  let used = 0;
-
-  files.forEach((file, index) => {
-    lines.push(
-      `${index + 1}. ${file.name}（${file.mime}，${formatFileSize(file.size)}）`
-    );
-
-    if (!file.textPreview) {
-      lines.push('（二进制或超大文件，未提取文本内容；需要细节时请让用户粘贴关键片段）');
-      return;
-    }
-
-    const remain = FILE_CONTEXT_MAX_CHARS - used;
-    if (remain <= 0) {
-      lines.push('（文本内容已省略：超过单次附加上限）');
-      return;
-    }
-
-    const text =
-      file.textPreview.length > remain
-        ? file.textPreview.slice(0, remain)
-        : file.textPreview;
-    used += text.length;
-    lines.push('--- 内容开始 ---', text, '--- 内容结束 ---');
-
-    if (file.textTruncated || text.length < file.textPreview.length) {
-      lines.push('（内容已截断）');
-    }
-  });
-
-  return (
-    '【附件上下文 · 文件】用户随本条消息上传了以下文件，内容仅供本次回复参考，请勿逐字复述：\n' +
-    lines.join('\n')
-  );
-}
+// 文件附件注入已迁移到 doc-context.js 的 buildDocumentContext（见 prepareChatRequest）。
 
 // 前置：解析参数 + 校验 + 组装 systemPrompt。
 // 校验失败返回 { error: [status, body] }，路由直接回 JSON（此时未切 SSE）；
@@ -1560,7 +1527,15 @@ async function prepareChatRequest(req) {
   // 文件附件注入：与视频分析同为独立 user 块，只存在于本次请求的 messages，
   // 不写 history、不进标题、不出现在用户气泡里。
   if (files.length) {
-    const fileBlock = { role: 'user', content: buildFileContextBlock(files) };
+    const { text: fileContent, stats: fileStats } = await docContext.buildDocumentContext({
+      files,
+      query: userText,
+      sessionId,
+    });
+    const fileBlock = { role: 'user', content: fileContent };
+    if (contextTrace) {
+      contextTrace.files = fileStats;
+    }
 
     if (userText || attachments.length) {
       let insertAt = requestMessages.length;
