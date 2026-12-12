@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, Linking, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { ConnectionDetailPage, ConnectionsPage } from './ConnectionPages';
 import { MemoryPage } from './MemoryPage';
@@ -205,11 +205,21 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     try {
       const result = await connectWithTimeout(kind);
       if (!result) {
-        showToast('授权没有响应，请重试');
+        Alert.alert(`连接${current.name}失败`, '系统授权没有响应，请重试');
         return;
       }
       if (!result.ok) {
-        showToast(result.error || '授权失败');
+        // 连接失败要看得见：toast 一闪而过，用户会以为「点了没反应」。
+        Alert.alert(
+          `连接${current.name}失败`,
+          result.error || '授权失败',
+          result.needsSettings
+            ? [
+                { text: '取消', style: 'cancel' },
+                { text: '去系统设置', onPress: () => { Linking.openSettings(); } },
+              ]
+            : [{ text: '知道了' }]
+        );
         return;
       }
       setConnections((previous) => previous.map((connection) => connection.id === id ? { ...connection, connected: true, account: result.account || '已授权' } : connection));

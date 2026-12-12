@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 import React from 'react';
-import { Animated, StyleSheet } from 'react-native';
+import { Animated, Alert, StyleSheet } from 'react-native';
 import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 
 import { ConnectionDetailPage, ConnectionsPage } from '../../app/v9/screens/settings/ConnectionPages';
@@ -217,5 +217,27 @@ describe('v9 连接详情页', () => {
     expect(within(pill).getByText('连接中…')).toBeTruthy();
     // 进行中禁用，避免重复触发第二次权限请求。
     expect(pill.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
+  });
+
+  it('日历原生模块不可用时弹窗提示改用开发构建，而不是一闪而过', async () => {
+    const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
+    jest.mocked(Calendar.requestCalendarPermissionsAsync).mockRejectedValue(
+      new Error("Cannot find native module 'ExpoCalendar'")
+    );
+
+    const utils = await render(
+      <V9Provider>
+        <SettingsScreen />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    await fireEvent.press(utils.getByTestId('settings:connections'));
+    await fireEvent.press(utils.getByTestId('settings:connections:toggle:system-calendar'));
+
+    await waitFor(() => expect(alertSpy).toHaveBeenCalled());
+    const [title, message] = alertSpy.mock.calls[0];
+    expect(title).toBe('连接日历失败');
+    expect(String(message)).toContain('开发构建');
   });
 });

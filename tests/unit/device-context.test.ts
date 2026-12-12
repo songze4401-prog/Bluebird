@@ -36,7 +36,7 @@ import * as Calendar from 'expo-calendar';
 import * as Contacts from 'expo-contacts';
 import * as Location from 'expo-location';
 
-import { collectDeviceContext, detectDeviceIntent, type DeviceConnections } from '../../app/v9/device-context';
+import { collectDeviceContext, connectDevice, detectDeviceIntent, type DeviceConnections } from '../../app/v9/device-context';
 
 const granted = { granted: true, status: 'granted' };
 const denied = { granted: false, status: 'denied' };
@@ -135,4 +135,27 @@ test('总长度封顶 4000 字', async () => {
   const state: DeviceConnections = { contacts: { connected: true } };
   const text = await collectDeviceContext(state);
   expect(text.length).toBeLessThanOrEqual(4000);
+});
+
+test('Expo Go 缺少日历原生模块时提示改用开发构建', async () => {
+  jest.mocked(Calendar.requestCalendarPermissionsAsync).mockRejectedValue(
+    new Error("Cannot find native module 'ExpoCalendar'")
+  );
+
+  const result = await connectDevice('calendar');
+  expect(result.ok).toBe(false);
+  expect(result.error).toContain('开发构建');
+});
+
+test('权限被系统永久拒绝时标记需要去系统设置', async () => {
+  jest.mocked(Calendar.requestCalendarPermissionsAsync).mockResolvedValue({
+    granted: false,
+    canAskAgain: false,
+    status: 'denied',
+  } as never);
+
+  const result = await connectDevice('calendar');
+  expect(result.ok).toBe(false);
+  expect(result.needsSettings).toBe(true);
+  expect(result.error).toContain('系统设置');
 });
