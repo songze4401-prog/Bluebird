@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 import React from 'react';
-import { Animated, StyleSheet } from 'react-native';
+import { Animated, Pressable, StyleSheet, Text } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import type { V9ChatSource } from '../../app/v9/backend/types';
@@ -254,6 +254,43 @@ describe('v9 聊天主页面', () => {
     });
 
     expect(utils.queryByTestId('chat:thread-placeholder')).toBeNull();
+  });
+
+  it('从其它页面返回（重新挂载）时直接显示已加载的对话，不卡在加载占位', async () => {
+    const source = makeChatSource();
+
+    // 用一个外层开关模拟「去连接页 → 回对话页」：V9Provider 不卸载，
+    // 只有 ChatScreen 重新挂载——正是 Context 里会话已加载、组件却新建的场景。
+    function Harness() {
+      const [visible, setVisible] = React.useState(true);
+      return (
+        <>
+          {visible ? <ChatScreen chatSource={source} /> : <Text testID="other-page">连接页</Text>}
+          <Pressable testID="nav-toggle" onPress={() => setVisible((value) => !value)} />
+        </>
+      );
+    }
+
+    const utils = await render(
+      <V9Provider>
+        <Harness />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0));
+    await fireEvent(utils.getByTestId('chat:thread'), 'contentSizeChange', 320, 3000);
+    await act(async () => {
+      jest.advanceTimersByTime(130);
+    });
+
+    await fireEvent.press(utils.getByTestId('nav-toggle'));
+    expect(utils.getByTestId('other-page')).toBeTruthy();
+    await fireEvent.press(utils.getByTestId('nav-toggle'));
+
+    // 会话已加载过：消息立即在，占位不能重新出现（否则永久停在“正在加载对话…”）。
+    expect(utils.queryByTestId('chat:thread-placeholder')).toBeNull();
+    expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0);
   });
 
   it('首屏定位未完成时滚到顶部不自动加载更早消息', async () => {

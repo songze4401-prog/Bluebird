@@ -141,12 +141,14 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   const videoTimers = useRef<ReturnType<typeof setTimeout>[]>([]);
   const streamTimer = useRef<ReturnType<typeof setInterval> | null>(null);
   const activeAssistantId = useRef<string | null>(null);
-  const sessionIdRef = useRef('default');
+  const sessionIdRef = useRef(loadedSessionId ?? 'default');
   const pendingInitialScrollRef = useRef(false);
   // 首屏定位的稳定计时器：消息会分批测量，高度稳定后才摘掉 pending。
   const initialScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   // 首屏先盖住列表，等定位完成再一次性显示：避免用户看到"从顶部跳到底部"。
-  const [threadRevealed, setThreadRevealed] = useState(!chatSource);
+  // 会话已在 Context 里加载过（如从连接页返回、组件重新挂载）时直接显示：
+  // 消息还在内存里，再盖遮罩会一直停在"正在加载对话…"。
+  const [threadRevealed, setThreadRevealed] = useState(!chatSource || loadedSessionId !== null);
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idCounter = useRef(0);
 
@@ -206,7 +208,12 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   const loadSession = useCallback((id: string, isCurrent: () => boolean = () => true) => {
     if (!chatSource) return;
     // 同一会话已从服务端加载过：切页面回来时保留本地状态（含语音气泡）。
-    if (loadedSessionIdRef.current === id) return;
+    // 此时消息已在 Context 里，必须顺手摘掉首屏遮罩——本函数是"首屏显示"
+    // 的唯一入口，直接 return 会让占位永久停留。
+    if (loadedSessionIdRef.current === id) {
+      revealThread();
+      return;
+    }
     // 首屏（还没加载过任何会话）才盖住列表；切会话保留当前画面，避免闪。
     const firstLoad = loadedSessionIdRef.current === null;
     // 先写 ref 再发请求：同一 tick 内重复调用不会打出两次 loadHistory。
