@@ -260,6 +260,188 @@ function splitPlainText(value, maxChars) {
   return chunks.filter(Boolean);
 }
 
+// 按行贪心切块，返回 { content, startLine, endLine }[]，行号相对本块文本 1 起。
+// 每块 ≤ limit；超长单行硬切。重叠由 splitWithOverlap 统一处理。
+function splitBlockWithOverlap(text, limit) {
+  const src = normalizeContent(text);
+  if (!src) return [];
+  const lines = src.split('\n');
+  if (src.length <= limit) {
+    return [{ content: src, startLine: 1, endLine: lines.length }];
+  }
+
+  const base = [];
+  let current = [];
+  let currentStart = 1;
+
+  const flush = endLine => {
+    if (!current.length) return;
+    const content = current.join('\n').trim();
+    if (content) base.push({ content, startLine: currentStart, endLine });
+    current = [];
+  };
+
+  let lineNo = 1;
+  for (const line of lines) {
+    if (line.length > limit) {
+      flush(lineNo - 1);
+      let rest = line;
+      while (rest.length > limit) {
+        let cut = rest.lastIndexOf(' ', limit);
+        if (cut < limit * 0.5) cut = limit;
+        base.push({
+          content: rest.slice(0, cut).trim(),
+          startLine: lineNo,
+          endLine: lineNo,
+        });
+        rest = rest.slice(cut).trim();
+      }
+      if (rest) {
+        current = [rest];
+        currentStart = lineNo;
+      }
+      lineNo += 1;
+      continue;
+    }
+    if (current.length && current.concat(line).join('\n').length > limit) {
+      flush(lineNo - 1);
+      currentStart = lineNo;
+      current = [line];
+    } else if (!current.length) {
+      currentStart = lineNo;
+      current = [line];
+    } else {
+      current.push(line);
+    }
+    lineNo += 1;
+  }
+  flush(lines.length);
+  return base;
+}
+
+function tailChars(value, n) {
+  const text = String(value || '');
+  if (n <= 0 || text.length <= n) return text;
+  return text.slice(text.length - n);
+}
+
+/**
+ * 按格式切块并保留重叠，返回 { content, locator, page, heading }[]。
+ * - pdf：按 \f 拆页，页内切块，跨页不合并；locator `p.{page}#c{n}`，page 为 1 起页号。
+ * - section：按 markdown 标题切 section，section 内切块；locator `§{heading}#c{n}`。
+ * - line（默认）：按段落/行切块；locator `L{start}-L{end}`。
+ * 每块 ≤ maxChars，相邻块保留 overlapChars 重叠。
+ */
+function splitWithOverlap(text, { maxChars = 1800, overlapChars = 200, format = 'line' } = {}) {
+  const limit = Number.isFinite(maxChars) && maxChars > 0 ? maxChars : 1800;
+  const overlap = Number.isFinite(overlapChars) && overlapChars >= 0 ? overlapChars : 200;
+  const raw = String(text === undefined || text === null ? '' : text);
+  if (!raw.trim()) return [];
+
+  const applyOverlap = base => {
+    if (!base.length) return [];
+    const out = [{ ...base[0] }];
+    for (let i = 1; i < base.length; i += 1) {
+      const prefix = tailChars(base[i - 1].content, overlap);
+      let body = base[i].content;
+      if (prefix) {
+        const room = limit - prefix.length - 2;
+        if (body.length > room) body = body.slice(0, Math.max(0, room));
+        body = `${prefix}\n\n${body}`;
+      }
+      out.push({ ...base[i], content: body });
+    }
+    return out;
+  };
+
+  if (format === 'pdf') {
+    const pages = raw.split('\f');
+    const out = [];
+    for (let p = 0; p < pages.length; p += 1) {
+      const pageText = pages[p];
+      if (!pageText.trim()) continue;
+      const blocks = applyOverlap(splitBlockWithOverlap(pageText, limit));
+      const heading = pageText.split('\n')[0].trim().slice(0, 40);
+      blocks.forEach((block, idx) => {
+        out.push({
+          content: block.content,
+          locator: `p.${p + 1}#c${idx + 1}`,
+          page: p + 1,
+          heading,
+        });
+      });
+    }
+    return out;
+  }
+
+  const src = normalizeContent(raw);
+  if (!src) return [];
+
+  if (format === 'section') {
+    const lines = src.split('\n');
+    const sections = [];
+    const stack = [];
+    let current = { headings: [], lines: [], startLine: 1 };
+    const flush = endLine => {
+      const body = current.lines.join('\n').trim();
+      if (body) {
+        sections.push({
+          heading: current.headings.join(' > '),
+          text: body,
+          startLine: current.startLine,
+          endLine,
+        });
+      }
+    };
+    for (let i = 0; i < lines.length; i += 1) {
+      const match = lines[i].match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+      if (match) {
+        flush(i);
+        const level = match[1].length;
+        while (stack.length && stack[stack.length - 1].level >= level) stack.pop();
+        stack.push({ level, text: match[2].trim() });
+        current = {
+          headings: stack.map(item => item.text),
+          lines: [],
+          startLine: i + 1,
+        };
+        continue;
+      }
+      current.lines.push(lines[i]);
+    }
+    flush(lines.length);
+    if (!sections.length) {
+      return applyOverlap(splitBlockWithOverlap(src, limit)).map(block => ({
+        content: block.content,
+        locator: `L${block.startLine}-L${block.endLine}`,
+        page: null,
+        heading: '',
+      }));
+    }
+    const out = [];
+    for (const section of sections) {
+      const blocks = applyOverlap(splitBlockWithOverlap(section.text, limit));
+      const heading = section.heading.slice(0, 80);
+      blocks.forEach((block, idx) => {
+        out.push({
+          content: block.content,
+          locator: `§${heading}#c${idx + 1}`,
+          page: null,
+          heading,
+        });
+      });
+    }
+    return out;
+  }
+
+  return applyOverlap(splitBlockWithOverlap(src, limit)).map(block => ({
+    content: block.content,
+    locator: `L${block.startLine}-L${block.endLine}`,
+    page: null,
+    heading: '',
+  }));
+}
+
 function freshnessOf(timestamp, { staleAfterDays = 30, now = Date.now() } = {}) {
   const parsed = typeof timestamp === 'string' ? Date.parse(timestamp) : NaN;
   if (!Number.isFinite(parsed)) {
@@ -293,6 +475,7 @@ module.exports = {
   htmlToText,
   extractHtmlTitle,
   splitPlainText,
+  splitWithOverlap,
   freshnessOf,
   authorityForSource,
   truncateText,

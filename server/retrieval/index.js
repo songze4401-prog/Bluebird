@@ -21,7 +21,8 @@ const { collectConversationChunks, collectUserConversationChunks } = require('./
 const { ingestDocument } = require('./connectors/document');
 const { ingestWeb } = require('./connectors/web');
 const { ingestCode } = require('./connectors/code');
-const { sha256 } = require('./contract');
+const { sha256, createChunk, sourceIdFor } = require('./contract');
+const { splitWithOverlap, detectLanguage } = require('./text');
 const { isInside } = require('./security');
 
 const store = createStore(config);
@@ -439,6 +440,8 @@ async function search(options = {}) {
     maxEvidence: config.limits.maxEvidence,
     purpose,
     categories: categoryPlan ? categoryPlan.names : [],
+    sourceIds: options.sourceIds,
+    excludeSourceIds: options.excludeSourceIds,
   });
   if (plan.error) {
     return failure(plan.error, { status: 'failed', evidence: [], citations: [], trace: null });
@@ -599,6 +602,90 @@ async function ingestInternal({ type, inputPath, url, title } = {}) {
       ...(outcome.truncated !== undefined ? { truncated: outcome.truncated } : {}),
       vector: await safeEnsureVectorCoverage(`${type}_ingest`),
     };
+  } catch (error) {
+    return failure((error && error.code) || 'ingest_failed');
+  }
+}
+
+// 上传文档入库：文本已由解析层产出，直接切块写统一索引，绕过 ALLOWED_ROOTS
+// （路径由服务端生成，不走用户输入）。chunk 用 scope.visibility='global' 进全局知识库。
+async function ingestDocumentText({
+  fileId,
+  name,
+  mime,
+  text,
+  pages,
+  outline,
+  createdAt,
+  updatedAt,
+  format = 'line',
+} = {}) {
+  if (!config.enabled) return failure('retrieval_disabled');
+  initialize();
+  if (initError) return failure('index_unavailable');
+  if (!fileId || typeof text !== 'string' || !text.trim()) {
+    return failure('invalid_document_input');
+  }
+
+  const sourceId = sourceIdFor('document', `upload:${fileId}`);
+  const chunkSpecs = splitWithOverlap(text, {
+    maxChars: config.limits.maxChunkChars,
+    overlapChars: 200,
+    format,
+  });
+  if (!chunkSpecs.length) return failure('empty_document');
+
+  const now = new Date().toISOString();
+  const sourceVersion = sha256(text).slice(0, 32);
+  const contentHash = sha256(text);
+  const chunks = chunkSpecs.map(spec =>
+    createChunk({
+      sourceType: 'document',
+      sourceId,
+      content: spec.content,
+      title: name || '',
+      uri: `document://${sourceId}`,
+      locator: spec.locator,
+      language: detectLanguage(spec.content),
+      mimeType: mime || '',
+      createdAt: createdAt || now,
+      updatedAt: updatedAt || now,
+      sourceVersion,
+      scope: { visibility: 'global' },
+      metadata: {
+        fileId,
+        page: spec.page === null ? '' : spec.page,
+        heading: spec.heading || '',
+      },
+    })
+  );
+
+  const source = {
+    id: sourceId,
+    type: 'document',
+    title: name || '',
+    uri: `document://${sourceId}`,
+    state: 'indexed',
+    sourceVersion,
+    contentHash,
+    createdAt: createdAt || now,
+    updatedAt: updatedAt || now,
+    metadata: {
+      origin: 'upload',
+      fileId,
+      name: name || '',
+      mime: mime || '',
+      pages: Number.isFinite(pages) ? pages : 0,
+      outlineCount: Array.isArray(outline) ? outline.length : 0,
+    },
+  };
+
+  try {
+    const result = await enqueueMutation(() =>
+      store.upsertSource({ source, chunks, reason: 'document_upload' })
+    );
+    const vector = await safeEnsureVectorCoverage('document_incremental');
+    return { ok: true, sourceId, chunkCount: chunks.length, vector };
   } catch (error) {
     return failure((error && error.code) || 'ingest_failed');
   }
@@ -1281,6 +1368,8 @@ async function searchForContext({
   limit = null,
   tokenBudget = null,
   timeoutMs = null,
+  sourceIds = null,
+  excludeSourceIds = null,
 } = {}) {
   if (!config.enabled || !config.contextEnabled) {
     return { status: 'disabled', count: 0, items: [], trace: null };
@@ -1341,6 +1430,8 @@ async function searchForContext({
     timeoutMs: Number.isFinite(timeoutMs)
       ? Math.min(Math.max(Math.floor(timeoutMs), 100), 8000)
       : config.limits.contextTimeoutMs,
+    sourceIds,
+    excludeSourceIds,
     now,
   });
 
@@ -1437,6 +1528,7 @@ module.exports = {
   search,
   searchForContext,
   ingest,
+  ingestDocumentText,
   removeSource,
   refreshSource,
   refreshAllExternal,
