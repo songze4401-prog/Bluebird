@@ -454,11 +454,6 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
               />
             }
           />
-          <View style={styles.cardBody}>
-            <Text style={[styles.hint, { color: colors.mut }]}>
-              回复生成后由当前语音模型合成语音条；关闭后只显示文字。
-            </Text>
-          </View>
           <Pressable
             testID="settings:voice:advanced-toggle"
             accessibilityRole="button"
@@ -654,7 +649,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: 12,
-    borderTopWidth: 1,
   },
   advancedLabel: { fontSize: 12, fontWeight: '700' },
   chevronOpen: { transform: [{ rotate: '90deg' }] },
