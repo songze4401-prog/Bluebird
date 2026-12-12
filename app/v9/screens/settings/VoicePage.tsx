@@ -83,7 +83,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
   const { colors, showToast } = useV9();
   const [config, setConfig] = useState<V9VoiceConfig>(MOCK_CONFIG);
   const [apiKey, setApiKey] = useState('');
-  const [endpoint, setEndpoint] = useState(DEFAULT_ENDPOINT);
+  const [endpoint, setEndpoint] = useState('');
   const [connection, setConnection] = useState('未测试');
   const [threshold, setThreshold] = useState('80');
   const [advancedOpen, setAdvancedOpen] = useState(false);
@@ -101,7 +101,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
     voiceSource.loadConfig().then((loaded) => {
       if (!cancelled) {
         setConfig(loaded);
-        setEndpoint(loaded.endpoint || DEFAULT_ENDPOINT);
+        setEndpoint(loaded.endpoint || '');
         setThreshold(String(loaded.threshold));
       }
     }).catch(() => { /* 保持本地演示配置 */ });
@@ -476,10 +476,6 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
         <Text style={[styles.sectionLabel, { color: colors.ink }]}>通用模型配置</Text>
         <SettingsCard testID="settings:voice:provider">
           <View style={styles.cardBody}>
-            <View style={styles.metaRow}>
-              <Text style={[styles.hint, { color: colors.mut }]}>服务商</Text>
-              <Text style={[styles.metaValue, { color: colors.ink }]}>DashScope · {config.region === 'singapore' ? '新加坡' : '北京'}</Text>
-            </View>
             <View style={styles.metaRow}>
               <Text style={[styles.hint, { color: colors.mut }]}>Key</Text>
               <Text testID="settings:voice:key-state" style={[styles.metaValue, { color: colors.ink }]}>{config.apiKeySet ? '已保存' : '未保存'}</Text>
