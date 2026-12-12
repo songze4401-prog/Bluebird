@@ -181,12 +181,15 @@ describe('v9 语音设置页', () => {
     await waitFor(() => expect(source.saveConfig).toHaveBeenCalledWith({ activeProfileId: 'p_male' }));
     expect(utils.getByTestId('settings:voice:profile:p_default')).toBeTruthy();
     expect(utils.getByTestId('settings:voice:profile:p_male')).toBeTruthy();
+    // 页面上只保留一个配置入口：列表里不再有「添加模型」。
+    expect(utils.queryByTestId('settings:voice:profile-add')).toBeNull();
   });
 
   it('添加模型走 addProfile，不覆盖原有档案', async () => {
     const source = makeSource();
     const utils = await ready(source);
 
+    await fireEvent.press(utils.getByTestId('settings:voice:config'));
     await fireEvent.press(utils.getByTestId('settings:voice:profile-add'));
     await fireEvent.changeText(utils.getByTestId('settings:voice:profile-name'), '夜间低沉');
     await fireEvent.changeText(utils.getByTestId('settings:voice:profile-model'), 'qwen3-tts-flash');

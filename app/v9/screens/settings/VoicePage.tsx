@@ -349,6 +349,19 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
                   <Text style={[styles.clearKeyText, { color: colors.ink }]}>清除已保存的 API Key</Text>
                 </Pressable>
               )}
+              <Pressable
+                testID="settings:voice:profile-add"
+                accessibilityRole="button"
+                onPress={() => {
+                  // 页面只留一个配置入口：新增模型从这里进，避免和列表里的按钮重复。
+                  setProviderSheet(false);
+                  openCreate();
+                }}
+                style={[styles.clearKey, { borderColor: colors.line, flexDirection: 'row', alignItems: 'center', gap: 6 }]}
+              >
+                <V9Icon name="plus" size={13} color={colors.ink} />
+                <Text style={[styles.clearKeyText, { color: colors.ink }]}>添加一个可切换的语音模型</Text>
+              </Pressable>
             </View>
           </SettingsSheet>
 
@@ -593,15 +606,6 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
               </View>
             );
           })}
-          <Pressable
-            testID="settings:voice:profile-add"
-            accessibilityRole="button"
-            onPress={openCreate}
-            style={[styles.addRow, { borderTopColor: colors.line }]}
-          >
-            <V9Icon name="plus" size={16} color={colors.ink} />
-            <Text style={[styles.addText, { color: colors.ink }]}>添加模型</Text>
-          </Pressable>
         </SettingsCard>
       </View>
     </SettingsPage>
@@ -644,8 +648,6 @@ const styles = StyleSheet.create({
   ringInner: { width: 8, height: 8, borderRadius: 4 },
   iconButton: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   playText: { fontSize: 13 },
-  addRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderTopWidth: 1 },
-  addText: { fontSize: 12, fontWeight: '700' },
   advancedHead: {
     minHeight: 44,
     flexDirection: 'row',
