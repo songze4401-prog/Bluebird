@@ -80,6 +80,28 @@ P0 实测：网关里名为 `Qwen` 的旧条码已 404，当前可用 `qwen4-35b
 
 `app.json` 已补 `expo-audio` 插件、iOS 麦克风文案、Android `RECORD_AUDIO`。Expo Go 可能不生效，dev build / 正式包必须重新打包。
 
+## 语音输出与模型档案（2026-12-12）
+
+设置 → 语音是「一个开关 + 一份通用配置 + 一列模型档案」：开关控制是否合成语音条；通用配置放 DashScope 的 Key / 地域 / 接口地址；模型档案是若干「名称 + 模型 + 音色」组合，点一下即切换，添加新模型不会覆盖已有档案。
+
+存储 `server/data/voice-config.json`（schema v2）：
+
+- 通用：`enabled` / `mode` / `threshold` / `hideText` / `region` / `apiKey` / `endpoint` / `timeoutMs`
+- 档案：`profiles: [{ id, name, model, voice, languageType, createdAt }]` + `activeProfileId`
+- 顶层 `model` / `voice` / `languageType` 只是激活档案的运行时投影，不再落盘；TTS、ASR、缓存 key 继续读顶层，调用方无需感知档案。
+- 旧配置（v1）首次读取时自动生成一条「千问语音」档案；任何写操作后落为 v2。
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/voice/config` | 通用配置 + 档案列表 + 激活档案 |
+| PUT | `/voice/config` | 通用字段；`activeProfileId` 切换；顶层 `model/voice` 落到激活档案（旧前端兼容） |
+| POST | `/voice/profiles` | 新建档案（名称 ≤20 字、最多 10 条） |
+| PUT | `/voice/profiles/:id` | 改名称 / 模型 / 音色 |
+| DELETE | `/voice/profiles/:id` | 删除；最后一条返回 409；删除激活档案时自动切到剩余第一条 |
+| POST | `/voice/test` | 可选 `profileId`，只临时试听、不切换激活档案 |
+
+缓存 key 含模型、音色、地域、`languageType` 与文本，切换档案不会互相覆盖音频。
+
 ## 测试与已知边界
 
 - 新增 `tests/call-*.test.js` 与 `tests/unit/call-*.test.ts(x)`。

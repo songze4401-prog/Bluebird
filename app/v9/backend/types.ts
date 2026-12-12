@@ -71,6 +71,16 @@ export interface V9HistorySource {
 
 /** 聊天主体数据源：加载真实历史 + 发送 + 新建独立会话。 */
 /** 语音模块配置（对外不含 API Key 明文）。 */
+/** 语音模型档案：一套可并存的「模型 + 音色」组合，切换不影响其他档案。 */
+export interface V9VoiceProfile {
+  id: string;
+  name: string;
+  model: string;
+  voice: string;
+  languageType: string;
+  createdAt: string | null;
+}
+
 export interface V9VoiceConfig {
   enabled: boolean;
   mode: 'off' | 'all' | 'smart';
@@ -81,10 +91,13 @@ export interface V9VoiceConfig {
   apiKeySet: boolean;
   endpoint: string;
   savedAt: string | null;
+  /** 当前激活档案的模型参数（服务端投影，兼容旧调用方）。 */
   model: string;
   voice: string;
   languageType: string;
   timeoutMs: number;
+  activeProfileId: string;
+  profiles: V9VoiceProfile[];
   voices: { id: string; label: string }[];
 }
 
@@ -106,8 +119,13 @@ export interface V9VoiceAudioSource {
 export interface V9VoiceSource {
   loadConfig(): Promise<V9VoiceConfig>;
   saveConfig(patch: Partial<V9VoiceConfig> & { apiKey?: string; endpoint?: string }): Promise<V9VoiceConfig>;
+  /** 新增模型档案：不覆盖已有档案，返回最新配置。 */
+  addProfile(input: { name?: string; model: string; voice: string; languageType?: string }): Promise<V9VoiceConfig>;
+  updateProfile(id: string, patch: { name?: string; model?: string; voice?: string; languageType?: string }): Promise<V9VoiceConfig>;
+  removeProfile(id: string): Promise<V9VoiceConfig>;
   synthesize(text: string): Promise<V9VoiceResult>;
-  test(text?: string): Promise<V9VoiceResult>;
+  /** profileId 存在时只临时用该档案试听，不切换激活档案。 */
+  test(text?: string, profileId?: string): Promise<V9VoiceResult>;
   connect(): Promise<{ ok: boolean; endpoint: string; elapsedMs: number; error?: string; code?: string }>;
   /** 播放器用的音频源；必须带鉴权头，/voice/audio 受全局鉴权保护。 */
   audioSource(path: string): V9VoiceAudioSource;

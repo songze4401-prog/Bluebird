@@ -1,9 +1,68 @@
 import React from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { V9Icon, type V9IconName } from '../../assets/icons';
 import { V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
+
+/**
+ * 底部弹层：遮罩点击关闭，面板带安全区底部内边距。配色全部走主题。
+ * 设置页的编辑类操作统一走这里，避免每页各写一套。
+ */
+export function SettingsSheet({
+  visible,
+  title,
+  onClose,
+  children,
+}: {
+  visible: boolean;
+  title: string;
+  onClose: () => void;
+  children: React.ReactNode;
+}) {
+  const { colors } = useV9();
+  const insets = useSafeAreaInsets();
+  const [progress] = React.useState(() => new Animated.Value(0));
+
+  React.useEffect(() => {
+    if (!visible) return;
+    progress.setValue(0);
+    Animated.timing(progress, { toValue: 1, duration: 200, useNativeDriver: true }).start();
+  }, [visible, progress]);
+
+  if (!visible) return null;
+
+  return (
+    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="关闭弹层"
+        onPress={onClose}
+        style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0, 0, 0, 0.35)' }]}
+      />
+      <Animated.View
+        style={[
+          styles.sheetPanel,
+          { backgroundColor: colors.surface, paddingBottom: Math.max(insets.bottom, 14) },
+          {
+            opacity: progress,
+            transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }) }],
+          },
+        ]}
+      >
+        <View style={[styles.sheetGrab, { backgroundColor: colors.line }]} />
+        <View style={styles.sheetHead}>
+          <Text style={[styles.sheetTitle, { color: colors.ink }]}>{title}</Text>
+          <Pressable accessibilityRole="button" onPress={onClose} hitSlop={10} style={styles.sheetClose}>
+            <Text style={[styles.sheetCloseText, { color: colors.mut }]}>完成</Text>
+          </Pressable>
+        </View>
+        {children}
+      </Animated.View>
+    </View>
+  );
+}
 
 export function SettingsPage({
   title,
@@ -253,4 +312,19 @@ const styles = StyleSheet.create({
   segmentText: {
     fontSize: 11,
   },
+  sheetPanel: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderTopLeftRadius: 16,
+    borderTopRightRadius: 16,
+    paddingHorizontal: 18,
+    paddingTop: 10,
+  },
+  sheetGrab: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: 10 },
+  sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
+  sheetTitle: { fontSize: 15, fontWeight: '700' },
+  sheetClose: { paddingHorizontal: 8, paddingVertical: 4 },
+  sheetCloseText: { fontSize: 12, fontWeight: '700' },
 });
