@@ -32,16 +32,39 @@ export function createVoiceSource(): V9VoiceSource | undefined {
       });
       return payload.config as V9VoiceConfig;
     },
+    async addProfile(input) {
+      const payload = await request('/voice/profiles', {
+        method: 'POST',
+        body: JSON.stringify(input),
+      });
+      return payload.config as V9VoiceConfig;
+    },
+    async updateProfile(id, patch) {
+      const payload = await request(`/voice/profiles/${encodeURIComponent(id)}`, {
+        method: 'PUT',
+        body: JSON.stringify(patch),
+      });
+      return payload.config as V9VoiceConfig;
+    },
+    async removeProfile(id) {
+      const payload = await request(`/voice/profiles/${encodeURIComponent(id)}`, {
+        method: 'DELETE',
+      });
+      return payload.config as V9VoiceConfig;
+    },
     async synthesize(text) {
       return (await request('/voice/tts', {
         method: 'POST',
         body: JSON.stringify({ text }),
       })) as V9VoiceResult;
     },
-    async test(text) {
+    async test(text, profileId) {
       return (await request('/voice/test', {
         method: 'POST',
-        body: JSON.stringify({ ...(text ? { text } : {}) }),
+        body: JSON.stringify({
+          ...(text ? { text } : {}),
+          ...(profileId ? { profileId } : {}),
+        }),
       })) as V9VoiceResult;
     },
     async connect() {

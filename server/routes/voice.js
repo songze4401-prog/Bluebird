@@ -10,6 +10,13 @@ const voiceTts = require('../voice-tts');
 
 const AUDIO_NAME_RE = /^[a-f0-9]{64}\.wav$/;
 
+/** 档案相关错误的状态码：找不到是 404，业务冲突（最后一条/超上限）是 409。 */
+function profileErrorStatus(code) {
+  if (code === 'profile_not_found') return 404;
+  if (code === 'last_profile' || code === 'too_many_profiles') return 409;
+  return 400;
+}
+
 function createVoiceRouter({ requireAuth }) {
   const router = express.Router();
 
@@ -29,6 +36,31 @@ function createVoiceRouter({ requireAuth }) {
       res.json({ config: voiceConfig.updateConfig(req.body || {}) });
     } catch (error) {
       res.status(400).json({ error: error.message || '配置无效' });
+    }
+  });
+
+  // 模型档案：添加不覆盖已有档案，切换只改 activeProfileId。
+  router.post('/voice/profiles', requireAuth, (req, res) => {
+    try {
+      res.json({ config: voiceConfig.addProfile(req.body || {}) });
+    } catch (error) {
+      res.status(profileErrorStatus(error.message)).json({ error: error.message || '新增语音模型失败' });
+    }
+  });
+
+  router.put('/voice/profiles/:id', requireAuth, (req, res) => {
+    try {
+      res.json({ config: voiceConfig.updateProfile(String(req.params.id || ''), req.body || {}) });
+    } catch (error) {
+      res.status(profileErrorStatus(error.message)).json({ error: error.message || '更新语音模型失败' });
+    }
+  });
+
+  router.delete('/voice/profiles/:id', requireAuth, (req, res) => {
+    try {
+      res.json({ config: voiceConfig.removeProfile(String(req.params.id || '')) });
+    } catch (error) {
+      res.status(profileErrorStatus(error.message)).json({ error: error.message || '删除语音模型失败' });
     }
   });
 
@@ -70,16 +102,20 @@ function createVoiceRouter({ requireAuth }) {
   });
 
   // 设置页试听：忽略模式与开关，只校验 Key。
+  // profileId 用于「试听某一档案但不切换」：不传则试听当前激活档案。
   router.post('/voice/test', requireAuth, async (req, res) => {
     try {
-      const config = voiceConfig.getConfig();
+      const profileId = typeof (req.body || {}).profileId === 'string' ? req.body.profileId : '';
+      const config = profileId
+        ? voiceConfig.getProfileConfig(profileId)
+        : voiceConfig.getConfig();
       if (!config.apiKey) return res.status(400).json({ error: '未配置千问语音 API Key' });
       const text = typeof (req.body || {}).text === 'string' && req.body.text.trim()
         ? req.body.text
         : '你好，这是语音试听。';
       res.json(await voiceTts.synthesize(text, config));
     } catch (error) {
-      res.status(error.status || 500).json({ error: error.message, code: error.code || 'voice_failed' });
+      res.status(error.status || profileErrorStatus(error.message)).json({ error: error.message, code: error.code || 'voice_failed' });
     }
   });
 

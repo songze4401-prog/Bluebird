@@ -1,9 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { Animated, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
-import { SettingsCard, SettingsPage } from '../../components/settings/SettingsPrimitives';
+import { SettingsCard, SettingsPage, SettingsSheet } from '../../components/settings/SettingsPrimitives';
 import { V9_MODELS, type V9Model } from '../../data/settings-mock';
 import { useV9 } from '../../V9Provider';
 import type { V9ModelSource } from '../../backend/types';
@@ -13,60 +12,6 @@ const BUILTIN_PROVIDER_ID = 'deepseek';
 // 与服务端 MODEL_ID_RE 对齐（api-configs.js）：聚合供应商的官方命名带 `/`。
 const MODEL_ID_OK_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 
-/** 底部弹层：遮罩点击关闭，面板带安全区底部内边距。配色全部走主题。 */
-function V9Sheet({
-  visible,
-  title,
-  onClose,
-  children,
-}: {
-  visible: boolean;
-  title: string;
-  onClose: () => void;
-  children: React.ReactNode;
-}) {
-  const { colors } = useV9();
-  const insets = useSafeAreaInsets();
-  const [progress] = useState(() => new Animated.Value(0));
-
-  useEffect(() => {
-    if (!visible) return;
-    progress.setValue(0);
-    Animated.timing(progress, { toValue: 1, duration: 200, useNativeDriver: true }).start();
-  }, [visible, progress]);
-
-  if (!visible) return null;
-
-  return (
-    <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
-      <Pressable
-        accessibilityRole="button"
-        accessibilityLabel="关闭弹层"
-        onPress={onClose}
-        style={[StyleSheet.absoluteFill, { backgroundColor: 'rgba(0, 0, 0, 0.35)' }]}
-      />
-      <Animated.View
-        style={[
-          styles.sheetPanel,
-          { backgroundColor: colors.surface, paddingBottom: Math.max(insets.bottom, 14) },
-          {
-            opacity: progress,
-            transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }) }],
-          },
-        ]}
-      >
-        <View style={[styles.sheetGrab, { backgroundColor: colors.line }]} />
-        <View style={styles.sheetHead}>
-          <Text style={[styles.sheetTitle, { color: colors.ink }]}>{title}</Text>
-          <Pressable accessibilityRole="button" onPress={onClose} hitSlop={10} style={styles.sheetClose}>
-            <Text style={[styles.sheetCloseText, { color: colors.mut }]}>完成</Text>
-          </Pressable>
-        </View>
-        {children}
-      </Animated.View>
-    </View>
-  );
-}
 
 /** 环形选中态：外圈 + 内点。 */
 function SelectRing({ selected, colors }: { selected: boolean; colors: { ink: string; line: string } }) {
@@ -210,7 +155,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
       title="模型"
       onBack={onBack}
       overlay={
-        <V9Sheet visible={!!sheetModel} title="管理模型" onClose={() => setSheetModel(null)}>
+        <SettingsSheet visible={!!sheetModel} title="管理模型" onClose={() => setSheetModel(null)}>
           {sheetModel && (
             <View>
               <View style={[styles.sheetModelBox, { backgroundColor: colors.soft }]}>
@@ -248,7 +193,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
               )}
             </View>
           )}
-        </V9Sheet>
+        </SettingsSheet>
       }
     >
       <Text style={styles.sectionLabel}>自定义模型</Text>
@@ -492,7 +437,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
       title="自定义模型"
       onBack={onBack}
       overlay={
-        <V9Sheet visible={supplierOpen} title="选择接口" onClose={() => setSupplierOpen(false)}>
+        <SettingsSheet visible={supplierOpen} title="选择接口" onClose={() => setSupplierOpen(false)}>
           <View testID="settings:supplier-options">
             <Pressable
               testID="settings:supplier-option:custom"
@@ -508,7 +453,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
               <SelectRing selected colors={colors} />
             </Pressable>
           </View>
-        </V9Sheet>
+        </SettingsSheet>
       }
     >
       <Text style={styles.fieldLabel}>接口</Text>
@@ -543,7 +488,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
-            placeholder="https://api.example.com/v1"
+            placeholder="输入地址"
             placeholderTextColor={colors.mut}
             style={[styles.rowInput, { color: colors.ink }]}
           />
@@ -562,7 +507,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             onBlur={() => setFocusedField(null)}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="例如 deepseek-ai/DeepSeek-V3"
+            placeholder="输入模型"
             placeholderTextColor={colors.mut}
             style={[styles.modelInputTall, { color: colors.ink }]}
           />
@@ -594,7 +539,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             secureTextEntry={!showKey}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="本地服务可不填，云端服务必填"
+            placeholder="输入API key"
             placeholderTextColor={colors.mut}
             style={[styles.modelInputTall, { color: colors.ink }]}
           />
@@ -691,12 +636,6 @@ const styles = StyleSheet.create({
   emptyText: { fontSize: 13, fontWeight: '700' },
   emptyHint: { fontSize: 11 },
   // 弹层
-  sheetPanel: { position: 'absolute', left: 0, right: 0, bottom: 0, borderTopLeftRadius: 16, borderTopRightRadius: 16, paddingHorizontal: 18, paddingTop: 10 },
-  sheetGrab: { alignSelf: 'center', width: 40, height: 4, borderRadius: 2, marginBottom: 10 },
-  sheetHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 },
-  sheetTitle: { fontSize: 15, fontWeight: '700' },
-  sheetClose: { paddingHorizontal: 8, paddingVertical: 4 },
-  sheetCloseText: { fontSize: 12, fontWeight: '700' },
   sheetModelBox: { borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, gap: 4, marginBottom: 10 },
   sheetModelName: { fontSize: 13, fontWeight: '700' },
   sheetModelDesc: { fontSize: 11 },

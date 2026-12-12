@@ -4,7 +4,7 @@ import React from 'react';
 import { Animated, Pressable } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
-import type { V9ChatSource, V9VoiceConfig, V9VoiceSource } from '../../app/v9/backend/types';
+import type { V9ChatSource, V9VoiceConfig, V9VoiceProfile, V9VoiceSource } from '../../app/v9/backend/types';
 import { parseChatReply } from '../../app/v9/backend/chat-reply';
 import { ChatScreen } from '../../app/v9/screens/ChatScreen';
 import type { V9ChatMessage } from '../../app/v9/data/chat-mock';
@@ -29,6 +29,11 @@ jest.mock('../../app/v9/components/voice/useVoicePlayer', () => ({
   useVoicePlayerStatus: () => ({ playing: mockStatusPlaying, duration: 5, isLoaded: true, didJustFinish: false }),
 }));
 
+const PROFILES: V9VoiceProfile[] = [
+  { id: 'p_default', name: '千问语音', model: 'qwen3-tts-flash', voice: 'Cherry', languageType: 'Chinese', createdAt: null },
+  { id: 'p_male', name: '男声播报', model: 'qwen3-tts-flash', voice: 'Ethan', languageType: 'Chinese', createdAt: null },
+];
+
 const CONFIG: V9VoiceConfig = {
   enabled: false,
   mode: 'all',
@@ -43,6 +48,8 @@ const CONFIG: V9VoiceConfig = {
   voice: 'Cherry',
   languageType: 'Chinese',
   timeoutMs: 15000,
+  activeProfileId: 'p_default',
+  profiles: PROFILES,
   voices: [
     { id: 'Cherry', label: 'Cherry（女声）' },
     { id: 'Ethan', label: 'Ethan（男声）' },
@@ -53,6 +60,28 @@ function makeSource(overrides: Partial<V9VoiceSource> = {}): V9VoiceSource {
   return {
     loadConfig: jest.fn().mockResolvedValue(CONFIG),
     saveConfig: jest.fn().mockImplementation(async (patch) => ({ ...CONFIG, ...patch }) as V9VoiceConfig),
+    addProfile: jest.fn().mockImplementation(async (input) => ({
+      ...CONFIG,
+      profiles: [
+        ...CONFIG.profiles,
+        {
+          id: 'p_new',
+          name: input.name || '新模型',
+          model: input.model,
+          voice: input.voice,
+          languageType: 'Chinese',
+          createdAt: null,
+        },
+      ],
+    }) as V9VoiceConfig),
+    updateProfile: jest.fn().mockImplementation(async (id, patch) => ({
+      ...CONFIG,
+      profiles: CONFIG.profiles.map(profile => (profile.id === id ? { ...profile, ...patch } : profile)),
+    }) as V9VoiceConfig),
+    removeProfile: jest.fn().mockImplementation(async (id) => ({
+      ...CONFIG,
+      profiles: CONFIG.profiles.filter(profile => profile.id !== id),
+    }) as V9VoiceConfig),
     synthesize: jest.fn().mockResolvedValue({ url: '/voice/audio/a.wav', cached: false, characters: 2, model: 'qwen3-tts-flash', voice: 'Cherry' }),
     test: jest.fn().mockResolvedValue({ url: '/voice/audio/test.wav', cached: false, characters: 8, model: 'qwen3-tts-flash', voice: 'Cherry' }),
     audioSource: jest.fn((path: string) => ({ uri: `http://api${path}`, headers: { Authorization: 'Bearer test' } })),
@@ -80,22 +109,30 @@ beforeEach(() => {
 afterEach(() => jest.restoreAllMocks());
 
 describe('v9 语音设置页', () => {
-  it('加载真实配置并保存开关', async () => {
-    const source = makeSource();
+  async function ready(source: V9VoiceSource) {
     const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+    await waitFor(() => expect(utils.getByTestId('settings:voice:profile:p_default')).toBeTruthy());
+    return utils;
+  }
 
-    await waitFor(() => expect(source.loadConfig).toHaveBeenCalled());
+  it('加载真实配置并在顶部保存开关', async () => {
+    const source = makeSource();
+    const utils = await ready(source);
+
     await fireEvent.press(utils.getByTestId('settings:voice:enabled'));
 
     await waitFor(() => expect(source.saveConfig).toHaveBeenCalledWith({ enabled: true }));
   });
 
-  it('智能模式阈值默认 80，可改成 60', async () => {
+  it('朗读模式与阈值收在高级里，展开后可改', async () => {
     const source = makeSource();
-    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
-    await waitFor(() => expect(utils.getByTestId('settings:voice:mode')).toBeTruthy());
+    const utils = await ready(source);
 
+    // 默认收起：主界面只有开关、通用配置和模型列表。
+    expect(utils.queryByTestId('settings:voice:mode')).toBeNull();
+    await fireEvent.press(utils.getByTestId('settings:voice:advanced-toggle'));
     await fireEvent.press(utils.getByText('智能混合'));
+
     const input = utils.getByTestId('settings:voice:threshold');
     expect(input.props.value).toBe('80');
     await fireEvent.changeText(input, '60');
@@ -106,10 +143,10 @@ describe('v9 语音设置页', () => {
 
   it('试听调用 test 接口并播放音频', async () => {
     const source = makeSource();
-    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
-    await fireEvent.press(utils.getByTestId('settings:voice:preview'));
+    const utils = await ready(source);
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-play:p_default'));
 
-    await waitFor(() => expect(source.test).toHaveBeenCalled());
+    await waitFor(() => expect(source.test).toHaveBeenCalledWith(undefined, 'p_default'));
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith(expect.objectContaining({
       uri: 'http://api/voice/audio/test.wav',
       headers: expect.any(Object),
@@ -127,12 +164,84 @@ describe('v9 语音设置页', () => {
         voice: 'Cherry',
       })),
     });
-    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+    const utils = await ready(source);
 
-    await fireEvent.press(utils.getByTestId('settings:voice:preview'));
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-play:p_default'));
     await waitFor(() => expect(mockPlay).toHaveBeenCalledTimes(1));
-    await fireEvent.press(utils.getByTestId('settings:voice:preview'));
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-play:p_default'));
     await waitFor(() => expect(mockPlay).toHaveBeenCalledTimes(2));
+  });
+
+  it('点另一条档案即切换，两条都还在列表里', async () => {
+    const source = makeSource();
+    const utils = await ready(source);
+
+    await fireEvent.press(utils.getByTestId('settings:voice:profile:p_male'));
+
+    await waitFor(() => expect(source.saveConfig).toHaveBeenCalledWith({ activeProfileId: 'p_male' }));
+    expect(utils.getByTestId('settings:voice:profile:p_default')).toBeTruthy();
+    expect(utils.getByTestId('settings:voice:profile:p_male')).toBeTruthy();
+    // 页面上只保留一个配置入口：列表里不再有「添加模型」。
+    expect(utils.queryByTestId('settings:voice:profile-add')).toBeNull();
+  });
+
+  it('添加模型走 addProfile，不覆盖原有档案', async () => {
+    const source = makeSource();
+    const utils = await ready(source);
+
+    await fireEvent.press(utils.getByTestId('settings:voice:config'));
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-add'));
+    await fireEvent.changeText(utils.getByTestId('settings:voice:profile-name'), '夜间低沉');
+    await fireEvent.changeText(utils.getByTestId('settings:voice:profile-model'), 'qwen3-tts-flash');
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-voice:Ethan'));
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-save'));
+
+    await waitFor(() => expect(source.addProfile).toHaveBeenCalledWith({
+      name: '夜间低沉',
+      model: 'qwen3-tts-flash',
+      voice: 'Ethan',
+    }));
+    // 新加的模型直接切成当前使用，不用再点一次。
+    await waitFor(() => expect(source.saveConfig).toHaveBeenCalledWith({ activeProfileId: 'p_new' }));
+    expect(utils.getByTestId('settings:voice:profile:p_default')).toBeTruthy();
+  });
+
+  it('编辑档案走 updateProfile', async () => {
+    const source = makeSource();
+    const utils = await ready(source);
+
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-menu:p_male'));
+    await fireEvent.changeText(utils.getByTestId('settings:voice:profile-name'), '夜间男声');
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-save'));
+
+    await waitFor(() => expect(source.updateProfile).toHaveBeenCalledWith('p_male', {
+      name: '夜间男声',
+      model: 'qwen3-tts-flash',
+      voice: 'Ethan',
+    }));
+  });
+
+  it('删除档案需要二次确认', async () => {
+    const source = makeSource();
+    const utils = await ready(source);
+
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-menu:p_male'));
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-delete'));
+    expect(source.removeProfile).not.toHaveBeenCalled();
+
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-delete'));
+    await waitFor(() => expect(source.removeProfile).toHaveBeenCalledWith('p_male'));
+  });
+
+  it('试听指定档案不改变当前激活项', async () => {
+    const source = makeSource();
+    const utils = await ready(source);
+
+    await fireEvent.press(utils.getByTestId('settings:voice:profile-play:p_male'));
+
+    await waitFor(() => expect(source.test).toHaveBeenCalledWith(undefined, 'p_male'));
+    expect(source.saveConfig).not.toHaveBeenCalled();
+    expect(utils.getByText(/千问语音 · 使用中/)).toBeTruthy();
   });
 });
 
@@ -239,7 +348,7 @@ describe('voice 透传', () => {
 
 
 describe('语音 Key 与端点', () => {
-  it('显式保存 Key 和端点，并在页面上显示已保存状态', async () => {
+  it('在通用配置弹层里保存 Key 和端点，并在卡片上显示已保存', async () => {
     const source = makeSource({
       saveConfig: jest.fn().mockImplementation(async (patch) => ({
         ...CONFIG,
@@ -249,7 +358,9 @@ describe('语音 Key 与端点', () => {
       }) as V9VoiceConfig),
     });
     const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+    await waitFor(() => expect(utils.getByTestId('settings:voice:profile:p_default')).toBeTruthy());
 
+    await fireEvent.press(utils.getByTestId('settings:voice:config'));
     await fireEvent.changeText(utils.getByTestId('settings:voice:api-key'), '  sk-test  ');
     await fireEvent.changeText(utils.getByTestId('settings:voice:endpoint'), ' https://example.test/tts ');
     await fireEvent.press(utils.getByTestId('settings:voice:save'));
@@ -258,7 +369,7 @@ describe('语音 Key 与端点', () => {
       apiKey: 'sk-test',
       endpoint: 'https://example.test/tts',
     }));
-    await waitFor(() => expect(utils.getByText(/已保存 Key/)).toBeTruthy());
+    await waitFor(() => expect(utils.getByTestId('settings:voice:key-state').props.children).toBe('已保存'));
   });
 
   it('测试连接按钮显示连通性结果', async () => {
@@ -266,6 +377,7 @@ describe('语音 Key 与端点', () => {
       connect: jest.fn().mockResolvedValue({ ok: true, endpoint: CONFIG.endpoint, elapsedMs: 456 }),
     });
     const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+    await waitFor(() => expect(utils.getByTestId('settings:voice:profile:p_default')).toBeTruthy());
 
     await fireEvent.press(utils.getByTestId('settings:voice:connect'));
 
