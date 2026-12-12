@@ -234,8 +234,20 @@ describe('v9 聊天主页面', () => {
     expect(utils.getAllByTestId(/chat:history-item:/)).toHaveLength(5);
   });
 
-  it('首屏先占位，定位完成后一次性显示对话', async () => {
+  it('首屏先占位，真实历史落地后直接显示最新对话', async () => {
     const source = makeChatSource();
+    // 手动控制首屏返回时机，才能稳定断言"历史没回来时盖住列表"。
+    let resolvePage: (page: {
+      messages: { id: string; role: 'user' | 'assistant'; text: string; time: string }[];
+      hasMore: boolean;
+      nextCursor: string | null;
+    }) => void = () => undefined;
+    (source.loadHistoryPage as jest.Mock).mockReturnValue(
+      new Promise((resolve) => {
+        resolvePage = resolve;
+      })
+    );
+
     const utils = await render(
       <V9Provider>
         <ChatScreen chatSource={source} />
@@ -243,17 +255,25 @@ describe('v9 聊天主页面', () => {
       </V9Provider>
     );
 
-    // 历史还没回来时先盖住列表，避免闪出顶部。
+    // 历史还没回来时先盖住列表，避免闪出模板对话。
     expect(utils.getByTestId('chat:thread-placeholder')).toBeTruthy();
 
-    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0));
-    // 内容稳定 120ms 后才显示列表。
-    await fireEvent(utils.getByTestId('chat:thread'), 'contentSizeChange', 320, 3000);
     await act(async () => {
-      jest.advanceTimersByTime(130);
+      resolvePage({
+        messages: [
+          { id: 'm-history-1', role: 'user', text: '更早的一条', time: '12:00' },
+          { id: 'm-history-2', role: 'assistant', text: '最新的一条', time: '12:01' },
+        ],
+        hasMore: false,
+        nextCursor: null,
+      });
     });
 
+    // 反向列表：数据一落地就停在最新一条，不需要再触发滚动或等待稳定。
     expect(utils.queryByTestId('chat:thread-placeholder')).toBeNull();
+    expect(utils.getAllByTestId(/chat:message:/)).toHaveLength(2);
+    // 数据第 0 项是最新一条（视觉底部）。
+    expect(utils.getByTestId('chat:thread').props.data[0].key).toBe('m-history-2');
   });
 
   it('从其它页面返回（重新挂载）时直接显示已加载的对话，不卡在加载占位', async () => {
@@ -278,11 +298,7 @@ describe('v9 聊天主页面', () => {
       </V9Provider>
     );
 
-    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0));
-    await fireEvent(utils.getByTestId('chat:thread'), 'contentSizeChange', 320, 3000);
-    await act(async () => {
-      jest.advanceTimersByTime(130);
-    });
+    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/)).toHaveLength(20));
 
     await fireEvent.press(utils.getByTestId('nav-toggle'));
     expect(utils.getByTestId('other-page')).toBeTruthy();
@@ -293,8 +309,13 @@ describe('v9 聊天主页面', () => {
     expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0);
   });
 
-  it('首屏定位未完成时滚到顶部不自动加载更早消息', async () => {
+  it('没有更早历史时不显示「加载更早消息」入口', async () => {
     const source = makeChatSource();
+    (source.loadHistoryPage as jest.Mock).mockResolvedValue({
+      messages: [{ id: 'm-only', role: 'user', text: '只有一条', time: '12:00' }],
+      hasMore: false,
+      nextCursor: null,
+    });
     const utils = await render(
       <V9Provider>
         <ChatScreen chatSource={source} />
@@ -302,21 +323,21 @@ describe('v9 聊天主页面', () => {
       </V9Provider>
     );
 
-    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0));
-
-    await fireEvent.scroll(utils.getByTestId('chat:thread'), {
-      nativeEvent: {
-        contentOffset: { y: 0 },
-        contentSize: { height: 3000, width: 320 },
-        layoutMeasurement: { height: 600, width: 320 },
-      },
-    });
-
-    expect(source.loadOlder).not.toHaveBeenCalled();
+    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/)).toHaveLength(1));
+    expect(utils.queryByTestId('chat:load-older')).toBeNull();
   });
 
-  it('首屏定位完成后滚到顶部会加载更早消息', async () => {
+  it('点击「加载更早消息」会按游标取上一页', async () => {
     const source = makeChatSource();
+    // 一页两条：入口在视觉顶部，但仍在首屏渲染范围内，可直接点击。
+    (source.loadHistoryPage as jest.Mock).mockResolvedValue({
+      messages: [
+        { id: 'm-early', role: 'user', text: '更早的一条', time: '12:00' },
+        { id: 'm-late', role: 'assistant', text: '最新的一条', time: '12:01' },
+      ],
+      hasMore: true,
+      nextCursor: 'cursor-old',
+    });
     const utils = await render(
       <V9Provider>
         <ChatScreen chatSource={source} />
@@ -324,22 +345,10 @@ describe('v9 聊天主页面', () => {
       </V9Provider>
     );
 
-    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0));
-    // 内容高度稳定 120ms 后首屏标记释放。
-    await fireEvent(utils.getByTestId('chat:thread'), 'contentSizeChange', 320, 3000);
-    await act(async () => {
-      jest.advanceTimersByTime(130);
-    });
+    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/)).toHaveLength(2));
+    await fireEvent.press(utils.getByTestId('chat:load-older'));
 
-    await fireEvent.scroll(utils.getByTestId('chat:thread'), {
-      nativeEvent: {
-        contentOffset: { y: 0 },
-        contentSize: { height: 3000, width: 320 },
-        layoutMeasurement: { height: 600, width: 320 },
-      },
-    });
-
-    await waitFor(() => expect(source.loadOlder).toHaveBeenCalled());
+    await waitFor(() => expect(source.loadOlder).toHaveBeenCalledWith('s1', 'cursor-old'));
   });
 });
 
