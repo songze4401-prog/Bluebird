@@ -892,7 +892,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
    * 返回是否全部就绪；超时/失败仍按可用内容发送。
    */
   async function waitForDocuments(
-    attachments: Array<V9ChatAttachment & { fileId: string }>,
+    attachments: (V9ChatAttachment & { fileId: string })[],
     timeoutMs: number
   ) {
     const source = chatSource;

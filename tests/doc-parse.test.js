@@ -145,6 +145,16 @@ test('docxHtmlToMarkdown：去 script、块级换行、解码实体', () => {
   assert.ok(!md.includes('<script>'));
 });
 
+test('DOCX：真实 fixture 经 mammoth 解析出标题与正文', async () => {
+  const buf = fs.readFileSync(path.join(FIXTURES, 'mini.docx'));
+  const r = await extractDocument({ buffer: buf, ext: 'docx' });
+  assert.equal(r.ok, true);
+  assert.equal(r.format, 'section');
+  assert.ok(r.text.includes('第一章 概览'));
+  assert.ok(r.text.includes('收入增长'));
+  assert.ok(r.outline.some(o => o.title.includes('概览')));
+});
+
 test('XLSX：注入假 xlsx，每 sheet 转 CSV 并抽目录', async () => {
   const fakeXlsx = {
     read: () => ({

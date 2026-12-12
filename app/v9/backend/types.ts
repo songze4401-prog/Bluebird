@@ -178,7 +178,7 @@ export interface V9DocumentView {
   pages?: number;
   chars?: number;
   chunkCount?: number;
-  outline?: Array<{ level: number; title: string; page?: number; locator?: string }>;
+  outline?: { level: number; title: string; page?: number; locator?: string }[];
   error?: string | null;
 }
 
