@@ -142,6 +142,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   const pendingInitialScrollRef = useRef(false);
   // 首屏定位的稳定计时器：消息会分批测量，高度稳定后才摘掉 pending。
   const initialScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 首屏先盖住列表，等定位完成再一次性显示：避免用户看到"从顶部跳到底部"。
+  const [threadRevealed, setThreadRevealed] = useState(!chatSource);
+  const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idCounter = useRef(0);
 
   function nextId(prefix: string) {
@@ -160,6 +163,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     if (streamTimer.current) clearInterval(streamTimer.current);
     videoTimers.current.forEach(clearTimeout);
     if (initialScrollTimerRef.current) clearTimeout(initialScrollTimerRef.current);
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
   }, []);
 
   const selectedMessage = messages.find((message) => message.id === selectedMessageId) ?? null;
@@ -186,16 +190,36 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     scrollRef.current?.scrollToEnd({ animated: true });
   }, []);
 
+  /** 首屏定位完成后一次性显示列表；兜底计时器也在这里清掉。 */
+  const revealThread = useCallback(() => {
+    if (revealTimerRef.current) {
+      clearTimeout(revealTimerRef.current);
+      revealTimerRef.current = null;
+    }
+    setThreadRevealed(true);
+  }, []);
+
   // 加载指定会话的消息；live 模式切会话和首屏共用。
   const loadSession = useCallback((id: string, isCurrent: () => boolean = () => true) => {
     if (!chatSource) return;
     // 同一会话已从服务端加载过：切页面回来时保留本地状态（含语音气泡）。
     if (loadedSessionIdRef.current === id) return;
+    // 首屏（还没加载过任何会话）才盖住列表；切会话保留当前画面，避免闪。
+    const firstLoad = loadedSessionIdRef.current === null;
     // 先写 ref 再发请求：同一 tick 内重复调用不会打出两次 loadHistory。
     loadedSessionIdRef.current = id;
     setLoadedSessionId(id);
     // 切会话时清掉上一条会话残留的实时步骤。
     setLiveSteps([]);
+    if (firstLoad) {
+      setThreadRevealed(false);
+      if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+      // 兜底：定位异常时最多盖 3 秒，不能让用户一直看占位。
+      revealTimerRef.current = setTimeout(() => {
+        revealTimerRef.current = null;
+        setThreadRevealed(true);
+      }, 3000);
+    }
     // live 数据源实现了分页接口时取带元数据的首屏；mock 数据源仍走旧接口。
     const pagePromise = chatSource.loadHistoryPage
       ? chatSource.loadHistoryPage(id)
@@ -218,15 +242,18 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           initialScrollTimerRef.current = null;
         }
         pendingInitialScrollRef.current = page.messages.length > 0;
+        // 空会话没有可定位的内容，直接显示。
+        if (page.messages.length === 0) revealThread();
       }
     }).catch(() => {
       // 静默回退 mock；翻页状态也要清掉，不要沿用上一个会话的游标。
       setHasMoreHistory(false);
       olderCursorRef.current = null;
+      revealThread();
     });
     // scrollToBottom 不在本函数体内使用，不应作为依赖；两个 setter 来自
     // useState，引用稳定，放进依赖只为满足 exhaustive-deps 且不改变回调身份。
-  }, [chatSource, setLoadedSessionId, setMessages]);
+  }, [chatSource, revealThread, setLoadedSessionId, setMessages]);
 
   // 取更早的一页并 prepend。用 ref 做并发守卫，避免滚到顶部时连续触发多次。
   const loadOlderMessages = useCallback(() => {
@@ -955,7 +982,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       <ScrollView
         ref={scrollRef}
         testID="chat:thread"
-        style={styles.thread}
+        style={[styles.thread, !threadRevealed && styles.threadHidden]}
         contentContainerStyle={[styles.threadContent, { paddingBottom: threadPaddingBottom }]}
         showsVerticalScrollIndicator={false}
         onScroll={(event) => {
@@ -982,6 +1009,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
               initialScrollTimerRef.current = null;
               pendingInitialScrollRef.current = false;
               scrollRef.current?.scrollToEnd({ animated: false });
+              // 定位完成才显示列表：用户看不到从顶部跳到底部的过程。
+              revealThread();
             }, 120);
             return;
           }
@@ -1100,6 +1129,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           )
         )}
       </ScrollView>
+      {!threadRevealed && (
+        <View testID="chat:thread-placeholder" pointerEvents="none" style={styles.threadPlaceholder}>
+          <Text style={[styles.threadPlaceholderText, { color: colors.mut }]}>正在加载对话…</Text>
+        </View>
+      )}
       {showScrollBottom && (
         <View style={styles.scrollBottomWrap}>
           <Pressable
@@ -1248,6 +1282,9 @@ const styles = StyleSheet.create({
     paddingTop: TEMPLATE_THREAD_TOP_PADDING,
     paddingHorizontal: 18,
   },
+  threadHidden: { opacity: 0 },
+  threadPlaceholder: { ...FILL, alignItems: 'center', justifyContent: 'center' },
+  threadPlaceholderText: { fontSize: 12 },
   toolDetail: {
     width: '86%',
     alignSelf: 'flex-start',

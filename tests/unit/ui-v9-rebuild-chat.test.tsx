@@ -234,6 +234,28 @@ describe('v9 聊天主页面', () => {
     expect(utils.getAllByTestId(/chat:history-item:/)).toHaveLength(5);
   });
 
+  it('首屏先占位，定位完成后一次性显示对话', async () => {
+    const source = makeChatSource();
+    const utils = await render(
+      <V9Provider>
+        <ChatScreen chatSource={source} />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    // 历史还没回来时先盖住列表，避免闪出顶部。
+    expect(utils.getByTestId('chat:thread-placeholder')).toBeTruthy();
+
+    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0));
+    // 内容稳定 120ms 后才显示列表。
+    await fireEvent(utils.getByTestId('chat:thread'), 'contentSizeChange', 320, 3000);
+    await act(async () => {
+      jest.advanceTimersByTime(130);
+    });
+
+    expect(utils.queryByTestId('chat:thread-placeholder')).toBeNull();
+  });
+
   it('首屏定位未完成时滚到顶部不自动加载更早消息', async () => {
     const source = makeChatSource();
     const utils = await render(
