@@ -28,6 +28,14 @@ jest.mock('react-native-safe-area-context', () =>
   jest.requireActual('react-native-safe-area-context/jest/mock').default
 );
 
+// 系统文件连接：iOS 走系统文件选择器，测试里固定返回两个文件。
+jest.mock('expo-document-picker', () => ({
+  getDocumentAsync: jest.fn().mockResolvedValue({
+    canceled: false,
+    assets: [{ name: '报告.pdf' }, { name: '预算.xlsx' }],
+  }),
+}));
+
 interface CardCheck {
   id: string;
   pageId: string;
@@ -733,12 +741,21 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
     case 'connection.toggle': {
       const connection = V9_CONNECTIONS.find((item) => item.id === check.connectionId)!;
       const nextConnected = !connection.connected;
+      // 日历/通讯录/位置/文件走真实授权，账号文案来自 __mocks__ 的固定结果；
+      // GitHub、邮箱等仍是演示开关。
+      const deviceAccount: Record<string, string> = {
+        'system-calendar': '已授权 · 0 个日历',
+        'system-contacts': '已授权 · 已读取 0 位联系人',
+        'system-location': '已授权 · 0.000, 0.000',
+        'system-files': '已选择 · 2 个文件',
+      };
+      const account = nextConnected ? deviceAccount[connection.id] || connection.account : '未连接';
       await press(utils, `settings:connection-${connection.id}:toggle`);
       expectToast(utils, `${connection.name} ${nextConnected ? '已连接' : '已断开'}`);
-      expect(within(utils.getByTestId(`settings:connection-${connection.id}:status`)).getByText(nextConnected ? connection.account : '未连接')).toBeTruthy();
+      expect(within(utils.getByTestId(`settings:connection-${connection.id}:status`)).getByText(account)).toBeTruthy();
       expect(within(utils.getByTestId(`settings:connection-${connection.id}:toggle`)).getByText(nextConnected ? '断开连接' : `连接 ${connection.name}`)).toBeTruthy();
       await fireEvent.press(utils.getByLabelText('返回'));
-      expect(within(utils.getByTestId(`settings:connections:row:${connection.id}`)).getByText(nextConnected ? connection.account : '未连接')).toBeTruthy();
+      expect(within(utils.getByTestId(`settings:connections:row:${connection.id}`)).getByText(account)).toBeTruthy();
       return;
     }
     default:

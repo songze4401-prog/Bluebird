@@ -425,6 +425,7 @@ const { createCallRouter } = require('./routes/call');
 const { createCallStream } = require('./call-stream');
 const callLedger = require('./call-ledger');
 const voiceConfig = require('./voice-config');
+const { injectDeviceContext } = require('./device-context');
 const voiceTts = require('./voice-tts');
 const voiceAsr = require('./voice-asr');
 const callPrompt = require('./call-prompt');
@@ -1464,6 +1465,10 @@ async function prepareChatRequest(req) {
       });
     }
   }
+  // 设备上下文（日历/通讯录/位置/文件名）：与视频分析同样只存在于本次请求的
+  // messages，不写 history、不进标题。空值或未授权时原样返回。
+  injectDeviceContext(requestMessages, req.body.deviceContext);
+
   const promptHistory = contextRuntime.historyMessages;
   if (receiptInjection.note) {
     console.log(

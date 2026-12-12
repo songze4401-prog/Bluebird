@@ -19,6 +19,8 @@ export type ChatTurnInput = {
   clientMessageId: string;
   stickerId?: string;
   videoContext?: string;
+  /** 设备授权数据摘要：服务端只注入本次请求，不落盘。 */
+  deviceContext?: string;
 };
 
 export type ChatTurnHandlers = {
@@ -44,7 +46,8 @@ export function sendChatTurn(
           input.imageIds,
           input.clientMessageId,
           input.videoContext,
-          handlers.signal
+          handlers.signal,
+          input.deviceContext ? { deviceContext: input.deviceContext } : undefined
         );
 
   if (!STREAMING_ENABLED || input.stickerId || !source.sendStream) {

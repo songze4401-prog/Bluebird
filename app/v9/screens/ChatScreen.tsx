@@ -26,6 +26,7 @@ import {
 import { formatVideoSummary, videoFailureMessage } from '../data/video-summary';
 import { applyToolStreamEvent, type V9AgentStep } from '../data/agent-steps';
 import { sendChatTurn } from '../data/chat-transport';
+import { collectDeviceContext, detectDeviceIntent, loadDeviceConnections } from '../device-context';
 import { V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
 import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker, V9CallSource } from '../backend/types';
@@ -396,7 +397,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     );
   }
 
-  function performSend(options: {
+  async function performSend(options: {
     messageId: string;
     text: string;
     imageIds: string[];
@@ -418,6 +419,17 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       )
     );
 
+    // 设备上下文：只有这句话确实在问设备相关的事才读，普通聊天完全不碰定位与通讯录。
+    let deviceContext = '';
+    const deviceIntent = detectDeviceIntent(text);
+    if (deviceIntent.length > 0) {
+      try {
+        deviceContext = await collectDeviceContext(await loadDeviceConnections(), deviceIntent);
+      } catch {
+        /* 读不到就不带，正常聊天优先 */
+      }
+    }
+
     // 流式通道已封印（app/v9/data/chat-transport.ts）：只走非流式 /chat，
     // 回复一次性出气泡，同时带回 voice。停止按钮保留：AbortSignal 会一路
     // 传到 apiFetch，中止在途请求。
@@ -433,6 +445,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         clientMessageId,
         stickerId,
         videoContext,
+        deviceContext: deviceContext || undefined,
       },
       {
         signal: controller.signal,
