@@ -2,6 +2,7 @@ import type { ImageSourcePropType } from 'react-native';
 
 import { V9_DEMO_IMAGE } from '../assets';
 import type { V9AgentStep } from './agent-steps';
+import type { V9DocumentStatus } from '../backend/types';
 
 export type V9ChatRole = 'user' | 'assistant';
 
@@ -49,7 +50,7 @@ export interface V9ChatMessage {
   /** 随消息发送的视频；只有本地文件名与时长，画面分析结果由视频模块另行回复。 */
   videos?: { name: string; durationMs?: number }[];
   /** 随消息发送的文件；只用于气泡展示，fileIds 才是服务端引用。 */
-  files?: { name: string; size?: number; mime?: string }[];
+  files?: { name: string; size?: number; mime?: string; pages?: number; chunkCount?: number }[];
   /** 已上传的文件 id；重试时随同一个幂等键原样重发。 */
   fileIds?: string[];
   /**
@@ -77,6 +78,14 @@ export interface V9ChatAttachment {
   uploadJobId?: string;
   /** 视频时长（毫秒），来自选择器资产。 */
   durationMs?: number;
+  /** 长文档解析状态；来自上传响应或轮询，驱动 chip 状态点与发送等待。 */
+  docStatus?: V9DocumentStatus;
+  /** 文档页数（ready 后可用），用于气泡与 chip 展示。 */
+  pages?: number;
+  /** 文档已索引段数（ready 后可用）。 */
+  chunkCount?: number;
+  /** 解析失败原因（failed 时展示）。 */
+  docError?: string;
 }
 
 export const V9_INITIAL_MESSAGES: V9ChatMessage[] = [

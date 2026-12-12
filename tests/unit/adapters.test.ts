@@ -440,3 +440,49 @@ describe('resolvePendingWrite', () => {
     await expect(source.resolvePendingWrite!('s1', 'wsw_c', 'confirm')).rejects.toBeInstanceOf(ApiError);
   });
 });
+
+// 长文档上传与解析状态：只测「端点 + 字段映射」，不碰真实网络。
+describe('文档上传与解析状态', () => {
+  const originalBase = process.env.EXPO_PUBLIC_API_URL;
+
+  beforeAll(() => {
+    process.env.EXPO_PUBLIC_API_URL = 'http://test.local';
+  });
+  afterAll(() => {
+    if (originalBase === undefined) delete process.env.EXPO_PUBLIC_API_URL;
+    else process.env.EXPO_PUBLIC_API_URL = originalBase;
+  });
+  beforeEach(() => {
+    (apiFetch as jest.Mock).mockReset();
+  });
+
+  it('uploadFile 返回 { id, document }', async () => {
+    (apiFetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, id: 'f1', document: { fileId: 'f1', status: 'queued' } }),
+    });
+    const source = createChatSource()!;
+    const result = await source.uploadFile!('data:application/pdf;base64,AAAA', 'a.pdf');
+    expect(result.id).toBe('f1');
+    expect(result.document?.status).toBe('queued');
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/uploads/file',
+      expect.objectContaining({ method: 'POST' })
+    );
+  });
+
+  it('getDocumentStatus 读取文档视图', async () => {
+    (apiFetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ ok: true, document: { fileId: 'f1', status: 'ready', pages: 3 } }),
+    });
+    const source = createChatSource()!;
+    const doc = await source.getDocumentStatus!('f1');
+    expect(doc?.status).toBe('ready');
+    expect(doc?.pages).toBe(3);
+    expect(apiFetch).toHaveBeenCalledWith(
+      '/uploads/file/f1/document',
+      expect.objectContaining({ timeoutMs: 10000 })
+    );
+  });
+});

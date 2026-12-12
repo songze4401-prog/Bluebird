@@ -84,7 +84,7 @@ afterEach(() => {
 describe('文件入口', () => {
   it('选中文件后先上传，再把服务端 id 随消息发给模型，气泡展示文件名与大小', async () => {
     const chatSource = makeChatSource({
-      uploadFile: jest.fn().mockResolvedValue('f-1'),
+      uploadFile: jest.fn().mockResolvedValue({ id: 'f-1' }),
       send: jest.fn().mockResolvedValue({ id: 'm-live-1', text: '收到' }),
     });
     const utils = await wrap(<ChatScreen chatSource={chatSource} />);

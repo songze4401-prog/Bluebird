@@ -166,6 +166,22 @@ export interface V9VideoTimelineEvent {
   confidence?: number;
 }
 
+/** 长文档解析状态。 */
+export type V9DocumentStatus = 'queued' | 'parsing' | 'ready' | 'failed';
+
+/** 文档解析视图；字段来自 /uploads/file/:id/document。 */
+export interface V9DocumentView {
+  fileId: string;
+  status: V9DocumentStatus;
+  stage?: string;
+  progress?: number;
+  pages?: number;
+  chars?: number;
+  chunkCount?: number;
+  outline?: Array<{ level: number; title: string; page?: number; locator?: string }>;
+  error?: string | null;
+}
+
 /** 一次聊天回复在前端的最小视图：/chat 与 /chat/stream(done) 共用。 */
 export interface V9ChatReplyView {
   id: string;
@@ -195,11 +211,13 @@ export interface V9ChatSource {
   /** 上传图片（base64 dataUrl），返回服务端图片 id。 */
   uploadImage(dataUrl: string, name: string): Promise<string>;
   /**
-   * 上传普通文件（base64 dataUrl），返回服务端文件 id。
+   * 上传普通文件（base64 dataUrl），返回服务端文件 id 与初始文档状态。
    * 可选：未实现时文件入口保持 mock 演示行为（只加一个本地 chip）。
-   * 服务端按 UUID 落盘并登记索引；文本类文件会额外提取内容预览供模型阅读。
+   * 服务端按 UUID 落盘并登记索引；可解析文档会异步解析并进入全局知识库。
    */
-  uploadFile?(dataUrl: string, name: string): Promise<string>;
+  uploadFile?(dataUrl: string, name: string): Promise<{ id: string; document?: V9DocumentView }>;
+  /** 查询文档解析状态；未实现时不轮询，chip 保持上传后的初始状态。 */
+  getDocumentStatus?(fileId: string): Promise<V9DocumentView | null>;
   /**
    * 上传视频并创建画面分析任务，返回任务 id。可选：未实现时视频入口
    * 保持 mock 演示行为。uri 是本地文件路径（file://），走裸流上传。
