@@ -48,6 +48,10 @@ export interface V9ChatMessage {
   attachmentIds?: string[];
   /** 随消息发送的视频；只有本地文件名与时长，画面分析结果由视频模块另行回复。 */
   videos?: { name: string; durationMs?: number }[];
+  /** 随消息发送的文件；只用于气泡展示，fileIds 才是服务端引用。 */
+  files?: { name: string; size?: number; mime?: string }[];
+  /** 已上传的文件 id；重试时随同一个幂等键原样重发。 */
+  fileIds?: string[];
   /**
    * 本次请求附带视频的画面分析摘要；只存在于本机内存，供重试时原样重发，
    * 不渲染进气泡、不随历史回读出现。
@@ -64,6 +68,11 @@ export interface V9ChatAttachment {
   source?: ImageSourcePropType;
   /** 真机上传成功后服务端返回的图片 id；mock 图片没有这个字段。 */
   uploadId?: string;
+  /** 真机上传成功后服务端返回的文件 id；mock 文件没有这个字段。 */
+  fileId?: string;
+  /** 文件 MIME 与字节数，来自选择器资产，仅用于展示。 */
+  mime?: string;
+  size?: number;
   /** 视频上传后创建的画面分析任务 id；分析进度按它轮询。 */
   uploadJobId?: string;
   /** 视频时长（毫秒），来自选择器资产。 */

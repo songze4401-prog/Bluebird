@@ -195,6 +195,12 @@ export interface V9ChatSource {
   /** 上传图片（base64 dataUrl），返回服务端图片 id。 */
   uploadImage(dataUrl: string, name: string): Promise<string>;
   /**
+   * 上传普通文件（base64 dataUrl），返回服务端文件 id。
+   * 可选：未实现时文件入口保持 mock 演示行为（只加一个本地 chip）。
+   * 服务端按 UUID 落盘并登记索引；文本类文件会额外提取内容预览供模型阅读。
+   */
+  uploadFile?(dataUrl: string, name: string): Promise<string>;
+  /**
    * 上传视频并创建画面分析任务，返回任务 id。可选：未实现时视频入口
    * 保持 mock 演示行为。uri 是本地文件路径（file://），走裸流上传。
    */
@@ -244,7 +250,8 @@ export interface V9ChatSource {
     videoContext?: string,
     signal?: AbortSignal,
     /** options.deviceContext：设备授权数据的当轮摘要，服务端只注入本次请求、不落盘。 */
-    options?: { deviceContext?: string }
+    /** options.fileIds：已上传文件 id，服务端把文件元信息/文本内容注入本次请求。 */
+    options?: { deviceContext?: string; fileIds?: string[] }
   ): Promise<V9ChatReplyView>;
   /**
    * 流式发送：与 send 同参数，额外接收工具进度事件。

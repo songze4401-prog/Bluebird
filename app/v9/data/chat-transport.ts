@@ -21,6 +21,8 @@ export type ChatTurnInput = {
   videoContext?: string;
   /** 设备授权数据摘要：服务端只注入本次请求，不落盘。 */
   deviceContext?: string;
+  /** 已上传文件 id：服务端把文件元信息/文本内容注入本次请求，不落盘。 */
+  fileIds?: string[];
 };
 
 export type ChatTurnHandlers = {
@@ -47,7 +49,9 @@ export function sendChatTurn(
           input.clientMessageId,
           input.videoContext,
           handlers.signal,
-          input.deviceContext ? { deviceContext: input.deviceContext } : undefined
+          input.deviceContext || input.fileIds?.length
+            ? { deviceContext: input.deviceContext, fileIds: input.fileIds }
+            : undefined
         );
 
   if (!STREAMING_ENABLED || input.stickerId || !source.sendStream) {

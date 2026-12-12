@@ -19,6 +19,13 @@ import { formatTimecode } from '../../data/video-summary';
 import { V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
 
+/** 文件卡片上的大小文案：小于 1KB 显示字节，其余保留一位小数。 */
+function formatFileSize(bytes: number): string {
+  if (bytes < 1024) return `${bytes}B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)}KB`;
+  return `${(bytes / 1024 / 1024).toFixed(1)}MB`;
+}
+
 /**
  * 单条图片/表情包附件。表情包按小尺寸完整展示（contain），普通图片保持竖屏大图。
  * 贴图仓库的文件可能已被物理删除（接口 410）：加载失败直接不渲染，
@@ -194,6 +201,25 @@ export function ChatMessageBubble({
             {typeof video.durationMs === 'number' && video.durationMs > 0 && (
               <Text style={[styles.sentVideoDuration, { color: colors.sec }]}>
                 {formatTimecode(video.durationMs / 1000)}
+              </Text>
+            )}
+          </View>
+        </View>
+      ))}
+      {message.files?.map((file, index) => (
+        <View
+          key={`${message.id}-file-${index}`}
+          testID={`chat:sent-file:${message.id}:${index}`}
+          style={[styles.sentVideo, { backgroundColor: colors.soft }]}
+        >
+          <V9Icon name="file" size={30} strokeWidth={1.7} color={colors.ink} />
+          <View style={styles.sentVideoMeta}>
+            <Text numberOfLines={1} style={[styles.sentVideoName, { color: colors.ink }]}>
+              {file.name}
+            </Text>
+            {typeof file.size === 'number' && file.size > 0 && (
+              <Text style={[styles.sentVideoDuration, { color: colors.sec }]}>
+                {formatFileSize(file.size)}
               </Text>
             )}
           </View>

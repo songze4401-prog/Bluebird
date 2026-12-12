@@ -1,6 +1,7 @@
 import React, { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Platform, Pressable, ScrollView, StyleSheet, Text, View, type ImageSourcePropType, type ScrollViewInstance } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
+import * as DocumentPicker from 'expo-document-picker';
 import { readAsStringAsync } from 'expo-file-system/legacy';
 
 import { V9Icon } from '../assets/icons';
@@ -38,6 +39,8 @@ type ChatOverlay = 'history' | 'attach' | 'call' | 'message-actions' | 'recall' 
 
 const TEMPLATE_KEYBOARD_SCROLL_OFFSET = 272;
 const TEMPLATE_ATTACH_SCROLL_OFFSET = 230;
+// 与服务端 MAX_FILE_BYTES 对齐：超限的文件不读进内存，直接提示。
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
 // thread 顶部留白，避开顶部导航胶囊。
 // 假状态栏移除后从原 128 减去其 30px 高度，保持消息与导航的间距不变。
 const TEMPLATE_THREAD_TOP_PADDING = 98;
@@ -442,16 +445,18 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     stickerId?: string;
     /** 随消息视频的画面分析摘要；服务端注入本次请求，不落盘、不进气泡。 */
     videoContext?: string;
+    /** 已上传文件 id：服务端把文件内容注入本次请求，不落盘、不进气泡。 */
+    fileIds?: string[];
   }) {
     if (!chatSource) return;
-    const { messageId, text, imageIds, clientMessageId, stickerId, videoContext } = options;
+    const { messageId, text, imageIds, clientMessageId, stickerId, videoContext, fileIds } = options;
     setSending(true);
     setTyping(true);
     setLiveSteps([]);
     setMessages((previous) =>
       previous.map((message) =>
         message.id === messageId
-          ? { ...message, failed: false, clientMessageId, attachmentIds: imageIds, videoContext }
+          ? { ...message, failed: false, clientMessageId, attachmentIds: imageIds, fileIds, videoContext }
           : message
       )
     );
@@ -482,6 +487,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         clientMessageId,
         stickerId,
         videoContext,
+        fileIds,
         deviceContext: deviceContext || undefined,
       },
       {
@@ -507,6 +513,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       imageIds: message.attachmentIds ?? [],
       clientMessageId: message.clientMessageId,
       videoContext: message.videoContext,
+      fileIds: message.fileIds ?? [],
     });
   }
 
@@ -553,6 +560,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         attachment.type === 'image' && !!attachment.source
     );
     const videoAttachments = attachments.filter((attachment) => attachment.type === 'video');
+    // 只有上传成功的文件才随消息发出（mock 文件没有 fileId，不参与请求）。
+    const fileAttachments = attachments.filter(
+      (attachment): attachment is V9ChatAttachment & { fileId: string } =>
+        attachment.type === 'file' && !!attachment.fileId
+    );
 
     // 视频还在裸流上传中（还没有 jobId）时先拦住，避免发出没有任务的空视频。
     // 仅 live 数据源生效：mock 演示 chip 没有上传链路，不该被拦。
@@ -571,6 +583,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     const imageIds = attachments
       .filter((attachment) => attachment.type === 'image' && !!attachment.uploadId)
       .map((attachment) => attachment.uploadId as string);
+    const fileIds = fileAttachments.map((attachment) => attachment.fileId);
     // 幂等键在发送那一刻生成；失败重试时必须复用同一个值。
     const clientMessageId = makeClientMessageId();
     const userMessage: V9ChatMessage = {
@@ -587,7 +600,14 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         name: attachment.name,
         durationMs: attachment.durationMs,
       })),
+      // 文件只展示文件名/大小；真正的引用走 fileIds（服务端注入内容，不落盘）。
+      files: fileAttachments.map((attachment) => ({
+        name: attachment.name,
+        size: attachment.size,
+        mime: attachment.mime,
+      })),
       attachmentIds: imageIds,
+      fileIds,
       clientMessageId,
     };
     // 注入真实数据源时走真 API；以下内容与 mock 分支完全隔离。
@@ -601,10 +621,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         (attachment): attachment is V9ChatAttachment & { uploadJobId: string } =>
           attachment.type === 'video' && !!attachment.uploadJobId
       );
-      // 没有视频时维持原路径：文字立即交给模型。
+      // 没有视频时维持原路径：文字（或文件附件）立即交给模型。
       if (videoJobs.length === 0) {
-        if (text) {
-          performSend({ messageId: userId, text, imageIds, clientMessageId });
+        if (text || fileIds.length) {
+          performSend({ messageId: userId, text, imageIds, clientMessageId, fileIds });
         }
         return;
       }
@@ -626,14 +646,15 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         if (remaining > 0) return;
         if (sessionIdRef.current !== sessionAtSend) return;
         const videoContext = summaries.length ? summaries.join('\n\n') : undefined;
-        // 纯视频分析失败（无文字、无摘要）没有可发的内容，失败气泡已示。
-        if (!text && !videoContext) return;
+        // 纯视频分析失败（无文字、无摘要、无文件）没有可发的内容，失败气泡已示。
+        if (!text && !videoContext && !fileIds.length) return;
         performSend({
           messageId: userId,
           text,
           imageIds,
           clientMessageId,
           videoContext,
+          fileIds,
         });
       };
       for (const attachment of videoJobs) {
@@ -726,6 +747,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         return;
       }
       setAttachments((previous) => [...previous, { ...V9_DEMO_ATTACHMENT, id: nextId('image') }]);
+    } else if (chatSource?.uploadFile && Platform.OS !== 'web') {
+      // 真机走系统文件选择器：选中即上传，拿到服务端 id 后再入待发列表。
+      // 无 chatSource / 老数据源没有 uploadFile 时保持下面的 mock chip 行为。
+      await pickFiles();
     } else {
       setAttachments((previous) => [
         ...previous,
@@ -734,6 +759,58 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       showToast('已添加');
     }
     setOverlay(null);
+  }
+
+  /** 文件选择 + 逐个上传。超过容量/大小上限的条目跳过并提示，不阻塞其它文件。 */
+  async function pickFiles() {
+    const source = chatSource;
+    if (!source?.uploadFile) return;
+    try {
+      const result = await DocumentPicker.getDocumentAsync({
+        multiple: true,
+        copyToCacheDirectory: true,
+      });
+      const assets = result.assets ?? [];
+      if (result.canceled || assets.length === 0) return;
+
+      const room = 4 - attachments.length;
+      if (room <= 0) {
+        showToast('最多 4 个');
+        return;
+      }
+      if (assets.length > room) showToast('最多 4 个');
+
+      for (const asset of assets.slice(0, room)) {
+        // 与服务端同样的硬上限：超限的文件不读进内存。
+        if (typeof asset.size === 'number' && asset.size > MAX_FILE_BYTES) {
+          showToast('文件超过 10MB');
+          continue;
+        }
+        try {
+          const base64 = await readAsStringAsync(asset.uri, { encoding: 'base64' });
+          // 部分平台的 mimeType 带 charset 参数，dataURL 里只保留 type/subtype。
+          const mime = (asset.mimeType || 'application/octet-stream').split(';')[0].trim()
+            || 'application/octet-stream';
+          const name = asset.name || '文件';
+          const fileId = await source.uploadFile(`data:${mime};base64,${base64}`, name);
+          setAttachments((previous) => [
+            ...previous,
+            {
+              id: nextId('file'),
+              type: 'file',
+              name,
+              mime,
+              size: asset.size ?? undefined,
+              fileId,
+            },
+          ]);
+        } catch {
+          showToast('文件上传失败');
+        }
+      }
+    } catch {
+      showToast('文件选择失败');
+    }
   }
 
   /** 视频附件：与图片完全分开——走 /video/jobs 裸流上传，禁止 base64 读进内存。 */

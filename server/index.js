@@ -162,6 +162,8 @@ app.use('/video', createVideoRouter({ requireAuth, auditAction }));
 // 反序的话大 body 会先被全局限制拦死，路由级的 8mb 永远等不到。
 // 已解析过的请求（req._body）会被后续 parser 跳过，不会解析两次。
 app.use('/uploads/image', express.json({ limit: '8mb' }));
+// 普通文件上传：10MB 上限经 base64 后约 13.3MB，路由级放宽到 14MB。
+app.use('/uploads/file', express.json({ limit: '14mb' }));
 // 表情包仓库上传同理：图片以 dataURL 提交，与 uploads 共用 8mb 路由级限额
 app.use('/sticker-repo', express.json({ limit: '8mb' }));
 // 工作区文件上传只接受 base64 JSON；限额在全局鉴权之后、通用 1MB parser 之前生效。
@@ -442,6 +444,7 @@ const {
   readImageBuffer,
   listStickers,
   deleteImage,
+  getFileMeta,
 } = require('./uploads');
 
 // 表情包仓库：用户与 AI 共享的自包含模块（sha256 去重 / 物理删除 / 候选列表）。
@@ -950,6 +953,55 @@ app.put('/agent-policy', requireAuth, (req, res) => {
 // 通话前台模型：优先选已配置 Key 且声明 tools 的 Qwen；找不到再退其它可用工具模型。
 // 只影响通话端点，不改全局默认模型。
 
+// 文件附件注入：只拼文本块的元信息 + 文本内容，不拼成用户原文。
+// 多个文件共享一个总字数上限，避免一条消息塞爆上下文窗口。
+const FILE_CONTEXT_MAX_CHARS = 16000;
+
+function formatFileSize(bytes) {
+  const size = Number(bytes) || 0;
+  if (size < 1024) return `${size}B`;
+  if (size < 1024 * 1024) return `${(size / 1024).toFixed(1)}KB`;
+  return `${(size / 1024 / 1024).toFixed(1)}MB`;
+}
+
+function buildFileContextBlock(files) {
+  const lines = [];
+  let used = 0;
+
+  files.forEach((file, index) => {
+    lines.push(
+      `${index + 1}. ${file.name}（${file.mime}，${formatFileSize(file.size)}）`
+    );
+
+    if (!file.textPreview) {
+      lines.push('（二进制或超大文件，未提取文本内容；需要细节时请让用户粘贴关键片段）');
+      return;
+    }
+
+    const remain = FILE_CONTEXT_MAX_CHARS - used;
+    if (remain <= 0) {
+      lines.push('（文本内容已省略：超过单次附加上限）');
+      return;
+    }
+
+    const text =
+      file.textPreview.length > remain
+        ? file.textPreview.slice(0, remain)
+        : file.textPreview;
+    used += text.length;
+    lines.push('--- 内容开始 ---', text, '--- 内容结束 ---');
+
+    if (file.textTruncated || text.length < file.textPreview.length) {
+      lines.push('（内容已截断）');
+    }
+  });
+
+  return (
+    '【附件上下文 · 文件】用户随本条消息上传了以下文件，内容仅供本次回复参考，请勿逐字复述：\n' +
+    lines.join('\n')
+  );
+}
+
 // 前置：解析参数 + 校验 + 组装 systemPrompt。
 // 校验失败返回 { error: [status, body] }，路由直接回 JSON（此时未切 SSE）；
 // 成功返回 { ctx }。
@@ -957,7 +1009,7 @@ async function prepareChatRequest(req) {
   // 每个聊天请求一个 requestId：贯穿上下文 trace、日志、记忆提取与响应，
   // 便于把「主控检索 → 过滤 → 注入 → 写入」整条链路的日志串起来排查。
   const requestId = `req_${crypto.randomUUID()}`;
-  const { message, history = [], attachmentIds, stickerIds } = req.body;
+  const { message, history = [], attachmentIds, stickerIds, fileIds } = req.body;
   // 视频画面分析上下文（PR #240）：前端随消息附带画面时间线摘要，作为
   // 独立 user 消息块注入模型上下文。刻意不落盘——用户消息只存用户输入
   // 原文，历史回读与会话标题都不会出现这段内部附文。
@@ -1024,10 +1076,37 @@ async function prepareChatRequest(req) {
     }
   }
 
-  // 纯发图（无文字）合法：有附件时放空文本校验；纯视频消息（空文本 +
+  // 普通文件附件：引用已上传文件的 id（POST /uploads/file 返回值）。
+  // 与图片分开计数：一条消息最多 MAX_ATTACHMENTS 个文件。
+  const files = [];
+
+  {
+    const rawFileIds = Array.isArray(fileIds) ? fileIds : [];
+
+    if (rawFileIds.length > MAX_ATTACHMENTS) {
+      return {
+        error: [400, { error: `单条消息最多携带 ${MAX_ATTACHMENTS} 个文件` }],
+      };
+    }
+
+    for (const rawId of rawFileIds) {
+      const meta = getFileMeta(String(rawId || ''));
+
+      if (!meta) {
+        return {
+          error: [400, { error: `文件不存在或已失效：${rawId}` }],
+        };
+      }
+
+      files.push(meta);
+    }
+  }
+
+  // 纯发图/纯发文件（无文字）合法：有附件时放空文本校验；纯视频消息（空文本 +
   // videoContext）同样放行——分析上下文即本次请求的实质内容。
   if (
     !attachments.length &&
+    !files.length &&
     !videoContext &&
     (typeof message !== 'string' || !message.trim())
   ) {
@@ -1052,7 +1131,8 @@ async function prepareChatRequest(req) {
   const idemFingerprint = idempotency.fingerprint({
     sessionId,
     userText,
-    attachmentIds: attachments.map((item) => item.id),
+    // 文件与图片一起进指纹：同一句文本配不同附件必须视为不同请求。
+    attachmentIds: [...attachments.map((item) => item.id), ...files.map((item) => item.id)],
   });
 
   // 上下文历史以服务端存储为准：不同会话严格隔离，客户端就算传来别的
@@ -1465,6 +1545,30 @@ async function prepareChatRequest(req) {
       });
     }
   }
+  // 文件附件注入：与视频分析同为独立 user 块，只存在于本次请求的 messages，
+  // 不写 history、不进标题、不出现在用户气泡里。
+  if (files.length) {
+    const fileBlock = { role: 'user', content: buildFileContextBlock(files) };
+
+    if (userText || attachments.length) {
+      let insertAt = requestMessages.length;
+
+      for (let i = requestMessages.length - 1; i >= 0; i--) {
+        if (requestMessages[i] && requestMessages[i].role === 'user') {
+          insertAt = i;
+          break;
+        }
+      }
+
+      requestMessages.splice(insertAt, 0, fileBlock);
+    } else {
+      requestMessages.push(fileBlock);
+      requestMessages.push({
+        role: 'user',
+        content: '（用户发来文件附件，请基于上面的文件内容直接回复）',
+      });
+    }
+  }
   // 设备上下文（日历/通讯录/位置/文件名）：与视频分析同样只存在于本次请求的
   // messages，不写 history、不进标题。空值或未授权时原样返回。
   injectDeviceContext(requestMessages, req.body.deviceContext);
@@ -1517,6 +1621,8 @@ async function prepareChatRequest(req) {
       clientMessageId,
       idemFingerprint,
       attachments,
+      // 文件附件只进本次请求的上下文，不随用户消息落盘（与视频分析同口径）。
+      files,
       hasNewImage,
       includeHistoryImages,
       useVision,
