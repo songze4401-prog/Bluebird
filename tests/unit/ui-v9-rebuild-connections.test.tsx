@@ -2,9 +2,9 @@
 
 import React from 'react';
 import { Animated, StyleSheet } from 'react-native';
-import { fireEvent, render, within } from '@testing-library/react-native';
+import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 
-import { ConnectionDetailPage } from '../../app/v9/screens/settings/ConnectionPages';
+import { ConnectionDetailPage, ConnectionsPage } from '../../app/v9/screens/settings/ConnectionPages';
 import { SettingsScreen } from '../../app/v9/screens/settings/SettingsScreen';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { V9_CONNECTIONS, type V9Connection } from '../../app/v9/data/settings-mock';
@@ -13,6 +13,43 @@ import { V9Provider } from '../../app/v9/V9Provider';
 jest.mock('react-native-safe-area-context', () =>
   jest.requireActual('react-native-safe-area-context/jest/mock').default
 );
+
+// 连接页的系统能力走真实 connectDevice；这里只替身底层系统模块，
+// 校验「点胶囊 → 请求权限 → 更新状态」整条链路。
+jest.mock('expo-calendar', () => ({
+  EntityTypes: { EVENT: 'event' },
+  requestCalendarPermissionsAsync: jest.fn(),
+  getCalendarPermissionsAsync: jest.fn(),
+  getCalendarsAsync: jest.fn(),
+  getEventsAsync: jest.fn(),
+}));
+
+jest.mock('expo-contacts', () => ({
+  Fields: { Name: 'name', PhoneNumbers: 'phoneNumbers' },
+  SortTypes: { FirstName: 'firstName' },
+  requestPermissionsAsync: jest.fn(),
+  getPermissionsAsync: jest.fn(),
+  getContactsAsync: jest.fn(),
+}));
+
+jest.mock('expo-location', () => ({
+  Accuracy: { Balanced: 3 },
+  requestForegroundPermissionsAsync: jest.fn(),
+  getForegroundPermissionsAsync: jest.fn(),
+  getCurrentPositionAsync: jest.fn(),
+}));
+
+jest.mock('expo-document-picker', () => ({ getDocumentAsync: jest.fn() }));
+
+jest.mock('expo-file-system/legacy', () => ({
+  StorageAccessFramework: {
+    requestDirectoryPermissionsAsync: jest.fn(),
+    readDirectoryAsync: jest.fn(),
+  },
+}));
+
+import * as Calendar from 'expo-calendar';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 const EXPECTED = [
   { id: 'github', title: 'GitHub', account: 'songze4401', description: '连接后，Bluebird 可以读取你授权的仓库信息、Issue 和 Pull Request，并在聊天中直接引用。' },
@@ -25,8 +62,20 @@ const EXPECTED = [
   { id: 'system-files', title: '系统文件', account: '已允许', description: '允许 Bluebird 访问你授权的系统文件，用于预览、整理和内容检索。' },
 ] as const;
 
-beforeEach(() => {
+beforeEach(async () => {
   jest.useFakeTimers();
+  // 连接状态持久化在本机：每个用例从干净状态开始，避免上一个用例的授权串进来。
+  await AsyncStorage.clear();
+  // 默认授予日历权限，并返回两个日历：只有个别用例改成拒绝/挂起。
+  jest.mocked(Calendar.requestCalendarPermissionsAsync).mockResolvedValue({
+    granted: true,
+    canAskAgain: true,
+    status: 'granted',
+  } as never);
+  jest.mocked(Calendar.getCalendarsAsync).mockResolvedValue([
+    { id: 'cal-1', title: '工作' },
+    { id: 'cal-2', title: '个人' },
+  ] as never);
   jest.spyOn(Animated, 'timing').mockImplementation(() => ({
     start: (callback?: (result: { finished: boolean }) => void) =>
       callback?.({ finished: true }),
@@ -128,5 +177,45 @@ describe('v9 连接详情页', () => {
     expect(within(utils.getByTestId('settings:connection-gmail:status')).getByText('songze@gmail.com')).toBeTruthy();
     await fireEvent.press(utils.getByTestId('settings:connection-gmail:screen:back'));
     expect(utils.getByText('songze@gmail.com')).toBeTruthy();
+  });
+
+  it('列表里点日历「连接」胶囊会真的请求权限并更新状态', async () => {
+    const utils = await render(
+      <V9Provider>
+        <SettingsScreen />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    await fireEvent.press(utils.getByTestId('settings:connections'));
+    await fireEvent.press(utils.getByTestId('settings:connections:toggle:system-calendar'));
+
+    await waitFor(() => expect(Calendar.requestCalendarPermissionsAsync).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(utils.getByText('日历 已连接')).toBeTruthy());
+    expect(utils.getByText('已授权 · 2 个日历')).toBeTruthy();
+    expect(
+      within(utils.getByTestId('settings:connections:toggle:system-calendar')).getByText('断开')
+    ).toBeTruthy();
+  });
+
+  it('权限请求进行中时胶囊显示「连接中…」，不会像点了没反应', async () => {
+    const utils = await render(
+      <V9Provider>
+        <ConnectionsPage
+          onBack={jest.fn()}
+          connections={V9_CONNECTIONS}
+          onOpen={jest.fn()}
+          onToggle={jest.fn()}
+          onAdd={jest.fn()}
+          busyId="system-calendar"
+        />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    const pill = utils.getByTestId('settings:connections:toggle:system-calendar');
+    expect(within(pill).getByText('连接中…')).toBeTruthy();
+    // 进行中禁用，避免重复触发第二次权限请求。
+    expect(pill.props.accessibilityState).toMatchObject({ disabled: true, busy: true });
   });
 });

@@ -89,6 +89,19 @@ function isGranted(status: { granted?: boolean; status?: string } | null | undef
   return Boolean(status?.granted) || status?.status === 'granted';
 }
 
+/**
+ * 权限被拒时的提示：系统已禁止再次询问（canAskAgain=false）时，
+ * 必须明确引导去系统设置，否则再点也不会弹窗，看起来像「点了没反应」。
+ */
+function deniedMessage(
+  permission: { canAskAgain?: boolean } | null | undefined,
+  label: string
+): string {
+  return permission?.canAskAgain === false
+    ? `${label}权限已被系统禁止，请到系统设置里允许后重试`
+    : `没有获得${label}权限`;
+}
+
 function formatEventStart(value: string | Date): string {
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return '';
@@ -117,14 +130,14 @@ export async function saveDeviceConnections(state: DeviceConnections): Promise<v
 
 async function connectCalendar(): Promise<DeviceConnectResult> {
   const permission = await requestCalendarPermissionsAsync();
-  if (!isGranted(permission)) return { ok: false, error: '没有获得日历权限' };
+  if (!isGranted(permission)) return { ok: false, error: deniedMessage(permission, '日历') };
   const calendars = await getCalendarsAsync(EntityTypes.EVENT);
   return { ok: true, account: `已授权 · ${calendars.length} 个日历` };
 }
 
 async function connectContacts(): Promise<DeviceConnectResult> {
   const permission = await requestContactsPermissionsAsync();
-  if (!isGranted(permission)) return { ok: false, error: '没有获得通讯录权限' };
+  if (!isGranted(permission)) return { ok: false, error: deniedMessage(permission, '通讯录') };
   const page = await getContactsAsync({ pageSize: CONTACTS_LIMIT, fields: [Fields.Name] });
   const count = page.data?.length ?? 0;
   return { ok: true, account: `已授权 · 已读取 ${count} 位联系人` };
@@ -132,7 +145,7 @@ async function connectContacts(): Promise<DeviceConnectResult> {
 
 async function connectLocation(): Promise<DeviceConnectResult> {
   const permission = await requestForegroundPermissionsAsync();
-  if (!isGranted(permission)) return { ok: false, error: '没有获得定位权限' };
+  if (!isGranted(permission)) return { ok: false, error: deniedMessage(permission, '定位') };
   const position = await getCurrentPositionAsync({ accuracy: Accuracy.Balanced });
   const { latitude, longitude } = position.coords;
   return { ok: true, account: `已授权 · ${latitude.toFixed(3)}, ${longitude.toFixed(3)}` };

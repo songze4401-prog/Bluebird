@@ -38,6 +38,22 @@ function deviceKindOf(id: V9ConnectionId): DeviceKind | null {
   return DEVICE_KIND_BY_CONNECTION[id as keyof typeof DEVICE_KIND_BY_CONNECTION] || null;
 }
 
+// 系统权限弹窗在个别机型/系统版本上可能一直不回调；超时按失败处理，
+// 避免按钮永久停在无反馈状态。
+const CONNECT_TIMEOUT_MS = 15_000;
+
+async function connectWithTimeout(kind: DeviceKind) {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<null>((resolve) => {
+    timer = setTimeout(() => resolve(null), CONNECT_TIMEOUT_MS);
+  });
+  try {
+    return await Promise.race([connectDevice(kind), timeout]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 /** 把持久化的设备授权状态合并进连接列表（微信/GitHub 等由各自通道维护）。 */
 function applyDeviceState(list: V9Connection[], state: DeviceConnections): V9Connection[] {
   return list.map(connection => {
@@ -71,6 +87,8 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
   const [notify, setNotify] = useState(true);
   const [connections, setConnections] = useState<V9Connection[]>(V9_CONNECTIONS);
   const [connectionId, setConnectionId] = useState<V9ConnectionId | null>(null);
+  // 正在请求系统权限的连接 id：用于把「连接」按钮切成「连接中…」并防重复点击。
+  const [connectingId, setConnectingId] = useState<V9ConnectionId | null>(null);
 
   const handleWechatStatus = useCallback((next: V9WechatStatus) => {
     setConnections(previous =>
@@ -158,6 +176,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
       setConnectionId('wechat');
       return;
     }
+    if (connectingId) return;
     const current = connections.find((connection) => connection.id === id);
     if (!current) return;
 
@@ -180,22 +199,32 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
       return;
     }
 
-    // 连接 = 真请求系统权限；拒绝或失败时保持未连接，不假装成功。
-    const result = await connectDevice(kind);
-    if (!result.ok) {
-      showToast(result.error || '授权失败');
-      return;
+    // 连接 = 真请求系统权限；按钮先切到「连接中…」，权限被拒/超时都给出明确提示，
+    // 绝不假装成功（系统已禁止再询问时文案会引导去系统设置）。
+    setConnectingId(id);
+    try {
+      const result = await connectWithTimeout(kind);
+      if (!result) {
+        showToast('授权没有响应，请重试');
+        return;
+      }
+      if (!result.ok) {
+        showToast(result.error || '授权失败');
+        return;
+      }
+      setConnections((previous) => previous.map((connection) => connection.id === id ? { ...connection, connected: true, account: result.account || '已授权' } : connection));
+      const stored = await loadDeviceConnections();
+      stored[kind] = {
+        connected: true,
+        account: result.account,
+        ...(result.files ? { files: result.files } : {}),
+        ...(result.directoryUri !== undefined ? { directoryUri: result.directoryUri } : {}),
+      };
+      await saveDeviceConnections(stored);
+      showToast(`${current.name} 已连接`);
+    } finally {
+      setConnectingId(null);
     }
-    setConnections((previous) => previous.map((connection) => connection.id === id ? { ...connection, connected: true, account: result.account || '已授权' } : connection));
-    const stored = await loadDeviceConnections();
-    stored[kind] = {
-      connected: true,
-      account: result.account,
-      ...(result.files ? { files: result.files } : {}),
-      ...(result.directoryUri !== undefined ? { directoryUri: result.directoryUri } : {}),
-    };
-    await saveDeviceConnections(stored);
-    showToast(`${current.name} 已连接`);
   }
 
   if (connectionId === 'wechat') {
@@ -210,7 +239,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
 
   if (connectionId) {
     const connection = connections.find((item) => item.id === connectionId)!;
-    return <ConnectionDetailPage connection={connection} onBack={back} onToggle={() => toggleConnection(connection.id)} onAdd={() => showToast('添加连接（演示）')} />;
+    return <ConnectionDetailPage connection={connection} onBack={back} onToggle={() => toggleConnection(connection.id)} onAdd={() => showToast('添加连接（演示）')} busy={connectingId === connection.id} />;
   }
 
   if (section === 'voice') return <VoicePage onBack={back} voiceSource={voiceSource} />;
@@ -219,7 +248,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
   if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} profileSource={profileSource} />;
   if (section === 'system') return <SystemPage onBack={back} />;
   if (section === 'skills') return <SkillsPage onBack={back} />;
-  if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} />;
+  if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} busyId={connectingId} />;
   if (section === 'profile') return <ProfilePage onBack={back} onOpenAvatar={() => openSection('avatar')} onSaved={() => setSection('main')} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;
   if (section === 'devices') return <DevicesPage onBack={back} deviceSource={deviceSource} />;
   if (section === 'wallpaper') return <WallpaperPage onBack={back} />;
