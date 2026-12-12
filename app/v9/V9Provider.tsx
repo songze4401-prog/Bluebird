@@ -106,15 +106,23 @@ export function useV9(): V9UiStore {
 export function V9Provider({
   children,
   initialState,
+  initialMessages,
 }: {
   children: React.ReactNode;
   initialState?: Partial<V9UiSnapshot>;
+  /**
+   * 首帧聊天列表。接入真实数据源时传空数组：
+   * 否则首帧会闪一下模板演示对话，等历史加载完才被替换。
+   */
+  initialMessages?: V9ChatMessage[];
 }) {
   const [state, setState] = useState<V9UiSnapshot>({ ...INITIAL_STATE, ...initialState });
   const colorScheme = useColorScheme();
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [historyDrawerProgress] = useState(() => new Animated.Value(0));
-  const [chatMessages, setChatMessages] = useState<V9ChatMessage[]>(V9_INITIAL_MESSAGES);
+  const [chatMessages, setChatMessages] = useState<V9ChatMessage[]>(
+    initialMessages ?? V9_INITIAL_MESSAGES
+  );
   const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
   const historyDrawerAnimation = useRef<Animated.CompositeAnimation | null>(null);
 
