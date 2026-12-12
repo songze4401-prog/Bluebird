@@ -16,6 +16,7 @@ import type {
   V9ProfileSource,
   V9TaskSource,
   V9VoiceSource,
+  V9WechatSource,
 } from '../../app/v9/backend/types';
 
 import { createCallSource } from './call';
@@ -28,6 +29,7 @@ import { createModelSource } from './models';
 import { createProfileSource } from './profile';
 import { createApprovalSource, createTaskSource } from './tasks';
 import { createVoiceSource } from './voice';
+import { createWechatSource } from './wechat';
 
 export type LiveSources = {
   memorySource?: V9MemorySource;
@@ -41,6 +43,7 @@ export type LiveSources = {
   approvalSource?: V9ApprovalSource;
   voiceSource?: V9VoiceSource;
   deviceSource?: V9DeviceSource;
+  wechatSource?: V9WechatSource;
 };
 
 export function createLiveSources(): LiveSources {
@@ -56,6 +59,7 @@ export function createLiveSources(): LiveSources {
     approvalSource: createApprovalSource(),
     voiceSource: createVoiceSource(),
     deviceSource: createDeviceSource(),
+    wechatSource: createWechatSource(),
   };
 }
 
@@ -93,3 +97,4 @@ export {
   toTaskView,
 } from './tasks';
 export { createVoiceSource } from './voice';
+export { createWechatSource } from './wechat';

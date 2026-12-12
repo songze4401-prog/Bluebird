@@ -503,3 +503,53 @@ export interface V9CallSource {
   /** 通话结果待提示：进入对话页时问一次（老数据源可不实现）。 */
   pending?(sessionId: string, options?: { ack?: boolean }): Promise<V9CallPendingResult>;
 }
+
+export interface V9WechatAccount {
+  botId: string;
+  userId: string;
+  baseUrl?: string;
+  connectedAt?: string;
+}
+
+/** 微信通道状态；不包含 bot token。 */
+export interface V9WechatStatus {
+  ok?: boolean;
+  connected: boolean;
+  account: V9WechatAccount | null;
+  sessionId: string;
+  updatedAt: string | null;
+  monitor?: { running: boolean; pausedUntil: string | null } | null;
+}
+
+/** 二维码登录：url 交给微信打开，qrcode 用于轮询。 */
+export interface V9WechatLogin {
+  ok?: boolean;
+  qrcode: string;
+  url: string;
+  expiresInMs?: number;
+}
+
+export type V9WechatLoginState =
+  | 'wait'
+  | 'scaned'
+  | 'confirmed'
+  | 'expired'
+  | 'need_verifycode'
+  | 'verify_code_blocked'
+  | 'binded_redirect'
+  | 'scaned_but_redirect'
+  | string;
+
+export interface V9WechatLoginStatus {
+  ok?: boolean;
+  status: V9WechatLoginState;
+  needVerifyCode?: boolean;
+  account?: V9WechatAccount | null;
+}
+
+export interface V9WechatSource {
+  status(): Promise<V9WechatStatus>;
+  startLogin(): Promise<V9WechatLogin>;
+  pollLogin(qrcode: string, verifyCode?: string): Promise<V9WechatLoginStatus>;
+  disconnect(): Promise<V9WechatStatus>;
+}

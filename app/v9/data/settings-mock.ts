@@ -16,6 +16,7 @@ export type V9SettingsSection =
   | 'about';
 
 export type V9ConnectionId =
+  | 'wechat'
   | 'github'
   | 'qqmail'
   | 'gmail'
@@ -72,6 +73,7 @@ export interface V9Connection {
 }
 
 export const V9_CONNECTIONS: V9Connection[] = [
+  { id: 'wechat', name: '微信 ClawBot', icon: 'chat', connected: false, account: '未连接', description: '在微信中与 Bluebird 收发消息。当你发消息后，微信 ClawBot 仅接收 Bluebird 在 24 小时内的回复。', shortDescription: '在微信里和 Bluebird 聊天', toggleLabel: '连接微信' },
   { id: 'github', name: 'GitHub', icon: 'github', connected: true, account: 'songze4401', description: '连接后，Bluebird 可以读取你授权的仓库信息、Issue 和 Pull Request，并在聊天中直接引用。', shortDescription: '读取仓库、Issue 与 Pull Request', toggleLabel: '断开连接' },
   { id: 'qqmail', name: 'QQ 邮箱', icon: 'qqmail', connected: true, account: 'songze@qq.com', description: '连接后，Bluebird 可以搜索、阅读和起草邮件。发送前仍会请求你的确认。', shortDescription: '搜索、阅读和起草邮件', toggleLabel: '断开连接' },
   { id: 'gmail', name: 'Gmail', icon: 'gmail', connected: false, account: 'songze@gmail.com', description: '连接后，Bluebird 可以搜索、阅读和起草 Gmail 邮件。发送前仍会请求你的确认。', shortDescription: '搜索、阅读和起草邮件', toggleLabel: '连接 Gmail' },

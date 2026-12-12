@@ -61,6 +61,11 @@
       "file": "server/routes/call.js",
       "mount": "/call",
       "mountExpr": "app.use('/call', createCallRouter"
+    },
+    {
+      "file": "server/routes/wechat.js",
+      "mount": "/wechat",
+      "mountExpr": "app.use('/wechat', createWechatRouter"
     }
   ],
   "families": [
@@ -665,6 +670,49 @@
             "lib/adapters/call.ts"
           ],
           "note": "进入对话页时问一次：通话以来完成、没在通话里播报过的结果条数；ack=1 记住已提示到哪。"
+        }
+      ]
+    },
+    {
+      "id": "wechat",
+      "title": "微信 ClawBot 通道",
+      "prefix": "/wechat",
+      "capabilities": [
+        {
+          "name": "GET /wechat/status 通道状态",
+          "probe": "API_PATHS.wechatStatus",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/wechat.ts"
+          ],
+          "note": "只返回连接状态与 botId/userId，绝不回传 bot token。"
+        },
+        {
+          "name": "POST /wechat/login/qr 生成登录二维码",
+          "probe": "API_PATHS.wechatLoginQr",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/wechat.ts"
+          ],
+          "note": "调用腾讯 iLink get_bot_qrcode；返回二维码 id 与微信连接页 URL，5 分钟内有效。"
+        },
+        {
+          "name": "GET /wechat/login/qr/status 扫码状态",
+          "probe": "API_PATHS.wechatLoginQrStatus",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/wechat.ts"
+          ],
+          "note": "长轮询扫码状态；confirmed 后保存 token 并启动消息监控，支持 need_verifycode。"
+        },
+        {
+          "name": "POST /wechat/disconnect 断开通道",
+          "probe": "API_PATHS.wechatDisconnect",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/wechat.ts"
+          ],
+          "note": "停止长轮询并清空账号与 context_token；不会操作微信侧的任何数据。"
         }
       ]
     }

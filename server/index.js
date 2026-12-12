@@ -416,6 +416,11 @@ const { createMemoryRouter } = require('./routes/memory');
 const { createDevicesRouter } = require('./routes/devices');
 const { createWorkspaceFilesRouter } = require('./routes/workspace-files');
 const { createVoiceRouter } = require('./routes/voice');
+const { createWechatRouter } = require('./routes/wechat');
+const wechatChannelConfig = require('./wechat-config');
+const wechatContext = require('./wechat-context');
+const wechatIlink = require('./wechat-ilink');
+const { createWechatMonitor } = require('./wechat-monitor');
 const { createCallRouter } = require('./routes/call');
 const { createCallStream } = require('./call-stream');
 const callLedger = require('./call-ledger');
@@ -547,6 +552,74 @@ function resolveSessionId(req, source) {
   return value || DEFAULT_SESSION_ID;
 }
 
+// ============ 微信 ClawBot 通道 ============
+
+// 入站消息复用 /chat 的完整管线（上下文、工具、落盘），走本机内部 HTTP；
+// 监控模块只负责协议与长轮询，不复制聊天编排逻辑。
+async function handleWechatInbound({ userId, text, contextToken }) {
+  const config = wechatChannelConfig.getConfig();
+  const account = config.account;
+  if (!account || !account.botToken) throw new Error('wechat_account_missing');
+
+  const address = server.address();
+  const port = address && address.port;
+  const token = process.env.BLUEBIRD_API_TOKEN;
+  if (!port || !token) throw new Error('wechat_internal_chat_unavailable');
+
+  const response = await fetch(`http://127.0.0.1:${port}/chat`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      message: text,
+      sessionId: config.sessionId || DEFAULT_SESSION_ID,
+    }),
+    signal: AbortSignal.timeout(180000),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(payload.error || `chat ${response.status}`);
+  }
+
+  const reply =
+    typeof payload.reply === 'string' && payload.reply.trim()
+      ? payload.reply.trim()
+      : Array.isArray(payload.replies)
+        ? payload.replies
+            .map(item => (item && item.content) || '')
+            .filter(Boolean)
+            .join('\n')
+            .trim()
+        : '';
+  if (!reply) throw new Error('wechat_reply_empty');
+
+  // 出站前再确认一次 24 小时窗口；超时就不发，等用户下一条消息刷新 context_token。
+  if (!wechatContext.canReply(userId)) {
+    console.warn('[wechat] reply skipped: 24h window expired');
+    return;
+  }
+
+  for (const chunk of wechatIlink.splitText(reply, 500)) {
+    await wechatIlink.sendText({
+      baseUrl: account.baseUrl || undefined,
+      token: account.botToken,
+      to: userId,
+      text: chunk,
+      contextToken,
+    });
+  }
+}
+
+const wechatMonitor = createWechatMonitor({
+  config: wechatChannelConfig,
+  context: wechatContext,
+  ilink: wechatIlink,
+  onMessage: handleWechatInbound,
+  logger: console,
+});
+
 // ============ 多模态（图片 / 表情包）辅助 ============
 
 // 表情包发送语法（V1 候选列表模式）：仓库非空时与候选列表一起注入。
@@ -650,6 +723,18 @@ app.use('/call', createCallRouter({
       approve: agentApprovals.approve,
       reject: agentApprovals.reject,
     },
+  })
+);
+
+// 微信 ClawBot：二维码登录、状态与断开。消息监控独立于请求生命周期。
+app.use('/wechat', createWechatRouter({
+    requireAuth,
+    auditAction,
+    config: wechatChannelConfig,
+    context: wechatContext,
+    ilink: wechatIlink,
+    monitor: wechatMonitor,
+    logger: console,
   })
 );
 
@@ -2841,6 +2926,18 @@ console.log(
 const server = app.listen(PORT, '0.0.0.0', () => {
   // PORT 为 0 时由操作系统分配空闲端口，日志回显真实端口
   console.log(`Bluebird API running on port ${server.address().port}`);
+
+  // 已绑定微信账号时启动长轮询；测试可通过 BLUEBIRD_WECHAT_MONITOR=0 关闭。
+  if (process.env.BLUEBIRD_WECHAT_MONITOR !== '0') {
+    try {
+      if (wechatChannelConfig.getConfig().account) {
+        wechatMonitor.start();
+        console.log('[wechat] monitor started');
+      }
+    } catch (error) {
+      console.warn(`[wechat] monitor start skipped: ${(error && error.message) || error}`);
+    }
+  }
 });
 
 // 通话实时识别：WebSocket 上行 PCM，桥接 DashScope 流式转写。
@@ -2851,6 +2948,7 @@ installShutdownHooks(server, {
   onShutdown: () => {
     callStream.close();
     proactiveReminders.stop();
+    wechatMonitor.stop();
     // 运行中的视频任务回退为 queued，下次启动重跑；不在这里判取消
     videoJobs.shutdown();
     monitoring.shutdownMonitoring();
