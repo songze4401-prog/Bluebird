@@ -488,7 +488,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             autoCapitalize="none"
             autoCorrect={false}
             keyboardType="url"
-            placeholder="https://api.example.com/v1"
+            placeholder="输入地址"
             placeholderTextColor={colors.mut}
             style={[styles.rowInput, { color: colors.ink }]}
           />
@@ -507,7 +507,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             onBlur={() => setFocusedField(null)}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="例如 deepseek-ai/DeepSeek-V3"
+            placeholder="输入模型"
             placeholderTextColor={colors.mut}
             style={[styles.modelInputTall, { color: colors.ink }]}
           />
@@ -539,7 +539,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             secureTextEntry={!showKey}
             autoCapitalize="none"
             autoCorrect={false}
-            placeholder="本地服务可不填，云端服务必填"
+            placeholder="输入API key"
             placeholderTextColor={colors.mut}
             style={[styles.modelInputTall, { color: colors.ink }]}
           />
