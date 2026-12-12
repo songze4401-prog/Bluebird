@@ -1,7 +1,7 @@
 /// <reference types="jest" />
 
 import React from 'react';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import type { V9CallSource } from '../../app/v9/backend/types';
 import { CallScreen } from '../../app/v9/components/call/CallScreen';
@@ -86,4 +86,27 @@ test('数据源不支持实时识别时给出明确提示', async () => {
     expect(view.getByText('通话服务未连接：当前后端不支持实时识别。')).toBeTruthy()
   );
   expect(view.getByTestId('call:hangup')).toBeTruthy();
+});
+
+test('连接就绪后页面刷新不会让挂断失效', async () => {
+  const callSource = source();
+  const onClose = jest.fn();
+  // 每次调用都生成新的元素：同一元素对象重渲染会被 React 跳过，测不到真实刷新。
+  const tree = () => (
+    <V9Provider>
+      <CallScreen callSource={callSource} sessionId="s1" onClose={onClose} />
+    </V9Provider>
+  );
+
+  const view = await render(tree());
+  // 父级重渲染（聊天页滚动、状态刷新）不能让 hook 重建识别流。
+  view.rerender(tree());
+  // 并发根下重渲染是排队的：等这一轮提交跑完再断言。
+  await act(async () => {});
+
+  expect(callSource.stream).toHaveBeenCalledTimes(1);
+
+  fireEvent.press(view.getByTestId('call:hangup'));
+  expect(onClose).toHaveBeenCalledTimes(1);
+  await waitFor(() => expect(callSource.end).toHaveBeenCalledTimes(1));
 });

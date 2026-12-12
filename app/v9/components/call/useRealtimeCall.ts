@@ -100,12 +100,14 @@ export function useRealtimeCall({
     phaseRef.current = phase;
   }, [phase]);
 
-  const clearFlushTimer = () => {
+  // 必须是稳定引用：它被 scheduleFlush → 建立识别流的 effect 依赖，
+  // 每次渲染新建会让 effect 在通话中反复清理重建，通话直接失效。
+  const clearFlushTimer = useCallback(() => {
     if (flushTimerRef.current) {
       clearTimeout(flushTimerRef.current);
       flushTimerRef.current = null;
     }
-  };
+  }, []);
 
   /** 播下一句；队列空且合成结束时收尾回到倾听。 */
   const playNext = useCallback(() => {
@@ -284,39 +286,44 @@ export function useRealtimeCall({
   }, [audioStream.stream]);
 
   const hangup = useCallback(() => {
-    if (closedRef.current) return;
-    closedRef.current = true;
-    clearFlushTimer();
-    readyRef.current = false;
+    // 资源收尾只做一次；页面关闭必须无条件执行，否则任何一次提前收尾
+    // （例如识别流被服务端断开）都会让挂断按钮变成死键。
+    if (!closedRef.current) {
+      closedRef.current = true;
+      clearFlushTimer();
+      readyRef.current = false;
 
-    speakSeqRef.current += 1;
-    playQueueRef.current = [];
-    synthDoneRef.current = true;
-    playingRef.current = false;
+      speakSeqRef.current += 1;
+      playQueueRef.current = [];
+      synthDoneRef.current = true;
+      playingRef.current = false;
 
-    try {
-      audioStreamRef.current.stop();
-    } catch {
-      /* 已停止 */
-    }
-    streamRef.current?.cancel();
-    streamRef.current = null;
+      try {
+        audioStreamRef.current.stop();
+      } catch {
+        /* 已停止 */
+      }
+      streamRef.current?.cancel();
+      streamRef.current = null;
 
-    try {
-      playerRef.current.pause();
-    } catch {
-      /* 未在播放 */
-    }
+      try {
+        playerRef.current.pause();
+      } catch {
+        /* 未在播放 */
+      }
 
-    // 挂断只记结束时间，不取消已派任务（沿用决策 4）。
-    if (callSource && callSource.end) {
-      void callSource.end({ sessionId, callId }).catch(() => {});
+      // 挂断只记结束时间，不取消已派任务（沿用决策 4）。
+      if (callSource && callSource.end) {
+        void callSource.end({ sessionId, callId }).catch(() => {});
+      }
     }
 
     onClose();
-  }, [callId, callSource, onClose, sessionId]);
+  }, [callId, callSource, clearFlushTimer, onClose, sessionId]);
 
   // 建立识别流并开麦；卸载时统一收尾，避免麦克风泄漏。
+  // 依赖必须稳定：effect 一旦在通话中重跑，旧连接会被清掉、新连接拿不到已置位的
+  // 状态，表现为「在听」但不上行、且挂断按钮失效。
   useEffect(() => {
     let alive = true;
 
@@ -398,7 +405,8 @@ export function useRealtimeCall({
 
     return () => {
       alive = false;
-      closedRef.current = true;
+      // 这里不能动 closedRef：它只代表「用户已挂断」。effect 因依赖变化重跑时
+      // 组件还挂在页面上，置位会让 hangup 走结束分支、页面再也关不掉。
       clearFlushTimer();
       readyRef.current = false;
       try {
@@ -409,7 +417,7 @@ export function useRealtimeCall({
       streamRef.current?.cancel();
       streamRef.current = null;
     };
-  }, [callSource, scheduleFlush, sessionId]);
+  }, [callSource, clearFlushTimer, scheduleFlush, sessionId]);
 
   // 一句播完：队列里还有就继续，没有且合成结束就回到倾听。
   useEffect(() => {
