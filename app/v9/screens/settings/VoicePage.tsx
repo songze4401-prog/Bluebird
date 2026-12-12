@@ -275,7 +275,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
                 autoCorrect={false}
                 value={endpoint}
                 onChangeText={setEndpoint}
-                placeholder={DEFAULT_ENDPOINT}
+                placeholder="输入地址"
                 placeholderTextColor={colors.mut}
                 style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.soft }]}
               />
@@ -286,7 +286,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
                 secureTextEntry
                 value={apiKey}
                 onChangeText={setApiKey}
-                placeholder={config.apiKeySet ? '已配置，输入可替换' : '未配置'}
+                placeholder="输入API key"
                 placeholderTextColor={colors.mut}
                 style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.soft }]}
               />
