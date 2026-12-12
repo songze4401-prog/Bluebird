@@ -2,8 +2,9 @@
 
 import React from 'react';
 import { Animated, StyleSheet } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
+import type { V9ChatSource } from '../../app/v9/backend/types';
 import { ChatScreen } from '../../app/v9/screens/ChatScreen';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { V9Provider } from '../../app/v9/V9Provider';
@@ -232,4 +233,76 @@ describe('v9 聊天主页面', () => {
     expect(utils.getByTestId('chat:history-drawer')).toBeTruthy();
     expect(utils.getAllByTestId(/chat:history-item:/)).toHaveLength(5);
   });
+
+  it('首屏定位未完成时滚到顶部不自动加载更早消息', async () => {
+    const source = makeChatSource();
+    const utils = await render(
+      <V9Provider>
+        <ChatScreen chatSource={source} />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0));
+
+    await fireEvent.scroll(utils.getByTestId('chat:thread'), {
+      nativeEvent: {
+        contentOffset: { y: 0 },
+        contentSize: { height: 3000, width: 320 },
+        layoutMeasurement: { height: 600, width: 320 },
+      },
+    });
+
+    expect(source.loadOlder).not.toHaveBeenCalled();
+  });
+
+  it('首屏定位完成后滚到顶部会加载更早消息', async () => {
+    const source = makeChatSource();
+    const utils = await render(
+      <V9Provider>
+        <ChatScreen chatSource={source} />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    await waitFor(() => expect(utils.getAllByTestId(/chat:message:/).length).toBeGreaterThan(0));
+    // 内容高度稳定 120ms 后首屏标记释放。
+    await fireEvent(utils.getByTestId('chat:thread'), 'contentSizeChange', 320, 3000);
+    await act(async () => {
+      jest.advanceTimersByTime(130);
+    });
+
+    await fireEvent.scroll(utils.getByTestId('chat:thread'), {
+      nativeEvent: {
+        contentOffset: { y: 0 },
+        contentSize: { height: 3000, width: 320 },
+        layoutMeasurement: { height: 600, width: 320 },
+      },
+    });
+
+    await waitFor(() => expect(source.loadOlder).toHaveBeenCalled());
+  });
 });
+
+function makeChatSource(): V9ChatSource {
+  const messages = Array.from({ length: 20 }, (_, index) => ({
+    id: `m-history-${index + 1}`,
+    role: (index % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant',
+    text: `历史消息 ${index + 1}`,
+    time: '12:00',
+  }));
+
+  return {
+    loadHistory: jest.fn().mockResolvedValue(messages),
+    loadHistoryPage: jest.fn().mockResolvedValue({
+      messages,
+      hasMore: true,
+      nextCursor: 'cursor-old',
+    }),
+    loadOlder: jest.fn().mockResolvedValue({ messages: [], hasMore: false, nextCursor: null }),
+    uploadImage: jest.fn().mockResolvedValue('img-1'),
+    send: jest.fn(),
+    newSession: jest.fn().mockResolvedValue('s1'),
+    latestSessionId: jest.fn().mockResolvedValue('s1'),
+  };
+}

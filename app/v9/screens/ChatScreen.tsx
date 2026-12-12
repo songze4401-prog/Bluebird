@@ -140,6 +140,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   const activeAssistantId = useRef<string | null>(null);
   const sessionIdRef = useRef('default');
   const pendingInitialScrollRef = useRef(false);
+  // 首屏定位的稳定计时器：消息会分批测量，高度稳定后才摘掉 pending。
+  const initialScrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idCounter = useRef(0);
 
   function nextId(prefix: string) {
@@ -157,6 +159,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     timers.current.forEach(clearTimeout);
     if (streamTimer.current) clearInterval(streamTimer.current);
     videoTimers.current.forEach(clearTimeout);
+    if (initialScrollTimerRef.current) clearTimeout(initialScrollTimerRef.current);
   }, []);
 
   const selectedMessage = messages.find((message) => message.id === selectedMessageId) ?? null;
@@ -208,8 +211,13 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         setHasMoreHistory(page.hasMore);
         olderCursorRef.current = page.nextCursor;
         restoreScrollRef.current = null;
-        // 真机上 requestAnimationFrame 太早，列表还没测量完；等 onContentSizeChange 再滚。
-        if (page.messages.length > 0) pendingInitialScrollRef.current = true;
+        // 真机上 requestAnimationFrame 太早，列表还没测量完；等 onContentSizeChange
+        // 持续补滚，直到内容高度稳定才摘标记。
+        if (initialScrollTimerRef.current) {
+          clearTimeout(initialScrollTimerRef.current);
+          initialScrollTimerRef.current = null;
+        }
+        pendingInitialScrollRef.current = page.messages.length > 0;
       }
     }).catch(() => {
       // 静默回退 mock；翻页状态也要清掉，不要沿用上一个会话的游标。
@@ -222,7 +230,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
 
   // 取更早的一页并 prepend。用 ref 做并发守卫，避免滚到顶部时连续触发多次。
   const loadOlderMessages = useCallback(() => {
-    if (!chatSource?.loadOlder || !hasMoreHistory || loadingOlderRef.current) return;
+    // 首屏还没定位到底部时不自动翻页：否则更早一页会插到前面，
+    // 把"滚到最新一条"顶成"停在开头"。
+    if (!chatSource?.loadOlder || !hasMoreHistory || loadingOlderRef.current || pendingInitialScrollRef.current) return;
     const beforeId = olderCursorRef.current || messages[0]?.id;
     if (!beforeId) return;
 
@@ -953,7 +963,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           scrollOffsetRef.current = contentOffset.y;
           setShowScrollBottom(contentSize.height - contentOffset.y - layoutMeasurement.height > 80);
           // 滚到顶部附近自动取更早一页；按钮也可手动触发。
-          if (contentOffset.y <= 60 && hasMoreHistory && !loadingOlderRef.current) {
+          if (contentOffset.y <= 60 && hasMoreHistory && !loadingOlderRef.current && !pendingInitialScrollRef.current) {
             loadOlderMessages();
           }
         }}
@@ -961,6 +971,21 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         onLayout={(event) => { threadViewportHeightRef.current = event.nativeEvent.layout.height; }}
         onContentSizeChange={(_width, height) => {
           threadContentHeightRef.current = height;
+
+          // 首屏定位优先：消息会分批测量，每次高度变化都补滚到底，
+          // 高度稳定 120ms 后才摘标记；这期间不参与"补回更早消息"的还原，
+          // 避免 restore 分支把首屏定位整个跳过。
+          if (pendingInitialScrollRef.current && height > 0) {
+            scrollRef.current?.scrollToEnd({ animated: false });
+            if (initialScrollTimerRef.current) clearTimeout(initialScrollTimerRef.current);
+            initialScrollTimerRef.current = setTimeout(() => {
+              initialScrollTimerRef.current = null;
+              pendingInitialScrollRef.current = false;
+              scrollRef.current?.scrollToEnd({ animated: false });
+            }, 120);
+            return;
+          }
+
           // prepend 更早消息后把视口补回原来的内容：否则用户会被推到新消息处。
           const restore = restoreScrollRef.current;
           if (restore && height >= restore.oldHeight) {
@@ -972,11 +997,6 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
               });
               return;
             }
-          }
-          // 真实历史加载完毕后首次布局才滚，确保真机上 50 条消息已测量完成。
-          if (pendingInitialScrollRef.current && height > 0) {
-            pendingInitialScrollRef.current = false;
-            scrollRef.current?.scrollToEnd({ animated: false });
           }
         }}
       >
