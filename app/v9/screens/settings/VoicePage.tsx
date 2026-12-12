@@ -26,11 +26,6 @@ const MODES = [
   { id: 'smart', label: '智能混合' },
 ] as const;
 
-const REGIONS = [
-  { id: 'beijing', label: '北京' },
-  { id: 'singapore', label: '新加坡' },
-] as const;
-
 const DEFAULT_ENDPOINT = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation';
 
 const FALLBACK_VOICES = [{ id: 'Cherry', label: 'Cherry（女声）' }];
@@ -142,18 +137,6 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
       showToast('已保存');
     } catch (error) {
       showToast(errorText(error, '保存失败'));
-    }
-  }
-
-  async function clearKey() {
-    if (!voiceSource) return;
-    try {
-      const next = await voiceSource.saveConfig({ apiKey: '' });
-      setConfig(next);
-      setConnection('未测试');
-      showToast('已清除 API Key');
-    } catch {
-      showToast('清除失败');
     }
   }
 
@@ -284,20 +267,6 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
         <>
           <SettingsSheet visible={providerSheet} title="通用模型配置" onClose={() => setProviderSheet(false)}>
             <View style={styles.sheetBody}>
-              <Text style={[styles.status, { color: colors.mut }]}>
-                {config.apiKeySet
-                  ? `已保存 Key${config.savedAt ? ` · ${new Date(config.savedAt).toLocaleString('zh-CN')}` : ''}`
-                  : '未保存 Key'}
-                {'　'}连通性：{connection}
-              </Text>
-              <Text style={[styles.label, { color: colors.ink }]}>地域</Text>
-              <SettingsSegment
-                testID="settings:voice:region"
-                width="100%"
-                options={REGIONS}
-                value={config.region}
-                onChange={(value) => void apply({ region: value })}
-              />
               <Text style={[styles.label, { color: colors.ink }]}>TTS 接口地址</Text>
               <TextInput
                 testID="settings:voice:endpoint"
@@ -339,16 +308,6 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
                   <Text style={[styles.actionText, { color: colors.ink }]}>测试连接</Text>
                 </Pressable>
               </View>
-              {config.apiKeySet && (
-                <Pressable
-                  testID="settings:voice:clear-key"
-                  accessibilityRole="button"
-                  onPress={() => void clearKey()}
-                  style={[styles.clearKey, { borderColor: colors.line }]}
-                >
-                  <Text style={[styles.clearKeyText, { color: colors.ink }]}>清除已保存的 API Key</Text>
-                </Pressable>
-              )}
               <Pressable
                 testID="settings:voice:profile-add"
                 accessibilityRole="button"
@@ -617,7 +576,6 @@ const styles = StyleSheet.create({
   hint: { fontSize: 11, lineHeight: 17 },
   inputRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   input: { flex: 1, minHeight: 38, paddingHorizontal: 10, borderRadius: 10, borderWidth: 1, fontSize: 12 },
-  status: { fontSize: 11, lineHeight: 16 },
   actions: { flexDirection: 'row', gap: 8 },
   actionsRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 14, paddingBottom: 12 },
   action: { flex: 1, minHeight: 36, alignItems: 'center', justifyContent: 'center', borderRadius: 10, borderWidth: 1 },
