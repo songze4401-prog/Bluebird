@@ -21,10 +21,36 @@ import {
 } from './PersonalPages';
 import { SettingsCard, SettingsPage, SettingsRow, SettingsSegment, SettingsToggle } from '../../components/settings/SettingsPrimitives';
 import { V9_CONNECTIONS, type V9Connection, type V9ConnectionId, type V9SettingsSection } from '../../data/settings-mock';
+import {
+  DEVICE_KIND_BY_CONNECTION,
+  connectDevice,
+  loadDeviceConnections,
+  saveDeviceConnections,
+  type DeviceConnections,
+  type DeviceKind,
+} from '../../device-context';
 import { V9_ACCENTS } from '../../theme';
 import { useV9 } from '../../V9Provider';
 
 type Section = V9SettingsSection | 'main';
+
+function deviceKindOf(id: V9ConnectionId): DeviceKind | null {
+  return DEVICE_KIND_BY_CONNECTION[id as keyof typeof DEVICE_KIND_BY_CONNECTION] || null;
+}
+
+/** 把持久化的设备授权状态合并进连接列表（微信/GitHub 等由各自通道维护）。 */
+function applyDeviceState(list: V9Connection[], state: DeviceConnections): V9Connection[] {
+  return list.map(connection => {
+    const kind = deviceKindOf(connection.id);
+    const stored = kind ? state[kind] : undefined;
+    if (!kind || !stored) return connection;
+    return {
+      ...connection,
+      connected: stored.connected,
+      account: stored.connected ? stored.account || '已授权' : '未连接',
+    };
+  });
+}
 
 export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource, wechatSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource; wechatSource?: V9WechatSource }) {
   const {
@@ -90,6 +116,20 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     };
   }, [wechatSource]);
 
+  // 系统能力（日历/通讯录/位置/文件）的授权状态存在本机，进入设置页时恢复。
+  useEffect(() => {
+    let alive = true;
+    loadDeviceConnections().then((state) => {
+      if (!alive) return;
+      setConnections((previous) => applyDeviceState(previous, state));
+    }).catch(() => {
+      // 本地状态损坏时保持默认未连接，不影响其他设置。
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
   function openSection(next: Section) {
     setConnectionId(null);
     setSection(next);
@@ -112,7 +152,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     setSection('main');
   }
 
-  function toggleConnection(id: V9ConnectionId) {
+  async function toggleConnection(id: V9ConnectionId) {
     // 微信不能靠本地开关假装连接，统一进入真实连接页。
     if (id === 'wechat') {
       setConnectionId('wechat');
@@ -120,9 +160,42 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     }
     const current = connections.find((connection) => connection.id === id);
     if (!current) return;
-    const nextConnected = !current.connected;
-    setConnections((previous) => previous.map((connection) => connection.id === id ? { ...connection, connected: nextConnected } : connection));
-    showToast(`${current.name} ${nextConnected ? '已连接' : '已断开'}`);
+
+    const kind = deviceKindOf(id);
+    if (!kind) {
+      // GitHub / 邮箱等 OAuth 类连接尚未接入真实授权，保持原来的演示开关。
+      const nextConnected = !current.connected;
+      setConnections((previous) => previous.map((connection) => connection.id === id ? { ...connection, connected: nextConnected } : connection));
+      showToast(`${current.name} ${nextConnected ? '已连接' : '已断开'}`);
+      return;
+    }
+
+    if (current.connected) {
+      // 断开只停用本地记录，不撤销系统权限——系统授权只能由用户在系统设置里收回。
+      setConnections((previous) => previous.map((connection) => connection.id === id ? { ...connection, connected: false, account: '未连接' } : connection));
+      const stored = await loadDeviceConnections();
+      stored[kind] = { ...(stored[kind] || {}), connected: false, account: undefined };
+      await saveDeviceConnections(stored);
+      showToast(`${current.name} 已断开`);
+      return;
+    }
+
+    // 连接 = 真请求系统权限；拒绝或失败时保持未连接，不假装成功。
+    const result = await connectDevice(kind);
+    if (!result.ok) {
+      showToast(result.error || '授权失败');
+      return;
+    }
+    setConnections((previous) => previous.map((connection) => connection.id === id ? { ...connection, connected: true, account: result.account || '已授权' } : connection));
+    const stored = await loadDeviceConnections();
+    stored[kind] = {
+      connected: true,
+      account: result.account,
+      ...(result.files ? { files: result.files } : {}),
+      ...(result.directoryUri !== undefined ? { directoryUri: result.directoryUri } : {}),
+    };
+    await saveDeviceConnections(stored);
+    showToast(`${current.name} 已连接`);
   }
 
   if (connectionId === 'wechat') {

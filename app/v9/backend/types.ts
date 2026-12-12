@@ -242,7 +242,9 @@ export interface V9ChatSource {
     imageIds?: string[],
     clientMessageId?: string,
     videoContext?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    /** options.deviceContext：设备授权数据的当轮摘要，服务端只注入本次请求、不落盘。 */
+    options?: { deviceContext?: string }
   ): Promise<V9ChatReplyView>;
   /**
    * 流式发送：与 send 同参数，额外接收工具进度事件。

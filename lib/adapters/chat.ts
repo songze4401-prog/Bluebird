@@ -347,7 +347,8 @@ export function createChatSource(): V9ChatSource | undefined {
       imageIds?: string[],
       clientMessageId?: string,
       videoContext?: string,
-      signal?: AbortSignal
+      signal?: AbortSignal,
+      options?: { deviceContext?: string }
     ) {
       // DEFERRED(F2b-请求级模型, 2026-12-05)：这里刻意不传 providerId / modelId。
       // 服务端 /chat 已支持请求级模型（见 server/index.js 的 requestedProviderId /
@@ -366,6 +367,8 @@ export function createChatSource(): V9ChatSource | undefined {
           ...(clientMessageId ? { clientMessageId } : {}),
           // 视频画面分析摘要：服务端以独立 user 消息块注入本次请求，不落盘。
           ...(videoContext ? { videoContext } : {}),
+          // 设备上下文（日历/通讯录/位置/文件名）：同样只注入本次请求，不落盘。
+          ...(options?.deviceContext ? { deviceContext: options.deviceContext } : {}),
         }),
         // 与服务端 Agent 预算对齐（默认 90s、上限 120s）。
         timeoutMs: TIMEOUTS.chat,

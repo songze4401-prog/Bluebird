@@ -9,7 +9,11 @@
     "ios": {
       "supportsTablet": true,
       "infoPlist": {
-        "NSMicrophoneUsageDescription": "用于语音通话与语音输入"
+        "NSMicrophoneUsageDescription": "用于语音通话与语音输入",
+        "NSCalendarsUsageDescription": "读取日程，在聊天里回答你的安排与提醒",
+        "NSCalendarsFullAccessUsageDescription": "读取日程，在聊天里回答你的安排与提醒",
+        "NSContactsUsageDescription": "读取联系人，在聊天里帮你查找联系方式",
+        "NSLocationWhenInUseUsageDescription": "获取当前位置，回答与位置相关的问题"
       }
     },
     "android": {
@@ -22,7 +26,11 @@
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "resize",
       "permissions": [
-        "android.permission.RECORD_AUDIO"
+        "android.permission.RECORD_AUDIO",
+        "android.permission.READ_CALENDAR",
+        "android.permission.READ_CONTACTS",
+        "android.permission.ACCESS_FINE_LOCATION",
+        "android.permission.ACCESS_COARSE_LOCATION"
       ]
     },
     "web": {
