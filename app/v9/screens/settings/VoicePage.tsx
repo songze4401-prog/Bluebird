@@ -446,6 +446,62 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
               回复生成后由当前语音模型合成语音条；关闭后只显示文字。
             </Text>
           </View>
+          <Pressable
+            testID="settings:voice:advanced-toggle"
+            accessibilityRole="button"
+            accessibilityState={{ expanded: advancedOpen }}
+            onPress={() => setAdvancedOpen((previous) => !previous)}
+            style={[styles.advancedHead, { borderTopColor: colors.line }]}
+          >
+            <Text style={[styles.advancedLabel, { color: colors.ink }]}>高级</Text>
+            <View style={advancedOpen ? styles.chevronOpen : undefined}>
+              <V9Icon name="chevron" size={16} color={colors.mut} />
+            </View>
+          </Pressable>
+          {advancedOpen && (
+            <>
+              <View testID="settings:voice:advanced" style={styles.cardBody}>
+                <Text style={[styles.label, { color: colors.ink }]}>朗读模式</Text>
+                <SettingsSegment
+                  testID="settings:voice:mode"
+                  width="100%"
+                  options={MODES}
+                  value={config.mode}
+                  onChange={(value) => void apply({ mode: value })}
+                />
+                <Text style={[styles.hint, { color: colors.mut }]}>智能混合：不超过阈值的回复读语音，更长的保持文字。</Text>
+                {config.mode === 'smart' && (
+                  <View style={styles.inputRow}>
+                    <Text style={[styles.label, { color: colors.ink }]}>字数阈值</Text>
+                    <TextInput
+                      testID="settings:voice:threshold"
+                      accessibilityLabel="字数阈值"
+                      keyboardType="number-pad"
+                      value={threshold}
+                      onChangeText={setThreshold}
+                      onEndEditing={() => {
+                        const value = Number(threshold);
+                        if (Number.isInteger(value) && value >= 1 && value <= 600) void apply({ threshold: value });
+                        else setThreshold(String(config.threshold));
+                      }}
+                      style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.soft }]}
+                    />
+                  </View>
+                )}
+              </View>
+              <SettingsRow
+                label="隐藏文字气泡"
+                right={
+                  <SettingsToggle
+                    testID="settings:voice:hide-text"
+                    label="隐藏文字气泡"
+                    value={config.hideText}
+                    onChange={() => void apply({ hideText: !config.hideText })}
+                  />
+                }
+              />
+            </>
+          )}
         </SettingsCard>
       </View>
 
@@ -548,65 +604,6 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
           </Pressable>
         </SettingsCard>
       </View>
-
-      <View style={styles.field}>
-        <Pressable
-          testID="settings:voice:advanced-toggle"
-          accessibilityRole="button"
-          accessibilityState={{ expanded: advancedOpen }}
-          onPress={() => setAdvancedOpen((previous) => !previous)}
-          style={styles.advancedHead}
-        >
-          <Text style={[styles.sectionLabel, { color: colors.ink }]}>高级</Text>
-          <View style={advancedOpen ? styles.chevronOpen : undefined}>
-            <V9Icon name="chevron" size={16} color={colors.mut} />
-          </View>
-        </Pressable>
-        {advancedOpen && (
-          <SettingsCard testID="settings:voice:advanced">
-            <View style={styles.cardBody}>
-              <Text style={[styles.label, { color: colors.ink }]}>朗读模式</Text>
-              <SettingsSegment
-                testID="settings:voice:mode"
-                width="100%"
-                options={MODES}
-                value={config.mode}
-                onChange={(value) => void apply({ mode: value })}
-              />
-              <Text style={[styles.hint, { color: colors.mut }]}>智能混合：不超过阈值的回复读语音，更长的保持文字。</Text>
-              {config.mode === 'smart' && (
-                <View style={styles.inputRow}>
-                  <Text style={[styles.label, { color: colors.ink }]}>字数阈值</Text>
-                  <TextInput
-                    testID="settings:voice:threshold"
-                    accessibilityLabel="字数阈值"
-                    keyboardType="number-pad"
-                    value={threshold}
-                    onChangeText={setThreshold}
-                    onEndEditing={() => {
-                      const value = Number(threshold);
-                      if (Number.isInteger(value) && value >= 1 && value <= 600) void apply({ threshold: value });
-                      else setThreshold(String(config.threshold));
-                    }}
-                    style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.soft }]}
-                  />
-                </View>
-              )}
-            </View>
-            <SettingsRow
-              label="隐藏文字气泡"
-              right={
-                <SettingsToggle
-                  testID="settings:voice:hide-text"
-                  label="隐藏文字气泡"
-                  value={config.hideText}
-                  onChange={() => void apply({ hideText: !config.hideText })}
-                />
-              }
-            />
-          </SettingsCard>
-        )}
-      </View>
     </SettingsPage>
   );
 }
@@ -649,7 +646,15 @@ const styles = StyleSheet.create({
   playText: { fontSize: 13 },
   addRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, borderTopWidth: 1 },
   addText: { fontSize: 12, fontWeight: '700' },
-  advancedHead: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingBottom: 8 },
+  advancedHead: {
+    minHeight: 44,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    borderTopWidth: 1,
+  },
+  advancedLabel: { fontSize: 12, fontWeight: '700' },
   chevronOpen: { transform: [{ rotate: '90deg' }] },
   sheetBody: { gap: 10, paddingBottom: 10 },
 });
