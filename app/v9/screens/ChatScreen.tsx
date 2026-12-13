@@ -1,5 +1,5 @@
 import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, FlatList, Platform, Pressable, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
+import { Animated, FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type ImageSourcePropType } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { readAsStringAsync } from 'expo-file-system/legacy';
@@ -30,6 +30,7 @@ import { sendChatTurn } from '../data/chat-transport';
 import { collectDeviceContext, detectDeviceIntent, loadDeviceConnections } from '../device-context';
 import { V9_GLASS, V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
+import { isV9DesktopLayout } from '../desktop/detect';
 import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker, V9CallSource } from '../backend/types';
 import { CallScreen } from '../components/call/CallScreen';
 import { CallPendingBanner } from '../components/call/CallPendingBanner';
@@ -52,9 +53,15 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 // 假状态栏移除后从原 128 减去其 30px 高度，保持消息与导航的间距不变。
 const TEMPLATE_THREAD_TOP_PADDING = 98;
 
+// 桌面空态的快捷能力：点一下只填进输入框，不直接发送。
+const DESKTOP_SUGGESTIONS = ['总结最近的对话', '帮我整理一份待办', '解释一段代码', '写一份周报大纲'] as const;
+
 export function ChatScreen({ historySource, chatSource, voiceSource, callSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource }) {
-  const { colors, resolvedTheme, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
+  const { colors, resolvedTheme, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId, desktopAction, consumeDesktopAction } = useV9();
   const glass = V9_GLASS[resolvedTheme];
+  // 桌面布局：隐藏手机壳（顶部胶囊、历史抽屉、假键盘），内容列居中。
+  const desktop = isV9DesktopLayout();
+  const { height: windowHeight } = useWindowDimensions();
   const messages = chatMessages;
   // 已加载会话的即时守卫。用 ref 而不是闭包里的 state：
   // loadSession 被首屏 effect 依赖，若把它做成随 loadedSessionId 变化的回调，
@@ -262,6 +269,24 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     // scrollToBottom 不在本函数体内使用，不应作为依赖；两个 setter 来自
     // useState，引用稳定，放进依赖只为满足 exhaustive-deps 且不改变回调身份。
   }, [chatSource, revealThread, setLoadedSessionId, setMessages]);
+
+  // 桌面左栏指令：新建对话 / 打开指定会话。左栏在其他页面也能点，
+  // 所以指令放在 Provider 里，ChatScreen 挂载或收到新 nonce 时消费一次。
+  useEffect(() => {
+    if (!desktopAction) return;
+    const action = desktopAction;
+    consumeDesktopAction();
+    if (action.kind === 'new') {
+      newChat();
+      return;
+    }
+    if (action.kind === 'open' && action.sessionId) {
+      sessionIdRef.current = action.sessionId;
+      loadSession(action.sessionId);
+    }
+    // newChat / loadSession 每次渲染都是新引用，这里只按 nonce 触发。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [desktopAction?.nonce]);
 
   // 取更早的一页。反向列表把更早消息追加到数组尾部（视觉顶部），
   // 视口不会被顶走，因此不需要记录/还原滚动位置。
@@ -1281,24 +1306,32 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       ? (Platform.OS === 'web' ? 366 : keyboardHeight + 74)
       : 124;
 
+  // 桌面空态：没有消息时把输入条抬到画面中部，上方是问候语、下方是快捷能力。
+  const desktopLanding = desktop && messages.length === 0 && !typing;
+  const desktopComposerBottom = desktopLanding ? Math.max(150, Math.round(windowHeight * 0.28)) : 24;
+  const desktopHour = new Date().getHours();
+  const desktopGreeting = desktopHour < 6 ? '夜深了' : desktopHour < 12 ? '早上好' : desktopHour < 18 ? '下午好' : '晚上好';
+
   const mainTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [0, V9_SIZES.drawerWidth] });
 
   return (
     <View testID="chat:screen" style={styles.screen}>
       <Animated.View testID="chat:main" style={[styles.main, { transform: [{ translateX: mainTranslateX }] }]}>
-        <ChatIdentity
-          onHistory={openHistory}
-          onNewChat={newChat}
-          onCall={() => {
-            setCallSessionId(sessionIdRef.current);
-            setOverlay('call');
-          }}
-          onProfile={() => {
-            // 冻结模板：点头像进设置 > 编辑页，返回时回聊天。
-            setProfileFromChat(true);
-            setView('settings');
-          }}
-        />
+        {!desktop && (
+          <ChatIdentity
+            onHistory={openHistory}
+            onNewChat={newChat}
+            onCall={() => {
+              setCallSessionId(sessionIdRef.current);
+              setOverlay('call');
+            }}
+            onProfile={() => {
+              // 冻结模板：点头像进设置 > 编辑页，返回时回聊天。
+              setProfileFromChat(true);
+              setView('settings');
+            }}
+          />
+        )}
       {callPending !== null && callPending > 0 && (
         <CallPendingBanner
           count={callPending}
@@ -1315,8 +1348,12 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         <FlatList
           ref={scrollRef}
           testID="chat:thread"
-          style={[styles.threadList, !threadRevealed && styles.threadHidden]}
-          contentContainerStyle={[styles.threadContent, { paddingTop: threadPaddingBottom }]}
+          style={[styles.threadList, desktop && styles.threadListDesktop, !threadRevealed && styles.threadHidden]}
+          contentContainerStyle={[
+            styles.threadContent,
+            desktop && styles.threadContentDesktop,
+            { paddingTop: desktop ? 112 : threadPaddingBottom },
+          ]}
           // 反向列表：数据第 0 项贴在输入框上方（最新一条），
           // 首屏/重新挂载天然停在最新处，不需要补滚。
           inverted
@@ -1362,6 +1399,28 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           </Pressable>
         </View>
       )}
+      {desktopLanding && (
+        <View pointerEvents="none" style={[styles.desktopHero, { bottom: desktopComposerBottom + 92 }]}>
+          <Text style={[styles.desktopHeroTitle, { color: colors.ink }]}>{desktopGreeting}，接下来交给我吧</Text>
+          <Text style={[styles.desktopHeroSub, { color: colors.sec }]}>描述要做的事，或从下面挑一个开始</Text>
+        </View>
+      )}
+      {desktopLanding && (
+        <View style={[styles.desktopChips, { bottom: desktopComposerBottom - 58 }]}>
+          {DESKTOP_SUGGESTIONS.map((item) => (
+            <Pressable
+              key={item}
+              testID={`desktop:suggestion:${item}`}
+              accessibilityRole="button"
+              accessibilityLabel={item}
+              onPress={() => setInput(item)}
+              style={[styles.desktopChip, { borderColor: glass.hairline, backgroundColor: glass.wash }]}
+            >
+              <Text style={[styles.desktopChipText, { color: colors.sec }]}>{item}</Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
       <ChatComposer
           value={input}
           onChangeText={setInput}
@@ -1370,6 +1429,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           attachments={attachments}
           onSend={sendMessage}
           onStop={stopGeneration}
+          desktop={desktop}
+          desktopBottom={desktopComposerBottom}
           onAttach={() => {
             setOverlay('attach');
             requestAnimationFrame(() => scrollToLatest(false));
@@ -1387,7 +1448,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           }}
         />
       </Animated.View>
-      {keyboardOpen && overlay === null && Platform.OS === 'web' && (
+      {keyboardOpen && overlay === null && Platform.OS === 'web' && !desktop && (
         <ChatMockKeyboard onDismiss={() => setKeyboardOpen(false)} />
       )}
       {overlay === 'attach' && (
@@ -1402,7 +1463,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onStickerSelect={selectSticker}
         />
       )}
-      {historyDrawerOpen && (
+      {!desktop && historyDrawerOpen && (
         <ChatHistoryDrawer
           historySource={historySource}
           onClose={closeHistory}
@@ -1504,12 +1565,59 @@ const styles = StyleSheet.create({
   threadList: {
     flex: 1,
   },
+  threadListDesktop: {
+    width: '100%',
+    maxWidth: 820,
+    alignSelf: 'center',
+  },
   threadContent: {
     // 反向列表里 paddingTop 落在视觉底部：给输入框/面板留出避让空间；
     // paddingBottom 则落在视觉顶部，避开顶部导航胶囊。
     paddingTop: 124,
     paddingBottom: TEMPLATE_THREAD_TOP_PADDING,
     paddingHorizontal: 18,
+  },
+  threadContentDesktop: {
+    // 桌面没有顶部胶囊，视觉顶部只留常规间距，内容列限宽居中。
+    paddingBottom: 28,
+    paddingHorizontal: 24,
+  },
+  desktopHero: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    alignItems: 'center',
+    paddingHorizontal: 24,
+  },
+  desktopHeroTitle: {
+    fontSize: 26,
+    fontWeight: '700',
+    letterSpacing: 0.2,
+    textAlign: 'center',
+  },
+  desktopHeroSub: {
+    marginTop: 10,
+    fontSize: 13,
+    textAlign: 'center',
+  },
+  desktopChips: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    flexDirection: 'row',
+    justifyContent: 'center',
+    gap: 10,
+    paddingHorizontal: 24,
+  },
+  desktopChip: {
+    height: 34,
+    justifyContent: 'center',
+    paddingHorizontal: 14,
+    borderWidth: 1,
+    borderRadius: 17,
+  },
+  desktopChipText: {
+    fontSize: 12.5,
   },
   threadHidden: { opacity: 0 },
   threadPlaceholder: { ...FILL, alignItems: 'center', justifyContent: 'center' },

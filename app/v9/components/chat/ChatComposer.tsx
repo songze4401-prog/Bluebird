@@ -18,6 +18,8 @@ export function ChatComposer({
   onAttach,
   onRemoveAttachment,
   onImagePress,
+  desktop = false,
+  desktopBottom = 24,
 }: {
   value: string;
   onChangeText: (value: string) => void;
@@ -29,6 +31,10 @@ export function ChatComposer({
   onAttach: () => void;
   onRemoveAttachment: (index: number) => void;
   onImagePress: (index: number) => void;
+  /** 桌面布局：输入条不再跟随假键盘，也不触发 web 假键盘。 */
+  desktop?: boolean;
+  /** 桌面布局下的底部偏移（空态时抬到画面中部）。 */
+  desktopBottom?: number;
 }) {
   const { colors, resolvedTheme, keyboardOpen, keyboardHeight, setKeyboardOpen } = useV9();
   const [inputHeight, setInputHeight] = useState(36);
@@ -53,16 +59,19 @@ export function ChatComposer({
   }, []);
 
   // 真机用系统键盘实际高度；web 保持冻结模板的假键盘偏移。
-  const bottom = attachOpen
-    ? V9_SIZES.attachmentSheet + 8
-    : keyboardOpen
-      ? (Platform.OS === 'web' ? 300 : keyboardHeight + 8)
-      : 70;
+  // 桌面布局不吃键盘高度：输入条始终贴在画布底部（空态时由页面抬高）。
+  const bottom = desktop
+    ? (attachOpen ? V9_SIZES.attachmentSheet + 8 : desktopBottom)
+    : attachOpen
+      ? V9_SIZES.attachmentSheet + 8
+      : keyboardOpen
+        ? (Platform.OS === 'web' ? 300 : keyboardHeight + 8)
+        : 70;
 
   return (
-    <View testID="chat:composer" style={[styles.dock, { bottom }]}>
+    <View testID="chat:composer" style={[styles.dock, desktop && styles.dockDesktop, { bottom }]}>
       {attachments.length > 0 && (
-        <View testID="chat:pending-attachments" style={styles.pending}>
+        <View testID="chat:pending-attachments" style={[styles.pending, desktop && styles.pendingDesktop]}>
           {attachments.map((attachment, index) => (
             <View
               key={attachment.id}
@@ -115,7 +124,7 @@ export function ChatComposer({
         testID="chat:composer-pill"
         mode={resolvedTheme}
         radius={multiline ? 20 : V9_RADII.pill}
-        style={[styles.composer, { height: effectiveHeight + 13 }]}
+        style={[styles.composer, desktop && styles.composerDesktop, { height: effectiveHeight + 13 }]}
       >
         <Pressable
           testID="chat:attach-button"
@@ -138,8 +147,8 @@ export function ChatComposer({
             onChangeText(nextValue);
           }}
           onSubmitEditing={onSend}
-          onFocus={() => { if (Platform.OS === 'web') setKeyboardOpen(true); }}
-          onBlur={() => { if (Platform.OS === 'web') setKeyboardOpen(false); }}
+          onFocus={() => { if (Platform.OS === 'web' && !desktop) setKeyboardOpen(true); }}
+          onBlur={() => { if (Platform.OS === 'web' && !desktop) setKeyboardOpen(false); }}
           onContentSizeChange={(event) => {
             if (!value) return;
             const nextHeight = event.nativeEvent.contentSize.height + 16;
@@ -186,11 +195,20 @@ const styles = StyleSheet.create({
     zIndex: 7,
     paddingHorizontal: 18,
   },
+  dockDesktop: {
+    paddingHorizontal: 24,
+    alignItems: 'center',
+  },
   pending: {
     flexDirection: 'row',
     gap: 8,
     paddingHorizontal: 2,
     paddingBottom: 8,
+  },
+  pendingDesktop: {
+    width: '100%',
+    maxWidth: 760,
+    alignSelf: 'center',
   },
   pendingItem: {
     position: 'relative',
@@ -261,6 +279,9 @@ const styles = StyleSheet.create({
     shadowRadius: 34,
     shadowOffset: { width: 0, height: 14 },
     elevation: 12,
+  },
+  composerDesktop: {
+    maxWidth: 760,
   },
   input: {
     flex: 1,

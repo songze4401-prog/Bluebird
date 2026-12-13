@@ -27,6 +27,16 @@ import {
   type V9WallpaperId,
 } from './theme';
 
+/**
+ * 桌面左栏发出的聊天指令：新建对话 / 打开指定会话。
+ * ChatScreen 只在桌面布局下消费；nonce 用来区分两次相同内容的请求。
+ */
+export interface V9DesktopAction {
+  kind: 'new' | 'open';
+  sessionId?: string;
+  nonce: number;
+}
+
 export interface V9UiSnapshot {
   view: V9MainPageId;
   themePreference: V9ThemePreference;
@@ -46,6 +56,7 @@ export interface V9UiSnapshot {
   historyDrawerOpen: boolean;
   profileFromChat: boolean;
   toast: string | null;
+  desktopAction: V9DesktopAction | null;
 }
 
 export interface V9UiStore extends V9UiSnapshot {
@@ -74,6 +85,9 @@ export interface V9UiStore extends V9UiSnapshot {
   /** 已加载过的会话 ID，避免页面切换回聊天时重复拉取空历史。 */
   loadedSessionId: string | null;
   setLoadedSessionId: Dispatch<SetStateAction<string | null>>;
+  /** 桌面左栏 → 聊天页的单向指令（新建/打开会话）。 */
+  requestDesktopAction: (action: { kind: 'new' | 'open'; sessionId?: string }) => void;
+  consumeDesktopAction: () => void;
 }
 
 const INITIAL_STATE: V9UiSnapshot = {
@@ -93,6 +107,7 @@ const INITIAL_STATE: V9UiSnapshot = {
   historyDrawerOpen: false,
   profileFromChat: false,
   toast: null,
+  desktopAction: null,
 };
 
 const V9UiContext = createContext<V9UiStore | null>(null);
@@ -251,6 +266,20 @@ export function V9Provider({
     });
   }, [historyDrawerProgress]);
 
+  // 桌面左栏的指令队列：只保留最后一条，nonce 自增保证重复点同一会话也会触发。
+  const desktopActionNonce = useRef(0);
+  const requestDesktopAction = useCallback((action: { kind: 'new' | 'open'; sessionId?: string }) => {
+    desktopActionNonce.current += 1;
+    setState((previous) => ({
+      ...previous,
+      desktopAction: { ...action, nonce: desktopActionNonce.current },
+    }));
+  }, []);
+
+  const consumeDesktopAction = useCallback(() => {
+    setState((previous) => (previous.desktopAction ? { ...previous, desktopAction: null } : previous));
+  }, []);
+
   const store = useMemo<V9UiStore>(() => {
     const resolvedTheme: V9ThemeMode =
       state.themePreference === 'system'
@@ -284,6 +313,8 @@ export function V9Provider({
       setChatMessages,
       loadedSessionId,
       setLoadedSessionId,
+      requestDesktopAction,
+      consumeDesktopAction,
     };
   }, [
     chatMessages,
@@ -305,6 +336,8 @@ export function V9Provider({
     setWallpaper,
     showToast,
     state,
+    requestDesktopAction,
+    consumeDesktopAction,
   ]);
 
   return <V9UiContext.Provider value={store}>{children}</V9UiContext.Provider>;

@@ -67,6 +67,8 @@ function Root() {
         // 有真实聊天数据源时从空列表起步：首帧不要闪模板演示对话，
         // 历史加载完成后直接落到真实会话。
         initialMessages: sources.chatSource ? [] : undefined,
+        // 桌面左栏常驻最近会话，复用聊天页同一个数据源。
+        historySource: sources.historySource,
       })
     )
   );
