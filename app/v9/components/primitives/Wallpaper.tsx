@@ -37,8 +37,8 @@ const LIGHT_LAYERS: RadialLayer[] = [
 // 默认壁纸：晴天窗边。三团极淡柔光压在灰蓝渐变上，
 // 玻璃浮层背后要有明暗变化，否则磨砂看不出厚度。
 const SKY_LIGHT_LAYERS: RadialLayer[] = [
-  { id: 'sky-1', cx: '6%', cy: '-8%', color: '#a0c6ea', opacity: 0.3, end: '58%' },
-  { id: 'sky-2', cx: '102%', cy: '104%', color: '#f0e2c8', opacity: 0.26, end: '62%' },
+  { id: 'sky-1', cx: '6%', cy: '-8%', color: '#aecdeb', opacity: 0.42, end: '58%' },
+  { id: 'sky-2', cx: '102%', cy: '104%', color: '#f6ecd6', opacity: 0.5, end: '62%' },
   { id: 'sky-3', cx: '84%', cy: '30%', color: '#a8d6cc', opacity: 0.18, end: '64%' },
 ];
 
@@ -106,9 +106,9 @@ export function V9Wallpaper({
         <Svg width="100%" height="100%">
           <Defs>
             <LinearGradient id="sky-base" x1="0%" y1="0%" x2="0%" y2="100%">
-              <Stop offset="0%" stopColor={dark ? '#0d1218' : '#f0f4f9'} />
-              <Stop offset="58%" stopColor={dark ? '#0a0e14' : '#e6ecf3'} />
-              <Stop offset="100%" stopColor={dark ? '#090c11' : '#e0e7ef'} />
+              <Stop offset="0%" stopColor={dark ? '#0d1218' : '#edf2f7'} />
+              <Stop offset="58%" stopColor={dark ? '#0a0e14' : '#e4eaf1'} />
+              <Stop offset="100%" stopColor={dark ? '#090c11' : '#dce3eb'} />
             </LinearGradient>
             {layers.map((layer) => (
               <RadialGradient
