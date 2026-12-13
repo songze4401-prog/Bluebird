@@ -1,8 +1,9 @@
-import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { Animated, FlatList, Platform, Pressable, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { readAsStringAsync } from 'expo-file-system/legacy';
+import { BlurTargetView } from 'expo-blur';
 
 import { V9Icon } from '../assets/icons';
 
@@ -16,6 +17,7 @@ import { ChatMessageActionsSheet } from '../components/chat/ChatMessageActionsSh
 import { ChatMessageBubble } from '../components/chat/ChatMessageBubble';
 import { ChatMockKeyboard } from '../components/chat/ChatMockKeyboard';
 import { ChatRecallConfirmSheet } from '../components/chat/ChatRecallConfirmSheet';
+import { V9BlurTargetProvider } from '../components/primitives/GlassSurface';
 import {
   V9_DEMO_ATTACHMENT,
   makeClientMessageId,
@@ -1281,23 +1283,28 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       : 124;
 
   const mainTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [0, V9_SIZES.drawerWidth] });
+  // Android 上头部胶囊和输入条要拿到消息列表的位图才能虚化，
+  // 所以列表单独包一层 BlurTargetView，两个浮层作为它的兄弟节点引用。
+  const threadBlurTargetRef = useRef<ComponentRef<typeof View>>(null);
 
   return (
     <View testID="chat:screen" style={styles.screen}>
       <Animated.View testID="chat:main" style={[styles.main, { transform: [{ translateX: mainTranslateX }] }]}>
-      <ChatIdentity
-        onHistory={openHistory}
-        onNewChat={newChat}
-        onCall={() => {
-          setCallSessionId(sessionIdRef.current);
-          setOverlay('call');
-        }}
-        onProfile={() => {
-          // 冻结模板：点头像进设置 > 编辑页，返回时回聊天。
-          setProfileFromChat(true);
-          setView('settings');
-        }}
-      />
+      <V9BlurTargetProvider targetRef={threadBlurTargetRef}>
+        <ChatIdentity
+          onHistory={openHistory}
+          onNewChat={newChat}
+          onCall={() => {
+            setCallSessionId(sessionIdRef.current);
+            setOverlay('call');
+          }}
+          onProfile={() => {
+            // 冻结模板：点头像进设置 > 编辑页，返回时回聊天。
+            setProfileFromChat(true);
+            setView('settings');
+          }}
+        />
+      </V9BlurTargetProvider>
       {callPending !== null && callPending > 0 && (
         <CallPendingBanner
           count={callPending}
@@ -1308,37 +1315,39 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onDismiss={() => setCallPending(null)}
         />
       )}
-      <FlatList
-        ref={scrollRef}
-        testID="chat:thread"
-        style={[styles.thread, !threadRevealed && styles.threadHidden]}
-        contentContainerStyle={[styles.threadContent, { paddingTop: threadPaddingBottom }]}
-        // 反向列表：数据第 0 项贴在输入框上方（最新一条），
-        // 首屏/重新挂载天然停在最新处，不需要补滚。
-        inverted
-        data={threadRows}
-        keyExtractor={(row) => row.key}
-        extraData={threadExtraData}
-        // 聊天一屏通常十几条；首次多渲染几屏，避免虚拟化把内容切成空白。
-        initialNumToRender={20}
-        maxToRenderPerBatch={20}
-        // 反向列表在 Android 上的裁剪计算容易把可见消息裁没，聊天量级不大，
-        // 直接关掉裁剪换取稳定显示。
-        removeClippedSubviews={false}
-        showsVerticalScrollIndicator={false}
-        scrollEventThrottle={16}
-        onScroll={(event) => {
-          // 反向列表：偏移 0 是最新一条，数值越大离底部越远。
-          setShowScrollBottom(event.nativeEvent.contentOffset.y > 80);
-        }}
-        onEndReached={() => {
-          // 反向列表的"末尾"就是视觉顶部：滚到那里自动取更早一页。
-          if (!threadRevealed) return;
-          if (hasMoreHistory) loadOlderMessages();
-        }}
-        onEndReachedThreshold={0.2}
-        renderItem={renderThreadRow}
-      />
+      <BlurTargetView ref={threadBlurTargetRef} style={styles.threadTarget}>
+        <FlatList
+          ref={scrollRef}
+          testID="chat:thread"
+          style={[styles.threadList, !threadRevealed && styles.threadHidden]}
+          contentContainerStyle={[styles.threadContent, { paddingTop: threadPaddingBottom }]}
+          // 反向列表：数据第 0 项贴在输入框上方（最新一条），
+          // 首屏/重新挂载天然停在最新处，不需要补滚。
+          inverted
+          data={threadRows}
+          keyExtractor={(row) => row.key}
+          extraData={threadExtraData}
+          // 聊天一屏通常十几条；首次多渲染几屏，避免虚拟化把内容切成空白。
+          initialNumToRender={20}
+          maxToRenderPerBatch={20}
+          // 反向列表在 Android 上的裁剪计算容易把可见消息裁没，聊天量级不大，
+          // 直接关掉裁剪换取稳定显示。
+          removeClippedSubviews={false}
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={(event) => {
+            // 反向列表：偏移 0 是最新一条，数值越大离底部越远。
+            setShowScrollBottom(event.nativeEvent.contentOffset.y > 80);
+          }}
+          onEndReached={() => {
+            // 反向列表的"末尾"就是视觉顶部：滚到那里自动取更早一页。
+            if (!threadRevealed) return;
+            if (hasMoreHistory) loadOlderMessages();
+          }}
+          onEndReachedThreshold={0.2}
+          renderItem={renderThreadRow}
+        />
+      </BlurTargetView>
       {!threadRevealed && (
         <View testID="chat:thread-placeholder" pointerEvents="none" style={styles.threadPlaceholder}>
           <Text style={[styles.threadPlaceholderText, { color: colors.mut }]}>正在加载对话…</Text>
@@ -1357,30 +1366,32 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           </Pressable>
         </View>
       )}
-      <ChatComposer
-        value={input}
-        onChangeText={setInput}
-        sending={sending}
-        attachOpen={overlay === 'attach'}
-        attachments={attachments}
-        onSend={sendMessage}
-        onStop={stopGeneration}
-        onAttach={() => {
-          setOverlay('attach');
-          requestAnimationFrame(() => scrollToLatest(false));
-        }}
-        onRemoveAttachment={(index) =>
-          setAttachments((previous) => {
-            const target = previous[index];
-            if (target?.type === 'file') stopDocPoll(target.id);
-            return previous.filter((_, itemIndex) => itemIndex !== index);
-          })
-        }
-        onImagePress={(index) => {
-          const attachment = attachments[index];
-          if (attachment?.source) openImagePreview(attachment.source, attachment.name);
-        }}
-      />
+      <V9BlurTargetProvider targetRef={threadBlurTargetRef}>
+        <ChatComposer
+          value={input}
+          onChangeText={setInput}
+          sending={sending}
+          attachOpen={overlay === 'attach'}
+          attachments={attachments}
+          onSend={sendMessage}
+          onStop={stopGeneration}
+          onAttach={() => {
+            setOverlay('attach');
+            requestAnimationFrame(() => scrollToLatest(false));
+          }}
+          onRemoveAttachment={(index) =>
+            setAttachments((previous) => {
+              const target = previous[index];
+              if (target?.type === 'file') stopDocPoll(target.id);
+              return previous.filter((_, itemIndex) => itemIndex !== index);
+            })
+          }
+          onImagePress={(index) => {
+            const attachment = attachments[index];
+            if (attachment?.source) openImagePreview(attachment.source, attachment.name);
+          }}
+        />
+      </V9BlurTargetProvider>
       </Animated.View>
       {keyboardOpen && overlay === null && Platform.OS === 'web' && (
         <ChatMockKeyboard onDismiss={() => setKeyboardOpen(false)} />
@@ -1491,8 +1502,11 @@ const styles = StyleSheet.create({
     flex: 1,
     overflow: 'hidden',
   },
-  thread: {
+  threadTarget: {
     ...FILL,
+  },
+  threadList: {
+    flex: 1,
   },
   threadContent: {
     // 反向列表里 paddingTop 落在视觉底部：给输入框/面板留出避让空间；

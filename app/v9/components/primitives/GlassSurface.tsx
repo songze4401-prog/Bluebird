@@ -1,13 +1,32 @@
-import React, { type ReactNode } from 'react';
+import React, { createContext, useContext, type ComponentRef, type ReactNode, type RefObject } from 'react';
 import { Platform, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native';
 import { BlurView } from 'expo-blur';
 
 import { V9_GLASS, type V9ThemeMode } from '../../theme';
 
+export type V9BlurTargetRef = RefObject<ComponentRef<typeof View> | null>;
+
+const V9BlurTargetContext = createContext<V9BlurTargetRef | null>(null);
+
+/**
+ * Android 的 expo-blur 必须拿到一个 BlurTargetView 才能取到背景位图，
+ * 否则只渲染 tint 半透明层。Shell 用这个 Provider 把 target ref 往下传，
+ * 头部胶囊、输入条和底部导航再各自取用。
+ */
+export function V9BlurTargetProvider({
+  targetRef,
+  children,
+}: {
+  targetRef: V9BlurTargetRef;
+  children: ReactNode;
+}) {
+  return <V9BlurTargetContext.Provider value={targetRef}>{children}</V9BlurTargetContext.Provider>;
+}
+
 /**
  * 一层跨端玻璃：web 用 backdrop-filter 拿到模糊 + 饱和度，
- * iOS 用 expo-blur 的 UIBlurEffect。Android 在没接 BlurTargetView 时
- * expo-blur 只渲染 tint 半透明层，材质语义一致，只是没有背景虚化。
+ * iOS 用 expo-blur 的 UIBlurEffect，Android 走 BlurTargetView 指向的背景虚化
+ * （SDK 31 以下由 expo-blur 自动退回 tint 半透明层）。
  *
  * 只给头部胶囊、输入条、底部导航这三块浮层用，卡片不要叠玻璃。
  */
@@ -25,6 +44,7 @@ export function V9GlassSurface({
   testID?: string;
 }) {
   const glass = V9_GLASS[mode];
+  const blurTarget = useContext(V9BlurTargetContext);
 
   return (
     <View testID={testID} style={[style, { borderRadius: radius }]}>
@@ -48,6 +68,9 @@ export function V9GlassSurface({
             intensity={glass.intensity}
             tint={mode === 'dark' ? 'dark' : 'light'}
             style={StyleSheet.absoluteFill}
+            {...(Platform.OS === 'android'
+              ? { blurTarget: blurTarget ?? undefined, blurMethod: 'dimezisBlurViewSdk31Plus' as const }
+              : null)}
           />
         )}
       </View>
