@@ -52,6 +52,22 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 // 假状态栏移除后从原 128 减去其 30px 高度，保持消息与导航的间距不变。
 const TEMPLATE_THREAD_TOP_PADDING = 98;
 
+async function attachmentBase64(asset: { uri: string; file?: File }) {
+  if (Platform.OS !== 'web') return readAsStringAsync(asset.uri, { encoding: 'base64' });
+  const file = asset.file;
+  if (!file) throw new Error('无法读取浏览器文件');
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = reader.onabort = () => reject(new Error('文件读取失败'));
+    reader.onload = () => {
+      const data = String(reader.result).split(',')[1];
+      if (data) resolve(data);
+      else reject(new Error('文件内容为空'));
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
 export function ChatScreen({ historySource, chatSource, voiceSource, callSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource }) {
   const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
   // 每次切换都分配新代次，A → B → A 也不能接受第一个 A 的回调。
@@ -459,7 +475,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     setMessages((previous) =>
       previous.map((message) =>
         message.id === messageId
-          ? { ...message, failed: false, clientMessageId, attachmentIds: imageIds, fileIds, videoContext }
+          ? { ...message, failed: false, clientMessageId, attachmentIds: imageIds, fileIds, videoContext, stickerId }
           : message
       )
     );
@@ -516,6 +532,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       imageIds: message.attachmentIds ?? [],
       clientMessageId: message.clientMessageId,
       videoContext: message.videoContext,
+      stickerId: message.stickerId,
       fileIds: message.fileIds ?? [],
     });
   }
@@ -635,7 +652,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         );
         // 没有视频时维持原路径：文字（或文件附件）立即交给模型。
         if (videoJobs.length === 0) {
-          if (text || fileIds.length) {
+          if (text || imageIds.length || fileIds.length) {
             performSend({ messageId: userId, text, imageIds, clientMessageId, fileIds });
           }
           return;
@@ -658,7 +675,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           if (generation.current !== epoch) return;
           const videoContext = summaries.length ? summaries.join('\n\n') : undefined;
           // 纯视频分析失败（无文字、无摘要、无文件）没有可发的内容，失败气泡已示。
-          if (!text && !videoContext && !fileIds.length) return;
+          if (!text && !videoContext && !imageIds.length && !fileIds.length) return;
           performSend({
             messageId: userId,
             text,
@@ -740,9 +757,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     }
     if (value === '相册' || value === '拍照') {
       // 真机接真实图片/视频选择 + 上传；无 chatSource 时（验收/预览）保持 mock 行为。
-      if (chatSource && Platform.OS !== 'web') {
+      if (chatSource) {
         try {
-          const permission = value === '拍照'
+          const permission = Platform.OS === 'web' ? { granted: true } : value === '拍照'
             ? await ImagePicker.requestCameraPermissionsAsync()
             : await ImagePicker.requestMediaLibraryPermissionsAsync();
           if (epoch !== generation.current) return;
@@ -766,7 +783,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
             setOverlay(null);
             return;
           }
-          const base64 = await readAsStringAsync(asset.uri, { encoding: 'base64' });
+          const base64 = await attachmentBase64(asset);
           const mime = asset.mimeType || 'image/jpeg';
           const dataUrl = `data:${mime};base64,${base64}`;
           const name = asset.fileName || asset.uri.split('/').pop() || '图片.jpg';
@@ -784,10 +801,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         return;
       }
       setAttachments((previous) => [...previous, { ...V9_DEMO_ATTACHMENT, id: nextId('image') }]);
-    } else if (chatSource?.uploadFile && Platform.OS !== 'web') {
+    } else if (chatSource?.uploadFile) {
       // 真机走系统文件选择器：选中即上传，拿到服务端 id 后再入待发列表。
-      // 无 chatSource / 老数据源没有 uploadFile 时保持下面的 mock chip 行为。
       await pickFiles();
+    } else if (chatSource) {
+      showToast('当前服务不支持文件上传');
     } else {
       setAttachments((previous) => [
         ...previous,
@@ -827,7 +845,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           continue;
         }
         try {
-          const base64 = await readAsStringAsync(asset.uri, { encoding: 'base64' });
+          const base64 = await attachmentBase64(asset);
           // 部分平台的 mimeType 带 charset 参数，dataURL 里只保留 type/subtype。
           const mime = (asset.mimeType || 'application/octet-stream').split(';')[0].trim()
             || 'application/octet-stream';
@@ -971,14 +989,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
 
   /** 视频附件：与图片完全分开——走 /video/jobs 裸流上传，禁止 base64 读进内存。 */
   async function addVideoAttachment(asset: { uri: string; mimeType?: string | null; fileName?: string | null; duration?: number | null; fileSize?: number | null }) {
-    if (!chatSource?.uploadVideo) {
-      // mock 数据源：保持演示行为，只加一个视频 chip。
-      const name = asset.fileName || asset.uri.split('/').pop() || '视频.mp4';
-      setAttachments((previous) => [
-        ...previous,
-        { id: nextId('video'), type: 'video', name, durationMs: asset.duration ?? undefined },
-      ]);
-      showToast('已添加');
+    if (Platform.OS === 'web' || !chatSource?.uploadVideo || !chatSource.getVideoJob) {
+      showToast('当前环境不支持视频分析，请使用支持视频的客户端');
       return;
     }
     // 前端预检与服务端同样的硬上限，避免几分钟后才收到 413。
@@ -1066,7 +1078,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       chatSource.getVideoJob!(jobId).then((job) => {
         if (generation.current !== epoch) return;
         if (job.status === 'done') {
-          chatSource.getVideoTimeline!(jobId).then(({ timeline, partial }) => {
+          if (!chatSource.getVideoTimeline) {
+            stop('当前服务不支持读取视频时间线。');
+            return;
+          }
+          chatSource.getVideoTimeline(jobId).then(({ timeline, partial }) => {
             clearTimers();
             clearPlaceholder();
             onFinished({ ok: true, summary: formatVideoSummary(name, timeline, partial) });
@@ -1464,7 +1480,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         <ChatAttachmentSheet
           onClose={() => { setOverlay(null); setShowStickers(false); }}
           onAttach={addAttachment}
-          onRecent={(label) => showToast(`已选择 ${label}`)}
+          onRecent={chatSource ? undefined : (label) => showToast(`已选择 ${label}`)}
           stickers={stickers}
           showStickers={showStickers}
           onSticker={openStickers}

@@ -45,6 +45,7 @@ export interface V9ChatMessage {
   voice?: { path: string; muted?: boolean };
   /** 发送时生成的幂等键；重试复用同一个键，避免服务端重复生成回复。 */
   clientMessageId?: string;
+  stickerId?: string;
   /** 已上传的图片 id；重试时随同一个幂等键原样重发。 */
   attachmentIds?: string[];
   /** 随消息发送的视频；只有本地文件名与时长，画面分析结果由视频模块另行回复。 */

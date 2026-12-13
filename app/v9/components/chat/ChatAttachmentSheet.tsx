@@ -50,7 +50,7 @@ export function ChatAttachmentSheet({
 }: {
   onClose: () => void;
   onAttach: (value: '拍照' | '相册' | '文件') => void;
-  onRecent: (label: string) => void;
+  onRecent?: (label: string) => void;
   stickers?: V9Sticker[];
   showStickers?: boolean;
   onSticker?: () => void;
@@ -134,7 +134,7 @@ export function ChatAttachmentSheet({
                   <V9Icon name="sticker" size={28} strokeWidth={1.7} color={colors.ink} />
                   <Text style={[styles.stickerLabel, { color: colors.ink }]}>表情</Text>
                 </Pressable>
-                {THUMBS.map((thumb) => (
+                {onRecent && THUMBS.map((thumb) => (
                   <Pressable
                     key={thumb.id}
                     testID={`chat:recent-image:${thumb.id}`}
