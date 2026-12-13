@@ -13,6 +13,7 @@ import {
 import { V9Icon } from '../../assets/icons';
 import { V9_HISTORY_GROUPS } from '../../data/chat-mock';
 import { V9_GLASS, V9_SIZES } from '../../theme';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 import { useV9 } from '../../V9Provider';
 import type { V9HistoryGroupView, V9HistorySource } from '../../backend/types';
 
@@ -82,8 +83,11 @@ export function ChatHistoryDrawer({
         testID="chat:history-drawer"
         accessibilityLabel="对话历史"
         {...panResponder.panHandlers}
-        style={[styles.drawer, { width: drawerWidth, backgroundColor: glass.card, borderRightColor: glass.hairline, transform: [{ translateX: drawerTranslateX }] }]}
+        style={[styles.drawer, { width: drawerWidth, borderRightColor: glass.hairline, transform: [{ translateX: drawerTranslateX }] }]}
       >
+        {/* 抽屉面板本身也是壁纸玻璃：滑出时能看到聊天页被虚化着透上来，
+            和导航胶囊、各页卡片同一片材质。组卡片保持实心白，保证条目可读。 */}
+        <V9GlassSurface mode={resolvedTheme} radius={0} style={StyleSheet.absoluteFill} />
         <View testID="chat:history-search" style={[styles.search, { backgroundColor: glass.wash, borderColor: glass.hairline }]}>
           <V9Icon name="search" size={18} color={colors.sec} />
           <Text style={[styles.searchText, { color: colors.sec }]}>搜索对话内容...</Text>
