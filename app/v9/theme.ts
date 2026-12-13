@@ -209,6 +209,14 @@ export function getV9Colors(mode: V9ThemeMode): V9Colors {
   return mode === 'dark' ? V9_DARK_COLORS : V9_LIGHT_COLORS;
 }
 
+/**
+ * 历史抽屉宽度：窄屏按屏宽缩放，始终留出可点击的遮罩区。
+ * 抽屉本体和它盖住状态栏的那条「顶部接缝」必须用同一个算值，否则会错位。
+ */
+export function getV9DrawerWidth(windowWidth: number) {
+  return Math.min(V9_SIZES.drawerWidth, windowWidth * 0.82);
+}
+
 export function getV9Accent(id: V9AccentId) {
   return V9_ACCENTS.find((accent) => accent.id === id) ?? V9_ACCENTS[0];
 }

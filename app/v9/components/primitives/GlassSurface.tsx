@@ -30,9 +30,27 @@ export function V9BlurTargetProvider({
  *
  * 只给头部胶囊、输入条、底部导航这三块浮层用，卡片不要叠玻璃。
  */
+export type V9GlassRadii = {
+  topLeft?: number;
+  topRight?: number;
+  bottomLeft?: number;
+  bottomRight?: number;
+};
+
+function glassShape(radius: number, radii?: V9GlassRadii): ViewStyle {
+  if (!radii) return { borderRadius: radius };
+  return {
+    borderTopLeftRadius: radii.topLeft ?? 0,
+    borderTopRightRadius: radii.topRight ?? 0,
+    borderBottomLeftRadius: radii.bottomLeft ?? 0,
+    borderBottomRightRadius: radii.bottomRight ?? 0,
+  };
+}
+
 export function V9GlassSurface({
   mode,
   radius,
+  radii,
   style,
   children,
   testID,
@@ -40,6 +58,8 @@ export function V9GlassSurface({
 }: {
   mode: V9ThemeMode;
   radius: number;
+  /** 只圆某几个角时用（例如抽屉只圆右侧上下两角）。给了它就不再使用 radius。 */
+  radii?: V9GlassRadii;
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
   testID?: string;
@@ -48,12 +68,13 @@ export function V9GlassSurface({
 }) {
   const glass = V9_GLASS[mode];
   const blurTarget = useContext(V9BlurTargetContext);
+  const shape = glassShape(radius, radii);
 
   return (
-    <View testID={testID} style={[style, { borderRadius: radius }]}>
+    <View testID={testID} style={[style, shape]}>
       <View
         pointerEvents="none"
-        style={[StyleSheet.absoluteFill, { borderRadius: radius, overflow: 'hidden' }]}
+        style={[StyleSheet.absoluteFill, shape, { overflow: 'hidden' }]}
       >
         {Platform.OS === 'web' ? (
           <View
@@ -80,10 +101,7 @@ export function V9GlassSurface({
       {edge && (
         <View
           pointerEvents="none"
-          style={[
-            StyleSheet.absoluteFill,
-            { borderRadius: radius, borderWidth: 1, borderColor: glass.edge },
-          ]}
+          style={[StyleSheet.absoluteFill, shape, { borderWidth: 1, borderColor: glass.edge }]}
         />
       )}
       {children}
