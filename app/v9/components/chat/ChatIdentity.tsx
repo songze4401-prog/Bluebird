@@ -4,6 +4,7 @@ import { Image, Pressable, StyleSheet, View } from 'react-native';
 import { V9Icon } from '../../assets/icons';
 import { V9_SIZES } from '../../theme';
 import { useV9 } from '../../V9Provider';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 
 export function ChatIdentity({
   onHistory,
@@ -16,11 +17,15 @@ export function ChatIdentity({
   onCall: () => void;
   onProfile: () => void;
 }) {
-  const { colors, avatarUri } = useV9();
+  const { colors, avatarUri, resolvedTheme } = useV9();
 
   return (
     <View testID="chat:header" style={styles.identity}>
-      <View style={[styles.panel, { backgroundColor: colors.surface }]}>
+      <V9GlassSurface
+        mode={resolvedTheme}
+        radius={V9_SIZES.navHeight / 2}
+        style={styles.panel}
+      >
         <Pressable
           testID="chat:history-button"
           accessibilityRole="button"
@@ -50,7 +55,7 @@ export function ChatIdentity({
         >
           <V9Icon name="nav-chat" size={23} strokeWidth={1.9} color={colors.ink} />
         </Pressable>
-      </View>
+      </V9GlassSurface>
       <Pressable
         testID="chat:avatar"
         accessibilityRole="button"

@@ -23,8 +23,9 @@ export const V9_LIGHT_COLORS: V9Colors = {
   card: '#151715',
   on: '#ffffff',
   ink: '#151715',
-  sec: '#151715',
-  mut: '#151715',
+  // sec / mut 原来与 ink 同色，层级只能靠字号；这里给真实的二级、三级灰阶。
+  sec: 'rgba(21, 23, 21, 0.70)',
+  mut: 'rgba(21, 23, 21, 0.55)',
   soft: '#efefec',
   line: 'rgba(21, 23, 21, 0.09)',
   up: '#2f7d50',
@@ -38,14 +39,39 @@ export const V9_DARK_COLORS: V9Colors = {
   card: '#ecece7',
   on: '#17181a',
   ink: '#f1f1ec',
-  sec: '#f1f1ec',
-  mut: '#f1f1ec',
+  sec: 'rgba(241, 241, 236, 0.70)',
+  mut: 'rgba(241, 241, 236, 0.55)',
   soft: '#2b2d30',
   line: 'rgba(241, 241, 236, 0.1)',
   up: '#74c795',
   down: '#ff8c7c',
   warn: '#e4bd78',
 };
+
+/**
+ * 浮层玻璃：只给头部胶囊、输入条和底部导航这三块。
+ * web 走 backdrop-filter，iOS 走 UIBlurEffect，Android 无 BlurTargetView 时
+ * 自动退化成 tint 半透明层（视觉仍是同一套材质，只是没有背景虚化）。
+ */
+export const V9_GLASS = {
+  light: {
+    tint: 'rgba(255, 255, 255, 0.46)',
+    blur: 24,
+    // 原生 intensity 与 web 的 blur 半径不是同一量纲，分开给值。
+    intensity: 62,
+    edge: 'rgba(255, 255, 255, 0.62)',
+    hairline: 'rgba(16, 40, 68, 0.07)',
+    card: 'rgba(255, 255, 255, 0.88)',
+  },
+  dark: {
+    tint: 'rgba(255, 255, 255, 0.06)',
+    blur: 24,
+    intensity: 34,
+    edge: 'rgba(255, 255, 255, 0.14)',
+    hairline: 'rgba(255, 255, 255, 0.08)',
+    card: 'rgba(255, 255, 255, 0.05)',
+  },
+} as const;
 
 export const V9_ACCENTS = [
   { id: 'black', label: '黑色强调', value: '#151715' },
