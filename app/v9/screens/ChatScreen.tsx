@@ -1,9 +1,8 @@
-import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Animated, FlatList, Platform, Pressable, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { readAsStringAsync } from 'expo-file-system/legacy';
-import { BlurTargetView } from 'expo-blur';
 
 import { V9Icon } from '../assets/icons';
 
@@ -17,7 +16,6 @@ import { ChatMessageActionsSheet } from '../components/chat/ChatMessageActionsSh
 import { ChatMessageBubble } from '../components/chat/ChatMessageBubble';
 import { ChatMockKeyboard } from '../components/chat/ChatMockKeyboard';
 import { ChatRecallConfirmSheet } from '../components/chat/ChatRecallConfirmSheet';
-import { V9BlurTargetProvider } from '../components/primitives/GlassSurface';
 import {
   V9_DEMO_ATTACHMENT,
   makeClientMessageId,
@@ -1284,19 +1282,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       : 124;
 
   const mainTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [0, V9_SIZES.drawerWidth] });
-  // Android 上头部胶囊和输入条要拿到消息列表的位图才能虚化，
-  // 所以列表单独包一层 BlurTargetView，两个浮层作为它的兄弟节点引用。
-  const threadBlurTargetRef = useRef<ComponentRef<typeof View>>(null);
-  // 抽屉和底部面板要虚化「整个聊天页」，而它们本身不能在目标内部
-  // （dimezis 不允许 BlurView 采集自己所在的 target），
-  // 因此整页再包一层 target，浮层作为它的兄弟节点渲染。
-  const pageBlurTargetRef = useRef<ComponentRef<typeof View>>(null);
 
   return (
     <View testID="chat:screen" style={styles.screen}>
-      <BlurTargetView ref={pageBlurTargetRef} style={styles.main}>
       <Animated.View testID="chat:main" style={[styles.main, { transform: [{ translateX: mainTranslateX }] }]}>
-      <V9BlurTargetProvider targetRef={threadBlurTargetRef}>
         <ChatIdentity
           onHistory={openHistory}
           onNewChat={newChat}
@@ -1310,7 +1299,6 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
             setView('settings');
           }}
         />
-      </V9BlurTargetProvider>
       {callPending !== null && callPending > 0 && (
         <CallPendingBanner
           count={callPending}
@@ -1321,8 +1309,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onDismiss={() => setCallPending(null)}
         />
       )}
-      <BlurTargetView ref={threadBlurTargetRef} style={styles.threadTarget}>
-        <FlatList
+      <FlatList
           ref={scrollRef}
           testID="chat:thread"
           style={[styles.threadList, !threadRevealed && styles.threadHidden]}
@@ -1353,7 +1340,6 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onEndReachedThreshold={0.2}
           renderItem={renderThreadRow}
         />
-      </BlurTargetView>
       {!threadRevealed && (
         <View testID="chat:thread-placeholder" pointerEvents="none" style={styles.threadPlaceholder}>
           <Text style={[styles.threadPlaceholderText, { color: colors.mut }]}>正在加载对话…</Text>
@@ -1372,8 +1358,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           </Pressable>
         </View>
       )}
-      <V9BlurTargetProvider targetRef={threadBlurTargetRef}>
-        <ChatComposer
+      <ChatComposer
           value={input}
           onChangeText={setInput}
           sending={sending}
@@ -1397,10 +1382,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
             if (attachment?.source) openImagePreview(attachment.source, attachment.name);
           }}
         />
-      </V9BlurTargetProvider>
       </Animated.View>
-      </BlurTargetView>
-      <V9BlurTargetProvider targetRef={pageBlurTargetRef}>
       {keyboardOpen && overlay === null && Platform.OS === 'web' && (
         <ChatMockKeyboard onDismiss={() => setKeyboardOpen(false)} />
       )}
@@ -1495,7 +1477,6 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       {overlay === 'image-preview' && preview && (
         <ChatImagePreview source={preview.source} name={preview.name} onClose={() => setOverlay(null)} />
       )}
-      </V9BlurTargetProvider>
     </View>
   );
 }
@@ -1510,9 +1491,6 @@ const styles = StyleSheet.create({
   main: {
     flex: 1,
     overflow: 'hidden',
-  },
-  threadTarget: {
-    ...FILL,
   },
   threadList: {
     flex: 1,

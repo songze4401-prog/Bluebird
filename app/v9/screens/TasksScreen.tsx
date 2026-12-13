@@ -1,19 +1,17 @@
-import React, { useEffect, useRef, useState, type ComponentRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { BlurTargetView } from 'expo-blur';
 
 import { V9Icon } from '../assets/icons';
 import type { V9ApprovalSource, V9ApprovalView, V9TaskSource, V9TaskView } from '../backend/types';
 import { TaskDetailSheet } from '../components/tasks/TaskDetailSheet';
-import { V9BlurTargetProvider } from '../components/primitives/GlassSurface';
 import {
   V9_COMPLETED_TASK,
   V9_RUNNING_TASK,
   V9_SCHEDULED_TASKS,
   type V9ScheduledTask,
 } from '../data/tasks-files-mock';
-import { useV9 } from '../V9Provider';
 import { V9_GLASS } from '../theme';
+import { useV9 } from '../V9Provider';
 
 export function TasksScreen({
   taskSource,
@@ -38,8 +36,6 @@ export function TasksScreen({
   const [approvals, setApprovals] = useState<V9ApprovalView[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const runningTaskRef = useRef<React.ElementRef<typeof Pressable>>(null);
-  // 任务详情面板要虚化整页；它不能待在目标内部，所以页面单独包一层 target。
-  const pageBlurTargetRef = useRef<ComponentRef<typeof View>>(null);
 
   // 注入真实数据源时读后端任务与待审批；未注入或失败时回退冻结 mock。
   useEffect(() => {
@@ -162,7 +158,6 @@ export function TasksScreen({
 
   return (
     <View testID="tasks:screen" style={styles.screen}>
-      <BlurTargetView ref={pageBlurTargetRef} style={styles.screen}>
       <ScrollView
         testID="tasks:scroll"
         style={styles.scroll}
@@ -339,15 +334,12 @@ export function TasksScreen({
           </View>
         </View>
       </ScrollView>
-      </BlurTargetView>
       {detailOpen && runningTask && (
-        <V9BlurTargetProvider targetRef={pageBlurTargetRef}>
-          <TaskDetailSheet
-            task={runningTask}
-            onClose={closeDetail}
-            onStop={stopTask}
-          />
-        </V9BlurTargetProvider>
+        <TaskDetailSheet
+          task={runningTask}
+          onClose={closeDetail}
+          onStop={stopTask}
+        />
       )}
     </View>
   );
