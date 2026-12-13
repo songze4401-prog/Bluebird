@@ -23,11 +23,11 @@ export function TasksScreen({
   approvalSource?: V9ApprovalSource;
 }) {
   const { colors, fontScale, resolvedTheme, showToast, setOverlayOpen } = useV9();
-  // 卡片材质：近实心白 + 1px 发丝边 + 轻影，与聊天页消息卡同一套。
+  // 卡片材质：半透白 + 轻影。不再画描边——浅底上半透明卡片套 1px 线
+  // 会被读成「灰框」，而且 Android 的 elevation 阴影会透过半透背景渗出。
   const glass = V9_GLASS[resolvedTheme];
   const cardStyle = {
     backgroundColor: glass.card,
-    borderColor: glass.cardEdge,
     shadowColor: colors.ink,
   };
   const chipStyle = { backgroundColor: glass.wash };
@@ -389,7 +389,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 17,
-    borderWidth: 1,
   },
   section: {
     marginTop: 22,
@@ -414,11 +413,11 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: 20,
     overflow: 'hidden',
-    borderWidth: 1,
-    shadowOpacity: 0.05,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 4,
+    // 描边与 Android elevation 全部去掉：两者在半透/浅底上都会渗出「灰框」。
+    // 卡片靠实心白与壁纸的明度差分层次，iOS/web 只留一层几乎看不见的软影。
+    shadowOpacity: 0.04,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 7 },
   },
   cardSpaced: {
     marginTop: 8,

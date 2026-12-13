@@ -243,7 +243,6 @@ export function ChatMessageBubble({
             message.role === 'user' ? styles.userBubble : styles.assistantBubble,
             {
               backgroundColor: message.role === 'user' ? colors.card : material.card,
-              borderColor: message.role === 'user' ? 'transparent' : material.cardEdge,
               shadowColor: colors.ink,
             },
           ]}
@@ -354,11 +353,9 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 16,
     borderBottomLeftRadius: 16,
     borderBottomRightRadius: 16,
-    borderWidth: 1,
-    shadowOpacity: 0.05,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 4,
+    shadowOpacity: 0.04,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 7 },
   },
   text: {},
   sentImage: {

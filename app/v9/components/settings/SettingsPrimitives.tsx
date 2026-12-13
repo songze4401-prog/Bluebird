@@ -47,7 +47,6 @@ export function SettingsSheet({
           styles.sheetPanel,
           {
             backgroundColor: glass.card,
-            borderColor: glass.cardEdge,
             paddingBottom: Math.max(insets.bottom, 14),
           },
           {
@@ -96,7 +95,7 @@ export function SettingsPage({
               accessibilityRole="button"
               accessibilityLabel="返回"
               onPress={onBack}
-              style={[styles.back, { backgroundColor: glass.card, borderColor: glass.cardEdge, shadowColor: colors.ink }]}
+              style={[styles.back, { backgroundColor: glass.card, shadowColor: colors.ink }]}
             >
               <View style={styles.backIcon}><V9Icon name="chevron" size={20} color={colors.ink} /></View>
             </Pressable>
@@ -128,7 +127,7 @@ export function SettingsCard({
       testID={testID}
       style={[
         styles.card,
-        { backgroundColor: glass.card, borderColor: glass.cardEdge, shadowColor: colors.ink },
+        { backgroundColor: glass.card, shadowColor: colors.ink },
         style,
       ]}
     >
@@ -257,11 +256,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
-    borderWidth: 1,
-    shadowOpacity: 0.06,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 4,
+    shadowOpacity: 0.05,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 7 },
+    elevation: 2,
   },
   backIcon: {
     transform: [{ rotate: '180deg' }],
@@ -283,11 +281,10 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: V9_RADII.card,
     overflow: 'hidden',
-    borderWidth: 1,
-    shadowOpacity: 0.05,
-    shadowRadius: 16,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 4,
+    // 不加描边、不加 Android elevation：浅底上半透卡片套阴影会渗出灰框。
+    shadowOpacity: 0.04,
+    shadowRadius: 18,
+    shadowOffset: { width: 0, height: 7 },
   },
   row: {
     minHeight: 52,
@@ -341,9 +338,8 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
-    borderTopWidth: 1,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
     paddingHorizontal: 18,
     paddingTop: 10,
   },

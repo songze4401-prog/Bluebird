@@ -34,7 +34,6 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
   const glass = V9_GLASS[resolvedTheme];
   const cardStyle = {
     backgroundColor: glass.card,
-    borderColor: glass.cardEdge,
     shadowColor: colors.ink,
   };
   const [files, setFiles] = useState<V9WorkspaceFile[]>([]);
@@ -247,7 +246,7 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
             testID="files:preview"
             accessibilityRole="alert"
             accessibilityLabel="文件预览"
-            style={[styles.previewSheet, { backgroundColor: glass.card, borderColor: glass.cardEdge }]}
+            style={[styles.previewSheet, { backgroundColor: glass.card }]}
           >
             <View style={styles.previewHead}>
               <Text style={[styles.previewTitle, { color: colors.ink }]} numberOfLines={1}>{preview.file.title}</Text>
@@ -374,11 +373,11 @@ const styles = StyleSheet.create({
   spacer: { flex: 1 },
   upload: {
     minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 12, borderRadius: 17, borderWidth: 1,
+    paddingHorizontal: 12, borderRadius: 17,
   },
   uploadText: { fontSize: 12, fontWeight: '600' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  fileCard: { width: '47%', minHeight: 132, padding: 14, borderRadius: 20, borderWidth: 1, overflow: 'hidden', shadowOpacity: 0.05, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 4 },
+  fileCard: { width: '47%', minHeight: 132, padding: 14, borderRadius: 20, overflow: 'hidden', shadowOpacity: 0.04, shadowRadius: 18, shadowOffset: { width: 0, height: 7 } },
   fileCardPressed: { opacity: 0.72 },
   fileType: { alignSelf: 'flex-start', minWidth: 34, paddingHorizontal: 7, paddingVertical: 4, borderRadius: 8 },
   fileTypeText: { fontSize: 9, fontWeight: '700', letterSpacing: 0.18 },
@@ -389,7 +388,7 @@ const styles = StyleSheet.create({
   empty: { alignItems: 'center', justifyContent: 'center', minHeight: 160, paddingHorizontal: 24 },
   emptyText: { fontSize: 12, textAlign: 'center' },
   previewScrim: { ...FILL, zIndex: 30, backgroundColor: 'rgba(21,23,21,.36)' },
-  previewSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '82%', zIndex: 31, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 24, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: 1 },
+  previewSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '82%', zIndex: 31, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 24, borderTopLeftRadius: 20, borderTopRightRadius: 20 },
   previewHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
   previewTitle: { flex: 1, fontSize: 14, fontWeight: '800' },
   previewClose: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },

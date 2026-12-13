@@ -493,7 +493,7 @@ const styles = { ...memorySharedStyles, ...StyleSheet.create({
   profileHeroNumber: { marginTop: 8, fontSize: 26, fontWeight: '800', color: '#151715' },
   profileHeroUnit: { marginLeft: 5, fontSize: 11, fontWeight: '700', color: '#151715' },
   profileToolbar: { flexDirection: 'row', gap: 8, marginBottom: 2 },
-  chip: { minHeight: 30, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 999, backgroundColor: 'rgba(255,255,255,0.7)', borderWidth: 1, borderColor: 'rgba(16,40,68,0.08)' },
+  chip: { minHeight: 30, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 999, backgroundColor: '#ffffff', borderWidth: 1, borderColor: 'rgba(16,40,68,0.08)' },
   chipActive: { backgroundColor: 'rgba(16,40,68,0.055)' },
   chipText: { fontSize: 10, fontWeight: '700', color: '#151715' },
   chipTextActive: { color: '#151715' },

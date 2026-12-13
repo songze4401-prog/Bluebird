@@ -167,7 +167,7 @@ export function ConnectionDetailPage({
 }
 
 const styles = StyleSheet.create({
-  add: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.7)', shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: 7 }, elevation: 6 },
+  add: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#ffffff', shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: 7 }, elevation: 6 },
   groupLabel: { marginTop: 18, marginBottom: 7, marginLeft: 2, fontSize: 10, fontWeight: '700' },
   card: { marginBottom: 12 },
   row: { minHeight: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, borderBottomWidth: 1 },
@@ -181,7 +181,7 @@ const styles = StyleSheet.create({
   connect: { minHeight: 30, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 999 },
   connectSmall: { minHeight: 24, paddingHorizontal: 8 },
   connectText: { fontSize: 10, fontWeight: '700' },
-  detailCard: { paddingHorizontal: 18, paddingVertical: 22, borderRadius: 18, backgroundColor: 'rgba(255,255,255,0.7)', alignItems: 'center', shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: 7 }, elevation: 6 },
+  detailCard: { paddingHorizontal: 18, paddingVertical: 22, borderRadius: 18, backgroundColor: '#ffffff', alignItems: 'center', shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: 7 }, elevation: 6 },
   detailIcon: { width: 62, height: 62, alignItems: 'center', justifyContent: 'center', borderRadius: 19 },
   detailTitle: { marginTop: 15, marginBottom: 6, fontSize: 19, color: '#151715' },
   detailStatus: { flexDirection: 'row', alignItems: 'center', gap: 6 },

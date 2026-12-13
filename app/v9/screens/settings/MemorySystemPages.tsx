@@ -158,7 +158,7 @@ const styles = { ...memorySharedStyles, ...StyleSheet.create({
   traceDuration: { fontSize: 11, fontWeight: '700', color: '#151715' },
   traceHero: { flexDirection: 'row', alignItems: 'center', gap: 12, marginBottom: 14, padding: 14, borderRadius: 14, backgroundColor: 'rgba(16,40,68,0.055)' },
   traceGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, marginBottom: 14 },
-  traceMetric: { width: '48.5%', padding: 12, borderRadius: 12, backgroundColor: 'rgba(255,255,255,0.7)', shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: 7 }, elevation: 6 },
+  traceMetric: { width: '48.5%', padding: 12, borderRadius: 12, backgroundColor: '#ffffff', shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: 7 }, elevation: 6 },
   settingLabel: { marginBottom: 8, fontSize: 10, fontWeight: '700', color: '#151715' },
   stageValue: { fontSize: 12, fontWeight: '700', color: '#151715' },
   alertRow: { minHeight: 56, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(16,40,68,0.08)' },
