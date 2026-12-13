@@ -374,3 +374,87 @@ function makeChatSource(): V9ChatSource {
     latestSessionId: jest.fn().mockResolvedValue('s1'),
   };
 }
+
+describe('真实会话请求归属', () => {
+  const history = { list: async () => [
+    { id: 'group', label: '今天', items: [{ id: 'B', title: '另一会话' }] },
+  ] };
+  const live = (source: V9ChatSource) => render(
+    <V9Provider initialMessages={[]}>
+      <ChatScreen chatSource={source} historySource={history} />
+      <V9Toast />
+    </V9Provider>
+  );
+
+  it('初始历史慢于新建会话时不能覆盖新会话', async () => {
+    const source = makeChatSource();
+    let release!: () => void;
+    (source.loadHistoryPage as jest.Mock).mockReturnValue(new Promise(resolve => {
+      release = () => resolve({ messages: [{ id: 'old', role: 'user', text: '旧消息', time: '12:00' }] });
+    }));
+    const u = await live(source);
+    await fireEvent.press(u.getByTestId('chat:new-chat-button'));
+    expect(u.getByText('已新建对话')).toBeTruthy();
+    await act(async () => { release(); });
+    expect(u.queryByTestId('chat:message:old')).toBeNull();
+  });
+
+  it('切换会话中止在途发送，迟到的成功回调也要忽略', async () => {
+    const source = makeChatSource();
+    let release!: () => void;
+    (source.send as jest.Mock).mockReturnValue(new Promise(resolve => {
+      release = () => resolve({ id: 'old-answer', text: '旧回答' });
+    }));
+    const u = await live(source);
+    await fireEvent.changeText(u.getByTestId('chat:input'), '问题 A');
+    await fireEvent.press(u.getByTestId('chat:send-button'));
+    await fireEvent.press(u.getByTestId('chat:history-button'));
+    await fireEvent.press(u.getByTestId('chat:history-item:B'));
+    expect((source.send as jest.Mock).mock.calls[0][5].aborted).toBe(true);
+    await act(async () => { release(); });
+    expect(u.queryByTestId('chat:message:old-answer')).toBeNull();
+  });
+
+  it('撤回成功后按服务端列表移除配对回复，重载后仍为空', async () => {
+    const source = makeChatSource();
+    const page = source.loadHistoryPage as jest.Mock;
+    source.recall = jest.fn().mockImplementation(async () => {
+      page.mockResolvedValue({ messages: [], hasMore: false, nextCursor: null });
+      return { removedIds: ['m-history-1', 'm-history-2'] };
+    });
+    const u = await live(source);
+    await fireEvent(u.getByTestId('chat:message:m-history-1'), 'longPress');
+    await fireEvent.press(u.getByTestId('chat:message-action:recall'));
+    await fireEvent.press(u.getByTestId('chat:recall-confirm-button'));
+    expect(source.recall).toHaveBeenCalledWith('s1', 'm-history-1');
+    expect(u.queryByTestId('chat:message:m-history-2')).toBeNull();
+    expect(u.getByTestId('chat:message:m-history-3')).toBeTruthy();
+    await u.unmount();
+    const fresh = await live(source);
+    expect(fresh.queryByTestId('chat:message:m-history-1')).toBeNull();
+  });
+
+  it('消息已撤回但记忆清理失败时保留警告', async () => {
+    const source = makeChatSource();
+    source.recall = jest.fn().mockResolvedValue({
+      removedIds: ['m-history-1', 'm-history-2'], warning: '记忆清理失败',
+    });
+    const u = await live(source);
+    await fireEvent(u.getByTestId('chat:message:m-history-1'), 'longPress');
+    await fireEvent.press(u.getByTestId('chat:message-action:recall'));
+    await fireEvent.press(u.getByTestId('chat:recall-confirm-button'));
+    expect(u.getByText('记忆清理失败')).toBeTruthy();
+    expect(u.queryByTestId('chat:message:m-history-1')).toBeNull();
+  });
+
+  it('撤回被拒绝时保留原消息并提示失败', async () => {
+    const source = makeChatSource();
+    source.recall = jest.fn().mockRejectedValue(new Error('撤回被拒绝'));
+    const u = await live(source);
+    await fireEvent(u.getByTestId('chat:message:m-history-1'), 'longPress');
+    await fireEvent.press(u.getByTestId('chat:message-action:recall'));
+    await fireEvent.press(u.getByTestId('chat:recall-confirm-button'));
+    expect(u.getByText('撤回被拒绝')).toBeTruthy();
+    expect(u.getByTestId('chat:message:m-history-1')).toBeTruthy();
+  });
+});

@@ -54,6 +54,10 @@ const TEMPLATE_THREAD_TOP_PADDING = 98;
 
 export function ChatScreen({ historySource, chatSource, voiceSource, callSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource }) {
   const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
+  // 每次切换都分配新代次，A → B → A 也不能接受第一个 A 的回调。
+  const generation = useRef(0);
+  const navigation = useRef(0);
+  const recalling = useRef(false);
   const messages = chatMessages;
   // 已加载会话的即时守卫。用 ref 而不是闭包里的 state：
   // loadSession 被首屏 effect 依赖，若把它做成随 loadedSessionId 变化的回调，
@@ -83,9 +87,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         showToast('当前数据源不支持确认操作');
         return;
       }
+      const epoch = generation.current;
       setPendingBusyId(id);
       try {
         const receipt = await source.resolvePendingWrite(sessionId, id, action);
+        if (epoch !== generation.current) return;
         // 服务端把执行结果写成了会话回执：就地在聊天流末尾展示，
         // 不重拉历史（避免丢滚动位置），同时下一轮模型也能在历史里看到。
         if (receipt) {
@@ -101,12 +107,12 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         }));
         showToast(action === 'confirm' ? '已确认执行' : '已取消');
       } catch {
-        showToast('操作失败，请重试');
+        if (epoch === generation.current) showToast('操作失败，请重试');
       } finally {
-        setPendingBusyId(null);
+        if (epoch === generation.current) setPendingBusyId(null);
       }
     },
-    [chatSource, showToast]
+    [chatSource, setMessages, showToast]
   );
 
   useEffect(() => {
@@ -166,6 +172,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   }, [overlay, setKeyboardOpen, setOverlayOpen]);
 
   useEffect(() => () => {
+    generation.current++;
+    navigation.current++;
     abortRef.current?.abort();
     timers.current.forEach(clearTimeout);
     if (streamTimer.current) clearInterval(streamTimer.current);
@@ -208,59 +216,64 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     setThreadRevealed(true);
   }, []);
 
-  // 加载指定会话的消息；live 模式切会话和首屏共用。
-  const loadSession = useCallback((id: string, isCurrent: () => boolean = () => true) => {
+  const beginSession = useCallback((id: string) => {
+    generation.current++;
+    navigation.current++;
+    if (sessionIdRef.current !== id) {
+      setInput('');
+      setAttachments([]);
+    }
+    sessionIdRef.current = id;
+    abortRef.current?.abort();
+    abortRef.current = null;
+    recalling.current = false;
+    setPendingBusyId(null);
+    setResolvedPending({});
+    setCallPending(null);
+    setTyping(false);
+    setSending(false);
+    setLiveSteps([]);
+    videoTimers.current.forEach(clearTimeout);
+    videoTimers.current = [];
+    docPollTimers.current.forEach(clearTimeout);
+    docPollTimers.current.clear();
+    olderCursorRef.current = null;
+    loadingOlderRef.current = false;
+    setLoadingOlder(false);
+    setHasMoreHistory(false);
+    loadedSessionIdRef.current = null;
+    setLoadedSessionId(null);
+    setMessages([]);
+    return generation.current;
+  }, [setLoadedSessionId, setMessages]);
+
+  const loadSession = useCallback((id: string, force = false) => {
     if (!chatSource) return;
-    // 同一会话已从服务端加载过：切页面回来时保留本地状态（含语音气泡）。
-    // 此时消息已在 Context 里，必须顺手摘掉首屏遮罩——本函数是"首屏显示"
-    // 的唯一入口，直接 return 会让占位永久停留。
-    if (loadedSessionIdRef.current === id) {
+    if (!force && loadedSessionIdRef.current === id) {
       revealThread();
       return;
     }
-    // 首屏（还没加载过任何会话）才盖住列表；切会话保留当前画面，避免闪。
-    const firstLoad = loadedSessionIdRef.current === null;
-    // 先写 ref 再发请求：同一 tick 内重复调用不会打出两次 loadHistory。
-    loadedSessionIdRef.current = id;
-    setLoadedSessionId(id);
-    // 切会话时清掉上一条会话残留的实时步骤。
-    setLiveSteps([]);
-    if (firstLoad) {
-      setThreadRevealed(false);
-      if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
-      // 兜底：定位异常时最多盖 3 秒，不能让用户一直看占位。
-      revealTimerRef.current = setTimeout(() => {
-        revealTimerRef.current = null;
-        setThreadRevealed(true);
-      }, 3000);
-    }
-    // live 数据源实现了分页接口时取带元数据的首屏；mock 数据源仍走旧接口。
+    const epoch = beginSession(id);
+    setThreadRevealed(false);
+    if (revealTimerRef.current) clearTimeout(revealTimerRef.current);
+    revealTimerRef.current = setTimeout(revealThread, 3000);
     const pagePromise = chatSource.loadHistoryPage
       ? chatSource.loadHistoryPage(id)
-      : chatSource.loadHistory(id).then((live) => ({
-          messages: live,
-          hasMore: false,
-          nextCursor: null,
-        }));
-    pagePromise.then((page) => {
-      if (isCurrent()) {
-        // 空会话也要清空界面；只有加载失败才保留 mock。
-        setMessages(page.messages);
-        setHasMoreHistory(page.hasMore);
-        olderCursorRef.current = page.nextCursor;
-        // 反向列表：数据一落地就停在最新一条，直接显示即可，
-        // 不需要再补滚，也不会出现"从顶部跳到底部"。
-        revealThread();
-      }
-    }).catch(() => {
-      // 静默回退 mock；翻页状态也要清掉，不要沿用上一个会话的游标。
-      setHasMoreHistory(false);
-      olderCursorRef.current = null;
+      : chatSource.loadHistory(id).then(messages => ({ messages, hasMore: false, nextCursor: null }));
+    pagePromise.then(page => {
+      if (generation.current !== epoch) return;
+      loadedSessionIdRef.current = id;
+      setLoadedSessionId(id);
+      setMessages(page.messages);
+      setHasMoreHistory(page.hasMore);
+      olderCursorRef.current = page.nextCursor;
       revealThread();
+    }).catch(() => {
+      if (generation.current !== epoch) return;
+      revealThread();
+      showToast('历史加载失败，请重新打开对话');
     });
-    // scrollToBottom 不在本函数体内使用，不应作为依赖；两个 setter 来自
-    // useState，引用稳定，放进依赖只为满足 exhaustive-deps 且不改变回调身份。
-  }, [chatSource, revealThread, setLoadedSessionId, setMessages]);
+  }, [beginSession, chatSource, revealThread, setLoadedSessionId, setMessages, showToast]);
 
   // 取更早的一页。反向列表把更早消息追加到数组尾部（视觉顶部），
   // 视口不会被顶走，因此不需要记录/还原滚动位置。
@@ -273,8 +286,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     setLoadingOlder(true);
 
     const id = sessionIdRef.current;
+    const epoch = generation.current;
     chatSource.loadOlder(id, beforeId).then((page) => {
-      if (sessionIdRef.current !== id) return;
+      if (generation.current !== epoch) return;
       setMessages((previous) => {
         const seen = new Set(previous.map((message) => message.id));
         const fresh = page.messages.filter((message) => !seen.has(message.id));
@@ -285,6 +299,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     }).catch(() => {
       /* 失败保留原列表，按钮可再点一次重试 */
     }).finally(() => {
+      if (generation.current !== epoch) return;
       loadingOlderRef.current = false;
       setLoadingOlder(false);
     });
@@ -293,16 +308,13 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   // 注入真实聊天数据源时先定位最近会话，再加载其历史；失败回退默认会话。
   useEffect(() => {
     if (!chatSource) return;
-    let cancelled = false;
+    const ticket = ++navigation.current;
     chatSource.latestSessionId().then((id) => {
-      if (cancelled) return;
-      sessionIdRef.current = id ?? 'default';
-      loadSession(sessionIdRef.current, () => !cancelled);
+      if (ticket === navigation.current) loadSession(id ?? 'default');
     }).catch(() => {
-      if (cancelled) return;
-      loadSession(sessionIdRef.current, () => !cancelled);
+      if (ticket === navigation.current) loadSession(sessionIdRef.current);
     });
-    return () => { cancelled = true; };
+
   }, [chatSource, loadSession]);
 
   // 通话后提示：每次回到对话页问一次服务端「通话以来有没有没听到的结果」。
@@ -437,6 +449,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   }) {
     if (!chatSource) return;
     const { messageId, text, imageIds, clientMessageId, stickerId, videoContext, fileIds } = options;
+    const controller = new AbortController();
+    const epoch = generation.current;
+    const sessionId = sessionIdRef.current;
+    abortRef.current = controller;
     setSending(true);
     setTyping(true);
     setLiveSteps([]);
@@ -462,13 +478,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     // 流式通道已封印（app/v9/data/chat-transport.ts）：只走非流式 /chat，
     // 回复一次性出气泡，同时带回 voice。停止按钮保留：AbortSignal 会一路
     // 传到 apiFetch，中止在途请求。
-    const controller = new AbortController();
-    abortRef.current = controller;
-
+    if (controller.signal.aborted || generation.current !== epoch) return;
     sendChatTurn(
       chatSource,
       {
-        sessionId: sessionIdRef.current,
+        sessionId,
         text,
         imageIds,
         clientMessageId,
@@ -482,10 +496,12 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         onToolEvent: (event) => setLiveSteps((previous) => applyToolStreamEvent(previous, event)),
       }
     )
-      .then((reply) => applyReply(reply, messageId))
+      .then((reply) => {
+        if (!controller.signal.aborted && epoch === generation.current) applyReply(reply, messageId);
+      })
       .catch((error: unknown) => {
         // 用户点停止时 stopGeneration 已清理界面，不再标记失败。
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || epoch !== generation.current) return;
         failSend(error, messageId, clientMessageId);
       });
   }
@@ -515,7 +531,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   }
 
   function selectSticker(sticker: V9Sticker) {
-    if (!chatSource?.sendSticker || sending) return;
+    if (!chatSource?.sendSticker || sending || !loadedSessionIdRef.current || recalling.current) return;
     const userId = nextId('m-user');
     const key = makeClientMessageId();
     setMessages((previous) => [
@@ -536,6 +552,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   }
 
   function sendMessage() {
+    if (recalling.current) return;
+    if (chatSource && !loadedSessionIdRef.current) {
+      showToast('请等会话加载完成，或从历史中重新打开');
+      return;
+    }
     if (sending) {
       stopGeneration();
       return;
@@ -605,7 +626,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       setOverlay(null);
       scrollToBottom();
 
+      const epoch = generation.current;
       const proceed = () => {
+        if (epoch !== generation.current) return;
         const videoJobs = videoAttachments.filter(
           (attachment): attachment is V9ChatAttachment & { uploadJobId: string } =>
             attachment.type === 'video' && !!attachment.uploadJobId
@@ -621,7 +644,6 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         // 分析摘要走 videoContext 由服务端注入本次请求——不落盘、不进标题、
         // 不出现在用户气泡里；失败时按失败原因决定是否仍发文字。
         // 注：切会话后不再发送，避免结果串到别的会话。
-        const sessionAtSend = sessionIdRef.current;
         let remaining = videoJobs.length;
         const summaries: string[] = [];
         const finishOne = (
@@ -633,7 +655,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
             summaries.push(`【${name}】\n${result.summary}`);
           }
           if (remaining > 0) return;
-          if (sessionIdRef.current !== sessionAtSend) return;
+          if (generation.current !== epoch) return;
           const videoContext = summaries.length ? summaries.join('\n\n') : undefined;
           // 纯视频分析失败（无文字、无摘要、无文件）没有可发的内容，失败气泡已示。
           if (!text && !videoContext && !fileIds.length) return;
@@ -667,6 +689,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         { id: placeholderId, role: 'assistant', text: '正在解析文档…', time: v9Timestamp() },
       ]);
       waitForDocuments(parsingFiles, 15_000).then(({ allReady }) => {
+        if (generation.current !== epoch) return;
         setMessages((previous) => previous.filter((message) => message.id !== placeholderId));
         if (!allReady) showToast('部分文档未解析完成，已按可用内容发送');
         proceed();
@@ -710,6 +733,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   }
 
   async function addAttachment(value: '拍照' | '相册' | '文件') {
+    const epoch = generation.current;
     if (attachments.length >= 4) {
       showToast('最多 4 个');
       return;
@@ -721,6 +745,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           const permission = value === '拍照'
             ? await ImagePicker.requestCameraPermissionsAsync()
             : await ImagePicker.requestMediaLibraryPermissionsAsync();
+          if (epoch !== generation.current) return;
           if (!permission.granted) {
             showToast('需要相册/相机权限');
             setOverlay(null);
@@ -730,6 +755,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           const result = value === '拍照'
             ? await ImagePicker.launchCameraAsync({ mediaTypes: ['images'], quality: 0.8 })
             : await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images', 'videos'], quality: 0.8 });
+          if (epoch !== generation.current) return;
           if (result.canceled || !result.assets?.[0]) {
             setOverlay(null);
             return;
@@ -744,7 +770,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           const mime = asset.mimeType || 'image/jpeg';
           const dataUrl = `data:${mime};base64,${base64}`;
           const name = asset.fileName || asset.uri.split('/').pop() || '图片.jpg';
+          if (epoch !== generation.current) return;
           const uploadId = await chatSource.uploadImage(dataUrl, name);
+          if (epoch !== generation.current) return;
           setAttachments((previous) => [
             ...previous,
             { id: nextId('image'), type: 'image', name, source: { uri: asset.uri }, uploadId },
@@ -772,6 +800,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
 
   /** 文件选择 + 逐个上传。超过容量/大小上限的条目跳过并提示，不阻塞其它文件。 */
   async function pickFiles() {
+    const epoch = generation.current;
     const source = chatSource;
     if (!source?.uploadFile) return;
     try {
@@ -779,6 +808,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         multiple: true,
         copyToCacheDirectory: true,
       });
+      if (epoch !== generation.current) return;
       const assets = result.assets ?? [];
       if (result.canceled || assets.length === 0) return;
 
@@ -790,6 +820,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       if (assets.length > room) showToast('最多 4 个');
 
       for (const asset of assets.slice(0, room)) {
+        if (epoch !== generation.current) return;
         // 与服务端同样的硬上限：超限的文件不读进内存。
         if (typeof asset.size === 'number' && asset.size > MAX_FILE_BYTES) {
           showToast('文件超过 10MB');
@@ -802,7 +833,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
             || 'application/octet-stream';
           const name = asset.name || '文件';
           const attachmentId = nextId('file');
+          if (epoch !== generation.current) return;
           const uploaded = await source.uploadFile(`data:${mime};base64,${base64}`, name);
+          if (epoch !== generation.current) return;
           setAttachments((previous) => [
             ...previous,
             {
@@ -852,6 +885,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       polls += 1;
       try {
         const doc = await source.getDocumentStatus!(fileId);
+        if (!timers.has(attachmentId)) return;
         if (!doc) {
           stopDocPoll(attachmentId);
           return;
@@ -876,6 +910,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       } catch {
         /* 轮询失败继续重试，不阻塞聊天 */
       }
+      if (!timers.has(attachmentId)) return;
       if (polls >= maxPolls) {
         stopDocPoll(attachmentId);
         return;
@@ -897,13 +932,15 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   ) {
     const source = chatSource;
     if (!source?.getDocumentStatus) return { allSettled: true };
+    const epoch = generation.current;
     const deadline = Date.now() + timeoutMs;
     const results = await Promise.all(
       attachments.map(async (attachment) => {
         let status = attachment.docStatus;
-        while (Date.now() < deadline) {
+        while (epoch === generation.current && Date.now() < deadline) {
           try {
             const doc = await source.getDocumentStatus!(attachment.fileId);
+            if (generation.current !== epoch) return status;
             if (doc) {
               status = doc.status;
               setAttachments((previous) =>
@@ -993,20 +1030,21 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   ) {
     if (!chatSource?.getVideoJob) return;
     const assistantId = nextId('m-assistant');
-    const sessionId = sessionIdRef.current;
+    const epoch = generation.current;
     const startedAt = Date.now();
     const POLL_MS = 5_000;
     const POLL_LIMIT_MS = 8 * 60_000;
+    let timer: ReturnType<typeof setTimeout>;
     const clearTimers = () => {
-      videoTimers.current.forEach(clearTimeout);
-      videoTimers.current = [];
+      clearTimeout(timer);
+      videoTimers.current = videoTimers.current.filter(item => item !== timer);
     };
     const clearPlaceholder = () => {
-      if (sessionIdRef.current !== sessionId) return;
+      if (generation.current !== epoch) return;
       setMessages((previous) => previous.filter((message) => message.id !== assistantId));
     };
     const showFailure = (text: string) => {
-      if (sessionIdRef.current !== sessionId) return;
+      if (generation.current !== epoch) return;
       setMessages((previous) =>
         previous.map((message) => message.id === assistantId ? { ...message, text } : message)
       );
@@ -1023,7 +1061,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       onFinished({ ok: false });
     };
     const poll = () => {
+      clearTimers();
+      if (generation.current !== epoch) return;
       chatSource.getVideoJob!(jobId).then((job) => {
+        if (generation.current !== epoch) return;
         if (job.status === 'done') {
           chatSource.getVideoTimeline!(jobId).then(({ timeline, partial }) => {
             clearTimers();
@@ -1042,20 +1083,21 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           stop('视频分析超时，可稍后在任务控制台查看结果。');
           return;
         }
-        const timer = setTimeout(poll, POLL_MS);
+        timer = setTimeout(poll, POLL_MS);
         videoTimers.current.push(timer);
       }).catch(() => {
+        if (generation.current !== epoch) return;
         // 单次轮询失败不终止：网络抖动时继续等下一轮，直到总上限。
         if (Date.now() - startedAt > POLL_LIMIT_MS) {
           stop('视频分析超时，可稍后在任务控制台查看结果。');
           return;
         }
-        const timer = setTimeout(poll, POLL_MS);
+        timer = setTimeout(poll, POLL_MS);
         videoTimers.current.push(timer);
       });
     };
-    const first = setTimeout(poll, POLL_MS);
-    videoTimers.current.push(first);
+    timer = setTimeout(poll, POLL_MS);
+    videoTimers.current.push(timer);
   }
 
   function newChat() {
@@ -1065,8 +1107,12 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     }
     if (chatSource) {
       // 真数据源：服务端新建独立会话，切换 sessionId 并清空界面。
+      const ticket = ++navigation.current;
       chatSource.newSession().then((id) => {
-        sessionIdRef.current = id;
+        if (ticket !== navigation.current) return;
+        beginSession(id);
+        revealThread();
+        loadedSessionIdRef.current = id;
         setLoadedSessionId(id);
         setMessages([]);
         // 新会话没有更早历史，清掉翻页状态。
@@ -1076,7 +1122,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         setOverlay(null);
         scrollToLatest(false);
         showToast('已新建对话');
-      }).catch(() => showToast('新建对话失败'));
+      }).catch(() => {
+        if (ticket !== navigation.current) return;
+        showToast('新建对话失败');
+        if (!loadedSessionIdRef.current) loadSession(sessionIdRef.current);
+      });
       return;
     }
     setMessages([
@@ -1119,12 +1169,37 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
     setOverlay('recall');
   }
 
-  function confirmRecall() {
-    if (!selectedMessage) return;
-    setMessages((previous) => previous.filter((message) => message.id !== selectedMessage.id));
+  async function confirmRecall() {
+    if (!selectedMessage || recalling.current) return;
+    if (sending) {
+      showToast('请等待当前回复完成后再撤回');
+      return;
+    }
+    const epoch = generation.current;
+    const id = sessionIdRef.current;
+    const target = selectedMessage.clientMessageId || selectedMessage.id;
+    if (chatSource && !chatSource.recall) {
+      showToast('当前服务不支持撤回');
+      return;
+    }
+    recalling.current = true;
     setOverlay(null);
     setSelectedMessageId(null);
-    showToast('消息已撤回');
+    try {
+      const { removedIds, warning } = chatSource?.recall
+        ? await chatSource.recall(id, target)
+        : { removedIds: [target], warning: undefined };
+      if (generation.current !== epoch) return;
+      const ids = new Set(removedIds);
+      setMessages(previous => previous.filter(item => !ids.has(item.clientMessageId || item.id)));
+      showToast(warning || '消息已撤回');
+    } catch (error) {
+      if (generation.current !== epoch) return;
+      showToast(error instanceof Error ? error.message : '撤回失败，请刷新历史');
+
+    } finally {
+      if (generation.current === epoch) recalling.current = false;
+    }
   }
 
   function hideMessage() {
@@ -1404,7 +1479,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onSelect={(id, title) => {
             closeHistory();
             if (chatSource) {
-              sessionIdRef.current = id;
+              navigation.current++;
               loadSession(id);
             }
             showToast(`打开：${title}`);
@@ -1412,7 +1487,12 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onDelete={async (id, title) => {
             if (historySource?.delete) {
               try {
+                const epoch = generation.current;
                 await historySource.delete(id);
+                if (epoch === generation.current && sessionIdRef.current === id) {
+                  closeHistory();
+                  loadSession('default', true);
+                }
                 showToast(`已删除对话：${title}`);
                 return true;
               } catch {

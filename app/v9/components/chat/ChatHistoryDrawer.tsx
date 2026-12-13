@@ -6,6 +6,7 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
@@ -28,7 +29,9 @@ export function ChatHistoryDrawer({
   historySource?: V9HistorySource;
 }) {
   const [groups, setGroups] = useState<V9HistoryGroupView[]>([]);
-  const [liveLoaded, setLiveLoaded] = useState(false);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
+  const [retry, setRetry] = useState(0);
+  const [query, setQuery] = useState('');
   const [menuId, setMenuId] = useState<string | null>(null);
   const { historyDrawerProgress, setHistoryDrawerOpen } = useV9();
   const { width: windowWidth } = useWindowDimensions();
@@ -56,23 +59,24 @@ export function ChatHistoryDrawer({
     },
   }), [drawerWidth, historyDrawerProgress, setHistoryDrawerOpen]);
 
-  // 注入真实数据源时异步加载；失败或未注入时回退冻结 mock。
+  // 只有演示模式允许打开样例会话。
   useEffect(() => {
     if (!historySource) return;
     let cancelled = false;
     historySource.list().then((live) => {
       if (cancelled) return;
       setGroups(live);
-      setLiveLoaded(true);
+      setStatus('ready');
     }).catch(() => {
-      // 静默回退 mock。
+      if (!cancelled) { setGroups([]); setStatus('error'); }
     });
     return () => { cancelled = true; };
-  }, [historySource]);
+  }, [historySource, retry]);
 
-  const visibleGroups: readonly V9HistoryGroupView[] = liveLoaded
-    ? groups
-    : V9_HISTORY_GROUPS;
+  const needle = query.trim().toLowerCase();
+  const visibleGroups = (historySource ? groups : V9_HISTORY_GROUPS)
+    .map(group => ({ ...group, items: group.items.filter(item => item.title.toLowerCase().includes(needle)) }))
+    .filter(group => group.items.length);
 
   return (
     <View testID="chat:history-layer" style={styles.layer}>
@@ -85,7 +89,7 @@ export function ChatHistoryDrawer({
       >
         <View testID="chat:history-search" style={styles.search}>
           <V9Icon name="search" size={18} color="#151715" />
-          <Text style={styles.searchText}>搜索对话内容...</Text>
+          <TextInput accessibilityLabel="搜索对话标题" placeholder="搜索对话标题" style={[styles.searchText, { flex: 1 }]} value={query} onChangeText={setQuery} />
         </View>
         <ScrollView
           testID="chat:history-scroll"
@@ -93,6 +97,13 @@ export function ChatHistoryDrawer({
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
         >
+          {historySource && status === 'loading' && <Text>正在加载历史对话…</Text>}
+          {historySource && status === 'error' && (
+            <Pressable accessibilityRole="button" onPress={() => { setStatus('loading'); setRetry(n => n + 1); }}>
+              <Text>历史加载失败，点击重试</Text>
+            </Pressable>
+          )}
+          {(!historySource || status === 'ready') && !visibleGroups.length && <Text>暂无匹配对话</Text>}
           {visibleGroups.map((group) => (
             <View key={group.id} style={styles.group}>
               <Text style={styles.groupLabel}>{group.label}</Text>
