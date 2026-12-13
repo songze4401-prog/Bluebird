@@ -1309,7 +1309,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onDismiss={() => setCallPending(null)}
         />
       )}
-      <FlatList
+      {/* 消息层必须铺满整页（绝对定位），消息才会滚到头部胶囊和输入条下面；
+          如果按普通排版排在头部之后，列表顶部会被胶囊切掉。 */}
+      <View style={styles.threadTarget}>
+        <FlatList
           ref={scrollRef}
           testID="chat:thread"
           style={[styles.threadList, !threadRevealed && styles.threadHidden]}
@@ -1340,6 +1343,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onEndReachedThreshold={0.2}
           renderItem={renderThreadRow}
         />
+      </View>
       {!threadRevealed && (
         <View testID="chat:thread-placeholder" pointerEvents="none" style={styles.threadPlaceholder}>
           <Text style={[styles.threadPlaceholderText, { color: colors.mut }]}>正在加载对话…</Text>
@@ -1491,6 +1495,10 @@ const styles = StyleSheet.create({
   main: {
     flex: 1,
     overflow: 'hidden',
+  },
+  threadTarget: {
+    ...FILL,
+    // 不设 zIndex：排在头部胶囊之后、输入条之前，靠头部/输入条自己的 zIndex 压在上面。
   },
   threadList: {
     flex: 1,
