@@ -36,10 +36,10 @@ export function ChatHistoryDrawer({
   const glass = V9_GLASS[resolvedTheme];
   const { width: windowWidth } = useWindowDimensions();
   const drawerWidth = getV9DrawerWidth(windowWidth);
-  // 有状态栏时抽屉被安全区裁在状态栏下面，上圆角交给 Shell 的接缝条；
-  // 没有状态栏（web/桌面）时抽屉自己顶到屏幕顶，上圆角自己画。
+  // 抽屉必须是一整块：从屏幕最顶（盖住状态栏）一直铺到手势条上方，
+  // 只圆右侧上下两角。页面本身被安全区裁在状态栏下面，所以用负的 top
+  // 把整个抽屉层顶出去，ChatScreen / PageTransition 已放开这两层裁剪。
   const insets = useSafeAreaInsets();
-  const topRightRadius = insets.top > 0 ? 0 : 28;
   const drawerTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [-drawerWidth, 0] });
 
   // 右滑关闭：只接管水平位移，避免和列表纵向滚动抢手势。
@@ -81,20 +81,31 @@ export function ChatHistoryDrawer({
     : V9_HISTORY_GROUPS;
 
   return (
-    <View testID="chat:history-layer" style={styles.layer}>
+    <View testID="chat:history-layer" style={[styles.layer, { top: -insets.top }]}>
       <Pressable testID="chat:history-scrim" accessibilityRole="button" accessibilityLabel="关闭历史对话" onPress={onClose} style={styles.scrim} />
       <Animated.View
         testID="chat:history-drawer"
         accessibilityLabel="对话历史"
         {...panResponder.panHandlers}
-        style={[styles.drawer, { width: drawerWidth, borderRightColor: glass.hairline, borderTopRightRadius: topRightRadius, transform: [{ translateX: drawerTranslateX }] }]}
+        style={[styles.drawer, {
+          width: drawerWidth,
+          bottom: insets.bottom,
+          // 搜索胶囊与聊天页顶部导航胶囊严格同 y；抽屉自己顶到屏幕顶后，
+          // 这里补回状态栏高度。
+          paddingTop: insets.top + 14,
+          borderRightColor: glass.hairline,
+          transform: [{ translateX: drawerTranslateX }],
+        }]}
       >
         {/* 抽屉面板本身也是壁纸玻璃：滑出时能看到聊天页被虚化着透上来，
-            和导航胶囊、各页卡片同一片材质。组卡片保持实心白，保证条目可读。 */}
+            和导航胶囊、各页卡片同一片材质。组卡片保持实心白，保证条目可读。
+            不画 1px 亮棱：抽屉左右两段没有别的玻璃要拼接，画了反而在
+            顶部露出一条横线。 */}
         <V9GlassSurface
           mode={resolvedTheme}
           radius={0}
-          radii={{ topRight: topRightRadius, bottomRight: 28 }}
+          radii={{ topRight: 28, bottomRight: 28 }}
+          edge={false}
           style={StyleSheet.absoluteFill}
         />
         <View testID="chat:history-search" style={[styles.search, { backgroundColor: glass.wash, borderColor: glass.hairline }]}>
@@ -181,13 +192,12 @@ const styles = StyleSheet.create({
     bottom: 0,
     width: V9_SIZES.drawerWidth,
     zIndex: 22,
-    // 面板是壁纸玻璃，只圆右侧上下两角（顶部那一段由 Shell 的接缝条补齐）。
+    // 抽屉是一整块壁纸玻璃：右侧上下两个角圆 28，
+    // 顶边直接顶到屏幕最上沿，不再和状态栏接缝条拼接。
     borderRightWidth: 1,
+    borderTopRightRadius: 28,
     borderBottomRightRadius: 28,
     overflow: 'hidden',
-    // 搜索胶囊顶部与对话页顶部导航胶囊严格同 y（实测均为 180）。
-    // 原 44px 会落在 210，比导航胶囊低 30px。
-    paddingTop: 14,
     paddingHorizontal: 16,
     paddingBottom: 18,
   },

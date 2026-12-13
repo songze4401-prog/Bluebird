@@ -1490,7 +1490,8 @@ const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as c
 const styles = StyleSheet.create({
   screen: {
     ...FILL,
-    overflow: 'hidden',
+    // 不裁切：历史抽屉是 screen 的兄弟节点，要向上铺进状态栏；
+    // 页面内容由下面的 main 自己裁剪。
   },
   main: {
     flex: 1,
