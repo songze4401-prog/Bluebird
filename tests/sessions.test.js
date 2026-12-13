@@ -657,6 +657,85 @@ async function waitReady() {
     );
   }
 
+  // 独立进程重新加载磁盘，不能让模块缓存掩盖索引丢失。
+  {
+    const dir = path.join(TMP, 'split-restart');
+    const run = (label, code) => {
+      const out = spawnSync(process.execPath, ['-e', [
+        "const fs = require('node:fs'), path = require('node:path'), assert = require('node:assert/strict');",
+        "const s = require('./server/sessions'), dir = s.DATA_DIR;",
+        "const index = () => JSON.parse(fs.readFileSync(s.STORE_FILE, 'utf8'));",
+        "const sample = content => ({role:'user',content});",
+        code,
+      ].join('\n')], {
+        cwd: path.join(__dirname, '..'),
+        env: { ...process.env, BLUEBIRD_DATA_DIR: dir },
+        encoding: 'utf8',
+      });
+      check(label, out.status === 0, out.stderr);
+    };
+    run('分片：兼容旧版固定文件名并在首次写入后迁移', `
+      const name = require('node:crypto').createHash('sha256').update('default').digest('hex')+'.json';
+      fs.mkdirSync(path.join(dir,'sessions'),{recursive:true});
+      fs.writeFileSync(path.join(dir,'sessions',name),JSON.stringify({
+        version:1,sessionId:'default',messages:[sample('legacy')]
+      }));
+      fs.writeFileSync(s.STORE_FILE,JSON.stringify({
+        version:1,storage:'split',sessions:[{id:'default',title:'D'}],
+        messages:{},messageFiles:{default:name}
+      }));
+      assert.equal(s.getMessages('default')[0].content,'legacy');
+      assert.ok(s.replaceMessages('default',[]));
+      assert.notEqual(index().messageFiles.default,name);
+    `);
+    run('分片：创建、追加并保留未登记的旧分片', `
+      s.appendMessages('default', [sample('x'.repeat(1050000))]);
+      assert.equal(index().storage, 'split');
+      assert.equal(s.getMessages('default').length,1);
+      fs.writeFileSync(path.join(dir,'sessions','orphan.json'), 'preserve');
+      const a = s.createSession({title:'保留'});
+      assert.ok(s.appendMessages(a.id, [sample('hello')]));
+      const empty = s.createSession();
+      fs.writeFileSync(path.join(dir,'expected.json'), JSON.stringify([s.getSession(a.id),empty.id]));
+      assert.equal(fs.readFileSync(path.join(dir,'sessions','orphan.json'),'utf8'), 'preserve');
+    `);
+    run('分片：重启后自定义标题、消息、时间和空会话均可读', `
+      const [a,empty] = JSON.parse(fs.readFileSync(path.join(dir,'expected.json')));
+      assert.equal(s.getSession(a.id).updatedAt,a.updatedAt);
+      assert.equal(s.getSession(a.id).title,'保留');
+      assert.equal(s.getMessages(a.id)[0].content,'hello');
+      assert.deepEqual(s.getMessages(empty),[]);
+    `);
+    run('分片：索引写失败时默认会话不重复、内存不变', `
+      s.listSessions();
+      const rename = fs.renameSync;
+      fs.renameSync = (from,to) => {
+        if (to === s.STORE_FILE) throw new Error('injected index failure');
+        return rename(from,to);
+      };
+      assert.equal(s.deleteSession('default'),false);
+      assert.equal(s.listSessions().filter(x=>x.id==='default').length,1);
+      assert.equal(s.getMessages('default').length,1);
+      assert.equal(s.createSession(),null);
+      assert.equal(s.appendMessages('default',[sample('failed')]),null);
+    `);
+    run('分片：失败后重启保留原记录，再删除默认会话', `
+      assert.equal(s.getMessages('default').length,1);
+      assert.equal(s.listSessions().length,3);
+      assert.equal(s.deleteSession('default'),true);
+    `);
+    run('分片：删除后重启为空，其他会话不变', `
+      assert.equal(s.getMessages('default').length,0);
+      const [a] = JSON.parse(fs.readFileSync(path.join(dir,'expected.json')));
+      assert.equal(s.getMessages(a.id)[0].content,'hello');
+      assert.ok(s.appendMessages('default',[sample('new')]));
+    `);
+    run('分片：二次重启只保留新消息', `
+      assert.deepEqual(s.getMessages('default').map(m=>m.content),['new']);
+      assert.equal(fs.readFileSync(path.join(dir,'sessions','orphan.json'),'utf8'),'preserve');
+    `);
+  }
+
   origLog(`\n通过 ${passed} 项，失败 ${failed} 项`);
   if (failures.length) {
     origLog('\n失败明细：');

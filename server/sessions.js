@@ -208,8 +208,14 @@ function sessionFileName(sessionId) {
   return `${crypto.createHash('sha256').update(String(sessionId)).digest('hex')}.json`;
 }
 
-function sessionFilePath(sessionId) {
-  return path.join(SESSION_DIR, sessionFileName(sessionId));
+// 旧库使用固定文件名。新分片在同一会话哈希后附加本次写入的版本号。
+function indexedFileName(id, files) {
+  const legacy = sessionFileName(id);
+  const name = files?.[id] ?? legacy;
+  const prefix = legacy.slice(0, -5) + '-';
+  if (name === legacy || (typeof name === 'string' && name.startsWith(prefix) &&
+      /^[0-9a-f]{32}\.json$/.test(name.slice(prefix.length)))) return name;
+  return null;
 }
 
 function isSessionFileShape(value) {
@@ -222,9 +228,8 @@ function isSessionFileShape(value) {
   );
 }
 
-function readSessionMessages(sessionId) {
-  const file = sessionFilePath(sessionId);
-  if (!fs.existsSync(file)) return [];
+function readSessionMessages(fileName) {
+  const file = path.join(SESSION_DIR, fileName);
   let text = null;
   let error = null;
   try {
@@ -324,8 +329,16 @@ function tryReadStore() {
   const result = sanitizeStore(outcome.parsed);
   if (outcome.parsed.storage === 'split') {
     result.storage = 'split';
+    result.messageFiles = Object.create(null);
     for (const meta of result.sessions) {
-      result.messages[meta.id] = readSessionMessages(meta.id);
+      const name = indexedFileName(meta.id, outcome.parsed.messageFiles);
+      if (!name) {
+        enterReadOnly('invalid_shape');
+        result.messages[meta.id] = [];
+        continue;
+      }
+      result.messageFiles[meta.id] = name;
+      result.messages[meta.id] = readSessionMessages(name);
     }
   }
   return result;
@@ -481,10 +494,18 @@ function loadStore() {
   if (storeReadOnly) return store;
 
   if (!loadedFromDisk || addedDefault) {
-    saveStore();
+    saveStore({ dirtySessionId: DEFAULT_SESSION_ID });
   }
 
   return store;
+}
+
+function removeRetiredFile(name) {
+  try {
+    fs.rmSync(path.join(SESSION_DIR, name), { force: true });
+  } catch (error) {
+    console.warn('Session file cleanup failed:', error.message);
+  }
 }
 
 // 落盘。返回是否成功——调用方据此回滚内存并向上报错，
@@ -515,57 +536,47 @@ function saveStore(options = {}) {
     }
 
     fs.mkdirSync(SESSION_DIR, { recursive: true });
-    const messageFiles = {};
-    for (const meta of store.sessions) messageFiles[meta.id] = sessionFileName(meta.id);
-
-    // 首次迁移写全部；之后只写脏会话。先写会话文件再写索引：
-    // 索引是权威，中途失败时旧索引仍指向旧文件，不会丢消息。
-    const targets =
-      store.storage === 'split'
-        ? dirtySessionId && messageFiles[dirtySessionId]
-          ? [dirtySessionId]
-          : []
-        : store.sessions.map(meta => meta.id);
-    for (const id of targets) {
-      writeFileAtomicSync(
-        sessionFilePath(id),
-        JSON.stringify({
-          version: STORE_VERSION,
-          sessionId: id,
-          messages: store.messages[id] || [],
-        })
-      );
-    }
-
-    // 纯消息追加不改元数据：索引无需重写，省掉一次全索引 fsync。
-    const messageOnly = store.storage === 'split' && targets.length === 1;
-    if (!messageOnly) {
-      const index = {
+    // 索引是提交点。不能覆盖当前索引指向的分片，否则索引写失败时
+    // 回滚内存后，重启仍会读到未提交的消息。创建和追加也会改变元数据。
+    const previous = store.messageFiles || Object.create(null);
+    const messageFiles = Object.create(null);
+    const staged = [];
+    try {
+      for (const { id } of store.sessions) {
+        if (id !== dirtySessionId && previous[id]) {
+          messageFiles[id] = previous[id];
+          continue;
+        }
+        const suffix = crypto.randomBytes(16).toString('hex');
+        const name = sessionFileName(id).replace('.json', '-' + suffix + '.json');
+        writeFileAtomicSync(
+          path.join(SESSION_DIR, name),
+          JSON.stringify({ version: STORE_VERSION, sessionId: id, messages: store.messages[id] || [] })
+        );
+        staged.push(name);
+        messageFiles[id] = name;
+      }
+      writeFileAtomicSync(STORE_FILE, JSON.stringify({
         version: STORE_VERSION,
         storage: 'split',
         sessions: store.sessions,
         messages: {},
         messageFiles,
-      };
-      writeFileAtomicSync(STORE_FILE, JSON.stringify(index, null, 2));
+      }, null, 2));
+    } catch (error) {
+      for (const name of staged) removeRetiredFile(name);
+      throw error;
     }
     store.storage = 'split';
+    store.messageFiles = messageFiles;
 
-    // 删除会话后留下的文件不作为事实来源；清理失败不影响本次写入结论。
-    // 纯消息追加时跳过目录扫描，避免随会话数线性劣化。
-    if (!messageOnly) {
-      try {
-        const keep = new Set(Object.values(messageFiles));
-        for (const name of fs.readdirSync(SESSION_DIR)) {
-          if (!keep.has(name)) fs.rmSync(path.join(SESSION_DIR, name), { force: true });
-        }
-      } catch (_) {
-        /* 孤儿分文件留待下次清理 */
-      }
+    // 只回收本次明确替换或删除的分片。旧版漏登记的文件可能仍含用户数据。
+    for (const [id, name] of Object.entries(previous)) {
+      if (name !== messageFiles[id]) removeRetiredFile(name);
     }
 
     console.log(
-      `Session store saved (split): ${store.sessions.length} sessions, wrote ${targets.length} message file(s)`
+      `Session store saved (split): ${store.sessions.length} sessions, wrote ${staged.length} message file(s)`
     );
     return true;
   } catch (error) {
@@ -754,11 +765,12 @@ function renameSessionFromFirstMessage(sessionId, userText) {
   const placeholders = [NEW_SESSION_TITLE, '新对话', DEFAULT_SESSION_TITLE];
   if (!placeholders.includes(meta.title)) return meta.title;
 
+  const previous = { title: meta.title, updatedAt: meta.updatedAt };
   const title = clean.slice(0, 16);
   meta.title = title;
   meta.updatedAt = nowIso();
   if (!saveStore()) {
-    meta.title = NEW_SESSION_TITLE;
+    Object.assign(meta, previous);
     return null;
   }
   return title;
@@ -1115,9 +1127,10 @@ function deleteSession(sessionId) {
   delete current.messages[sessionId];
 
   // 维持默认会话不变量：删除的是 default 时补一个空的回来
-  ensureDefaultSession();
+  const recreated = ensureDefaultSession();
 
-  if (!saveStore()) {
+  if (!saveStore({ dirtySessionId: recreated ? DEFAULT_SESSION_ID : null })) {
+    if (recreated) current.sessions.pop();
     // 落盘失败：回滚内存，保证内存视图与磁盘事实一致
     current.sessions.splice(index, 0, removedMeta);
     current.messages[sessionId] = removedMessages;
