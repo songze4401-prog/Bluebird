@@ -30,7 +30,7 @@ import { formatVideoSummary, videoFailureMessage } from '../data/video-summary';
 import { applyToolStreamEvent, type V9AgentStep } from '../data/agent-steps';
 import { sendChatTurn } from '../data/chat-transport';
 import { collectDeviceContext, detectDeviceIntent, loadDeviceConnections } from '../device-context';
-import { V9_SIZES } from '../theme';
+import { V9_GLASS, V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
 import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker, V9CallSource } from '../backend/types';
 import { CallScreen } from '../components/call/CallScreen';
@@ -55,7 +55,8 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const TEMPLATE_THREAD_TOP_PADDING = 98;
 
 export function ChatScreen({ historySource, chatSource, voiceSource, callSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource }) {
-  const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
+  const { colors, resolvedTheme, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
+  const glass = V9_GLASS[resolvedTheme];
   const messages = chatMessages;
   // 已加载会话的即时守卫。用 ref 而不是闭包里的 state：
   // loadSession 被首屏 effect 依赖，若把它做成随 loadedSessionId 变化的回调，
@@ -1360,9 +1361,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
             accessibilityRole="button"
             accessibilityLabel="回到最新消息"
             onPress={scrollToBottom}
-            style={styles.scrollBottom}
+            style={[styles.scrollBottom, { backgroundColor: glass.card, borderColor: glass.hairline }]}
           >
-            <V9Icon name="arrow-down" size={20} color="#151715" />
+            <V9Icon name="arrow-down" size={20} color={colors.ink} />
           </Pressable>
         </View>
       )}
@@ -1585,8 +1586,8 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ffffff',
   },
 });

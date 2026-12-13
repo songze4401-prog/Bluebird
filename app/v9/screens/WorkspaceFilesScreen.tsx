@@ -15,20 +15,28 @@ import { V9Icon } from '../assets/icons';
 import type { V9FileReadResult, V9FileSource } from '../backend/types';
 import { V9MarkdownText } from '../components/files/V9MarkdownText';
 import { V9_WORKSPACE_FILES, type V9WorkspaceFile } from '../data/tasks-files-mock';
+import { V9_GLASS } from '../theme';
 import { useV9 } from '../V9Provider';
 
 type Preview = { file: V9WorkspaceFile } & V9FileReadResult;
 
 function FileTypeBadge({ type }: { type: V9WorkspaceFile['type'] }) {
+  const { colors, resolvedTheme } = useV9();
   return (
-    <View style={styles.fileType}>
-      <Text style={styles.fileTypeText}>{type}</Text>
+    <View style={[styles.fileType, { backgroundColor: V9_GLASS[resolvedTheme].wash }]}>
+      <Text style={[styles.fileTypeText, { color: colors.sec }]}>{type}</Text>
     </View>
   );
 }
 
 export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource }) {
-  const { colors, fontScale, showToast } = useV9();
+  const { colors, fontScale, resolvedTheme, showToast } = useV9();
+  const glass = V9_GLASS[resolvedTheme];
+  const cardStyle = {
+    backgroundColor: glass.card,
+    borderColor: glass.hairline,
+    shadowColor: colors.ink,
+  };
   const [files, setFiles] = useState<V9WorkspaceFile[]>([]);
   // 注入数据源时首帧既不显示 mock 也不显示空态，等真实列表回来再渲染。
   // 否则切页会先闪一下冻结的假文件，再跳成真数据。
@@ -186,10 +194,10 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
             testID="files:upload"
             accessibilityRole="button"
             onPress={() => void uploadFile()}
-            style={styles.upload}
+            style={[styles.upload, cardStyle]}
           >
-            <V9Icon name="upload" size={16} color="#151715" />
-            <Text style={styles.uploadText}>上传</Text>
+            <V9Icon name="upload" size={16} color={colors.ink} />
+            <Text style={[styles.uploadText, { color: colors.ink }]}>上传</Text>
           </Pressable>
         </View>
         <View testID="files:file-grid" style={styles.grid}>
@@ -199,12 +207,12 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
               testID={`files:file-card:${file.id}`}
               accessibilityRole="button"
               onPress={() => void openFile(file)}
-              style={({ pressed }) => [styles.fileCard, pressed && styles.fileCardPressed]}
+              style={({ pressed }) => [styles.fileCard, cardStyle, pressed && styles.fileCardPressed]}
             >
               <FileTypeBadge type={file.type} />
               <Text style={[styles.fileSize, { color: colors.mut }]}>{file.size}</Text>
               <View style={styles.fileMain}>
-                <Text style={[styles.fileTitle, { color: colors.ink, fontSize: 12 * fontScale }]} numberOfLines={2}>{file.title}</Text>
+                <Text style={[styles.fileTitle, { color: colors.ink, fontSize: 13 * fontScale }]} numberOfLines={2}>{file.title}</Text>
                 <Text style={[styles.fileDate, { color: colors.mut }]}>{file.date}</Text>
               </View>
             </Pressable>
@@ -212,17 +220,17 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
         </View>
         {fileSource && status === 'loading' && (
           <View testID="files:loading" style={styles.empty}>
-            <Text style={styles.emptyText}>正在读取文件…</Text>
+            <Text style={[styles.emptyText, { color: colors.mut }]}>正在读取文件…</Text>
           </View>
         )}
         {fileSource && status === 'error' && (
           <View testID="files:error" style={styles.empty}>
-            <Text style={styles.emptyText}>文件列表加载失败</Text>
+            <Text style={[styles.emptyText, { color: colors.mut }]}>文件列表加载失败</Text>
           </View>
         )}
         {fileSource && status === 'ready' && files.length === 0 && (
           <View testID="files:empty" style={styles.empty}>
-            <Text style={styles.emptyText}>工作区里还没有文件</Text>
+            <Text style={[styles.emptyText, { color: colors.mut }]}>工作区里还没有文件</Text>
           </View>
         )}
       </ScrollView>
@@ -235,17 +243,22 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
             onPress={closePreview}
             style={styles.previewScrim}
           />
-          <View testID="files:preview" accessibilityRole="alert" accessibilityLabel="文件预览" style={styles.previewSheet}>
+          <View
+            testID="files:preview"
+            accessibilityRole="alert"
+            accessibilityLabel="文件预览"
+            style={[styles.previewSheet, { backgroundColor: glass.card, borderColor: glass.hairline }]}
+          >
             <View style={styles.previewHead}>
-              <Text style={styles.previewTitle} numberOfLines={1}>{preview.file.title}</Text>
+              <Text style={[styles.previewTitle, { color: colors.ink }]} numberOfLines={1}>{preview.file.title}</Text>
               <Pressable
                 testID="files:preview-close"
                 accessibilityRole="button"
                 accessibilityLabel="关闭预览"
                 onPress={closePreview}
-                style={styles.previewClose}
+                style={[styles.previewClose, { backgroundColor: colors.soft }]}
               >
-                <V9Icon name="close" size={16} color="#151715" />
+                <V9Icon name="close" size={16} color={colors.ink} />
               </Pressable>
             </View>
             <View style={styles.previewActions}>
@@ -254,9 +267,9 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
                   testID="files:preview-edit"
                   accessibilityRole="button"
                   onPress={() => setEditing(true)}
-                  style={styles.actionButton}
+                  style={[styles.actionButton, { backgroundColor: colors.soft }]}
                 >
-                  <Text style={styles.actionText}>编辑</Text>
+                  <Text style={[styles.actionText, { color: colors.ink }]}>编辑</Text>
                 </Pressable>
               )}
               {editing ? (
@@ -266,17 +279,17 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
                     accessibilityRole="button"
                     disabled={busy}
                     onPress={() => void saveFile()}
-                    style={styles.actionButton}
+                    style={[styles.actionButton, { backgroundColor: colors.soft }]}
                   >
-                    <Text style={styles.actionText}>保存</Text>
+                    <Text style={[styles.actionText, { color: colors.ink }]}>保存</Text>
                   </Pressable>
                   <Pressable
                     testID="files:preview-cancel"
                     accessibilityRole="button"
                     onPress={() => { setEditing(false); setDraft(preview.content); }}
-                    style={styles.actionButton}
+                    style={[styles.actionButton, { backgroundColor: colors.soft }]}
                   >
-                    <Text style={styles.actionText}>取消</Text>
+                    <Text style={[styles.actionText, { color: colors.ink }]}>取消</Text>
                   </Pressable>
                 </>
               ) : null}
@@ -285,9 +298,9 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
                   testID="files:preview-open"
                   accessibilityRole="button"
                   onPress={() => void openBinary()}
-                  style={styles.actionButton}
+                  style={[styles.actionButton, { backgroundColor: colors.soft }]}
                 >
-                  <Text style={styles.actionText}>打开/下载</Text>
+                  <Text style={[styles.actionText, { color: colors.ink }]}>打开/下载</Text>
                 </Pressable>
               )}
               {fileSource?.remove && !editing && (
@@ -308,9 +321,9 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
                   testID="files:preview-delete-cancel"
                   accessibilityRole="button"
                   onPress={() => setConfirmDelete(false)}
-                  style={styles.confirmButton}
+                  style={[styles.confirmButton, { backgroundColor: glass.card }]}
                 >
-                  <Text style={styles.actionText}>取消</Text>
+                  <Text style={[styles.actionText, { color: colors.ink }]}>取消</Text>
                 </Pressable>
                 <Pressable
                   testID="files:preview-delete-confirm"
@@ -332,12 +345,15 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
                   onChangeText={setDraft}
                   multiline
                   textAlignVertical="top"
-                  style={styles.previewInput}
+                  style={[
+                    styles.previewInput,
+                    { color: colors.ink, backgroundColor: colors.soft, borderColor: glass.hairline },
+                  ]}
                 />
               ) : preview.file.type === 'MD' ? (
                 <V9MarkdownText testID="files:preview-markdown" content={preview.content} />
               ) : (
-                <Text testID="files:preview-text" style={styles.previewText}>{preview.content}</Text>
+                <Text testID="files:preview-text" style={[styles.previewText, { color: colors.ink }]}>{preview.content}</Text>
               )}
             </ScrollView>
           </View>
@@ -354,40 +370,38 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { paddingTop: 26, paddingHorizontal: 18, paddingBottom: 92 },
   head: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2, marginBottom: 18 },
-  title: { fontSize: 24, lineHeight: 28.8, fontWeight: '800', letterSpacing: -0.96, color: '#151715' },
+  title: { fontSize: 24, lineHeight: 28.8, fontWeight: '600', letterSpacing: -0.96 },
   spacer: { flex: 1 },
   upload: {
-    minHeight: 36, flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 12, borderRadius: 12, backgroundColor: '#ffffff',
-    shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18,
-    shadowOffset: { width: 0, height: 7 }, elevation: 6,
+    minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 6,
+    paddingHorizontal: 12, borderRadius: 17, borderWidth: 1,
   },
-  uploadText: { fontSize: 12, fontWeight: '700', color: '#151715' },
+  uploadText: { fontSize: 12, fontWeight: '600' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  fileCard: { width: '47%', minHeight: 132, padding: 14, borderRadius: 18, backgroundColor: '#ffffff', overflow: 'hidden', shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: 7 }, elevation: 6 },
+  fileCard: { width: '47%', minHeight: 132, padding: 14, borderRadius: 20, borderWidth: 1, overflow: 'hidden', shadowOpacity: 0.05, shadowRadius: 16, shadowOffset: { width: 0, height: 6 }, elevation: 4 },
   fileCardPressed: { opacity: 0.72 },
-  fileType: { alignSelf: 'flex-start', minWidth: 34, paddingHorizontal: 7, paddingVertical: 4, borderRadius: 8, backgroundColor: '#efefec' },
-  fileTypeText: { fontSize: 9, fontWeight: '800', color: '#151715' },
-  fileSize: { position: 'absolute', top: 16, right: 14, fontSize: 9, color: '#151715' },
+  fileType: { alignSelf: 'flex-start', minWidth: 34, paddingHorizontal: 7, paddingVertical: 4, borderRadius: 8 },
+  fileTypeText: { fontSize: 9, fontWeight: '700', letterSpacing: 0.18 },
+  fileSize: { position: 'absolute', top: 16, right: 14, fontSize: 10, fontVariant: ['tabular-nums'] },
   fileMain: { marginTop: 'auto' },
-  fileTitle: { lineHeight: 16.8, fontWeight: '700', color: '#151715' },
-  fileDate: { marginTop: 4, fontSize: 10, color: '#151715' },
+  fileTitle: { lineHeight: 18.2, fontWeight: '600', letterSpacing: -0.07 },
+  fileDate: { marginTop: 4, fontSize: 10.5 },
   empty: { alignItems: 'center', justifyContent: 'center', minHeight: 160, paddingHorizontal: 24 },
-  emptyText: { fontSize: 12, color: '#151715', textAlign: 'center' },
+  emptyText: { fontSize: 12, textAlign: 'center' },
   previewScrim: { ...FILL, zIndex: 30, backgroundColor: 'rgba(21,23,21,.36)' },
-  previewSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '82%', zIndex: 31, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 24, borderTopLeftRadius: 20, borderTopRightRadius: 20, backgroundColor: '#ffffff' },
+  previewSheet: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '82%', zIndex: 31, paddingHorizontal: 18, paddingTop: 16, paddingBottom: 24, borderTopLeftRadius: 20, borderTopRightRadius: 20, borderWidth: 1 },
   previewHead: { flexDirection: 'row', alignItems: 'center', gap: 10 },
-  previewTitle: { flex: 1, fontSize: 14, fontWeight: '800', color: '#151715' },
-  previewClose: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: '#efefec' },
+  previewTitle: { flex: 1, fontSize: 14, fontWeight: '800' },
+  previewClose: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 10 },
   previewActions: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginTop: 12 },
-  actionButton: { minHeight: 30, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10, backgroundColor: '#efefec' },
-  actionText: { fontSize: 11, fontWeight: '700', color: '#151715' },
-  dangerAction: { backgroundColor: '#fdecec' },
+  actionButton: { minHeight: 30, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderRadius: 10 },
+  actionText: { fontSize: 11, fontWeight: '700' },
+  dangerAction: { backgroundColor: 'rgba(214,69,69,.12)' },
   dangerText: { fontSize: 11, fontWeight: '700', color: '#d64545' },
-  confirmBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: '#fff6f6' },
+  confirmBar: { flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 10, padding: 10, borderRadius: 12, backgroundColor: 'rgba(214,69,69,.08)' },
   confirmText: { flex: 1, fontSize: 10, color: '#d64545' },
-  confirmButton: { minHeight: 28, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 8, backgroundColor: '#ffffff' },
+  confirmButton: { minHeight: 28, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 10, borderRadius: 8 },
   previewBody: { marginTop: 14 },
-  previewText: { fontSize: 12, lineHeight: 19, color: '#151715' },
-  previewInput: { minHeight: 240, padding: 12, borderWidth: 1, borderColor: 'rgba(21,23,21,.09)', borderRadius: 12, fontSize: 12, lineHeight: 19, color: '#151715', backgroundColor: '#f7f7f5' },
+  previewText: { fontSize: 12, lineHeight: 19 },
+  previewInput: { minHeight: 240, padding: 12, borderWidth: 1, borderRadius: 12, fontSize: 12, lineHeight: 19 },
 });

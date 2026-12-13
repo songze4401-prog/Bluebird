@@ -26,8 +26,9 @@ export const V9_LIGHT_COLORS: V9Colors = {
   // sec / mut 原来与 ink 同色，层级只能靠字号；这里给真实的二级、三级灰阶。
   sec: 'rgba(21, 23, 21, 0.70)',
   mut: 'rgba(21, 23, 21, 0.55)',
-  soft: '#efefec',
-  line: 'rgba(21, 23, 21, 0.09)',
+  // soft / line 由暖灰改为冷调玻璃洗色，卡片内的徽标、分段、输入框统一成同一材质。
+  soft: 'rgba(16, 40, 68, 0.055)',
+  line: 'rgba(16, 40, 68, 0.08)',
   up: '#2f7d50',
   down: '#b23a2f',
   warn: '#8a5d18',
@@ -61,7 +62,10 @@ export const V9_GLASS = {
     intensity: 62,
     edge: 'rgba(255, 255, 255, 0.62)',
     hairline: 'rgba(16, 40, 68, 0.07)',
-    card: 'rgba(255, 255, 255, 0.88)',
+    // 卡片不是真玻璃（会吃到自身内容），用 82% 白 + 发丝边 + 冷调洗色做出磨砂观感。
+    card: 'rgba(255, 255, 255, 0.82)',
+    wash: 'rgba(16, 40, 68, 0.055)',
+    washStrong: 'rgba(16, 40, 68, 0.08)',
   },
   dark: {
     tint: 'rgba(255, 255, 255, 0.06)',
@@ -70,6 +74,8 @@ export const V9_GLASS = {
     edge: 'rgba(255, 255, 255, 0.14)',
     hairline: 'rgba(255, 255, 255, 0.08)',
     card: 'rgba(255, 255, 255, 0.05)',
+    wash: 'rgba(255, 255, 255, 0.06)',
+    washStrong: 'rgba(255, 255, 255, 0.1)',
   },
 } as const;
 
@@ -105,7 +111,7 @@ export const V9_WALLPAPERS: readonly V9WallpaperSpec[] = [
   {
     id: 'default',
     label: '默认',
-    css: 'background: #f7f7f5;',
+    css: 'background-image: radial-gradient(900px 520px at 8% -10%, rgba(174,205,235,.42), transparent 62%), radial-gradient(760px 480px at 100% 0%, rgba(246,236,214,.5), transparent 60%), linear-gradient(180deg, #edf2f7, #e4eaf1 55%, #dce3eb);',
   },
   {
     id: 'deep',
@@ -137,7 +143,7 @@ export const V9_RADII = {
   sheet: 28,
   attachment: 24,
   message: 18,
-  card: 16,
+  card: 20,
   control: 12,
   icon: 11,
   bubbleTail: 4,

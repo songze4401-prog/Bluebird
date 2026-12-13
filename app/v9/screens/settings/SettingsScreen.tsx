@@ -29,7 +29,7 @@ import {
   type DeviceConnections,
   type DeviceKind,
 } from '../../device-context';
-import { V9_ACCENTS } from '../../theme';
+import { V9_GLASS, V9_ACCENTS } from '../../theme';
 import { useV9 } from '../../V9Provider';
 
 type Section = V9SettingsSection | 'main';
@@ -71,6 +71,7 @@ function applyDeviceState(list: V9Connection[], state: DeviceConnections): V9Con
 export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource, wechatSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource; wechatSource?: V9WechatSource }) {
   const {
     colors,
+    resolvedTheme,
     themePreference,
     setThemePreference,
     accent,
@@ -271,7 +272,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
   return (
     <SettingsPage testID="settings:main-screen" title="设置">
       <Pressable testID="settings:profile-row" accessibilityRole="button" accessibilityLabel="更换头像" onPress={() => openSection('avatar')} style={styles.profileRow}>
-        <View style={styles.profileAvatar}><Text style={styles.profileAvatarText}>用</Text></View>
+        <View style={[styles.profileAvatar, { backgroundColor: V9_GLASS[resolvedTheme].card, borderColor: V9_GLASS[resolvedTheme].hairline }]}><Text style={[styles.profileAvatarText, { color: colors.ink }]}>用</Text></View>
         <Text style={[styles.profileName, { color: colors.ink }]}>用户</Text>
       </Pressable>
 
@@ -292,9 +293,9 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
 
       <SettingsCard testID="settings:group-appearance" style={styles.groupCard}>
         <SettingsRow testID="settings:theme" label="主题" icon="moon" right={<SettingsSegment testID="settings:theme:segment" options={[{ id: 'light', label: '浅色' }, { id: 'dark', label: '深色' }, { id: 'system', label: '系统' }]} value={themePreference} onChange={setThemePreference} />} />
-        <View style={styles.swatches}>
+        <View style={[styles.swatches, { borderBottomColor: colors.line }]}>
           {V9_ACCENTS.map((item) => (
-            <Pressable key={item.id} testID={`settings:accent-swatch:${item.id}`} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={{ selected: accent === item.id }} onPress={() => setAccent(item.id)} style={[styles.swatch, { backgroundColor: item.value }, accent === item.id && styles.swatchActive]} />
+            <Pressable key={item.id} testID={`settings:accent-swatch:${item.id}`} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={{ selected: accent === item.id }} onPress={() => setAccent(item.id)} style={[styles.swatch, { backgroundColor: item.value }, accent === item.id && [styles.swatchActive, { borderColor: colors.ink }]]} />
           ))}
         </View>
         <SettingsRow testID="settings:wallpaper" label="壁纸" icon="image" onPress={() => openSection('wallpaper')} />
@@ -313,11 +314,11 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
 
 const styles = StyleSheet.create({
   profileRow: { minHeight: 66, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 2, paddingBottom: 18 },
-  profileAvatar: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(21,23,21,.09)', borderRadius: 15, backgroundColor: '#ffffff' },
-  profileAvatarText: { fontSize: 18, fontWeight: '800', color: '#151715' },
-  profileName: { fontSize: 16, fontWeight: '700' },
+  profileAvatar: { width: 48, height: 48, alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderRadius: 15 },
+  profileAvatarText: { fontSize: 18, fontWeight: '700' },
+  profileName: { fontSize: 16, fontWeight: '600' },
   groupCard: { marginBottom: 12 },
-  swatches: { flexDirection: 'row', gap: 10, paddingHorizontal: 12, paddingVertical: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(21,23,21,.09)' },
+  swatches: { flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1 },
   swatch: { width: 24, height: 24, borderRadius: 12 },
-  swatchActive: { borderWidth: 2, borderColor: '#151715' },
+  swatchActive: { borderWidth: 2 },
 });

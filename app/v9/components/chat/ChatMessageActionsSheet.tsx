@@ -3,7 +3,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon, type V9IconName } from '../../assets/icons';
 import type { V9ChatMessage } from '../../data/chat-mock';
-import { V9_RADII } from '../../theme';
+import { V9_GLASS, V9_RADII } from '../../theme';
+import { useV9 } from '../../V9Provider';
 
 export function ChatMessageActionsSheet({
   message,
@@ -24,6 +25,8 @@ export function ChatMessageActionsSheet({
   onHide: () => void;
   onToggleVoice?: () => void;
 }) {
+  const { colors, resolvedTheme } = useV9();
+  const glass = V9_GLASS[resolvedTheme];
   const actions: {
     id: string;
     label: string;
@@ -52,30 +55,35 @@ export function ChatMessageActionsSheet({
   return (
     <>
       <Pressable testID="chat:message-actions-scrim" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={onClose} style={styles.scrim} />
-      <View testID="chat:message-actions" accessibilityRole="alert" accessibilityLabel="消息操作" style={styles.sheet}>
-        <View style={styles.grab} />
-        <View style={styles.head}>
-          <Text style={styles.title}>消息操作</Text>
-          <Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={onClose} style={styles.close}>
-            <V9Icon name="close" size={20} color="#151715" />
+      <View
+        testID="chat:message-actions"
+        accessibilityRole="alert"
+        accessibilityLabel="消息操作"
+        style={[styles.sheet, { backgroundColor: glass.card, borderColor: glass.hairline, shadowColor: colors.ink }]}
+      >
+        <View style={[styles.grab, { backgroundColor: colors.line }]} />
+        <View style={[styles.head, { borderBottomColor: colors.line }]}>
+          <Text style={[styles.title, { color: colors.ink }]}>消息操作</Text>
+          <Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={onClose} style={[styles.close, { backgroundColor: glass.wash }]}>
+            <V9Icon name="close" size={20} color={colors.ink} />
           </Pressable>
         </View>
         <View style={styles.body}>
-          <View style={styles.actionList}>
+          <View style={[styles.actionList, { backgroundColor: glass.wash, borderColor: glass.hairline }]}>
             {actions.map((action) => (
               <Pressable
                 key={action.id}
                 testID={`chat:message-action:${action.id}`}
                 accessibilityRole="button"
                 onPress={action.onPress}
-                style={styles.actionRow}
+                style={[styles.actionRow, { borderBottomColor: colors.line }]}
               >
-                <V9Icon name={action.icon} size={18} color={action.danger ? '#b23a2f' : '#151715'} />
-                <Text style={[styles.actionText, action.danger && styles.dangerText]}>{action.label}</Text>
+                <V9Icon name={action.icon} size={18} color={action.danger ? colors.down : colors.ink} />
+                <Text style={[styles.actionText, { color: action.danger ? colors.down : colors.ink }]}>{action.label}</Text>
               </Pressable>
             ))}
           </View>
-          <Text style={styles.note}>
+          <Text style={[styles.note, { color: colors.mut }]}>
             {message.role === 'user' ? '用户消息 · 长按、右键或聚焦后按回车打开' : '模型回复 · 长按、右键或聚焦后按回车打开'}
           </Text>
         </View>
@@ -102,7 +110,7 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderTopLeftRadius: V9_RADII.sheet,
     borderTopRightRadius: V9_RADII.sheet,
-    backgroundColor: '#ffffff',
+    borderWidth: 1,
   },
   grab: {
     width: 36,
@@ -111,7 +119,6 @@ const styles = StyleSheet.create({
     marginBottom: 4,
     alignSelf: 'center',
     borderRadius: 2,
-    backgroundColor: 'rgba(21,23,21,.09)',
   },
   head: {
     flexDirection: 'row',
@@ -121,21 +128,19 @@ const styles = StyleSheet.create({
     paddingTop: 8,
     paddingBottom: 14,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(21,23,21,.09)',
   },
   title: {
     flex: 1,
     fontSize: 17,
-    fontWeight: '700',
-    color: '#151715',
+    fontWeight: '600',
+    letterSpacing: -0.34,
   },
   close: {
-    width: 38,
-    height: 38,
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
-    backgroundColor: '#ffffff',
+    borderRadius: 17,
   },
   body: {
     flex: 1,
@@ -143,7 +148,7 @@ const styles = StyleSheet.create({
   },
   actionList: {
     borderRadius: 14,
-    backgroundColor: '#ffffff',
+    borderWidth: 1,
     overflow: 'hidden',
   },
   actionRow: {
@@ -153,21 +158,15 @@ const styles = StyleSheet.create({
     gap: 10,
     paddingHorizontal: 14,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(21,23,21,.09)',
-    backgroundColor: '#ffffff',
   },
   actionText: {
     fontSize: 13,
-    color: '#151715',
-  },
-  dangerText: {
-    color: '#b23a2f',
+    fontWeight: '500',
   },
   note: {
     marginTop: 12,
     marginHorizontal: 2,
     fontSize: 10,
     lineHeight: 16,
-    color: '#151715',
   },
 });

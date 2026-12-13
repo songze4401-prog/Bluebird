@@ -12,7 +12,7 @@ import {
 
 import { V9Icon } from '../../assets/icons';
 import { V9_HISTORY_GROUPS } from '../../data/chat-mock';
-import { V9_SIZES } from '../../theme';
+import { V9_GLASS, V9_SIZES } from '../../theme';
 import { useV9 } from '../../V9Provider';
 import type { V9HistoryGroupView, V9HistorySource } from '../../backend/types';
 
@@ -30,7 +30,8 @@ export function ChatHistoryDrawer({
   const [groups, setGroups] = useState<V9HistoryGroupView[]>([]);
   const [liveLoaded, setLiveLoaded] = useState(false);
   const [menuId, setMenuId] = useState<string | null>(null);
-  const { historyDrawerProgress, setHistoryDrawerOpen } = useV9();
+  const { historyDrawerProgress, setHistoryDrawerOpen, colors, resolvedTheme } = useV9();
+  const glass = V9_GLASS[resolvedTheme];
   const { width: windowWidth } = useWindowDimensions();
   // 窄屏上按屏宽缩放，始终留出可点击的遮罩区关闭抽屉。
   const drawerWidth = Math.min(V9_SIZES.drawerWidth, windowWidth * 0.82);
@@ -81,11 +82,11 @@ export function ChatHistoryDrawer({
         testID="chat:history-drawer"
         accessibilityLabel="对话历史"
         {...panResponder.panHandlers}
-        style={[styles.drawer, { width: drawerWidth, transform: [{ translateX: drawerTranslateX }] }]}
+        style={[styles.drawer, { width: drawerWidth, backgroundColor: glass.card, borderRightColor: glass.hairline, transform: [{ translateX: drawerTranslateX }] }]}
       >
-        <View testID="chat:history-search" style={styles.search}>
-          <V9Icon name="search" size={18} color="#151715" />
-          <Text style={styles.searchText}>搜索对话内容...</Text>
+        <View testID="chat:history-search" style={[styles.search, { backgroundColor: glass.wash, borderColor: glass.hairline }]}>
+          <V9Icon name="search" size={18} color={colors.sec} />
+          <Text style={[styles.searchText, { color: colors.sec }]}>搜索对话内容...</Text>
         </View>
         <ScrollView
           testID="chat:history-scroll"
@@ -95,17 +96,17 @@ export function ChatHistoryDrawer({
         >
           {visibleGroups.map((group) => (
             <View key={group.id} style={styles.group}>
-              <Text style={styles.groupLabel}>{group.label}</Text>
-              <View testID={`chat:history-group-card:${group.id}`} style={styles.groupCard}>
+              <Text style={[styles.groupLabel, { color: colors.sec }]}>{group.label}</Text>
+              <View testID={`chat:history-group-card:${group.id}`} style={[styles.groupCard, { backgroundColor: colors.surface, borderColor: colors.line }]}>
                 {group.items.map((item) => (
-                  <View key={item.id} style={[styles.historyRow, menuId === item.id && styles.historyRowActive]}>
+                  <View key={item.id} style={[styles.historyRow, { borderBottomColor: colors.line }, menuId === item.id && styles.historyRowActive]}>
                     <Pressable
                       testID={`chat:history-item:${item.id}`}
                       accessibilityRole="button"
                       onPress={() => onSelect(item.id, item.title)}
                       style={styles.historyMain}
                     >
-                      <Text style={styles.historyTitle}>{item.title}</Text>
+                      <Text style={[styles.historyTitle, { color: colors.ink }]}>{item.title}</Text>
                     </Pressable>
                     <View style={styles.menuWrap}>
                       <Pressable
@@ -113,9 +114,9 @@ export function ChatHistoryDrawer({
                         accessibilityRole="button"
                         accessibilityLabel="对话操作"
                         onPress={() => setMenuId((current) => current === item.id ? null : item.id)}
-                        style={styles.more}
+                        style={[styles.more, { backgroundColor: glass.wash, borderColor: glass.hairline }]}
                       >
-                        <V9Icon name="menu-lines" size={20} strokeWidth={1.9} color="#151715" />
+                        <V9Icon name="menu-lines" size={20} strokeWidth={1.9} color={colors.ink} />
                       </Pressable>
                       {menuId === item.id && (
                         <Pressable
@@ -134,7 +135,7 @@ export function ChatHistoryDrawer({
                                 .filter((group) => group.items.length > 0));
                             })();
                           }}
-                          style={styles.popover}
+                          style={[styles.popover, { backgroundColor: colors.surface, borderColor: colors.line }]}
                         >
                           <Text style={styles.warn}>!</Text>
                           <Text style={styles.deleteText}>删除对话</Text>
@@ -167,6 +168,7 @@ const styles = StyleSheet.create({
     bottom: 0,
     width: V9_SIZES.drawerWidth,
     zIndex: 22,
+    borderRightWidth: 1,
     // 搜索胶囊顶部与对话页顶部导航胶囊严格同 y（实测均为 180）。
     // 原 44px 会落在 210，比导航胶囊低 30px。
     paddingTop: 14,
@@ -181,13 +183,10 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     marginBottom: 20,
     borderWidth: 1,
-    borderColor: 'rgba(21,23,21,.09)',
     borderRadius: 999,
-    backgroundColor: '#ffffff',
   },
   searchText: {
     fontSize: 13,
-    color: '#151715',
   },
   scroll: {
     flex: 1,
@@ -202,12 +201,12 @@ const styles = StyleSheet.create({
     paddingHorizontal: 6,
     paddingBottom: 8,
     fontSize: 11,
-    fontWeight: '600',
-    color: '#151715',
+    fontWeight: '500',
+    letterSpacing: 0.88,
   },
   groupCard: {
     borderRadius: 16,
-    backgroundColor: '#ffffff',
+    borderWidth: 1,
     overflow: 'visible',
   },
   historyRow: {
@@ -220,7 +219,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderBottomWidth: 1,
-    borderBottomColor: 'rgba(21,23,21,.09)',
   },
   historyRowActive: {
     // 菜单打开时提升整行层级，否则 DOM 靠后的行会盖住前一行的 popover。
@@ -230,27 +228,24 @@ const styles = StyleSheet.create({
     flex: 1,
   },
   historyTitle: {
-    fontSize: 14,
-    fontWeight: '600',
-    color: '#151715',
+    fontSize: 13.5,
+    fontWeight: '500',
   },
   menuWrap: {
     position: 'relative',
     marginLeft: 'auto',
   },
   more: {
-    width: 38,
-    height: 38,
+    width: 34,
+    height: 34,
     alignItems: 'center',
     justifyContent: 'center',
     borderWidth: 1,
-    borderColor: 'rgba(21,23,21,.09)',
-    borderRadius: 12,
-    backgroundColor: '#ffffff',
+    borderRadius: 17,
   },
   popover: {
     position: 'absolute',
-    top: 46,
+    top: 42,
     right: 0,
     minWidth: 154,
     flexDirection: 'row',
@@ -260,9 +255,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 14,
     paddingVertical: 12,
     borderWidth: 1,
-    borderColor: 'rgba(21,23,21,.09)',
     borderRadius: 14,
-    backgroundColor: '#ffffff',
     zIndex: 9,
   },
   warn: {

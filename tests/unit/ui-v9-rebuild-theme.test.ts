@@ -25,8 +25,8 @@ describe('v9 设计令牌', () => {
       ink: '#151715',
       sec: 'rgba(21, 23, 21, 0.70)',
       mut: 'rgba(21, 23, 21, 0.55)',
-      soft: '#efefec',
-      line: 'rgba(21, 23, 21, 0.09)',
+      soft: 'rgba(16, 40, 68, 0.055)',
+      line: 'rgba(16, 40, 68, 0.08)',
       up: '#2f7d50',
       down: '#b23a2f',
       warn: '#8a5d18',
@@ -109,7 +109,7 @@ describe('v9 设计令牌', () => {
       sheet: 28,
       attachment: 24,
       message: 18,
-      card: 16,
+      card: 20,
     });
     expect(V9_DURATIONS).toMatchObject({
       drawer: 280,

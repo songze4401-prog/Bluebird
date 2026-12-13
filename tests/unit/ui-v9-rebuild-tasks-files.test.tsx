@@ -58,14 +58,14 @@ describe('v9 任务页', () => {
     expect(utils.getByTestId('tasks:scheduled-task')).toBeTruthy();
     expect(utils.getAllByTestId(/tasks:schedule-row:/)).toHaveLength(2);
     expect(StyleSheet.flatten(utils.getByTestId('tasks:schedule-toggle:morning-brief').props.style).backgroundColor).toBe('#151715');
-    expect(StyleSheet.flatten(utils.getByTestId('tasks:schedule-toggle:daily-choices').props.style).backgroundColor).toBe('#efefec');
+    expect(StyleSheet.flatten(utils.getByTestId('tasks:schedule-toggle:daily-choices').props.style).backgroundColor).toBe('rgba(16, 40, 68, 0.055)');
   });
 
   it('定时开关只切样式并显示对应 Toast', async () => {
     const utils = await renderTasks();
 
     await fireEvent.press(utils.getByTestId('tasks:schedule-toggle:morning-brief'));
-    expect(StyleSheet.flatten(utils.getByTestId('tasks:schedule-toggle:morning-brief').props.style).backgroundColor).toBe('#efefec');
+    expect(StyleSheet.flatten(utils.getByTestId('tasks:schedule-toggle:morning-brief').props.style).backgroundColor).toBe('rgba(16, 40, 68, 0.055)');
     expect(utils.getByText('定时任务已关闭')).toBeTruthy();
 
     await fireEvent.press(utils.getByTestId('tasks:schedule-toggle:daily-choices'));
