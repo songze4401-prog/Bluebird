@@ -13,7 +13,6 @@ import {
 import { V9Icon } from '../../assets/icons';
 import { V9_HISTORY_GROUPS } from '../../data/chat-mock';
 import { V9_GLASS, V9_SIZES } from '../../theme';
-import { V9GlassSurface } from '../primitives/GlassSurface';
 import { useV9 } from '../../V9Provider';
 import type { V9HistoryGroupView, V9HistorySource } from '../../backend/types';
 
@@ -83,10 +82,9 @@ export function ChatHistoryDrawer({
         testID="chat:history-drawer"
         accessibilityLabel="对话历史"
         {...panResponder.panHandlers}
-        style={[styles.drawer, { width: drawerWidth, shadowColor: colors.ink, transform: [{ translateX: drawerTranslateX }] }]}
+        style={[styles.drawer, { width: drawerWidth, backgroundColor: glass.card, borderRightColor: glass.hairline, transform: [{ translateX: drawerTranslateX }] }]}
       >
-        <V9GlassSurface mode={resolvedTheme} radius={0} style={StyleSheet.absoluteFill} />
-        <View testID="chat:history-search" style={[styles.search, { backgroundColor: glass.wash, borderColor: glass.cardEdge }]}>
+        <View testID="chat:history-search" style={[styles.search, { backgroundColor: glass.wash, borderColor: glass.hairline }]}>
           <V9Icon name="search" size={18} color={colors.sec} />
           <Text style={[styles.searchText, { color: colors.sec }]}>搜索对话内容...</Text>
         </View>
@@ -116,7 +114,7 @@ export function ChatHistoryDrawer({
                         accessibilityRole="button"
                         accessibilityLabel="对话操作"
                         onPress={() => setMenuId((current) => current === item.id ? null : item.id)}
-                        style={[styles.more, { backgroundColor: glass.wash, borderColor: glass.cardEdge }]}
+                        style={[styles.more, { backgroundColor: glass.wash, borderColor: glass.hairline }]}
                       >
                         <V9Icon name="menu-lines" size={20} strokeWidth={1.9} color={colors.ink} />
                       </Pressable>
@@ -162,7 +160,6 @@ const styles = StyleSheet.create({
   scrim: {
     ...FILL,
     zIndex: 21,
-    backgroundColor: 'rgba(15, 24, 36, 0.16)',
   },
   drawer: {
     position: 'absolute',
@@ -171,10 +168,9 @@ const styles = StyleSheet.create({
     bottom: 0,
     width: V9_SIZES.drawerWidth,
     zIndex: 22,
-    shadowOpacity: 0.12,
-    shadowRadius: 30,
-    shadowOffset: { width: 10, height: 0 },
-    elevation: 14,
+    // 抽屉保持实心白面板 + 右侧发丝边：玻璃底会让整块面板发灰，
+    // 与白色对话卡形成「灰底浮白卡」的割裂感。
+    borderRightWidth: 1,
     // 搜索胶囊顶部与对话页顶部导航胶囊严格同 y（实测均为 180）。
     // 原 44px 会落在 210，比导航胶囊低 30px。
     paddingTop: 14,
