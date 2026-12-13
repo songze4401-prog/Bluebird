@@ -14,6 +14,7 @@ import { File } from 'expo-file-system';
 import { V9Icon } from '../assets/icons';
 import type { V9FileReadResult, V9FileSource } from '../backend/types';
 import { V9MarkdownText } from '../components/files/V9MarkdownText';
+import { V9GlassSurface } from '../components/primitives/GlassSurface';
 import { V9_WORKSPACE_FILES, type V9WorkspaceFile } from '../data/tasks-files-mock';
 import { V9_GLASS } from '../theme';
 import { useV9 } from '../V9Provider';
@@ -32,10 +33,9 @@ function FileTypeBadge({ type }: { type: V9WorkspaceFile['type'] }) {
 export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource }) {
   const { colors, fontScale, resolvedTheme, showToast } = useV9();
   const glass = V9_GLASS[resolvedTheme];
-  const cardStyle = {
-    backgroundColor: glass.card,
-    shadowColor: colors.ink,
-  };
+  // 卡片和导航胶囊用同一块玻璃：内部铺一层壁纸虚化 + 洗色，外面只留一点软影。
+  // 不再给卡片铺实心白，也不再画描边 / elevation，避免又出现灰框。
+  const cardShadow = { shadowColor: colors.ink };
   const [files, setFiles] = useState<V9WorkspaceFile[]>([]);
   // 注入数据源时首帧既不显示 mock 也不显示空态，等真实列表回来再渲染。
   // 否则切页会先闪一下冻结的假文件，再跳成真数据。
@@ -193,8 +193,9 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
             testID="files:upload"
             accessibilityRole="button"
             onPress={() => void uploadFile()}
-            style={[styles.upload, cardStyle]}
+            style={[styles.upload, cardShadow]}
           >
+            <V9GlassSurface mode={resolvedTheme} radius={17} style={StyleSheet.absoluteFill} />
             <V9Icon name="upload" size={16} color={colors.ink} />
             <Text style={[styles.uploadText, { color: colors.ink }]}>上传</Text>
           </Pressable>
@@ -206,8 +207,9 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
               testID={`files:file-card:${file.id}`}
               accessibilityRole="button"
               onPress={() => void openFile(file)}
-              style={({ pressed }) => [styles.fileCard, cardStyle, pressed && styles.fileCardPressed]}
+              style={({ pressed }) => [styles.fileCard, cardShadow, pressed && styles.fileCardPressed]}
             >
+              <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
               <FileTypeBadge type={file.type} />
               <Text style={[styles.fileSize, { color: colors.mut }]}>{file.size}</Text>
               <View style={styles.fileMain}>
