@@ -62,6 +62,8 @@ export const V9_GLASS = {
     intensity: 62,
     edge: 'rgba(255, 255, 255, 0.62)',
     hairline: 'rgba(16, 40, 68, 0.07)',
+    // 卡片外框用白色亮棱代替灰描边：灰线在浅壁纸上会变成「铁丝框」。
+    cardEdge: 'rgba(255, 255, 255, 0.85)',
     // 卡片不是真玻璃（会吃到自身内容），用 82% 白 + 发丝边 + 冷调洗色做出磨砂观感。
     card: 'rgba(255, 255, 255, 0.82)',
     wash: 'rgba(16, 40, 68, 0.055)',
@@ -73,6 +75,7 @@ export const V9_GLASS = {
     intensity: 34,
     edge: 'rgba(255, 255, 255, 0.14)',
     hairline: 'rgba(255, 255, 255, 0.08)',
+    cardEdge: 'rgba(255, 255, 255, 0.12)',
     card: 'rgba(255, 255, 255, 0.05)',
     wash: 'rgba(255, 255, 255, 0.06)',
     washStrong: 'rgba(255, 255, 255, 0.1)',

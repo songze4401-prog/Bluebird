@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
 import { V9_GLASS, V9_RADII } from '../../theme';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 import { useV9 } from '../../V9Provider';
 
 export function ChatRecallConfirmSheet({
@@ -21,8 +22,9 @@ export function ChatRecallConfirmSheet({
         testID="chat:recall-confirm"
         accessibilityRole="alert"
         accessibilityLabel="撤回消息"
-        style={[styles.sheet, { backgroundColor: glass.card, borderColor: glass.hairline }]}
+        style={styles.sheet}
       >
+        <V9GlassSurface mode={resolvedTheme} radius={0} style={StyleSheet.absoluteFill} />
         <View style={[styles.grab, { backgroundColor: colors.line }]} />
         <View style={[styles.head, { borderBottomColor: colors.line }]}>
           <Text style={[styles.title, { color: colors.ink }]}>撤回消息</Text>
@@ -67,7 +69,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderTopLeftRadius: V9_RADII.sheet,
     borderTopRightRadius: V9_RADII.sheet,
-    borderWidth: 1,
   },
   grab: {
     width: 36,

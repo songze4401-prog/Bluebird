@@ -34,18 +34,20 @@ const LIGHT_LAYERS: RadialLayer[] = [
   { id: 'light-4', cx: '50%', cy: '90%', color: '#8296f8', opacity: 0.3, end: '60%' },
 ];
 
-// 默认壁纸：晴天窗边。三团极淡柔光压在灰蓝渐变上，
-// 玻璃浮层背后要有明暗变化，否则磨砂看不出厚度。
-const SKY_LIGHT_LAYERS: RadialLayer[] = [
-  { id: 'sky-1', cx: '6%', cy: '-8%', color: '#aecdeb', opacity: 0.42, end: '58%' },
-  { id: 'sky-2', cx: '102%', cy: '104%', color: '#f6ecd6', opacity: 0.5, end: '62%' },
-  { id: 'sky-3', cx: '84%', cy: '30%', color: '#a8d6cc', opacity: 0.18, end: '64%' },
-];
+// 默认壁纸：晴天窗边。
+// 原生端不用 RadialGradient——百分比半径在 Android 上几乎不出色，
+// 壁纸会退化成一张近白的平渐变，玻璃卡片就没有可透的明暗。
+// 这里用斜向 LinearGradient 模拟三团柔光，跨端表现一致。
+const SKY_LIGHT_GLOWS = [
+  { id: 'sky-1', x1: '0%', y1: '0%', x2: '72%', y2: '58%', color: '#9dc3ea', opacity: 0.55 },
+  { id: 'sky-2', x1: '100%', y1: '100%', x2: '38%', y2: '42%', color: '#f3e6cd', opacity: 0.6 },
+  { id: 'sky-3', x1: '92%', y1: '26%', x2: '30%', y2: '38%', color: '#a9d8cd', opacity: 0.22 },
+] as const;
 
-const SKY_DARK_LAYERS: RadialLayer[] = [
-  { id: 'sky-dark-1', cx: '8%', cy: '-10%', color: '#5684be', opacity: 0.16, end: '60%' },
-  { id: 'sky-dark-2', cx: '100%', cy: '102%', color: '#408478', opacity: 0.12, end: '62%' },
-];
+const SKY_DARK_GLOWS = [
+  { id: 'sky-dark-1', x1: '0%', y1: '0%', x2: '70%', y2: '56%', color: '#5684be', opacity: 0.2 },
+  { id: 'sky-dark-2', x1: '100%', y1: '100%', x2: '40%', y2: '44%', color: '#408478', opacity: 0.14 },
+] as const;
 
 const WEB_BACKGROUNDS = {
   deep: 'radial-gradient(ellipse at 30% 30%, rgba(130,185,255,.45), transparent 26%), radial-gradient(ellipse at 22% 18%, rgba(47,107,255,.85), transparent 62%), radial-gradient(ellipse at 86% 42%, rgba(55,182,255,.5), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(56,70,178,.55), transparent 62%), linear-gradient(180deg, #060913, #0b1226)',
@@ -78,7 +80,7 @@ export function V9Wallpaper({
 
   if (activeId === 'default') {
     const dark = resolvedTheme === 'dark';
-    const layers = dark ? SKY_DARK_LAYERS : SKY_LIGHT_LAYERS;
+    const glows = dark ? SKY_DARK_GLOWS : SKY_LIGHT_GLOWS;
 
     if (Platform.OS === 'web') {
       return dark ? (
@@ -110,25 +112,23 @@ export function V9Wallpaper({
               <Stop offset="58%" stopColor={dark ? '#0a0e14' : '#e4eaf1'} />
               <Stop offset="100%" stopColor={dark ? '#090c11' : '#dce3eb'} />
             </LinearGradient>
-            {layers.map((layer) => (
-              <RadialGradient
-                key={layer.id}
-                id={layer.id}
-                cx={layer.cx}
-                cy={layer.cy}
-                fx={layer.cx}
-                fy={layer.cy}
-                rx="100%"
-                ry="100%"
+            {glows.map((glow) => (
+              <LinearGradient
+                key={glow.id}
+                id={glow.id}
+                x1={glow.x1}
+                y1={glow.y1}
+                x2={glow.x2}
+                y2={glow.y2}
               >
-                <Stop offset="0%" stopColor={layer.color} stopOpacity={layer.opacity} />
-                <Stop offset={layer.end} stopColor={layer.color} stopOpacity={0} />
-              </RadialGradient>
+                <Stop offset="0%" stopColor={glow.color} stopOpacity={glow.opacity} />
+                <Stop offset="100%" stopColor={glow.color} stopOpacity={0} />
+              </LinearGradient>
             ))}
           </Defs>
           <Rect width="100%" height="100%" fill="url(#sky-base)" />
-          {layers.map((layer) => (
-            <Rect key={layer.id} width="100%" height="100%" fill={`url(#${layer.id})`} />
+          {glows.map((glow) => (
+            <Rect key={glow.id} width="100%" height="100%" fill={`url(#${glow.id})`} />
           ))}
         </Svg>
       </View>

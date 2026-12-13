@@ -4,6 +4,7 @@ import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { V9Icon } from '../../assets/icons';
 import { V9_GLASS, V9_RADII } from '../../theme';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 import type { V9Sticker } from '../../backend/types';
 import { useV9 } from '../../V9Provider';
 
@@ -73,8 +74,9 @@ export function ChatAttachmentSheet({
         testID="chat:attachment-sheet"
         accessibilityRole="alert"
         accessibilityLabel="添加内容"
-        style={[styles.sheet, { backgroundColor: glass.card, borderColor: glass.hairline }]}
+        style={styles.sheet}
       >
+        <V9GlassSurface mode={resolvedTheme} radius={0} style={StyleSheet.absoluteFill} />
         {showStickers ? (
           <View style={styles.pickerBody}>
             <Pressable
@@ -175,7 +177,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderTopLeftRadius: V9_RADII.attachment,
     borderTopRightRadius: V9_RADII.attachment,
-    borderWidth: 1,
     shadowColor: '#151715',
     shadowOpacity: 0.12,
     shadowRadius: 36,

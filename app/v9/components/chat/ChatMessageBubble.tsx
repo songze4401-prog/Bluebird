@@ -243,7 +243,7 @@ export function ChatMessageBubble({
             message.role === 'user' ? styles.userBubble : styles.assistantBubble,
             {
               backgroundColor: message.role === 'user' ? colors.card : material.card,
-              borderColor: message.role === 'user' ? 'transparent' : material.hairline,
+              borderColor: message.role === 'user' ? 'transparent' : material.cardEdge,
               shadowColor: colors.ink,
             },
           ]}

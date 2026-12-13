@@ -47,7 +47,7 @@ export function SettingsSheet({
           styles.sheetPanel,
           {
             backgroundColor: glass.card,
-            borderColor: glass.hairline,
+            borderColor: glass.cardEdge,
             paddingBottom: Math.max(insets.bottom, 14),
           },
           {
@@ -96,7 +96,7 @@ export function SettingsPage({
               accessibilityRole="button"
               accessibilityLabel="返回"
               onPress={onBack}
-              style={[styles.back, { backgroundColor: glass.card, borderColor: glass.hairline, shadowColor: colors.ink }]}
+              style={[styles.back, { backgroundColor: glass.card, borderColor: glass.cardEdge, shadowColor: colors.ink }]}
             >
               <View style={styles.backIcon}><V9Icon name="chevron" size={20} color={colors.ink} /></View>
             </Pressable>
@@ -128,7 +128,7 @@ export function SettingsCard({
       testID={testID}
       style={[
         styles.card,
-        { backgroundColor: glass.card, borderColor: glass.hairline, shadowColor: colors.ink },
+        { backgroundColor: glass.card, borderColor: glass.cardEdge, shadowColor: colors.ink },
         style,
       ]}
     >

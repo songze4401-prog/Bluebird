@@ -1287,9 +1287,14 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   // Android 上头部胶囊和输入条要拿到消息列表的位图才能虚化，
   // 所以列表单独包一层 BlurTargetView，两个浮层作为它的兄弟节点引用。
   const threadBlurTargetRef = useRef<ComponentRef<typeof View>>(null);
+  // 抽屉和底部面板要虚化「整个聊天页」，而它们本身不能在目标内部
+  // （dimezis 不允许 BlurView 采集自己所在的 target），
+  // 因此整页再包一层 target，浮层作为它的兄弟节点渲染。
+  const pageBlurTargetRef = useRef<ComponentRef<typeof View>>(null);
 
   return (
     <View testID="chat:screen" style={styles.screen}>
+      <BlurTargetView ref={pageBlurTargetRef} style={styles.main}>
       <Animated.View testID="chat:main" style={[styles.main, { transform: [{ translateX: mainTranslateX }] }]}>
       <V9BlurTargetProvider targetRef={threadBlurTargetRef}>
         <ChatIdentity
@@ -1361,7 +1366,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
             accessibilityRole="button"
             accessibilityLabel="回到最新消息"
             onPress={scrollToBottom}
-            style={[styles.scrollBottom, { backgroundColor: glass.card, borderColor: glass.hairline }]}
+            style={[styles.scrollBottom, { backgroundColor: glass.card, borderColor: glass.cardEdge }]}
           >
             <V9Icon name="arrow-down" size={20} color={colors.ink} />
           </Pressable>
@@ -1394,6 +1399,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         />
       </V9BlurTargetProvider>
       </Animated.View>
+      </BlurTargetView>
+      <V9BlurTargetProvider targetRef={pageBlurTargetRef}>
       {keyboardOpen && overlay === null && Platform.OS === 'web' && (
         <ChatMockKeyboard onDismiss={() => setKeyboardOpen(false)} />
       )}
@@ -1488,6 +1495,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       {overlay === 'image-preview' && preview && (
         <ChatImagePreview source={preview.source} name={preview.name} onClose={() => setOverlay(null)} />
       )}
+      </V9BlurTargetProvider>
     </View>
   );
 }

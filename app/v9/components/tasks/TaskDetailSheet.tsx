@@ -4,6 +4,7 @@ import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 import { V9Icon } from '../../assets/icons';
 import type { V9RunningTask } from '../../data/tasks-files-mock';
 import { V9_GLASS, V9_RADII } from '../../theme';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 import { useV9 } from '../../V9Provider';
 
 export function TaskDetailSheet({
@@ -36,8 +37,9 @@ export function TaskDetailSheet({
         testID="tasks:task-detail"
         accessibilityRole="alert"
         accessibilityLabel="任务详情"
-        style={[styles.sheet, { backgroundColor: glass.card, borderColor: glass.hairline, shadowColor: colors.ink }]}
+        style={[styles.sheet, { shadowColor: colors.ink }]}
       >
+        <V9GlassSurface mode={resolvedTheme} radius={0} style={StyleSheet.absoluteFill} />
         <View style={[styles.grab, { backgroundColor: colors.line }]} />
         <View style={[styles.head, { borderBottomColor: colors.line }]}>
           <Text style={[styles.title, { color: colors.ink }]}>任务详情</Text>
@@ -85,7 +87,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderTopLeftRadius: V9_RADII.sheet,
     borderTopRightRadius: V9_RADII.sheet,
-    borderWidth: 1,
     shadowOpacity: 0.18,
     shadowRadius: 44,
     shadowOffset: { width: 0, height: -18 },

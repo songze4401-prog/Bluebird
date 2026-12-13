@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { V9Icon, type V9IconName } from '../../assets/icons';
 import type { V9ChatMessage } from '../../data/chat-mock';
 import { V9_GLASS, V9_RADII } from '../../theme';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 import { useV9 } from '../../V9Provider';
 
 export function ChatMessageActionsSheet({
@@ -59,8 +60,9 @@ export function ChatMessageActionsSheet({
         testID="chat:message-actions"
         accessibilityRole="alert"
         accessibilityLabel="消息操作"
-        style={[styles.sheet, { backgroundColor: glass.card, borderColor: glass.hairline, shadowColor: colors.ink }]}
+        style={[styles.sheet, { shadowColor: colors.ink }]}
       >
+        <V9GlassSurface mode={resolvedTheme} radius={0} style={StyleSheet.absoluteFill} />
         <View style={[styles.grab, { backgroundColor: colors.line }]} />
         <View style={[styles.head, { borderBottomColor: colors.line }]}>
           <Text style={[styles.title, { color: colors.ink }]}>消息操作</Text>
@@ -110,7 +112,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     borderTopLeftRadius: V9_RADII.sheet,
     borderTopRightRadius: V9_RADII.sheet,
-    borderWidth: 1,
   },
   grab: {
     width: 36,

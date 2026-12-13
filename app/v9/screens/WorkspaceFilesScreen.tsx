@@ -34,7 +34,7 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
   const glass = V9_GLASS[resolvedTheme];
   const cardStyle = {
     backgroundColor: glass.card,
-    borderColor: glass.hairline,
+    borderColor: glass.cardEdge,
     shadowColor: colors.ink,
   };
   const [files, setFiles] = useState<V9WorkspaceFile[]>([]);
@@ -247,7 +247,7 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
             testID="files:preview"
             accessibilityRole="alert"
             accessibilityLabel="文件预览"
-            style={[styles.previewSheet, { backgroundColor: glass.card, borderColor: glass.hairline }]}
+            style={[styles.previewSheet, { backgroundColor: glass.card, borderColor: glass.cardEdge }]}
           >
             <View style={styles.previewHead}>
               <Text style={[styles.previewTitle, { color: colors.ink }]} numberOfLines={1}>{preview.file.title}</Text>
