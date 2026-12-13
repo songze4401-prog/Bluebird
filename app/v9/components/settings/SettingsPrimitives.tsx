@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { V9Icon, type V9IconName } from '../../assets/icons';
 import { V9_GLASS, V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 
 /**
  * 底部弹层：遮罩点击关闭，面板带安全区底部内边距。配色全部走主题。
@@ -120,17 +121,11 @@ export function SettingsCard({
   testID?: string;
   style?: object;
 }) {
-  const { colors, resolvedTheme } = useV9();
-  const glass = V9_GLASS[resolvedTheme];
+  const { resolvedTheme } = useV9();
   return (
-    <View
-      testID={testID}
-      style={[
-        styles.card,
-        { backgroundColor: glass.card, shadowColor: colors.ink },
-        style,
-      ]}
-    >
+    <View testID={testID} style={[styles.card, style]}>
+      {/* 卡片和导航胶囊同一块玻璃：内部铺壁纸虚化 + 洗色，不再铺实心白。 */}
+      <V9GlassSurface mode={resolvedTheme} radius={V9_RADII.card} style={StyleSheet.absoluteFill} />
       {children}
     </View>
   );

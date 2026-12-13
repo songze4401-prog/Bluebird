@@ -4,6 +4,7 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { V9Icon } from '../assets/icons';
 import type { V9ApprovalSource, V9ApprovalView, V9TaskSource, V9TaskView } from '../backend/types';
 import { TaskDetailSheet } from '../components/tasks/TaskDetailSheet';
+import { V9GlassSurface } from '../components/primitives/GlassSurface';
 import {
   V9_COMPLETED_TASK,
   V9_RUNNING_TASK,
@@ -21,13 +22,10 @@ export function TasksScreen({
   approvalSource?: V9ApprovalSource;
 }) {
   const { colors, fontScale, resolvedTheme, showToast, setOverlayOpen } = useV9();
-  // 卡片材质：半透白 + 轻影。不再画描边——浅底上半透明卡片套 1px 线
-  // 会被读成「灰框」，而且 Android 的 elevation 阴影会透过半透背景渗出。
+  // 卡片材质：和导航胶囊同一块玻璃（内部铺壁纸虚化 + 洗色），
+  // 不再铺实心白、不画描边、不加 Android elevation。
   const glass = V9_GLASS[resolvedTheme];
-  const cardStyle = {
-    backgroundColor: glass.card,
-    shadowColor: colors.ink,
-  };
+  const cardShadow = { shadowColor: colors.ink };
   const chipStyle = { backgroundColor: glass.wash };
   const [schedules, setSchedules] = useState<V9ScheduledTask[]>(V9_SCHEDULED_TASKS);
   const [detailOpen, setDetailOpen] = useState(false);
@@ -176,8 +174,9 @@ export function TasksScreen({
             accessibilityRole="button"
             accessibilityLabel="新建任务"
             onPress={() => showToast('已打开添加定时任务入口')}
-            style={[styles.iconButton, cardStyle]}
+            style={[styles.iconButton, cardShadow]}
           >
+            <V9GlassSurface mode={resolvedTheme} radius={17} style={StyleSheet.absoluteFill} />
             <V9Icon name="plus" size={20} color={colors.ink} />
           </Pressable>
         </View>
@@ -188,7 +187,8 @@ export function TasksScreen({
               <Text style={[styles.sectionTitle, { color: colors.mut }]}>待审批</Text>
               <Text style={[styles.count, { color: colors.mut }]}>{approvals.length}</Text>
             </View>
-            <View style={[styles.card, cardStyle]} testID="tasks:approval-list">
+            <View style={[styles.card, cardShadow]} testID="tasks:approval-list">
+              <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
               {approvals.map((item, index) => (
                 <View
                   key={item.id}
@@ -238,7 +238,8 @@ export function TasksScreen({
             <Text style={[styles.count, { color: colors.mut }]}>{runningList.length}</Text>
           </View>
           {runningList.length === 0 ? (
-            <View style={[styles.card, cardStyle, styles.emptyRow]} testID="tasks:running-empty">
+            <View style={[styles.card, cardShadow, styles.emptyRow]} testID="tasks:running-empty">
+              <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
               <Text style={[styles.emptyText, { color: colors.mut }]}>暂无进行中的任务</Text>
             </View>
           ) : (
@@ -249,8 +250,9 @@ export function TasksScreen({
                 testID={index === 0 ? 'tasks:running-task' : `tasks:running-task:${task.id}`}
                 accessibilityRole="button"
                 onPress={() => setDetailOpen(true)}
-                style={[styles.card, cardStyle, styles.taskCard, index > 0 && styles.cardSpaced]}
+                style={[styles.card, cardShadow, styles.taskCard, index > 0 && styles.cardSpaced]}
               >
+                <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
                 <View style={[styles.agentBadge, chipStyle]}><Text style={[styles.agentBadgeText, { color: colors.sec }]}>{task.badge}</Text></View>
                 <View style={styles.taskMain}>
                   <Text style={[styles.taskTitle, { color: colors.ink }]} numberOfLines={2}>{task.title}</Text>
@@ -267,7 +269,8 @@ export function TasksScreen({
             <Text style={[styles.count, { color: colors.mut }]}>{doneList.length}</Text>
           </View>
           {doneList.length === 0 ? (
-            <View style={[styles.card, cardStyle, styles.emptyRow]} testID="tasks:completed-empty">
+            <View style={[styles.card, cardShadow, styles.emptyRow]} testID="tasks:completed-empty">
+              <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
               <Text style={[styles.emptyText, { color: colors.mut }]}>暂无已完成的任务</Text>
             </View>
           ) : (
@@ -275,8 +278,9 @@ export function TasksScreen({
               <View
                 key={task.id}
                 testID={index === 0 ? 'tasks:completed-task' : `tasks:completed-task:${task.id}`}
-                style={[styles.card, cardStyle, styles.taskCard, index > 0 && styles.cardSpaced]}
+                style={[styles.card, cardShadow, styles.taskCard, index > 0 && styles.cardSpaced]}
               >
+                <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
                 <View style={[styles.agentBadge, chipStyle]}><Text style={[styles.agentBadgeText, { color: colors.sec }]}>{task.badge}</Text></View>
                 <View style={styles.taskMain}>
                   <Text style={[styles.taskTitle, { color: colors.ink }]} numberOfLines={2}>{task.title}</Text>
@@ -301,7 +305,8 @@ export function TasksScreen({
             <Text style={[styles.sectionTitle, { color: colors.mut }]}>定时任务</Text>
             <View style={styles.spacer} />
           </View>
-          <View testID="tasks:scheduled-task" style={[styles.card, cardStyle]}>
+          <View testID="tasks:scheduled-task" style={[styles.card, cardShadow]}>
+            <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
             {schedules.map((item, index) => (
               <View
                 key={item.id}
