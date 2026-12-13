@@ -16,6 +16,7 @@
     "dotenv": "^18.0.4",
     "expo": "~58.0.19",
     "expo-audio": "~58.0.12",
+    "expo-blur": "~58.0.6",
     "expo-calendar": "~58.0.8",
     "expo-contacts": "~58.0.12",
     "expo-crypto": "~58.0.9",
