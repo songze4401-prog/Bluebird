@@ -12,7 +12,7 @@ import {
 
 import { V9Icon } from '../../assets/icons';
 import { V9_HISTORY_GROUPS } from '../../data/chat-mock';
-import { V9_SIZES } from '../../theme';
+import { V9_SIZES, getV9DrawerWidth } from '../../theme';
 import { useV9 } from '../../V9Provider';
 import type { V9HistoryGroupView, V9HistorySource } from '../../backend/types';
 
@@ -32,8 +32,8 @@ export function ChatHistoryDrawer({
   const [menuId, setMenuId] = useState<string | null>(null);
   const { historyDrawerProgress, setHistoryDrawerOpen } = useV9();
   const { width: windowWidth } = useWindowDimensions();
-  // 窄屏上按屏宽缩放，始终留出可点击的遮罩区关闭抽屉。
-  const drawerWidth = Math.min(V9_SIZES.drawerWidth, windowWidth * 0.82);
+  // 窄屏上按屏宽缩放，始终留出可点击的遮罩区关闭抽屉；与聊天主层位移共用同一测量值。
+  const drawerWidth = getV9DrawerWidth(windowWidth);
   const drawerTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [-drawerWidth, 0] });
 
   // 右滑关闭：只接管水平位移，避免和列表纵向滚动抢手势。

@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
@@ -12,6 +12,16 @@ const BUILTIN_PROVIDER_ID = 'deepseek';
 // 与服务端 MODEL_ID_RE 对齐（api-configs.js）：聚合供应商的官方命名带 `/`。
 const MODEL_ID_OK_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 
+type ModelViewState = 'demo' | 'loading' | 'ready' | 'error';
+
+/**
+ * 默认模型的唯一标识：供应商 + 模型。
+ * 只比较 model.id 会把两家供应商的同名模型同时标成「默认」。
+ */
+function modelKey(model: { providerId?: string; id: string }): string {
+  return `${model.providerId ?? 'local'}/${model.id}`;
+}
+
 
 /** 环形选中态：外圈 + 内点。 */
 function SelectRing({ selected, colors }: { selected: boolean; colors: { ink: string; line: string } }) {
@@ -24,11 +34,16 @@ function SelectRing({ selected, colors }: { selected: boolean; colors: { ink: st
 
 export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => void; onCustom: () => void; modelSource?: V9ModelSource }) {
   const { colors, showToast } = useV9();
-  const [models, setModels] = useState<V9Model[]>(V9_MODELS);
-  const [selectedId, setSelectedId] = useState('deepseek-flash');
+  // 注入真实数据源时从空数组开始：空列表是真实状态，不能拿示例模型冒充。
+  const [models, setModels] = useState<V9Model[]>(modelSource ? [] : V9_MODELS);
+  const [modelState, setModelState] = useState<ModelViewState>(modelSource ? 'loading' : 'demo');
+  const [selectedKey, setSelectedKey] = useState(() => (modelSource ? '' : modelKey(V9_MODELS[0])));
+  const [reloadToken, setReloadToken] = useState(0);
   const [sheetModel, setSheetModel] = useState<V9Model | null>(null);
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null);
   const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
+  // 连续切换时只认最后一次点击，避免旧响应把默认标识改回去。
+  const selectSeq = useRef(0);
 
   // 供应商分组：同一家服务商的所有模型折成一张卡片。
   // key 用 providerId ?? 'local'（历史重复供应商各自成卡）。
@@ -51,42 +66,73 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
     []
   );
 
-  // 注入真实数据源时异步加载；失败或未注入时保持冻结的 mock 值。
+  // 注入真实数据源时异步加载；失败进入 error，未注入时保持冻结示例。
   function applyLoaded(live: V9Model[], def: { providerId: string; modelId: string } | null) {
-    setModels(live.length > 0 ? live : V9_MODELS);
-    if (def) setSelectedId(def.modelId);
-    else {
-      const current = live.find((model) => model.isDefault);
-      if (current) setSelectedId(current.id);
+    setModels(live);
+    if (def) {
+      setSelectedKey(`${def.providerId}/${def.modelId}`);
+      return;
     }
+    const current = live.find((model) => model.isDefault);
+    setSelectedKey(current ? modelKey(current) : '');
   }
 
   async function reload() {
     if (!modelSource) return;
     const [live, def] = await Promise.all([modelSource.list(), modelSource.getDefault()]);
     applyLoaded(live, def);
+    setModelState('ready');
   }
 
   useEffect(() => {
     if (!modelSource) return;
     let cancelled = false;
     Promise.all([modelSource.list(), modelSource.getDefault()]).then(([live, def]) => {
-      if (!cancelled) applyLoaded(live, def);
+      if (cancelled) return;
+      applyLoaded(live, def);
+      setModelState('ready');
     }).catch(() => {
-      // 真实数据不可用时静默回退到 mock，不影响冻结验收。
+      if (!cancelled) setModelState('error');
     });
     return () => { cancelled = true; };
-  }, [modelSource]);
+  }, [modelSource, reloadToken]);
+
+  function retryLoad() {
+    if (!modelSource) return;
+    setModelState('loading');
+    setReloadToken((value) => value + 1);
+  }
 
   async function selectModel(model: V9Model) {
-    setSelectedId(model.id);
-    if (!modelSource || !model.providerId) return;
+    const nextKey = modelKey(model);
+    if (!modelSource || !model.providerId) {
+      setSelectedKey(nextKey);
+      return;
+    }
+    const seq = ++selectSeq.current;
+    const previousKey = selectedKey;
+    setSelectedKey(nextKey);
     try {
       await modelSource.setDefault(model.providerId, model.id);
-      showToast('已设为默认模型');
     } catch (error) {
+      if (seq !== selectSeq.current) return;
+      // 失败恢复原默认，并回读服务端真实值，避免界面残留两个默认标识。
+      setSelectedKey(previousKey);
       showToast(error instanceof Error ? error.message : '设置默认失败');
+      void reload().catch(() => undefined);
+      return;
     }
+    if (seq !== selectSeq.current) return;
+    // 连续点击时响应可能乱序：最终以服务端回读的唯一默认值为准。
+    try {
+      const def = await modelSource.getDefault();
+      if (seq === selectSeq.current) {
+        setSelectedKey(def ? `${def.providerId}/${def.modelId}` : nextKey);
+      }
+    } catch {
+      // 回读失败保留成功回执对应的选择。
+    }
+    showToast('已设为默认模型');
   }
 
   async function deleteModel(model: V9Model) {
@@ -95,7 +141,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
     if (!modelSource) {
       const remaining = models.filter((item) => item.id !== model.id);
       setModels(remaining);
-      if (selectedId === model.id) setSelectedId(remaining[0]?.id ?? '');
+      if (selectedKey === modelKey(model)) setSelectedKey(remaining[0] ? modelKey(remaining[0]) : '');
       showToast('模型已删除');
       return;
     }
@@ -142,7 +188,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
     return Boolean(!modelSource || (model.providerId && model.providerId !== BUILTIN_PROVIDER_ID));
   }
 
-  const sheetIsDefault = !!sheetModel && selectedId === sheetModel.id;
+  const sheetIsDefault = !!sheetModel && selectedKey === modelKey(sheetModel);
   const sheetCanDelete = !!sheetModel && canDelete(sheetModel);
   const sheetCanDeleteProvider = !!sheetModel
     && !!modelSource?.remove
@@ -219,7 +265,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
       <SettingsCard testID="settings:my-models-group">
         {groups.map((group, groupIndex) => {
           const expanded = expandedProvider === group.key;
-          const defaultModel = group.models.find((model) => model.id === selectedId);
+          const defaultModel = group.models.find((model) => modelKey(model) === selectedKey);
           return (
             <View
               key={group.key}
@@ -252,9 +298,9 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
                       <Pressable
                         testID={`settings:model-card:${model.id}`}
                         accessibilityRole="button"
-                        accessibilityState={{ selected: selectedId === model.id }}
+                        accessibilityState={{ selected: selectedKey === modelKey(model) }}
                         onPress={() => selectModel(model)}
-                        style={[styles.modelRow, selectedId === model.id && { backgroundColor: colors.soft }]}
+                        style={[styles.modelRow, selectedKey === modelKey(model) && { backgroundColor: colors.soft }]}
                       >
                         <View style={styles.modelMain}>
                           <Text numberOfLines={1} style={[styles.modelTitle, { color: colors.ink }]}>{model.name}</Text>
@@ -268,7 +314,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
                             ))}
                           </View>
                         </View>
-                        <SelectRing selected={selectedId === model.id} colors={colors} />
+                        <SelectRing selected={selectedKey === modelKey(model)} colors={colors} />
                       </Pressable>
                       {canDelete(model) && (
                         <Pressable
@@ -302,13 +348,32 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
             </View>
           );
         })}
-        {models.length === 0 && (
+        {modelState === 'loading' && (
+          <View testID="settings:model-loading" style={styles.empty}>
+            <Text style={[styles.emptyHint, { color: colors.mut }]}>正在加载模型…</Text>
+          </View>
+        )}
+        {modelState === 'error' && (
+          <View testID="settings:model-load-error" style={styles.empty}>
+            <Text style={[styles.emptyText, { color: colors.mut }]}>模型加载失败</Text>
+            <Text style={[styles.emptyHint, { color: colors.mut }]}>没能读取服务端模型列表，这里不会显示示例供应商。</Text>
+            <Pressable
+              testID="settings:model-load-retry"
+              accessibilityRole="button"
+              onPress={retryLoad}
+              style={[styles.syncButton, { backgroundColor: colors.soft, marginHorizontal: 0 }]}
+            >
+              <Text style={[styles.syncButtonText, { color: colors.ink }]}>重试</Text>
+            </Pressable>
+          </View>
+        )}
+        {(modelState === 'ready' || modelState === 'demo') && models.length === 0 && (
           <View testID="settings:model-empty" style={styles.empty}>
             <View style={[styles.emptyIcon, { backgroundColor: colors.soft }]}>
               <V9Icon name="plus" size={22} color={colors.mut} />
             </View>
-            <Text style={[styles.emptyText, { color: colors.mut }]}>还没有自定义模型</Text>
-            <Text style={[styles.emptyHint, { color: colors.mut }]}>点上方「自定义模型」添加</Text>
+            <Text style={[styles.emptyText, { color: colors.mut }]}>还没有模型</Text>
+            <Text style={[styles.emptyHint, { color: colors.mut }]}>点上方「自定义模型」添加供应商</Text>
           </View>
         )}
       </SettingsCard>

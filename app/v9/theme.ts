@@ -170,6 +170,26 @@ export function getV9Colors(mode: V9ThemeMode): V9Colors {
   return mode === 'dark' ? V9_DARK_COLORS : V9_LIGHT_COLORS;
 }
 
+/**
+ * 抽屉宽度：窄屏按 0.82 缩放，宽屏封顶设计值。
+ * 聊天主层位移与抽屉本体必须共用这一个函数，否则 360pt 屏会差出约 25pt。
+ * 旋转/首帧拿到非法宽度时回退设计值，避免出现 0 宽抽屉。
+ */
+export function getV9DrawerWidth(windowWidth: number): number {
+  if (!Number.isFinite(windowWidth) || windowWidth <= 0) return V9_SIZES.drawerWidth;
+  return Math.min(V9_SIZES.drawerWidth, windowWidth * 0.82);
+}
+
+/**
+ * 深色主题叠浅色壁纸时的可读性底衬。
+ * light（冰蓝渐变）和 custom（可能是纯白图）会把浅色 ink/图标淹没，
+ * 按背景亮度加深底层；deep 本身是深底，default 用主题背景，都不重复压暗。
+ */
+export function getV9WallpaperScrim(mode: V9ThemeMode, wallpaper: V9WallpaperId): string | null {
+  if (mode !== 'dark') return null;
+  return wallpaper === 'light' || wallpaper === 'custom' ? 'rgba(6, 9, 19, 0.62)' : null;
+}
+
 export function getV9Accent(id: V9AccentId) {
   return V9_ACCENTS.find((accent) => accent.id === id) ?? V9_ACCENTS[0];
 }

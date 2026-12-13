@@ -9,6 +9,7 @@ import Svg, {
 } from 'react-native-svg';
 
 import type { V9WallpaperId } from '../../theme';
+import { getV9WallpaperScrim } from '../../theme';
 import { useV9 } from '../../V9Provider';
 
 interface RadialLayer {
@@ -48,30 +49,52 @@ export function V9Wallpaper({
   customUri?: string | null;
   testID?: string;
 }) {
-  const { wallpaper, customWallpaperUri, colors } = useV9();
+  const { wallpaper, customWallpaperUri, colors, resolvedTheme } = useV9();
   const activeId = id ?? wallpaper;
   const activeCustomUri = customUri === undefined ? customWallpaperUri : customUri;
+  // 深色主题下浅壁纸会吞掉浅色图标/文字：叠一层可读性底衬（deep/default 不叠）。
+  const scrim = getV9WallpaperScrim(resolvedTheme, activeId);
+  const scrimLayer = scrim ? (
+    <View
+      testID={`${testID}-scrim`}
+      pointerEvents="none"
+      style={[styles.fill, { backgroundColor: scrim }]}
+    />
+  ) : null;
 
   if (activeId === 'custom') {
-    return activeCustomUri ? (
-      <Image testID={testID} source={{ uri: activeCustomUri }} style={styles.fill} />
-    ) : (
-      <View testID={testID} style={[styles.fill, { backgroundColor: colors.bg }]} />
+    return (
+      <>
+        {activeCustomUri ? (
+          <Image testID={testID} source={{ uri: activeCustomUri }} style={styles.fill} />
+        ) : (
+          <View testID={testID} style={[styles.fill, { backgroundColor: colors.bg }]} />
+        )}
+        {scrimLayer}
+      </>
     );
   }
 
   if (activeId === 'default') {
-    return <View testID={testID} style={[styles.fill, { backgroundColor: colors.bg }]} />;
+    return (
+      <>
+        <View testID={testID} style={[styles.fill, { backgroundColor: colors.bg }]} />
+        {scrimLayer}
+      </>
+    );
   }
 
   if (Platform.OS === 'web') {
     return (
-      <View
-        testID={testID}
-        // backgroundImage 是 web-only CSS 属性，React Native 的 ViewStyle 类型里没有；
-        // 冻结模板在 web 上依赖它渲染渐变壁纸，因此这里显式双重断言绕过类型检查。
-        style={[styles.fill, { backgroundImage: WEB_BACKGROUNDS[activeId] } as unknown as ViewStyle]}
-      />
+      <>
+        <View
+          testID={testID}
+          // backgroundImage 是 web-only CSS 属性，React Native 的 ViewStyle 类型里没有；
+          // 冻结模板在 web 上依赖它渲染渐变壁纸，因此这里显式双重断言绕过类型检查。
+          style={[styles.fill, { backgroundImage: WEB_BACKGROUNDS[activeId] } as unknown as ViewStyle]}
+        />
+        {scrimLayer}
+      </>
     );
   }
 
@@ -79,35 +102,38 @@ export function V9Wallpaper({
   const layers = deep ? DEEP_LAYERS : LIGHT_LAYERS;
 
   return (
-    <View testID={testID} style={styles.fill}>
-      <Svg width="100%" height="100%">
-        <Defs>
-          <LinearGradient id={`${activeId}-base`} x1="0%" y1="0%" x2="0%" y2="100%">
-            <Stop offset="0%" stopColor={deep ? '#060913' : '#e1e9f7'} />
-            <Stop offset="100%" stopColor={deep ? '#0b1226' : '#ccdcef'} />
-          </LinearGradient>
+    <>
+      <View testID={testID} style={styles.fill}>
+        <Svg width="100%" height="100%">
+          <Defs>
+            <LinearGradient id={`${activeId}-base`} x1="0%" y1="0%" x2="0%" y2="100%">
+              <Stop offset="0%" stopColor={deep ? '#060913' : '#e1e9f7'} />
+              <Stop offset="100%" stopColor={deep ? '#0b1226' : '#ccdcef'} />
+            </LinearGradient>
+            {layers.map((layer) => (
+              <RadialGradient
+                key={layer.id}
+                id={layer.id}
+                cx={layer.cx}
+                cy={layer.cy}
+                fx={layer.cx}
+                fy={layer.cy}
+                rx="100%"
+                ry="100%"
+              >
+                <Stop offset="0%" stopColor={layer.color} stopOpacity={layer.opacity} />
+                <Stop offset={layer.end} stopColor={layer.color} stopOpacity={0} />
+              </RadialGradient>
+            ))}
+          </Defs>
+          <Rect width="100%" height="100%" fill={`url(#${activeId}-base)`} />
           {layers.map((layer) => (
-            <RadialGradient
-              key={layer.id}
-              id={layer.id}
-              cx={layer.cx}
-              cy={layer.cy}
-              fx={layer.cx}
-              fy={layer.cy}
-              rx="100%"
-              ry="100%"
-            >
-              <Stop offset="0%" stopColor={layer.color} stopOpacity={layer.opacity} />
-              <Stop offset={layer.end} stopColor={layer.color} stopOpacity={0} />
-            </RadialGradient>
+            <Rect key={layer.id} width="100%" height="100%" fill={`url(#${layer.id})`} />
           ))}
-        </Defs>
-        <Rect width="100%" height="100%" fill={`url(#${activeId}-base)`} />
-        {layers.map((layer) => (
-          <Rect key={layer.id} width="100%" height="100%" fill={`url(#${layer.id})`} />
-        ))}
-      </Svg>
-    </View>
+        </Svg>
+      </View>
+      {scrimLayer}
+    </>
   );
 }
 
