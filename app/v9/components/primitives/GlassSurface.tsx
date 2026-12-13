@@ -36,12 +36,15 @@ export function V9GlassSurface({
   style,
   children,
   testID,
+  edge = true,
 }: {
   mode: V9ThemeMode;
   radius: number;
   style?: StyleProp<ViewStyle>;
   children?: ReactNode;
   testID?: string;
+  /** 需要贴着另一块玻璃「融」在一起时关掉亮棱，否则会画出一道独立轮廓。 */
+  edge?: boolean;
 }) {
   const glass = V9_GLASS[mode];
   const blurTarget = useContext(V9BlurTargetContext);
@@ -74,13 +77,15 @@ export function V9GlassSurface({
           />
         )}
       </View>
-      <View
-        pointerEvents="none"
-        style={[
-          StyleSheet.absoluteFill,
-          { borderRadius: radius, borderWidth: 1, borderColor: glass.edge },
-        ]}
-      />
+      {edge && (
+        <View
+          pointerEvents="none"
+          style={[
+            StyleSheet.absoluteFill,
+            { borderRadius: radius, borderWidth: 1, borderColor: glass.edge },
+          ]}
+        />
+      )}
       {children}
     </View>
   );
