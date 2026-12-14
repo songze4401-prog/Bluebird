@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
 import { SettingsCard, SettingsPage, SettingsSheet } from '../../components/settings/SettingsPrimitives';
@@ -555,15 +555,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             keyboardType="url"
             placeholder="输入地址"
             placeholderTextColor={colors.mut}
-            style={[
-              styles.rowInput,
-              {
-                color: colors.ink,
-                // RN Web 的 TextInput 默认走浏览器 :focus 描边，点击会出现黄框；
-                // 冻结模板没有这个描边，这里显式关掉（原生端无此概念）。
-                ...(Platform.OS === 'web' ? { outlineWidth: 0 } : null),
-              },
-            ]}
+            style={[styles.rowInput, { color: colors.ink }]}
           />
         </View>
       </SettingsCard>
@@ -582,13 +574,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             autoCorrect={false}
             placeholder="输入模型"
             placeholderTextColor={colors.mut}
-            style={[
-              styles.modelInputTall,
-              {
-                color: colors.ink,
-                ...(Platform.OS === 'web' ? { outlineWidth: 0 } : null),
-              },
-            ]}
+            style={[styles.modelInputTall, { color: colors.ink }]}
           />
         </View>
         <Text style={[styles.fieldHint, { color: colors.mut }]}>支持字母数字与 . _ : - /（聚合供应商命名）</Text>
@@ -620,13 +606,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             autoCorrect={false}
             placeholder="输入API key"
             placeholderTextColor={colors.mut}
-            style={[
-              styles.modelInputTall,
-              {
-                color: colors.ink,
-                ...(Platform.OS === 'web' ? { outlineWidth: 0 } : null),
-              },
-            ]}
+            style={[styles.modelInputTall, { color: colors.ink }]}
           />
         </View>
       </SettingsCard>
