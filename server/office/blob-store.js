@@ -285,10 +285,11 @@ function createGroupWriter({ groupKey, requestHash, rendererVersion = '1', now =
   }
 
   /**
-   * 提交整组：核对落盘字节 → 改名成 fileId → 写准备记录 → 原子发布。
+   * 提交整组：核对落盘字节 → 格式校验 → 改名成 fileId → 写准备记录 → 原子发布。
+   * verifyPart 在**目录发布之前**执行：容器/编码不符的字节不得进入正式组。
    * @returns {{prepared: object, reused: boolean}}
    */
-  function commit({ createdAt = new Date(now).toISOString() } = {}) {
+  function commit({ createdAt = new Date(now).toISOString(), verifyPart = null } = {}) {
     assertOpen();
     finished = true;
     const target = groupDir(groupKey);
@@ -305,11 +306,17 @@ function createGroupWriter({ groupKey, requestHash, rendererVersion = '1', now =
             actual: stat.size,
           });
         }
-        const onDisk = sha256Hex(fs.readFileSync(part.partPath));
+        const onDiskBuffer = fs.readFileSync(part.partPath);
+        const onDisk = sha256Hex(onDiskBuffer);
         if (onDisk !== done.sha256) {
           throw new OfficeError('office_blob_write_failed', '文件写入内容与预期不一致', 500, {
             name: part.name,
           });
+        }
+        // 阶段 6A：字节一致 ≠ 容器正确。格式实现自己的回读校验在这里跑，
+        // 失败时整组丢弃（staging 清理），不会出现「哈希对但打不开」的组。
+        if (typeof verifyPart === 'function') {
+          verifyPart(onDiskBuffer, part);
         }
         const fileId = fileIdFor(groupKey, part.name, done.sha256);
         if (files.some(item => item.fileId === fileId)) {

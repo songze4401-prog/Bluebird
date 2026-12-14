@@ -32,6 +32,7 @@ import {
   type OfficeDeliveryDto,
   type OfficePreviewDto,
   type OfficeTaskDto,
+  type ServerCapabilities,
 } from '../api/office-files';
 import { API_PATHS } from '../api/endpoints';
 import { apiFetch } from '../api/client';
@@ -216,6 +217,7 @@ export function buildOfficeTaskPayload(input: OfficeComposeInput): {
   parentMessageId: string | null;
   parentUserText: string;
   idempotencyKey: string;
+  outputPlan: { name: string; format: string }[];
 } {
   const list = input.files.map((file, index) => `${index + 1}. ${file.name}（${file.format}）`);
   return {
@@ -230,6 +232,9 @@ export function buildOfficeTaskPayload(input: OfficeComposeInput): {
     parentMessageId: input.parentMessageId ?? input.clientMessageId,
     parentUserText: officeParentMessageText(input),
     idempotencyKey: input.clientMessageId,
+    // 阶段 6A：用户制作计划。服务端据此约束执行者只能交这些文件；
+    // 旧服务忽略该字段，goal/context 仍按 5C 契约保留。
+    outputPlan: input.files.map((file) => ({ name: file.name, format: file.format })),
   };
 }
 
@@ -256,6 +261,17 @@ export async function isOfficeComposeEnabled(): Promise<boolean> {
     // 能力信息读不到时按关闭处理：入口隐藏，但已交付文件仍可查看与下载。
     return false;
   }
+}
+
+/** 老服务没有 officeFormats 时只允许 5C 的三种格式（顺序与旧 UI 一致）。 */
+export const DEFAULT_OFFICE_FORMATS = Object.freeze(['txt', 'md', 'csv']);
+
+/** 服务端格式清单 → 可用格式；缺字段回落到 5C 的三种。 */
+export function officeFormatsFrom(capabilities: { officeFormats: string[] | null }): string[] {
+  if (!capabilities || !Array.isArray(capabilities.officeFormats)) {
+    return DEFAULT_OFFICE_FORMATS.slice();
+  }
+  return capabilities.officeFormats.slice();
 }
 
 async function taskDtoOf(taskId: string): Promise<OfficeTaskDto | null> {
@@ -298,9 +314,23 @@ const DELIVERY_PAGE_MAX = 50;
 
 export function createOfficeTaskSource(): V9OfficeSource | undefined {
   if (!isLive()) return undefined;
+  // 能力信息一次请求内复用：isEnabled 与 formats 共享同一次 GET /。
+  let capabilitiesPromise: Promise<ServerCapabilities> | null = null;
+  const capabilities = () => {
+    if (!capabilitiesPromise) {
+      capabilitiesPromise = fetchServerCapabilities().catch(() => ({
+        officeTools: false,
+        officeFormats: null,
+      }));
+    }
+    return capabilitiesPromise;
+  };
   return {
     async isEnabled() {
-      return isOfficeComposeEnabled();
+      return (await capabilities()).officeTools === true;
+    },
+    async formats() {
+      return officeFormatsFrom(await capabilities());
     },
     async listSessionDeliveries(sessionId, options = {}) {
       const limit = Math.min(

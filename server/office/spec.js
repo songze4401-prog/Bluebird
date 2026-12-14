@@ -22,11 +22,74 @@ const { OfficeError } = require('./errors');
 // 在不同渲染器版本下产出不同字节」。
 const RENDERER_VERSION = '1';
 
-const FORMATS = Object.freeze({
-  txt: Object.freeze({ ext: '.txt', mime: 'text/plain; charset=utf-8' }),
-  md: Object.freeze({ ext: '.md', mime: 'text/markdown; charset=utf-8' }),
-  csv: Object.freeze({ ext: '.csv', mime: 'text/csv; charset=utf-8' }),
+/**
+ * 格式描述表（阶段 6A）。
+ *
+ * 每个格式同时声明四件事，调用方不再各自硬编码格式清单：
+ *   - persistent：字节可回读校验（下载/备份/恢复都按它判断）；
+ *   - generatable：当前能否新建（关闭的格式只保留历史下载）；
+ *   - preview：预览方式（text / table / none）；none 一律不回落成文本预览；
+ *   - binary：是否二进制容器（校验走格式实现，不做 UTF-8 解码）。
+ *
+ * 扩展点：6B/6C/6D 在这里登记 docx/xlsx/pdf，并在 renderers/index.js 挂实现。
+ */
+const BASE_FORMATS = Object.freeze({
+  txt: Object.freeze({
+    ext: '.txt',
+    mime: 'text/plain; charset=utf-8',
+    binary: false,
+    preview: 'text',
+    generatable: true,
+    persistent: true,
+  }),
+  md: Object.freeze({
+    ext: '.md',
+    mime: 'text/markdown; charset=utf-8',
+    binary: false,
+    preview: 'text',
+    generatable: true,
+    persistent: true,
+  }),
+  csv: Object.freeze({
+    ext: '.csv',
+    mime: 'text/csv; charset=utf-8',
+    binary: false,
+    preview: 'table',
+    generatable: true,
+    persistent: true,
+  }),
 });
+
+/**
+ * 测试专用格式：只用于验证「异步二进制渲染 → 单次渲染 → 容器校验 → 交付」
+ * 这条链路，绝不出现在生产能力表（capabilityFormats 显式排除 test）。
+ *
+ * 开关必须同时满足：显式环境变量 + 非 production。生产进程不会带这个变量；
+ * 即便误带，NODE_ENV=production 也会把它关掉。
+ */
+const TEST_FORMATS = Object.freeze({
+  testbin: Object.freeze({
+    ext: '.testbin',
+    mime: 'application/octet-stream',
+    binary: true,
+    preview: 'none',
+    generatable: true,
+    persistent: true,
+    test: true,
+  }),
+});
+
+function testFormatsEnabled() {
+  return (
+    String(process.env.BLUEBIRD_OFFICE_TEST_FORMATS || '').trim() === '1' &&
+    String(process.env.NODE_ENV || '').trim() !== 'production'
+  );
+}
+
+// 模块加载时定表：测试文件在 require 之前设置开关，生产进程不会命中。
+const FORMATS = Object.freeze(
+  testFormatsEnabled() ? { ...BASE_FORMATS, ...TEST_FORMATS } : { ...BASE_FORMATS }
+);
 
 // 首版默认限额（任务书 §4「建议首版默认限制」）。渲染前按测量结果检查一次，
 // 写入过程中再由 blob-store 的 sink 逐块检查一次——只做前者会漏掉渲染期放大，
@@ -39,9 +102,41 @@ const LIMITS = Object.freeze({
   csvMaxColumns: 100,
   maxNameChars: 120,
   maxNameBytes: 255,
+  // 阶段 6A：压缩后字节限额之外，再给输入规模设硬上限。
+  // 库若需要先产生完整 Buffer，必须在这些上限内才允许开始转换。
+  maxTextChars: 2 * 1024 * 1024,
+  maxCells: 200000,
+  maxBlocks: 10000,
+  // 每实例最多 2 个并发转换；排队时间计入任务期限（由调用方的 signal 截止）。
+  maxConcurrentConversions: 2,
+  conversionTimeoutMs: 20000,
 });
 
 const FORMAT_KEYS = Object.freeze(Object.keys(FORMATS));
+
+/** 生产能力表：可生成、非测试格式。客户端据此取交集，服务端据此声明能力。 */
+function capabilityFormats() {
+  return FORMAT_KEYS.filter(key => FORMATS[key].generatable === true && FORMATS[key].test !== true);
+}
+
+function formatMeta(format) {
+  return FORMATS[format] || null;
+}
+
+function isPreviewable(format) {
+  const meta = FORMATS[format];
+  return Boolean(meta && meta.preview && meta.preview !== 'none');
+}
+
+function previewKindOf(format) {
+  const meta = FORMATS[format];
+  return meta && meta.preview ? meta.preview : 'none';
+}
+
+function isBinaryFormat(format) {
+  const meta = FORMATS[format];
+  return Boolean(meta && meta.binary === true);
+}
 
 // Windows 设备名：即便带扩展名（CON.md）在 Windows 上仍然是设备。
 const RESERVED_BASENAMES = new Set([
@@ -218,8 +313,20 @@ function normalizeFile(raw, index, { limits, seenNames }) {
   }
   seenNames.add(key);
 
+  const meta = FORMATS[format];
+  if (meta.binary) {
+    return normalizeBinaryFile(raw, { format, name, limits, meta, index });
+  }
+
   if (format === 'csv') {
     const { columns, rows } = normalizeCsv(raw, { limits });
+    // 输入规模上限：库若需要先铺满整张表，必须在开始转换前就拒绝。
+    if (columns.length * Math.max(rows.length, 1) > limits.maxCells) {
+      throw limitExceeded(`表格总单元格超过上限 ${limits.maxCells}`, {
+        field: 'cells',
+        cells: columns.length * Math.max(rows.length, 1),
+      });
+    }
     return { format, name, columns, rows };
   }
 
@@ -231,7 +338,57 @@ function normalizeFile(raw, index, { limits, seenNames }) {
     // 生成到备份时炸掉，不如在入口明确拒绝。
     throw invalid('文件内容不能为空', { index, field: 'text' });
   }
+  if (raw.text.length > limits.maxTextChars) {
+    throw limitExceeded(`文本内容超过 ${limits.maxTextChars} 个字符上限`, {
+      index,
+      chars: raw.text.length,
+    });
+  }
   return { format, name, text: raw.text };
+}
+
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * 二进制测试格式的规格归一化（阶段 6A）。
+ *
+ * 只对 FORMATS 里 binary=true 的格式生效；生产格式表里没有这类格式。
+ * 内容用 base64 原样传入（允许 0x00 字节），或给 sizeBytes + fill 生成
+ * 确定性字节（用于大文件/取消/超限场景，避免测试里塞几 MB 的 base64）。
+ */
+function normalizeBinaryFile(raw, { format, name, limits, meta, index }) {
+  let buffer;
+  if (typeof raw.data === 'string') {
+    const data = raw.data.trim();
+    if (!data || data.length % 4 !== 0 || !BASE64_RE.test(data)) {
+      throw invalid('二进制内容必须是合法的 base64 字符串', { index, field: 'data' });
+    }
+    buffer = Buffer.from(data, 'base64');
+  } else if (Number.isInteger(raw.sizeBytes) && raw.sizeBytes > 0) {
+    const fill = Number.isInteger(raw.fill) && raw.fill >= 0 && raw.fill <= 255 ? raw.fill : 0;
+    buffer = Buffer.alloc(raw.sizeBytes, fill);
+  } else {
+    throw invalid('二进制文件必须提供 data（base64）或 sizeBytes', {
+      index,
+      field: 'data',
+    });
+  }
+  if (buffer.length === 0) {
+    throw invalid('文件内容不能为空', { index, field: 'data' });
+  }
+  if (buffer.length > limits.maxFileBytes) {
+    throw limitExceeded('单个文件超过大小上限', {
+      index,
+      bytes: buffer.length,
+      maxBytes: limits.maxFileBytes,
+    });
+  }
+  const file = { format, name, binary: true, buffer };
+  // 测试专用注入点：只对 test 格式生效，用来模拟「流结束时报错」。
+  if (meta.test === true && Number.isInteger(raw.failAfterBytes) && raw.failAfterBytes >= 0) {
+    file.failAfterBytes = raw.failAfterBytes;
+  }
+  return file;
 }
 
 /**
@@ -248,8 +405,24 @@ function stableStringify(value) {
     .join(',')}}`;
 }
 
-function requestHashOf(files) {
-  const payload = stableStringify({ rendererVersion: RENDERER_VERSION, files });
+/**
+ * 指纹输入里的单文件表示：文本格式原样参与（与 5A 的哈希逐字节一致），
+ * 二进制格式只放长度与哈希——绝不把几 MB 的 Buffer 展开成 JSON。
+ */
+function fileForRequestHash(file) {
+  if (!file || file.binary !== true) return file;
+  return {
+    format: file.format,
+    name: file.name,
+    binary: true,
+    sizeBytes: file.buffer.length,
+    sha256: crypto.createHash('sha256').update(file.buffer).digest('hex'),
+  };
+}
+
+function requestHashOf(files, { rendererVersion = RENDERER_VERSION } = {}) {
+  const hashed = Array.isArray(files) ? files.map(fileForRequestHash) : files;
+  const payload = stableStringify({ rendererVersion, files: hashed });
   return crypto.createHash('sha256').update(payload).digest('hex');
 }
 
@@ -282,8 +455,16 @@ module.exports = {
   RENDERER_VERSION,
   FORMATS,
   FORMAT_KEYS,
+  BASE_FORMATS,
+  TEST_FORMATS,
   LIMITS,
   RESERVED_BASENAMES,
+  testFormatsEnabled,
+  capabilityFormats,
+  formatMeta,
+  isPreviewable,
+  previewKindOf,
+  isBinaryFormat,
   mimeFor,
   extFor,
   normalizeFileName,

@@ -370,3 +370,74 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 - 首版不承诺模型能单次生成上限大小的内容；限额只是闸门，不是目标。
 - CSV 的公式前缀用单引号；不同表格软件对它的呈现不完全一致。
 - `md` 首版与 txt 同字节语义，没有 Markdown 规范化。
+
+## 12. 阶段 6A：二进制生成底座与输出计划
+
+本轮只做底座：不新增可见格式入口，也不实现 Word/Excel/PDF 渲染器（属 6B/6C/6D）。
+旧的 txt/md/csv 入口保持可用，二进制链路用测试专用格式验证。
+
+### 12.1 格式描述表与渲染器契约
+
+`server/office/spec.js` 的 `FORMATS` 现在同时声明四件事，调用方不再各自硬编码格式清单：
+
+| 字段 | 含义 |
+| --- | --- |
+| `persistent` | 字节可回读校验（下载/备份/恢复按它判断） |
+| `generatable` | 当前能否新建；关闭的格式只保留历史下载 |
+| `preview` | `text` / `table` / `none`；`none` 一律不回落成文本预览 |
+| `binary` | 二进制容器；校验走格式实现，不做 UTF-8 解码 |
+
+`server/office/renderers/index.js` 给每个格式挂实现，统一提供 `validate`、`render`（同步）、
+`renderAsync`（异步）与 `verify`（回读校验）。`availableFormats()` = 声明可生成 ∩ 有实现，
+并排除测试格式；`GET /` 的 `capabilities.officeFormats` 与工具参数枚举都取自它。
+老服务没有该字段时，客户端只允许 5C 的三种格式（`officeFormatOptions` 做交集，不硬编码放行）。
+
+**测试格式隔离**：`testbin` 只在 `BLUEBIRD_OFFICE_TEST_FORMATS=1` 且 `NODE_ENV != production`
+时注册；`capabilityFormats()` 永远排除它，因此它不会出现在能力声明、工具枚举或用户选项里。
+
+### 12.2 异步准备、单次渲染与预算
+
+`service.prepareBundleAsync` 复用同步版的规格、已有组查找、写入器、清单构造与发布，
+只改三点：
+
+1. **单次渲染**：不再 `measure + render` 两遍，写入时按实际字节计量；单文件上限由
+   writer 的 sink 逐块检查，整组上限由 `createTotalBudgetSink` 累计检查。
+2. **异步渲染器**：块/行之间让出事件循环，取消与超时能在中途生效。
+3. **并发闸门**：每实例最多 2 个转换（`conversion-queue`），排队时间计入本次转换预算；
+   排队期间取消/超时立刻退出，不会留下「排队后突然开始写盘」的后台工作。
+
+提交前依次完成：长度核对 → SHA-256 核对 → **格式容器校验**（`verifyPart`）→ 写准备记录 →
+目录 rename。任一步失败都删掉 staging，目标目录从未出现；已发布组永不被失败路径删除。
+限额：每组 5 个文件、单文件 5 MiB、合计 10 MiB，另加输入字符数、表格总单元格、文档块数
+与每实例并发上限（`LIMITS`）。
+
+### 12.3 结构化 outputPlan
+
+制作入口可提交 `outputPlan: [{ name, format, sourceId? }]`：
+
+- 服务端按与交付完全相同的文件名规则规范化，拒绝重名、未知格式、不可生成格式与空计划
+  （`office_output_plan_invalid` / `office_format_unsupported` / `office_format_unavailable`）。
+- 计划随任务持久化（`task.outputPlan`），并在任务指令里下发给执行者；
+  执行者只拿到当前任务的计划，不能跨任务读取，也不能改目标名称/格式/数量。
+- 两道闸：工具准备前与任务提交前，都按「规范化名称 + 格式 + 数量」与提交内容一一匹配；
+  漏项、多项、错格式一律 `office_output_mismatch`，不生成/不提交任何文件。
+- 没有计划的历史任务沿用 5B 规则（模型提交什么就交付什么），行为不变。
+
+**指纹兼容**：任务级请求指纹只在 `outputPlan` 存在时把它加入哈希；没有计划的旧请求
+算出的哈希与 5C 逐字节一致，历史任务同键重试不会被误判成「不同请求」。
+客户端仍按「需求 + 文件名/格式/数量」轮换幂等键，改规格即换键。
+
+### 12.4 兼容、恢复与回滚
+
+- 旧任务没有 `outputPlan`、旧文件组仍是 `prepared.json` schema v1、旧清单仍是
+  `office.bundle.v1`，读取路径不变；备份/恢复继续用同一套清单与字节校验。
+- **渲染器版本升级**：清单继续单独记录 `rendererVersion`；同内容请求在版本升级后
+  按已发布组记录的旧版本重算一次哈希，相同则复用旧字节，不强制重生成。
+- 回滚：先关闭生成入口（`BLUEBIRD_OFFICE_TOOLS`），保留能识别新清单的读取版本；
+  不能直接降级到拒绝新格式的旧程序。
+
+### 12.5 本轮明确不做
+
+- 不实现 DOCX / XLSX / PDF 渲染器，不提供 `sources` 的结构化渲染（6B/6C/6D）。
+- 不做任意已有 Office 文件的无损修改，不做二进制格式的在线预览（`previewable=false`）。
+- 不改任务状态机、文件存储结构与产物提交协议。

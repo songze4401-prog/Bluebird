@@ -23,6 +23,8 @@ const planCompiler = require('./plan-compiler');
 const orchestrationEngine = require('./orchestration-engine');
 const { resolveUserId } = require('../user-scope');
 const { describeAgentError } = require('./errors');
+const officePlan = require('../office/plan');
+const { OfficeError } = require('../office/errors');
 
 function sendError(res, error) {
   const { status, ...body } = describeAgentError(error);
@@ -71,24 +73,24 @@ function removeSessionMessage(sessionId, messageId) {
 }
 
 /**
- * 办公制作请求的业务指纹（阶段 5C P1 二次验收）。
+ * 办公制作请求的业务指纹（阶段 5C P1 二次验收 / 6A 输出计划）。
  * 覆盖任务类型、会话归属、制作需求与文件规格：文件规格（名称/格式/数量）
  * 由客户端构造成 context 与 parentUserText，二者一起进指纹，无法用别的字段绕过。
+ *
+ * 6A 兼容：outputPlan 只在**提供时**进入指纹。旧请求（没有计划）算出的哈希
+ * 与 5C 完全一致，历史任务的同键重试不会被误判成「不同请求」。
  */
-function officeRequestFingerprint(body, parentSessionId) {
+function officeRequestFingerprint(body, parentSessionId, outputPlan = null) {
   const text = value => (typeof value === 'string' ? value.trim() : '');
-  return crypto
-    .createHash('sha256')
-    .update(
-      JSON.stringify({
-        taskType: OFFICE_TASK_TYPE,
-        parentSessionId,
-        goal: text(body.goal),
-        context: text(body.context),
-        parentUserText: text(body.parentUserText),
-      })
-    )
-    .digest('hex');
+  const payload = {
+    taskType: OFFICE_TASK_TYPE,
+    parentSessionId,
+    goal: text(body.goal),
+    context: text(body.context),
+    parentUserText: text(body.parentUserText),
+  };
+  if (Array.isArray(outputPlan) && outputPlan.length) payload.outputPlan = outputPlan;
+  return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
 /**
@@ -769,6 +771,7 @@ function createAgentRouter({ requireAuth, auditAction = null } = {}) {
       let createdParentMessageId = null;
       let parentSessionId = null;
       let officeFingerprint = null;
+      let officeOutputPlan = null;
       if (isOfficeTask) {
         parentSessionId =
           typeof body.parentSessionId === 'string' ? body.parentSessionId.trim() : '';
@@ -785,11 +788,28 @@ function createAgentRouter({ requireAuth, auditAction = null } = {}) {
           });
         }
 
+        // 阶段 6A：用户制作计划。先规范化再进指纹——同一份计划无论键序如何
+        // 都得到同一份持久化形状；计划非法时不落消息、不建任务。
+        if (body.outputPlan !== undefined && body.outputPlan !== null) {
+          try {
+            officeOutputPlan = officePlan.normalizeOutputPlan(body.outputPlan);
+          } catch (error) {
+            if (error instanceof OfficeError) {
+              return res.status(error.status || 400).json({
+                error: error.message,
+                code: error.code,
+                ...(error.details || {}),
+              });
+            }
+            throw error;
+          }
+        }
+
         // 阶段 5C P1 二次验收：同键必须同请求。
         // 一致性检查放在任何消息落盘之前：冲突直接 409，不产生孤立消息。
         const idempotencyKey =
           typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
-        const fingerprint = officeRequestFingerprint(body, parentSessionId);
+        const fingerprint = officeRequestFingerprint(body, parentSessionId, officeOutputPlan);
         officeFingerprint = fingerprint;
         if (idempotencyKey) {
           const existingTask = tasks.findAnyByIdempotencyKey(idempotencyKey);
@@ -878,6 +898,7 @@ function createAgentRouter({ requireAuth, auditAction = null } = {}) {
             idempotencyKey: body.idempotencyKey,
             // 办公制作任务把业务指纹一起落库，后续同键请求据此判定等价/冲突。
             requestFingerprint: isOfficeTask ? officeFingerprint : null,
+            outputPlan: isOfficeTask ? officeOutputPlan : null,
             workerSessionId: body.sessionId,
             parentSessionId: isOfficeTask ? parentSessionId : body.parentSessionId,
             parentMessageId,

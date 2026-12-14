@@ -172,16 +172,27 @@ export async function saveTaskOfficeFileToWorkspace(
 
 /**
  * 读取服务端能力开关（GET / 的 capabilities）。客户端绝不读服务端环境变量：
- * 入口显隐完全由这个字段决定；开关关闭时已交付文件仍可查看与下载。
+ * 入口显隐完全由 officeTools 决定；officeFormats 决定可选的制作格式。
+ * 老服务没有 officeFormats 时返回 null，调用方回落到 5C 的三种格式。
  */
 export interface ServerCapabilities {
   officeTools: boolean;
+  officeFormats: string[] | null;
 }
 
 export async function fetchServerCapabilities(): Promise<ServerCapabilities> {
   const response = await apiFetch('/');
   const payload = (await jsonRequest<Record<string, unknown>>(response, '读取服务信息失败')) as {
-    capabilities?: Partial<ServerCapabilities>;
+    capabilities?: { officeTools?: unknown; officeFormats?: unknown };
   };
-  return { officeTools: payload?.capabilities?.officeTools === true };
+  const rawFormats = payload?.capabilities?.officeFormats;
+  const officeFormats = Array.isArray(rawFormats)
+    ? rawFormats
+        .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+        .map((item) => item.trim().toLowerCase())
+    : null;
+  return {
+    officeTools: payload?.capabilities?.officeTools === true,
+    officeFormats,
+  };
 }

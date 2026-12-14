@@ -14,6 +14,10 @@ import { Animated } from 'react-native';
 import { fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { OfficeDeliveryCard } from '../../app/v9/components/chat/OfficeDeliveryCard';
+import {
+  OfficeComposeSheet,
+  officeFormatOptions,
+} from '../../app/v9/components/chat/OfficeComposeSheet';
 import { TasksScreen } from '../../app/v9/screens/TasksScreen';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { V9Provider } from '../../app/v9/V9Provider';
@@ -587,3 +591,52 @@ function SafeAreaProviderStub({
   const { SafeAreaProvider } = mock;
   return React.createElement(SafeAreaProvider, null, children);
 }
+
+describe('阶段 6A：格式能力与输出计划', () => {
+  it('可用格式 = 服务端声明 ∩ 客户端支持；缺字段回落到 5C 三种', () => {
+    expect(officeFormatOptions(undefined)).toEqual(['md', 'csv', 'txt']);
+    expect(officeFormatOptions(null)).toEqual(['md', 'csv', 'txt']);
+    expect(officeFormatOptions(['txt', 'md'])).toEqual(['md', 'txt']);
+    // 服务端声明了客户端不认识的格式：交集为空，不硬编码放行。
+    expect(officeFormatOptions(['docx', 'pdf'])).toEqual([]);
+    expect(officeFormatOptions([])).toEqual([]);
+  });
+
+  it('制作载荷带结构化 outputPlan，同时保留旧 goal/context', () => {
+    const payload = buildOfficeTaskPayload({
+      sessionId: 's1',
+      parentMessageId: null,
+      goal: '整理会议纪要',
+      files: [
+        { name: '会议纪要.md', format: 'md' },
+        { name: '行动项.csv', format: 'csv' },
+      ],
+      clientMessageId: 'office-plan-1',
+    });
+    expect(payload.outputPlan).toEqual([
+      { name: '会议纪要.md', format: 'md' },
+      { name: '行动项.csv', format: 'csv' },
+    ]);
+    // 旧服务仍按 goal/context 工作，不依赖 outputPlan。
+    expect(payload.goal).toBe('整理会议纪要');
+    expect(payload.context).toContain('2 个文件');
+    expect(Object.prototype.hasOwnProperty.call(payload, 'expectedDeliverables')).toBe(false);
+  });
+
+  it('制作面板只渲染服务端允许的格式', async () => {
+    const { default: safeAreaMock } = jest.requireActual(
+      'react-native-safe-area-context/jest/mock'
+    );
+    const utils = await render(
+      <SafeAreaProviderStub mock={safeAreaMock}>
+        <V9Provider>
+          <OfficeComposeSheet onClose={jest.fn()} onSubmit={jest.fn()} formats={['md']} />
+          <V9Toast />
+        </V9Provider>
+      </SafeAreaProviderStub>
+    );
+    expect(utils.getByTestId('office:format:1:md')).toBeTruthy();
+    expect(utils.queryByTestId('office:format:1:csv')).toBeNull();
+    expect(utils.queryByTestId('office:format:1:txt')).toBeNull();
+  });
+});

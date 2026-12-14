@@ -18,8 +18,11 @@
 const service = require('./office/service');
 const { OfficeError } = require('./office/errors');
 const spec = require('./office/spec');
+const plan = require('./office/plan');
 
 const MAX_FILES = spec.LIMITS.maxFiles;
+// 当前可生成的格式（排除测试格式）：工具参数枚举与服务端能力声明共用同一份。
+const GENERATABLE_FORMATS = Object.freeze(spec.capabilityFormats());
 
 /**
  * 开关：默认关闭（阶段 5B 只交付服务端能力，用户入口留到 5C）。
@@ -42,8 +45,8 @@ const parameters = Object.freeze({
         properties: Object.freeze({
           format: Object.freeze({
             type: 'string',
-            enum: Object.freeze(['txt', 'md', 'csv']),
-            description: '文件格式；首版只支持 txt / md / csv。',
+            enum: GENERATABLE_FORMATS,
+            description: `文件格式；当前支持 ${GENERATABLE_FORMATS.join(' / ')}。`,
           }),
           name: Object.freeze({
             type: 'string',
@@ -119,9 +122,18 @@ const definition = Object.freeze({
       };
     }
     try {
-      const bundle = service.prepareBundle({
+      // 阶段 6A：任务带输出计划时，模型提交的文件必须先与计划一一匹配。
+      // 模型只能提供内容，不能改目标格式/数量/名称。
+      const normalized = spec.normalizeSpec({ files: args.files });
+      const taskPlan =
+        Array.isArray(context.outputPlan) && context.outputPlan.length
+          ? context.outputPlan
+          : null;
+      if (taskPlan) plan.assertFilesMatchPlan(taskPlan, normalized.files);
+      // 异步路径：单次渲染 + 实际字节计量；同步 prepareBundle 保留给旧调用方。
+      const bundle = await service.prepareBundleAsync({
         taskId,
-        spec: { files: args.files },
+        spec: { files: normalized.files },
         signal: context.signal || null,
       });
       const count = bundle.manifest.files.length;
@@ -149,7 +161,8 @@ const definition = Object.freeze({
           code: error.code,
           error: error.message,
           status: error.status,
-          summary: '文件生成未完成',
+          ...(error.details ? { details: error.details } : {}),
+          summary: error.code === 'office_output_mismatch' ? '交付文件与制作计划不一致' : '文件生成未完成',
         };
       }
       throw error;
@@ -160,4 +173,6 @@ const definition = Object.freeze({
 module.exports = {
   definition,
   isEnabled,
+  // 服务端能力声明（GET / 的 capabilities.officeFormats）：只列可生成的非测试格式。
+  formats: () => GENERATABLE_FORMATS.slice(),
 };

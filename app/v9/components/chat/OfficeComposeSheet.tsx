@@ -26,6 +26,39 @@ const DEFAULT_NAMES: Record<OfficeFormat, string> = {
 const MAX_FILES = 5;
 
 /**
+ * 可用格式 = 服务端能力（officeFormats）∩ 客户端支持。
+ * 老服务没有该字段（null/undefined）时回落到 5C 的三种；显式空数组表示
+ * 服务端当前没有可生成的格式（入口应隐藏，而不是硬编码放行）。
+ */
+export function officeFormatOptions(serverFormats?: string[] | null): OfficeFormat[] {
+  if (!Array.isArray(serverFormats)) return [...FORMATS];
+  const allowed = new Set(
+    serverFormats
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .map((item) => item.trim().toLowerCase())
+  );
+  return FORMATS.filter((format) => allowed.has(format));
+}
+
+/** 默认文件行：优先 md + csv；只有一种格式时只给一行，避免同名重复。 */
+function defaultFiles(options: OfficeFormat[]): {
+  key: number;
+  name: string;
+  format: OfficeFormat;
+}[] {
+  if (options.length === 0) return [];
+  const first = options.includes('md') ? 'md' : options[0];
+  const second = options.find((format) => format !== first);
+  if (!second) {
+    return [{ key: 1, name: DEFAULT_NAMES[first], format: first }];
+  }
+  return [
+    { key: 1, name: DEFAULT_NAMES[first], format: first },
+    { key: 2, name: DEFAULT_NAMES[second], format: second },
+  ];
+}
+
+/**
  * 一次制作请求的业务签名（阶段 5C P1 二次验收）。
  * 幂等键只在「同一份请求」内复用：需求、文件名、格式、文件数量任一变化都算新请求，
  * 必须换新键；否则服务端会把修改后的需求判成同键冲突（409）。
@@ -43,6 +76,7 @@ export function officeComposeSignature(
 export function OfficeComposeSheet({
   onClose,
   onSubmit,
+  formats,
 }: {
   onClose: () => void;
   /** 提交由数据源执行：返回 true 表示任务已创建（幂等键由调用方持有）。 */
@@ -51,14 +85,14 @@ export function OfficeComposeSheet({
     files: { name: string; format: OfficeFormat }[];
     clientMessageId: string;
   }) => Promise<boolean>;
+  /** 服务端可生成的格式；缺省按 5C 的三种处理。 */
+  formats?: string[];
 }) {
   const { colors, resolvedTheme, showToast } = useV9();
   const glass = V9_GLASS[resolvedTheme];
+  const options = officeFormatOptions(formats);
   const [goal, setGoal] = useState('');
-  const [files, setFiles] = useState<{ key: number; name: string; format: OfficeFormat }[]>([
-    { key: 1, name: DEFAULT_NAMES.md, format: 'md' },
-    { key: 2, name: DEFAULT_NAMES.csv, format: 'csv' },
-  ]);
+  const [files, setFiles] = useState(() => defaultFiles(options));
   const [submitting, setSubmitting] = useState(false);
   // 幂等键与请求签名绑定：签名不变（原样网络重试）复用同一个键；
   // 用户改了需求/文件名/格式/数量后签名变化，下一次提交换新键。
@@ -67,7 +101,9 @@ export function OfficeComposeSheet({
 
   function addFile() {
     if (files.length >= MAX_FILES || submitting) return;
-    const fallback: OfficeFormat = FORMATS[(nextKeyRef.current - 3) % FORMATS.length] ?? 'md';
+    if (options.length === 0) return;
+    const fallback: OfficeFormat =
+      options[(nextKeyRef.current - 3) % options.length] ?? options[0];
     setFiles((previous) => [
       ...previous,
       { key: nextKeyRef.current, name: DEFAULT_NAMES[fallback], format: fallback },
@@ -212,7 +248,7 @@ export function OfficeComposeSheet({
                 style={[styles.nameInput, { color: colors.ink }]}
               />
               <View style={styles.formatRow}>
-                {FORMATS.map((format) => (
+                {options.map((format) => (
                   <Pressable
                     key={format}
                     testID={`office:format:${file.key}:${format}`}
