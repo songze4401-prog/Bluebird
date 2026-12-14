@@ -5,15 +5,38 @@ import type { V9AgentStep, V9ToolStreamEvent } from '../data/agent-steps';
 /**
  * 记忆页数据源契约。
  * 未注入时 MemoryPage 保持冻结的 mock 数据，verify:v9 零回归。
- * 治理动作（确认/拒绝/归档/删除）在注入真实数据源时落到服务端；
+ * 治理动作（确认/拒绝/归档/删除/纠正）在注入真实数据源时落到服务端；
  * 前端不再把“否认”做成假的归档——否认即删除。
  */
+export interface V9MemoryCorrectionReceipt {
+  /** 服务端新建的权威条目 id。 */
+  id: string;
+  /** 被取代的旧条目 id；服务端未返回时为空。 */
+  supersededId?: string | null;
+}
+
+/** 写入台账条目：只含短码与 id，不含记忆正文。 */
+export interface V9MemoryWriteView {
+  id: string;
+  head: string;
+  reason: string;
+  time: string;
+  small: string;
+}
+
 export interface V9MemorySource {
   list(): Promise<V9Memory[]>;
   confirm?(id: string): Promise<void>;
   reject?(id: string): Promise<void>;
   archive?(id: string): Promise<void>;
   remove?(id: string): Promise<void>;
+  /**
+   * 版本化纠正：服务端新建 active 条目并保留旧版本，返回权威回执。
+   * feedbackId 是幂等键，重试必须复用同一个值。
+   */
+  correct?(id: string, content: string, feedbackId?: string): Promise<V9MemoryCorrectionReceipt>;
+  /** 真实写入台账（/memory/write-attempts）；未实现时真实模式显示“暂无记录”。 */
+  listWrites?(): Promise<V9MemoryWriteView[]>;
 }
 
 /**

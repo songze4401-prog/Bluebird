@@ -80,7 +80,9 @@ export {
   createMemorySource,
   MEMORY_STATUS_LABEL,
   MEMORY_TYPE_LABEL,
+  MEMORY_WRITE_ACTION_LABEL,
   toV9Memory,
+  toV9MemoryWrite,
 } from './memory';
 export { createModelSource, prettyModelName, readProviderPayload, toV9Model } from './models';
 export { createProfileSource, toProfileView } from './profile';

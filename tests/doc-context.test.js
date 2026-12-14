@@ -150,6 +150,49 @@ test('每文件≤3 段 + 全局≤6 段', async () => {
   assert.ok(segmentMatches.length <= 6, `全局段数 ≤6：${segmentMatches.length}`);
 });
 
+test('多文档回退：同页码的不同文件都保留正文与引用（B14）', async () => {
+  const recordA = { ...readyRecord, fileId: 'fa', name: 'sample-A.pdf', sourceId: 'document:fa', pages: 1 };
+  const recordB = { ...readyRecord, fileId: 'fb', name: 'sample-B.pdf', sourceId: 'document:fb', pages: 1 };
+  const ctx = makeContext({
+    records: { fa: recordA, fb: recordB },
+    texts: { fa: 'A文档正文内容', fb: 'B文档正文内容' },
+  });
+  const files = [
+    { id: 'fa', name: 'sample-A.pdf', mime: 'application/pdf', size: 10 },
+    { id: 'fb', name: 'sample-B.pdf', mime: 'application/pdf', size: 10 },
+  ];
+
+  const first = await ctx.buildDocumentContext({ files, query: '' });
+  assert.ok(first.text.includes('sample-A.pdf'));
+  assert.ok(first.text.includes('sample-B.pdf'));
+  assert.ok(first.text.includes('A文档正文内容'), '文件 A 的正文应出现');
+  assert.ok(first.text.includes('B文档正文内容'), '文件 B 的正文应出现');
+
+  // 互换顺序后，两个文件仍各自带正文（不能靠“谁先谁存活”）。
+  const swapped = await ctx.buildDocumentContext({ files: [...files].reverse(), query: '' });
+  assert.ok(swapped.text.includes('A文档正文内容'));
+  assert.ok(swapped.text.includes('B文档正文内容'));
+});
+
+test('多文档回退：同章节标题的不同文件都保留正文（B14）', async () => {
+  const recordA = { ...readyRecord, fileId: 'fa', name: 'doc-A.md', format: 'section', sourceId: 'document:fa', pages: 0 };
+  const recordB = { ...readyRecord, fileId: 'fb', name: 'doc-B.md', format: 'section', sourceId: 'document:fb', pages: 0 };
+  const ctx = makeContext({
+    records: { fa: recordA, fb: recordB },
+    texts: { fa: '# 概览\n\nA文档正文内容', fb: '# 概览\n\nB文档正文内容' },
+  });
+  const files = [
+    { id: 'fa', name: 'doc-A.md', mime: 'text/markdown', size: 10 },
+    { id: 'fb', name: 'doc-B.md', mime: 'text/markdown', size: 10 },
+  ];
+
+  const { text } = await ctx.buildDocumentContext({ files, query: '无命中问题' });
+  assert.ok(text.includes('doc-A.md'));
+  assert.ok(text.includes('doc-B.md'));
+  assert.ok(text.includes('A文档正文内容'));
+  assert.ok(text.includes('B文档正文内容'), '同章节标题不应导致后一个文件正文被丢弃');
+});
+
 test('预算：总字符不超 budgetChars', async () => {
   const ctx = makeContext({
     records: { f1: readyRecord },

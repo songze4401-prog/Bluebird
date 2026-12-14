@@ -191,9 +191,8 @@ function createDocContext(deps) {
       stats.push(stat);
     }
 
-    // 全局段去重与上限：按 score 降序，全局最多 6 段
-    const globalSegments = [];
-    const globalSeen = new Set();
+    // 全局段去重与上限：以「文件 ID + 块 ID」联合去重（不同文件的 p.1#c1
+    // 是两个不同的段），并先给每个文件至少 1 段保底，再按分数补满总额。
     const allSegments = [];
     for (const block of fileBlocks) {
       if (!block.segments) continue;
@@ -202,10 +201,26 @@ function createDocContext(deps) {
       }
     }
     allSegments.sort((a, b) => b.score - a.score);
+
+    const globalSegments = [];
+    const globalSeen = new Set();
+    const keyOf = seg => `${seg.block.fileId}:${seg.chunkId}`;
+
+    for (const block of fileBlocks) {
+      if (globalSegments.length >= SEGMENTS_TOTAL) break;
+      if (!block.segments || !block.segments.length) continue;
+      const top = block.segments[0];
+      const key = keyOf({ ...top, block });
+      if (globalSeen.has(key)) continue;
+      globalSeen.add(key);
+      globalSegments.push({ ...top, block });
+    }
+
     for (const seg of allSegments) {
       if (globalSegments.length >= SEGMENTS_TOTAL) break;
-      if (globalSeen.has(seg.chunkId)) continue;
-      globalSeen.add(seg.chunkId);
+      const key = keyOf(seg);
+      if (globalSeen.has(key)) continue;
+      globalSeen.add(key);
       globalSegments.push(seg);
     }
     // 把选中的段按文件归组，每文件保留选中段
