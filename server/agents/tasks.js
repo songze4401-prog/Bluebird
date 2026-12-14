@@ -684,6 +684,8 @@ function publicTask(task, { includeResult = true } = {}) {
       ? [...task.expectedDeliverables]
       : null,
     idempotencyKey: task.idempotencyKey || null,
+    // 业务请求指纹（仅办公制作任务写入；普通任务为 null）。
+    requestFingerprint: task.requestFingerprint || null,
     route: task.route ? clone(task.route) : null,
     budget: task.budget ? clone(task.budget) : null,
     // B-06：Token 计量的只读视图（limit 在 budget.tokenBudget 内）。
@@ -1097,6 +1099,21 @@ function findByIdempotencyKey(agentId, idempotencyKey) {
   return match ? publicTask(match) : null;
 }
 
+/**
+ * 跨 Agent 按幂等键查找（阶段 5C P1 二次验收）。
+ * 办公制作任务的受理 Agent 由 Router 按任务类型选择，调用方不一定显式给 agentId；
+ * 冲突判定必须先于消息落盘，因此这里不依赖调用方传入的 Agent。
+ * 普通任务仍走 findByIdempotencyKey，行为不变。
+ */
+function findAnyByIdempotencyKey(idempotencyKey) {
+  const key = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+  if (!key) return null;
+  const match = Object.values(loadTasks().tasks).find(
+    task => (task.idempotencyKey || null) === key
+  );
+  return match ? publicTask(match) : null;
+}
+
 function createTask({
   agentId = null,
   botId = null,
@@ -1116,6 +1133,9 @@ function createTask({
   // 与 allowedTools 完全独立：工具可见 ≠ 必须交付；普通任务为 null，完成逻辑不变。
   expectedDeliverables = null,
   idempotencyKey = null,
+  // 阶段 5C P1（二次验收）：业务请求指纹。只在需要区分「同键同请求」与
+  // 「同键不同请求」的入口（办公制作）写入；普通任务保持 null，语义不变。
+  requestFingerprint = null,
   route = null,
   budget = null,
   parentSessionId = null,
@@ -1290,6 +1310,11 @@ function createTask({
   if (cleanIdempotencyKey && cleanIdempotencyKey.length > IDEMPOTENCY_KEY_MAX) {
     throw new AgentError('invalid_task', `idempotencyKey 不能超过 ${IDEMPOTENCY_KEY_MAX} 字`);
   }
+  // 请求指纹只做等值比较，不参与路由/执行；非法类型按缺失处理（不因它拒绝任务）。
+  const cleanRequestFingerprint =
+    typeof requestFingerprint === 'string' && requestFingerprint.trim()
+      ? requestFingerprint.trim().slice(0, 64)
+      : null;
   const cleanRoute = normalizeRoute(route);
   const cleanBudget = normalizeBudget(budget);
   const cleanParentTaskId =
@@ -1472,6 +1497,7 @@ function createTask({
     requiredContextKeys: cleanRequiredContextKeys,
     expectedDeliverables: cleanExpectedDeliverables,
     idempotencyKey: cleanIdempotencyKey,
+    requestFingerprint: cleanRequestFingerprint,
     route: cleanRoute,
     budget: cleanBudget,
     // S8：计划版本指针（Task Contract 新增可空字段）。由 Workflow Store 在任务
@@ -3091,6 +3117,7 @@ module.exports = {
   getTaskDeadlineAt,
   convergeWaitingApprovalDeadline,
   findByIdempotencyKey,
+  findAnyByIdempotencyKey,
   priorityRank,
   acquireLease,
   renewLease,

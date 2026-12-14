@@ -349,6 +349,17 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 - 客户端 `listSessionDeliveries(sessionId, { cursor, limit })` 每页 20 条（上限 50），不再「取最近 50 条再在客户端过滤」；聊天页在还有下一页时显示「加载更早的交付文件」，逐页向更早翻。
 - 既有调用方不受影响：不带 `taskType` / `cursor` 时行为与改造前一致（多出的 `nextCursor` 可忽略）。
 
+**P1（二次验收）：幂等键不能跨请求复用**
+
+- 办公制作任务增加**业务请求指纹**：任务类型、会话归属（`parentSessionId`）、制作需求（`goal`）、文件规格（`context` / `parentUserText` 里的文件名、格式、数量）一起做 SHA-256，随任务持久化为 `requestFingerprint`。
+- `POST /agent-tasks` 的判定顺序：先按幂等键查已有任务并比对指纹，**再**决定是否追加原消息——
+  - 同键同请求：返回 202 + 原任务与原消息，不新增任何记录（网络重试走这条）；
+  - 同键不同请求（改需求 / 改文件规格 / 换会话 / 换任务类型）：409 `office_idempotency_conflict`，带原任务 id，且**不产生孤立消息**；
+  - 冲突检查先于消息落盘，派发失败时仍沿用上一轮的回滚逻辑。
+- 普通 Agent 任务的幂等语义不变：`findByIdempotencyKey` 仍按 Agent + 键复用原任务，不比对指纹、不返回 409；`requestFingerprint` 对它们恒为 `null`。
+- 客户端幂等键与**业务签名**绑定（`officeComposeSignature`：需求 + 每个文件的名称/格式/数量）：原样网络重试复用原键；用户改了需求、文件名、格式或文件数量，下一次提交自动换新键，避免把修改后的请求判成同键冲突。
+- `submitOfficeCompose` 在 `await createTask()` 前固化「会话 id + `generation` 代次」，返回后逐项校验：创建期间切过会话（A→B、A→B→A）或页面卸载时，任务仍由服务端正常执行，但不写入当前会话的消息、交付列表与滚动位置。
+
 ## 11. 明确不做 / 已知取舍
 
 - 不做 DOCX/XLSX/PDF（阶段 6）、PPTX（阶段 7）、在线编辑、外链、自动外发、

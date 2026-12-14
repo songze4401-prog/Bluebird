@@ -248,8 +248,13 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
     clientMessageId: string;
   }) {
     if (!officeSource) return false;
+    // P1-2：提交前固化归属（会话 id + generation 代次）。创建任务可能很慢，
+    // 期间切换会话（A→B、A→B→A）或页面卸载时，结果只能算在服务端，
+    // 不得写进当前会话的聊天流、交付列表或滚动位置。
+    const sessionId = sessionIdRef.current;
+    const epoch = generation.current;
     const created = await officeSource.createTask({
-      sessionId: sessionIdRef.current,
+      sessionId,
       // P2-1：消息 id 由幂等键派生，服务端落盘后回传；这里不传内存里的临时 id。
       parentMessageId: null,
       goal: input.goal,
@@ -257,6 +262,10 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
       clientMessageId: input.clientMessageId,
     });
     if (!created.taskId) throw new Error('任务创建失败');
+    // 任务已由服务端正常执行；归属过期时直接结束，不改动当前 UI。
+    if (epoch !== generation.current || sessionIdRef.current !== sessionId) {
+      return true;
+    }
     // 原消息即时进入聊天流：刷新后历史里是同一条（id 相同），不会重复。
     if (created.parentMessage) {
       const message: V9ChatMessage = {

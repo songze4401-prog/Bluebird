@@ -14,6 +14,12 @@
  *   - 不靠把 limit 调大：逐页翻完仍能拿到最早的历史交付任务；
  *   - 非法游标显式 400，不静默从头开始。
  *
+ * P1（二次验收）：
+ *   - 办公任务按业务指纹区分「同键同请求」与「同键不同请求」：同请求复用，
+ *     不同请求 409 office_idempotency_conflict；
+ *   - 冲突判定先于消息落盘，任何冲突都不产生孤立消息；
+ *   - 普通 Agent 任务的幂等语义保持不变（同键仍复用原任务）。
+ *
  * 任务创建后由 Worker 异步执行；本文件只关心「创建时的持久化事实」，
  * 不等待任务终态，因此不需要模型桩。
  */
@@ -193,6 +199,81 @@ async function main() {
     .allTasks()
     .filter(item => item.idempotencyKey === key && item.taskType === 'office.file.generate');
   check('幂等键只对应一个任务', sameKeyTasks.length === 1, String(sameKeyTasks.length));
+  check(
+    '任务持久化了业务请求指纹',
+    !!task && typeof tasks.getTask(task.taskId).requestFingerprint === 'string' &&
+      tasks.getTask(task.taskId).requestFingerprint.length === 64
+  );
+
+  // 同键不同需求：必须 409，且不产生新任务/新消息
+  const beforeConflictTasks = tasks.allTasks().length;
+  const conflict = await post(
+    '/agent-tasks',
+    officeTaskBody(sessionId, key, { goal: '换一个完全不同的制作需求' })
+  );
+  check('同键不同需求 → 409', conflict.status === 409, String(conflict.status));
+  check(
+    '冲突码为 office_idempotency_conflict',
+    !!conflict.json && conflict.json.code === 'office_idempotency_conflict'
+  );
+  check('冲突返回原任务 id', !!conflict.json && conflict.json.taskId === task.taskId);
+  check('冲突不新增任务', tasks.allTasks().length === beforeConflictTasks);
+  check('冲突不产生孤立消息', countMessages(sessionId, key) === 1);
+
+  // 同键、同需求、不同文件规格（名称/格式/数量）：同样 409
+  const specConflict = await post(
+    '/agent-tasks',
+    officeTaskBody(sessionId, key, {
+      context: '交付要求：一次生成 1 个文件。\n1. 行动项.csv（csv）',
+      parentUserText: '制作文件：整理会议纪要与行动项\n交付文件：行动项.csv',
+    })
+  );
+  check('同键不同文件规格 → 409', specConflict.status === 409, String(specConflict.status));
+  check(
+    '文件规格冲突码一致',
+    !!specConflict.json && specConflict.json.code === 'office_idempotency_conflict'
+  );
+  check('文件规格冲突不新增任务', tasks.allTasks().length === beforeConflictTasks);
+  check('文件规格冲突不产生孤立消息', countMessages(sessionId, key) === 1);
+
+  // 同键换会话：冲突，且新会话不得留下任何消息
+  const other = await post('/sessions', { title: 'office-task-links-other' });
+  const otherSession = other.json && other.json.session ? other.json.session.id : null;
+  check('创建第二个会话', !!otherSession);
+  const crossSession = await post('/agent-tasks', officeTaskBody(otherSession, key));
+  check('同键不同会话 → 409', crossSession.status === 409, String(crossSession.status));
+  check(
+    '跨会话冲突码一致',
+    !!crossSession.json && crossSession.json.code === 'office_idempotency_conflict'
+  );
+  check('冲突不向新会话写消息', countMessages(otherSession, key) === 0);
+  check('跨会话冲突不新增任务', tasks.allTasks().length === beforeConflictTasks);
+
+  // 普通 Agent 任务保持原有幂等语义：同键不同 goal 仍返回原任务，不返回 409
+  const normalKey = 'plain-idem-compat-1';
+  const normalFirst = await post('/agent-tasks', {
+    agentId: 'executor',
+    taskType: 'action.execute',
+    goal: '普通任务 A',
+    parentSessionId: sessionId,
+    parentUserText: '普通任务 A',
+    idempotencyKey: normalKey,
+  });
+  const normalSecond = await post('/agent-tasks', {
+    agentId: 'executor',
+    taskType: 'action.execute',
+    goal: '普通任务 B（同键不同内容）',
+    parentSessionId: sessionId,
+    parentUserText: '普通任务 B（同键不同内容）',
+    idempotencyKey: normalKey,
+  });
+  check('普通任务同键仍返回 202', normalSecond.status === 202, String(normalSecond.status));
+  check(
+    '普通任务同键复用原任务（幂等语义不变）',
+    !!normalFirst.json &&
+      !!normalSecond.json &&
+      normalSecond.json.task.taskId === normalFirst.json.task.taskId
+  );
 
   // 显式复用已有用户消息：不再追加新消息
   const manual = 'user-message-manual-1';

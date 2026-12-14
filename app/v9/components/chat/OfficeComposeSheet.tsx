@@ -25,6 +25,21 @@ const DEFAULT_NAMES: Record<OfficeFormat, string> = {
 
 const MAX_FILES = 5;
 
+/**
+ * 一次制作请求的业务签名（阶段 5C P1 二次验收）。
+ * 幂等键只在「同一份请求」内复用：需求、文件名、格式、文件数量任一变化都算新请求，
+ * 必须换新键；否则服务端会把修改后的需求判成同键冲突（409）。
+ */
+export function officeComposeSignature(
+  goal: string,
+  files: { name: string; format: string }[]
+): string {
+  return JSON.stringify({
+    goal: goal.trim(),
+    files: files.map((file) => `${file.name.trim()}|${file.format}`),
+  });
+}
+
 export function OfficeComposeSheet({
   onClose,
   onSubmit,
@@ -45,9 +60,9 @@ export function OfficeComposeSheet({
     { key: 2, name: DEFAULT_NAMES.csv, format: 'csv' },
   ]);
   const [submitting, setSubmitting] = useState(false);
-  // 幂等键：首次点击生成；同一次提交的重试（网络失败后的再次点击）复用同一个值，
-  // 服务端按 idempotencyKey 去重，重复点击/重试不会重复创建任务。
-  const clientMessageIdRef = useRef<string | null>(null);
+  // 幂等键与请求签名绑定：签名不变（原样网络重试）复用同一个键；
+  // 用户改了需求/文件名/格式/数量后签名变化，下一次提交换新键。
+  const submissionRef = useRef<{ signature: string; clientMessageId: string } | null>(null);
   const nextKeyRef = useRef(3);
 
   function addFile() {
@@ -107,16 +122,21 @@ export function OfficeComposeSheet({
       }
       names.add(lower);
     }
-    // 幂等键在首次提交时生成；本轮面板内的重试复用同一个值。
-    if (!clientMessageIdRef.current) {
-      clientMessageIdRef.current = `office-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    // 幂等键跟着业务签名走：原样重试复用；改了需求或文件规格就换新键。
+    const signature = officeComposeSignature(trimmedGoal, cleaned);
+    const previous = submissionRef.current;
+    if (!previous || previous.signature !== signature) {
+      submissionRef.current = {
+        signature,
+        clientMessageId: `office-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      };
     }
     setSubmitting(true);
     try {
       const ok = await onSubmit({
         goal: trimmedGoal,
         files: cleaned.map((file) => ({ name: file.name, format: file.format })),
-        clientMessageId: clientMessageIdRef.current as string,
+        clientMessageId: (submissionRef.current as { clientMessageId: string }).clientMessageId,
       });
       if (ok) {
         showToast('已发起制作，完成后会显示在对话里');
