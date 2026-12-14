@@ -60,7 +60,7 @@ test('首次完成后命中缓存，返回同一个完整响应体', () => {
   };
 
   assert.equal(idem.check(key, fp).state, 'miss');
-  const tx = idem.begin(key);
+  const tx = idem.begin(key, fp);
   idem.complete(key, fp, body, { sessionId: 's1' });
   tx.settle(body);
 
@@ -76,7 +76,8 @@ test('同键不同指纹报冲突', () => {
   const key = 'key-conflict';
   const fp1 = idem.fingerprint({ sessionId: 's1', userText: '甲' });
   const fp2 = idem.fingerprint({ sessionId: 's1', userText: '乙' });
-  const tx = idem.begin(key);
+  const tx = idem.begin(key, fp1);
+  assert.equal(idem.check(key, fp2).state, 'conflict');
   idem.complete(key, fp1, { reply: '甲' }, { sessionId: 's1' });
   tx.settle({ reply: '甲' });
 
@@ -88,7 +89,7 @@ test('在途请求：重复方等待同一个结果，不再调模型', async ()
   idem.reset();
   const key = 'key-inflight';
   const fp = idem.fingerprint({ sessionId: 's1', userText: '慢请求' });
-  const tx = idem.begin(key);
+  const tx = idem.begin(key, fp);
   const body = { reply: '只有一次' };
 
   const waiting = idem.check(key, fp);
@@ -105,12 +106,12 @@ test('失败不缓存：同一个键可以重试', () => {
   idem.reset();
   const key = 'key-fail';
   const fp = idem.fingerprint({ sessionId: 's1', userText: '会失败' });
-  const tx = idem.begin(key);
+  const tx = idem.begin(key, fp);
   tx.reject(new Error('模型调用失败'));
 
   assert.equal(idem.check(key, fp).state, 'miss');
   // 失败后可以重新开始同键请求。
-  const retry = idem.begin(key);
+  const retry = idem.begin(key, fp);
   idem.complete(key, fp, { reply: '重试成功' }, { sessionId: 's1' });
   retry.settle({ reply: '重试成功' });
   assert.equal(idem.check(key, fp).state, 'hit');
@@ -122,7 +123,7 @@ test('未落盘/客户端断开（skipCache）不写缓存，同键可重试', (
   const fp = idem.fingerprint({ sessionId: 's1', userText: '幽灵回复' });
 
   for (const reason of ['clientGone', 'notPersisted']) {
-    const tx = idem.begin(key);
+    const tx = idem.begin(key, fp);
     idem.complete(
       key,
       fp,
@@ -133,7 +134,7 @@ test('未落盘/客户端断开（skipCache）不写缓存，同键可重试', (
     assert.equal(idem.check(key, fp).state, 'miss', reason);
   }
 
-  const retry = idem.begin(key);
+  const retry = idem.begin(key, fp);
   idem.complete(key, fp, { reply: '真正落盘', persisted: true }, { sessionId: 's1' });
   retry.settle({ reply: '真正落盘' });
   assert.equal(idem.check(key, fp).state, 'hit');
@@ -143,7 +144,7 @@ test('响应持久化到数据目录，可由独立进程读取', () => {
   idem.reset();
   const key = 'key-persist';
   const fp = idem.fingerprint({ sessionId: 's9', userText: '落盘' });
-  const tx = idem.begin(key);
+  const tx = idem.begin(key, fp);
   idem.complete(key, fp, { reply: '写进文件' }, { sessionId: 's9' });
   tx.settle({ reply: '写进文件' });
 

@@ -2225,7 +2225,7 @@ app.post('/chat', requireAuth, async (req, res) => {
     if (idem.state === 'in_flight') {
       return res.json(await idem.promise);
     }
-    idemTx = idempotency.begin(clientMessageId);
+    idemTx = idempotency.begin(clientMessageId, idemFingerprint);
 
     // 前置：路由记账 + Agent 三重门控 + 编排协议注入（与 /chat/stream 共用）。
     const turn = prepareTurn(prepared.ctx, { path: 'chat' });
@@ -2597,7 +2597,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
     res.end();
     return;
   }
-  idemTx = idempotency.begin(clientMessageId);
+  idemTx = idempotency.begin(clientMessageId, idemFingerprint);
   const rejectIdem = (error) => {
     if (idemTx) idemTx.reject(error);
   };

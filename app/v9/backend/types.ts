@@ -198,6 +198,7 @@ export interface V9ChatReplyView {
 }
 
 export interface V9ChatSource {
+  recall?(sessionId: string, messageId: string): Promise<{ removedIds: string[]; warning?: string }>;
   loadHistory(sessionId: string): Promise<V9ChatMessage[]>;
   /**
    * 首屏历史 + 分页元数据。可选：未实现时界面按「没有更多」处理，

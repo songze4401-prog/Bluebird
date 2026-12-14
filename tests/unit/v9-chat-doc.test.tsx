@@ -185,3 +185,21 @@ describe('长文档发送等待', () => {
     expect((chatSource.send as jest.Mock).mock.calls[0][6].fileIds).toEqual(['f-4']);
   });
 });
+
+it('等待文档时新建会话，旧附件不能自动发往新会话', async () => {
+  let finish!: () => void;
+  const source = makeChatSource({
+    uploadFile: jest.fn().mockResolvedValue({ id: 'f-1', document: { status: 'parsing' } }),
+    getDocumentStatus: jest.fn().mockImplementation(() => new Promise(resolve => {
+      finish = () => resolve({ fileId: 'f-1', status: 'ready' });
+    })),
+  });
+  const u = await wrap(<ChatScreen chatSource={source} />);
+  await pickFile(u);
+  await fireEvent.press(u.getByTestId('chat:send-button'));
+  expect(u.getByText(/正在解析文档/)).toBeTruthy();
+  await fireEvent.press(u.getByTestId('chat:new-chat-button'));
+  await act(async () => { finish(); });
+  expect(source.newSession).toHaveBeenCalled();
+  expect(source.send).not.toHaveBeenCalled();
+});
