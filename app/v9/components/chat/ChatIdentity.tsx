@@ -2,8 +2,9 @@ import React from 'react';
 import { Image, Pressable, StyleSheet, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
-import { V9_SIZES } from '../../theme';
+import { V9_GLASS, V9_SIZES } from '../../theme';
 import { useV9 } from '../../V9Provider';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 
 export function ChatIdentity({
   onHistory,
@@ -16,11 +17,16 @@ export function ChatIdentity({
   onCall: () => void;
   onProfile: () => void;
 }) {
-  const { colors, avatarUri } = useV9();
+  const { colors, avatarUri, resolvedTheme } = useV9();
+  const glass = V9_GLASS[resolvedTheme];
 
   return (
     <View testID="chat:header" style={styles.identity}>
-      <View style={[styles.panel, { backgroundColor: colors.surface }]}>
+      <V9GlassSurface
+        mode={resolvedTheme}
+        radius={V9_SIZES.navHeight / 2}
+        style={styles.panel}
+      >
         <Pressable
           testID="chat:history-button"
           accessibilityRole="button"
@@ -50,14 +56,22 @@ export function ChatIdentity({
         >
           <V9Icon name="nav-chat" size={23} strokeWidth={1.9} color={colors.ink} />
         </Pressable>
-      </View>
+      </V9GlassSurface>
       <Pressable
         testID="chat:avatar"
         accessibilityRole="button"
         accessibilityLabel="打开 Bluebird 资料"
         onPress={onProfile}
-        style={[styles.avatarBubble, { backgroundColor: colors.surface }]}
+        style={styles.avatarBubble}
       >
+        {/* 外层圆圈改成和头部胶囊同一块玻璃，并且不画亮棱、不投阴影，
+            这样它和胶囊重叠的地方看不出第二层轮廓，是一整块材质。 */}
+        <V9GlassSurface
+          mode={resolvedTheme}
+          radius={V9_SIZES.avatarBubble / 2}
+          edge={false}
+          style={StyleSheet.absoluteFill}
+        />
         <View style={styles.brand}>
           {avatarUri ? (
             <Image
@@ -66,12 +80,12 @@ export function ChatIdentity({
               style={styles.avatarImage}
             />
           ) : (
-            <V9Icon name="plus" size={28} strokeWidth={1.8} color="#151715" />
+            <V9Icon name="plus" size={28} strokeWidth={1.8} color={colors.ink} />
           )}
         </View>
         <View
           testID="chat:status-dot"
-          style={[styles.statusDot, { borderColor: colors.surface, backgroundColor: colors.up }]}
+          style={[styles.statusDot, { borderColor: glass.edge, backgroundColor: colors.up }]}
         />
       </Pressable>
     </View>
@@ -144,12 +158,8 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: V9_SIZES.avatar / 2,
-    backgroundColor: '#ffffff',
-    shadowColor: '#151715',
-    shadowOpacity: 0.18,
-    shadowRadius: 28,
-    shadowOffset: { width: 0, height: 12 },
-    elevation: 10,
+    // 不再铺白色实底、不再投影：白色圆盘会和胶囊切成两块，
+    // 现在加号直接坐在外层那块玻璃上，和胶囊是同一片材质。
   },
   statusDot: {
     position: 'absolute',

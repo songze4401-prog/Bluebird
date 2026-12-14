@@ -34,10 +34,28 @@ const LIGHT_LAYERS: RadialLayer[] = [
   { id: 'light-4', cx: '50%', cy: '90%', color: '#8296f8', opacity: 0.3, end: '60%' },
 ];
 
+// 默认壁纸：晴天窗边。
+// 原生端不用 RadialGradient——百分比半径在 Android 上几乎不出色，
+// 壁纸会退化成一张近白的平渐变，玻璃卡片就没有可透的明暗。
+// 这里用斜向 LinearGradient 模拟三团柔光，跨端表现一致。
+const SKY_LIGHT_GLOWS = [
+  { id: 'sky-1', x1: '0%', y1: '0%', x2: '72%', y2: '58%', color: '#9dc3ea', opacity: 0.55 },
+  { id: 'sky-2', x1: '100%', y1: '100%', x2: '38%', y2: '42%', color: '#f3e6cd', opacity: 0.6 },
+  { id: 'sky-3', x1: '92%', y1: '26%', x2: '30%', y2: '38%', color: '#a9d8cd', opacity: 0.22 },
+] as const;
+
+const SKY_DARK_GLOWS = [
+  { id: 'sky-dark-1', x1: '0%', y1: '0%', x2: '70%', y2: '56%', color: '#5684be', opacity: 0.2 },
+  { id: 'sky-dark-2', x1: '100%', y1: '100%', x2: '40%', y2: '44%', color: '#408478', opacity: 0.14 },
+] as const;
+
 const WEB_BACKGROUNDS = {
   deep: 'radial-gradient(ellipse at 30% 30%, rgba(130,185,255,.45), transparent 26%), radial-gradient(ellipse at 22% 18%, rgba(47,107,255,.85), transparent 62%), radial-gradient(ellipse at 86% 42%, rgba(55,182,255,.5), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(56,70,178,.55), transparent 62%), linear-gradient(180deg, #060913, #0b1226)',
   light: 'radial-gradient(ellipse at 30% 30%, rgba(255,255,255,.55), transparent 26%), radial-gradient(ellipse at 24% 20%, rgba(70,120,250,.38), transparent 60%), radial-gradient(ellipse at 85% 45%, rgba(90,175,255,.3), transparent 46%), radial-gradient(ellipse at 50% 90%, rgba(130,150,248,.3), transparent 60%), linear-gradient(180deg, #e1e9f7, #ccdcef)',
 } as const;
+
+const SKY_WEB_BACKGROUND =
+  'radial-gradient(900px 520px at 8% -10%, rgba(174,205,235,.42), transparent 62%), radial-gradient(760px 480px at 100% 0%, rgba(246,236,214,.5), transparent 60%), linear-gradient(180deg, #edf2f7, #e4eaf1 55%, #dce3eb)';
 
 export function V9Wallpaper({
   id,
@@ -48,7 +66,7 @@ export function V9Wallpaper({
   customUri?: string | null;
   testID?: string;
 }) {
-  const { wallpaper, customWallpaperUri, colors } = useV9();
+  const { wallpaper, customWallpaperUri, colors, resolvedTheme } = useV9();
   const activeId = id ?? wallpaper;
   const activeCustomUri = customUri === undefined ? customWallpaperUri : customUri;
 
@@ -61,7 +79,60 @@ export function V9Wallpaper({
   }
 
   if (activeId === 'default') {
-    return <View testID={testID} style={[styles.fill, { backgroundColor: colors.bg }]} />;
+    const dark = resolvedTheme === 'dark';
+    const glows = dark ? SKY_DARK_GLOWS : SKY_LIGHT_GLOWS;
+
+    if (Platform.OS === 'web') {
+      return dark ? (
+        <View
+          testID={testID}
+          style={[
+            styles.fill,
+            { backgroundColor: colors.bg },
+            {
+              backgroundImage:
+                'radial-gradient(ellipse at 8% -10%, rgba(86,132,190,.16), transparent 60%), radial-gradient(ellipse at 100% 102%, rgba(64,132,120,.12), transparent 62%)',
+            } as unknown as ViewStyle,
+          ]}
+        />
+      ) : (
+        <View
+          testID={testID}
+          style={[styles.fill, { backgroundImage: SKY_WEB_BACKGROUND } as unknown as ViewStyle]}
+        />
+      );
+    }
+
+    return (
+      <View testID={testID} style={styles.fill}>
+        <Svg width="100%" height="100%">
+          <Defs>
+            <LinearGradient id="sky-base" x1="0%" y1="0%" x2="0%" y2="100%">
+              <Stop offset="0%" stopColor={dark ? '#0d1218' : '#edf2f7'} />
+              <Stop offset="58%" stopColor={dark ? '#0a0e14' : '#e4eaf1'} />
+              <Stop offset="100%" stopColor={dark ? '#090c11' : '#dce3eb'} />
+            </LinearGradient>
+            {glows.map((glow) => (
+              <LinearGradient
+                key={glow.id}
+                id={glow.id}
+                x1={glow.x1}
+                y1={glow.y1}
+                x2={glow.x2}
+                y2={glow.y2}
+              >
+                <Stop offset="0%" stopColor={glow.color} stopOpacity={glow.opacity} />
+                <Stop offset="100%" stopColor={glow.color} stopOpacity={0} />
+              </LinearGradient>
+            ))}
+          </Defs>
+          <Rect width="100%" height="100%" fill="url(#sky-base)" />
+          {glows.map((glow) => (
+            <Rect key={glow.id} width="100%" height="100%" fill={`url(#${glow.id})`} />
+          ))}
+        </Svg>
+      </View>
+    );
   }
 
   if (Platform.OS === 'web') {

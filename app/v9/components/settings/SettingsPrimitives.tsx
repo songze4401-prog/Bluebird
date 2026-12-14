@@ -3,8 +3,9 @@ import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { V9Icon, type V9IconName } from '../../assets/icons';
-import { V9_RADII } from '../../theme';
+import { V9_GLASS, V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 
 /**
  * 底部弹层：遮罩点击关闭，面板带安全区底部内边距。配色全部走主题。
@@ -21,8 +22,9 @@ export function SettingsSheet({
   onClose: () => void;
   children: React.ReactNode;
 }) {
-  const { colors } = useV9();
+  const { colors, resolvedTheme } = useV9();
   const insets = useSafeAreaInsets();
+  const glass = V9_GLASS[resolvedTheme];
   const [progress] = React.useState(() => new Animated.Value(0));
 
   React.useEffect(() => {
@@ -44,7 +46,10 @@ export function SettingsSheet({
       <Animated.View
         style={[
           styles.sheetPanel,
-          { backgroundColor: colors.surface, paddingBottom: Math.max(insets.bottom, 14) },
+          {
+            backgroundColor: glass.card,
+            paddingBottom: Math.max(insets.bottom, 14),
+          },
           {
             opacity: progress,
             transform: [{ translateY: progress.interpolate({ inputRange: [0, 1], outputRange: [48, 0] }) }],
@@ -79,13 +84,20 @@ export function SettingsPage({
   testID: string;
   overlay?: React.ReactNode;
 }) {
-  const { colors } = useV9();
+  const { colors, resolvedTheme } = useV9();
+  const glass = V9_GLASS[resolvedTheme];
   return (
     <View testID={testID} style={styles.screen}>
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.head}>
           {onBack && (
-            <Pressable testID={`${testID}:back`} accessibilityRole="button" accessibilityLabel="返回" onPress={onBack} style={styles.back}>
+            <Pressable
+              testID={`${testID}:back`}
+              accessibilityRole="button"
+              accessibilityLabel="返回"
+              onPress={onBack}
+              style={[styles.back, { backgroundColor: glass.card, shadowColor: colors.ink }]}
+            >
               <View style={styles.backIcon}><V9Icon name="chevron" size={20} color={colors.ink} /></View>
             </Pressable>
           )}
@@ -109,8 +121,14 @@ export function SettingsCard({
   testID?: string;
   style?: object;
 }) {
-  const { colors } = useV9();
-  return <View testID={testID} style={[styles.card, { backgroundColor: colors.surface }, style]}>{children}</View>;
+  const { resolvedTheme } = useV9();
+  return (
+    <View testID={testID} style={[styles.card, style]}>
+      {/* 卡片和导航胶囊同一块玻璃：内部铺壁纸虚化 + 洗色，不再铺实心白。 */}
+      <V9GlassSurface mode={resolvedTheme} radius={V9_RADII.card} style={StyleSheet.absoluteFill} />
+      {children}
+    </View>
+  );
 }
 
 export function SettingsRow({
@@ -134,16 +152,16 @@ export function SettingsRow({
   const content = (
     <>
       {icon && <V9Icon name={icon} size={20} color={danger ? colors.down : colors.ink} />}
-      <Text style={[styles.rowLabel, { color: danger ? colors.down : colors.ink, fontSize: 12 * fontScale }]}>{label}</Text>
-      {value && <Text style={[styles.rowValue, { color: colors.ink }]}>{value}</Text>}
+      <Text style={[styles.rowLabel, { color: danger ? colors.down : colors.ink, fontSize: 13.5 * fontScale }]}>{label}</Text>
+      {value && <Text style={[styles.rowValue, { color: colors.sec }]}>{value}</Text>}
       {right}
     </>
   );
 
   if (onPress) {
-    return <Pressable testID={testID} accessibilityRole="button" onPress={onPress} style={[styles.row, { backgroundColor: colors.surface, borderBottomColor: colors.line }]}>{content}</Pressable>;
+    return <Pressable testID={testID} accessibilityRole="button" onPress={onPress} style={[styles.row, { borderBottomColor: colors.line }]}>{content}</Pressable>;
   }
-  return <View testID={testID} style={[styles.row, { backgroundColor: colors.surface, borderBottomColor: colors.line }]}>{content}</View>;
+  return <View testID={testID} style={[styles.row, { borderBottomColor: colors.line }]}>{content}</View>;
 }
 
 export function SettingsToggle({
@@ -233,12 +251,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
-    backgroundColor: '#ffffff',
-    shadowColor: '#151715',
-    shadowOpacity: 0.07,
+    shadowOpacity: 0.05,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 7 },
-    elevation: 6,
+    elevation: 2,
   },
   backIcon: {
     transform: [{ rotate: '180deg' }],
@@ -246,7 +262,7 @@ const styles = StyleSheet.create({
   title: {
     fontSize: 24,
     lineHeight: 28.8,
-    fontWeight: '700',
+    fontWeight: '600',
     letterSpacing: -0.96,
   },
   spacer: {
@@ -260,27 +276,27 @@ const styles = StyleSheet.create({
   card: {
     borderRadius: V9_RADII.card,
     overflow: 'hidden',
-    shadowColor: '#151715',
-    shadowOpacity: 0.07,
+    // 不加描边、不加 Android elevation：浅底上半透卡片套阴影会渗出灰框。
+    shadowOpacity: 0.04,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 7 },
-    elevation: 6,
   },
   row: {
-    minHeight: 50,
+    minHeight: 52,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 10,
-    paddingHorizontal: 12,
+    paddingHorizontal: 14,
     borderBottomWidth: 1,
   },
   rowLabel: {
     flex: 1,
     minWidth: 0,
+    fontWeight: '500',
   },
   rowValue: {
     marginLeft: 'auto',
-    fontSize: 10,
+    fontSize: 11,
   },
   toggle: {
     width: 34,
@@ -317,8 +333,8 @@ const styles = StyleSheet.create({
     left: 0,
     right: 0,
     bottom: 0,
-    borderTopLeftRadius: 16,
-    borderTopRightRadius: 16,
+    borderTopLeftRadius: 20,
+    borderTopRightRadius: 20,
     paddingHorizontal: 18,
     paddingTop: 10,
   },

@@ -28,7 +28,7 @@ import { formatVideoSummary, videoFailureMessage } from '../data/video-summary';
 import { applyToolStreamEvent, type V9AgentStep } from '../data/agent-steps';
 import { sendChatTurn } from '../data/chat-transport';
 import { collectDeviceContext, detectDeviceIntent, loadDeviceConnections } from '../device-context';
-import { V9_SIZES } from '../theme';
+import { V9_GLASS, V9_SIZES } from '../theme';
 import { useV9 } from '../V9Provider';
 import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker, V9CallSource } from '../backend/types';
 import { CallScreen } from '../components/call/CallScreen';
@@ -53,7 +53,8 @@ const MAX_FILE_BYTES = 10 * 1024 * 1024;
 const TEMPLATE_THREAD_TOP_PADDING = 98;
 
 export function ChatScreen({ historySource, chatSource, voiceSource, callSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource }) {
-  const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
+  const { colors, resolvedTheme, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
+  const glass = V9_GLASS[resolvedTheme];
   const messages = chatMessages;
   // 已加载会话的即时守卫。用 ref 而不是闭包里的 state：
   // loadSession 被首屏 effect 依赖，若把它做成随 loadedSessionId 变化的回调，
@@ -1285,19 +1286,19 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   return (
     <View testID="chat:screen" style={styles.screen}>
       <Animated.View testID="chat:main" style={[styles.main, { transform: [{ translateX: mainTranslateX }] }]}>
-      <ChatIdentity
-        onHistory={openHistory}
-        onNewChat={newChat}
-        onCall={() => {
-          setCallSessionId(sessionIdRef.current);
-          setOverlay('call');
-        }}
-        onProfile={() => {
-          // 冻结模板：点头像进设置 > 编辑页，返回时回聊天。
-          setProfileFromChat(true);
-          setView('settings');
-        }}
-      />
+        <ChatIdentity
+          onHistory={openHistory}
+          onNewChat={newChat}
+          onCall={() => {
+            setCallSessionId(sessionIdRef.current);
+            setOverlay('call');
+          }}
+          onProfile={() => {
+            // 冻结模板：点头像进设置 > 编辑页，返回时回聊天。
+            setProfileFromChat(true);
+            setView('settings');
+          }}
+        />
       {callPending !== null && callPending > 0 && (
         <CallPendingBanner
           count={callPending}
@@ -1308,37 +1309,41 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onDismiss={() => setCallPending(null)}
         />
       )}
-      <FlatList
-        ref={scrollRef}
-        testID="chat:thread"
-        style={[styles.thread, !threadRevealed && styles.threadHidden]}
-        contentContainerStyle={[styles.threadContent, { paddingTop: threadPaddingBottom }]}
-        // 反向列表：数据第 0 项贴在输入框上方（最新一条），
-        // 首屏/重新挂载天然停在最新处，不需要补滚。
-        inverted
-        data={threadRows}
-        keyExtractor={(row) => row.key}
-        extraData={threadExtraData}
-        // 聊天一屏通常十几条；首次多渲染几屏，避免虚拟化把内容切成空白。
-        initialNumToRender={20}
-        maxToRenderPerBatch={20}
-        // 反向列表在 Android 上的裁剪计算容易把可见消息裁没，聊天量级不大，
-        // 直接关掉裁剪换取稳定显示。
-        removeClippedSubviews={false}
-        showsVerticalScrollIndicator={false}
-        scrollEventThrottle={16}
-        onScroll={(event) => {
-          // 反向列表：偏移 0 是最新一条，数值越大离底部越远。
-          setShowScrollBottom(event.nativeEvent.contentOffset.y > 80);
-        }}
-        onEndReached={() => {
-          // 反向列表的"末尾"就是视觉顶部：滚到那里自动取更早一页。
-          if (!threadRevealed) return;
-          if (hasMoreHistory) loadOlderMessages();
-        }}
-        onEndReachedThreshold={0.2}
-        renderItem={renderThreadRow}
-      />
+      {/* 消息层必须铺满整页（绝对定位），消息才会滚到头部胶囊和输入条下面；
+          如果按普通排版排在头部之后，列表顶部会被胶囊切掉。 */}
+      <View style={styles.threadTarget}>
+        <FlatList
+          ref={scrollRef}
+          testID="chat:thread"
+          style={[styles.threadList, !threadRevealed && styles.threadHidden]}
+          contentContainerStyle={[styles.threadContent, { paddingTop: threadPaddingBottom }]}
+          // 反向列表：数据第 0 项贴在输入框上方（最新一条），
+          // 首屏/重新挂载天然停在最新处，不需要补滚。
+          inverted
+          data={threadRows}
+          keyExtractor={(row) => row.key}
+          extraData={threadExtraData}
+          // 聊天一屏通常十几条；首次多渲染几屏，避免虚拟化把内容切成空白。
+          initialNumToRender={20}
+          maxToRenderPerBatch={20}
+          // 反向列表在 Android 上的裁剪计算容易把可见消息裁没，聊天量级不大，
+          // 直接关掉裁剪换取稳定显示。
+          removeClippedSubviews={false}
+          showsVerticalScrollIndicator={false}
+          scrollEventThrottle={16}
+          onScroll={(event) => {
+            // 反向列表：偏移 0 是最新一条，数值越大离底部越远。
+            setShowScrollBottom(event.nativeEvent.contentOffset.y > 80);
+          }}
+          onEndReached={() => {
+            // 反向列表的"末尾"就是视觉顶部：滚到那里自动取更早一页。
+            if (!threadRevealed) return;
+            if (hasMoreHistory) loadOlderMessages();
+          }}
+          onEndReachedThreshold={0.2}
+          renderItem={renderThreadRow}
+        />
+      </View>
       {!threadRevealed && (
         <View testID="chat:thread-placeholder" pointerEvents="none" style={styles.threadPlaceholder}>
           <Text style={[styles.threadPlaceholderText, { color: colors.mut }]}>正在加载对话…</Text>
@@ -1351,36 +1356,36 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
             accessibilityRole="button"
             accessibilityLabel="回到最新消息"
             onPress={scrollToBottom}
-            style={styles.scrollBottom}
+            style={[styles.scrollBottom, { backgroundColor: glass.card, borderColor: glass.cardEdge }]}
           >
-            <V9Icon name="arrow-down" size={20} color="#151715" />
+            <V9Icon name="arrow-down" size={20} color={colors.ink} />
           </Pressable>
         </View>
       )}
       <ChatComposer
-        value={input}
-        onChangeText={setInput}
-        sending={sending}
-        attachOpen={overlay === 'attach'}
-        attachments={attachments}
-        onSend={sendMessage}
-        onStop={stopGeneration}
-        onAttach={() => {
-          setOverlay('attach');
-          requestAnimationFrame(() => scrollToLatest(false));
-        }}
-        onRemoveAttachment={(index) =>
-          setAttachments((previous) => {
-            const target = previous[index];
-            if (target?.type === 'file') stopDocPoll(target.id);
-            return previous.filter((_, itemIndex) => itemIndex !== index);
-          })
-        }
-        onImagePress={(index) => {
-          const attachment = attachments[index];
-          if (attachment?.source) openImagePreview(attachment.source, attachment.name);
-        }}
-      />
+          value={input}
+          onChangeText={setInput}
+          sending={sending}
+          attachOpen={overlay === 'attach'}
+          attachments={attachments}
+          onSend={sendMessage}
+          onStop={stopGeneration}
+          onAttach={() => {
+            setOverlay('attach');
+            requestAnimationFrame(() => scrollToLatest(false));
+          }}
+          onRemoveAttachment={(index) =>
+            setAttachments((previous) => {
+              const target = previous[index];
+              if (target?.type === 'file') stopDocPoll(target.id);
+              return previous.filter((_, itemIndex) => itemIndex !== index);
+            })
+          }
+          onImagePress={(index) => {
+            const attachment = attachments[index];
+            if (attachment?.source) openImagePreview(attachment.source, attachment.name);
+          }}
+        />
       </Animated.View>
       {keyboardOpen && overlay === null && Platform.OS === 'web' && (
         <ChatMockKeyboard onDismiss={() => setKeyboardOpen(false)} />
@@ -1485,14 +1490,19 @@ const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as c
 const styles = StyleSheet.create({
   screen: {
     ...FILL,
-    overflow: 'hidden',
+    // 不裁切：历史抽屉是 screen 的兄弟节点，要向上铺进状态栏；
+    // 页面内容由下面的 main 自己裁剪。
   },
   main: {
     flex: 1,
     overflow: 'hidden',
   },
-  thread: {
+  threadTarget: {
     ...FILL,
+    // 不设 zIndex：排在头部胶囊之后、输入条之前，靠头部/输入条自己的 zIndex 压在上面。
+  },
+  threadList: {
+    flex: 1,
   },
   threadContent: {
     // 反向列表里 paddingTop 落在视觉底部：给输入框/面板留出避让空间；
@@ -1571,8 +1581,8 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 18,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#ffffff',
   },
 });

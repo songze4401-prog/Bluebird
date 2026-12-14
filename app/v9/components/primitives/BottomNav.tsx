@@ -5,9 +5,10 @@ import { V9Icon } from '../../assets/icons';
 import { V9_NAV_ITEMS } from '../../navigation';
 import { V9_DURATIONS, V9_RADII } from '../../theme';
 import { useV9 } from '../../V9Provider';
+import { V9GlassSurface } from './GlassSurface';
 
 export function V9BottomNav() {
-  const { view, setView, keyboardOpen, overlayOpen } = useV9();
+  const { view, setView, keyboardOpen, overlayOpen, colors, resolvedTheme } = useV9();
   const hidden = keyboardOpen || overlayOpen;
   const [progress] = useState(() => new Animated.Value(1));
 
@@ -42,27 +43,29 @@ export function V9BottomNav() {
         },
       ]}
     >
-      {V9_NAV_ITEMS.map((item) => {
-        const active = item.id === view;
-        return (
-          <Pressable
-            key={item.id}
-            testID={`v9-nav-${item.id}`}
-            accessibilityRole="button"
-            accessibilityLabel={item.label}
-            accessibilityState={{ selected: active }}
-            onPress={() => setView(item.id)}
-            style={[styles.button, active && styles.activeButton]}
-          >
-            <V9Icon
-              name={item.icon}
-              size={23}
-              strokeWidth={1.9}
-              color={active ? '#000000' : '#151715'}
-            />
-          </Pressable>
-        );
-      })}
+      <V9GlassSurface mode={resolvedTheme} radius={V9_RADII.pill} style={styles.surface}>
+        {V9_NAV_ITEMS.map((item) => {
+          const active = item.id === view;
+          return (
+            <Pressable
+              key={item.id}
+              testID={`v9-nav-${item.id}`}
+              accessibilityRole="button"
+              accessibilityLabel={item.label}
+              accessibilityState={{ selected: active }}
+              onPress={() => setView(item.id)}
+              style={styles.button}
+            >
+              <V9Icon
+                name={item.icon}
+                size={23}
+                strokeWidth={1.9}
+                color={active ? colors.ink : colors.mut}
+              />
+            </Pressable>
+          );
+        })}
+      </V9GlassSurface>
     </Animated.View>
   );
 }
@@ -74,17 +77,19 @@ const styles = StyleSheet.create({
     right: 18,
     height: 49,
     zIndex: 6,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-    padding: 6,
     borderRadius: V9_RADII.pill,
-    backgroundColor: '#ffffff',
     shadowColor: '#151715',
     shadowOpacity: 0.08,
     shadowRadius: 34,
     shadowOffset: { width: 0, height: 14 },
     elevation: 12,
+  },
+  surface: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    padding: 6,
   },
   button: {
     flex: 1,
@@ -92,8 +97,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: V9_RADII.pill,
-  },
-  activeButton: {
-    backgroundColor: '#ececeb',
   },
 });

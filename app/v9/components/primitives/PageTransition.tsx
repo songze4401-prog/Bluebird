@@ -54,7 +54,9 @@ export function V9PageTransition({
   return (
     <View
       testID="v9-page-host"
-      style={styles.host}
+      // 切页动画期间必须裁掉滑出屏幕的那一页；平时放开裁剪，
+      // 让聊天页的历史抽屉能向上铺进状态栏（它是页面的绝对定位子节点）。
+      style={[styles.host, !previousId && styles.hostOpen]}
       onLayout={(event) => setWidth(event.nativeEvent.layout.width)}
     >
       {previousId && (
@@ -81,6 +83,9 @@ const styles = StyleSheet.create({
     flex: 1,
     minHeight: 0,
     overflow: 'hidden',
+  },
+  hostOpen: {
+    overflow: 'visible',
   },
   page: FILL,
 });

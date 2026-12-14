@@ -86,7 +86,7 @@ function ConnectionRow({ connection, onOpen, onToggle, busy = false }: { connect
 }
 
 const CONNECTION_ICON_STYLES = {
-  github: { backgroundColor: '#ececeb', color: '#151715' },
+  github: { backgroundColor: 'rgba(16,40,68,0.055)', color: '#151715' },
   qqmail: { backgroundColor: '#e8f1ff', color: '#1677ff' },
   gmail: { backgroundColor: '#fdecea', color: '#ea4335' },
   system: { backgroundColor: '#eef0f4', color: '#151715' },

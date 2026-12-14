@@ -5,6 +5,7 @@ import { V9Icon } from '../../assets/icons';
 import type { V9ChatAttachment } from '../../data/chat-mock';
 import { V9_RADII, V9_SIZES } from '../../theme';
 import { useV9 } from '../../V9Provider';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 
 export function ChatComposer({
   value,
@@ -29,7 +30,7 @@ export function ChatComposer({
   onRemoveAttachment: (index: number) => void;
   onImagePress: (index: number) => void;
 }) {
-  const { colors, keyboardOpen, keyboardHeight, setKeyboardOpen } = useV9();
+  const { colors, resolvedTheme, keyboardOpen, keyboardHeight, setKeyboardOpen } = useV9();
   const [inputHeight, setInputHeight] = useState(36);
   // 真机输入框随行数长高，上限放宽到 200；web 冻结上限仍是 104。
   const maxInputHeight = Platform.OS === 'web' ? 104 : 200;
@@ -110,19 +111,11 @@ export function ChatComposer({
           ))}
         </View>
       )}
-      <View
+      <V9GlassSurface
         testID="chat:composer-pill"
-        style={[
-          styles.composer,
-          {
-            backgroundColor: colors.surface,
-            height: effectiveHeight + 13,
-            ...(multiline ? {
-              borderRadius: 20,
-              alignItems: 'flex-end' as const,
-            } : null),
-          },
-        ]}
+        mode={resolvedTheme}
+        radius={multiline ? 20 : V9_RADII.pill}
+        style={[styles.composer, { height: effectiveHeight + 13 }]}
       >
         <Pressable
           testID="chat:attach-button"
@@ -130,7 +123,7 @@ export function ChatComposer({
           accessibilityLabel="更多"
           accessibilityState={{ expanded: attachOpen }}
           onPress={onAttach}
-          style={[styles.roundButton, { backgroundColor: colors.surface, borderColor: colors.line }]}
+          style={styles.roundButton}
         >
           <V9Icon name="plus" size={20} color={colors.ink} />
         </Pressable>
@@ -174,15 +167,12 @@ export function ChatComposer({
           style={[
             styles.roundButton,
             styles.sendButton,
-            {
-              backgroundColor: sending ? colors.down : '#ffffff',
-              borderColor: colors.line,
-            },
+            { backgroundColor: sending ? colors.down : colors.card },
           ]}
         >
-          <V9Icon name={sending ? 'stop' : 'send'} size={20} color={sending ? '#ffffff' : '#151715'} />
+          <V9Icon name={sending ? 'stop' : 'send'} size={20} color={sending ? '#ffffff' : colors.on} />
         </Pressable>
-      </View>
+      </V9GlassSurface>
     </View>
   );
 }
@@ -288,13 +278,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 18,
-    borderWidth: 1,
-    shadowOpacity: 0.08,
-    shadowRadius: 34,
-    shadowOffset: { width: 0, height: 14 },
-    elevation: 12,
   },
-  sendButton: {
-    shadowOpacity: 0.08,
-  },
+  sendButton: {},
 });

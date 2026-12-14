@@ -3,7 +3,8 @@ import { Image, Pressable, StyleSheet, Text, View } from 'react-native';
 import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { V9Icon } from '../../assets/icons';
-import { V9_RADII } from '../../theme';
+import { V9_GLASS, V9_RADII } from '../../theme';
+import { V9GlassSurface } from '../primitives/GlassSurface';
 import type { V9Sticker } from '../../backend/types';
 import { useV9 } from '../../V9Provider';
 
@@ -57,7 +58,8 @@ export function ChatAttachmentSheet({
   onStickerBack?: () => void;
   onStickerSelect?: (sticker: V9Sticker) => void;
 }) {
-  const { colors } = useV9();
+  const { colors, resolvedTheme } = useV9();
+  const glass = V9_GLASS[resolvedTheme];
 
   return (
     <>
@@ -72,8 +74,9 @@ export function ChatAttachmentSheet({
         testID="chat:attachment-sheet"
         accessibilityRole="alert"
         accessibilityLabel="添加内容"
-        style={[styles.sheet, { backgroundColor: colors.surface }]}
+        style={styles.sheet}
       >
+        <V9GlassSurface mode={resolvedTheme} radius={0} style={StyleSheet.absoluteFill} />
         {showStickers ? (
           <View style={styles.pickerBody}>
             <Pressable
@@ -96,7 +99,7 @@ export function ChatAttachmentSheet({
                     accessibilityRole="button"
                     accessibilityLabel={sticker.name}
                     onPress={() => onStickerSelect?.(sticker)}
-                    style={[styles.gridCell, styles.stickerCell, { backgroundColor: colors.soft }]}
+                    style={[styles.gridCell, styles.stickerCell, { backgroundColor: glass.wash }]}
                   >
                     <Image source={{ uri: sticker.imageUrl }} style={styles.stickerImage} resizeMode="contain" />
                   </Pressable>
@@ -114,7 +117,7 @@ export function ChatAttachmentSheet({
                   accessibilityRole="button"
                   accessibilityLabel={action.label}
                   onPress={() => onAttach(action.label)}
-                  style={[styles.quickCard, { backgroundColor: colors.soft }]}
+                  style={[styles.quickCard, { backgroundColor: glass.wash }]}
                 >
                   <V9Icon name={action.icon} size={26} strokeWidth={1.7} color={colors.ink} />
                   <Text style={[styles.quickText, { color: colors.ink }]}>{action.label}</Text>
@@ -129,7 +132,7 @@ export function ChatAttachmentSheet({
                   accessibilityRole="button"
                   accessibilityLabel="表情"
                   onPress={onSticker}
-                  style={[styles.gridCell, styles.stickerCell, { backgroundColor: colors.soft }]}
+                  style={[styles.gridCell, styles.stickerCell, { backgroundColor: glass.wash }]}
                 >
                   <V9Icon name="sticker" size={28} strokeWidth={1.7} color={colors.ink} />
                   <Text style={[styles.stickerLabel, { color: colors.ink }]}>表情</Text>

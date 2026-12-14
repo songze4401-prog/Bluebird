@@ -16,7 +16,7 @@ import { VoiceBubble } from './VoiceBubble';
 import type { V9ChatMessage } from '../../data/chat-mock';
 import { formatStepDuration, stepsOverview } from '../../data/agent-steps';
 import { formatTimecode } from '../../data/video-summary';
-import { V9_RADII } from '../../theme';
+import { V9_RADII, V9_GLASS } from '../../theme';
 import { useV9 } from '../../V9Provider';
 
 /** 文件卡片上的大小文案：小于 1KB 显示字节，其余保留一位小数。 */
@@ -95,8 +95,9 @@ export function ChatMessageBubble({
   voiceAudioSource?: AudioSource;
   hideVoiceText?: boolean;
 }) {
-  const { colors, fontScale } = useV9();
+  const { colors, fontScale, resolvedTheme } = useV9();
   const fontSize = 14 * fontScale;
+  const material = V9_GLASS[resolvedTheme];
 
   const steps = message.steps ?? [];
   const overview = stepsOverview(steps);
@@ -241,7 +242,7 @@ export function ChatMessageBubble({
             styles.bubble,
             message.role === 'user' ? styles.userBubble : styles.assistantBubble,
             {
-              backgroundColor: message.role === 'user' ? colors.card : colors.surface,
+              backgroundColor: message.role === 'user' ? colors.card : material.card,
               shadowColor: colors.ink,
             },
           ]}
@@ -299,7 +300,7 @@ const styles = StyleSheet.create({
     alignItems: 'flex-start',
   },
   meta: {
-    fontSize: 10,
+    fontSize: 11,
   },
   metaRow: {
     width: '100%',
@@ -352,10 +353,9 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 16,
     borderBottomLeftRadius: 16,
     borderBottomRightRadius: 16,
-    shadowOpacity: 0.07,
+    shadowOpacity: 0.04,
     shadowRadius: 18,
     shadowOffset: { width: 0, height: 7 },
-    elevation: 6,
   },
   text: {},
   sentImage: {

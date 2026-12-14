@@ -23,10 +23,12 @@ export const V9_LIGHT_COLORS: V9Colors = {
   card: '#151715',
   on: '#ffffff',
   ink: '#151715',
-  sec: '#151715',
-  mut: '#151715',
-  soft: '#efefec',
-  line: 'rgba(21, 23, 21, 0.09)',
+  // sec / mut 原来与 ink 同色，层级只能靠字号；这里给真实的二级、三级灰阶。
+  sec: 'rgba(21, 23, 21, 0.70)',
+  mut: 'rgba(21, 23, 21, 0.55)',
+  // soft / line 由暖灰改为冷调玻璃洗色，卡片内的徽标、分段、输入框统一成同一材质。
+  soft: 'rgba(16, 40, 68, 0.055)',
+  line: 'rgba(16, 40, 68, 0.08)',
   up: '#2f7d50',
   down: '#b23a2f',
   warn: '#8a5d18',
@@ -38,14 +40,51 @@ export const V9_DARK_COLORS: V9Colors = {
   card: '#ecece7',
   on: '#17181a',
   ink: '#f1f1ec',
-  sec: '#f1f1ec',
-  mut: '#f1f1ec',
+  sec: 'rgba(241, 241, 236, 0.70)',
+  mut: 'rgba(241, 241, 236, 0.55)',
   soft: '#2b2d30',
   line: 'rgba(241, 241, 236, 0.1)',
   up: '#74c795',
   down: '#ff8c7c',
   warn: '#e4bd78',
 };
+
+/**
+ * 浮层玻璃：只给头部胶囊、输入条和底部导航这三块。
+ * web 走 backdrop-filter，iOS 走 UIBlurEffect，Android 无 BlurTargetView 时
+ * 自动退化成 tint 半透明层（视觉仍是同一套材质，只是没有背景虚化）。
+ */
+export const V9_GLASS = {
+  light: {
+    tint: 'rgba(255, 255, 255, 0.46)',
+    blur: 24,
+    // 原生 intensity 与 web 的 blur 半径不是同一量纲，分开给值。
+    intensity: 62,
+    edge: 'rgba(255, 255, 255, 0.62)',
+    hairline: 'rgba(16, 40, 68, 0.07)',
+    // 卡片外框用白色亮棱代替灰描边：灰线在浅壁纸上会变成「铁丝框」。
+    cardEdge: 'rgba(255, 255, 255, 0.85)',
+    // 卡片必须是不透明底：半透底 + overflow:hidden + elevation 时，
+    // Android 的 elevation 阴影会从卡片内部透出来，卡片整体发灰、
+    // 中间还会多出一块阴影没盖到的亮白矩形，也就是用户看到的「灰框」。
+    // 浅壁纸上纯白与 82% 白几乎没有明度差，直接给实心白即可。
+    card: '#ffffff',
+    wash: 'rgba(16, 40, 68, 0.055)',
+    washStrong: 'rgba(16, 40, 68, 0.08)',
+  },
+  dark: {
+    tint: 'rgba(255, 255, 255, 0.06)',
+    blur: 24,
+    intensity: 34,
+    edge: 'rgba(255, 255, 255, 0.14)',
+    hairline: 'rgba(255, 255, 255, 0.08)',
+    cardEdge: 'rgba(255, 255, 255, 0.12)',
+    // 与浅色同理：暗色卡片用不透明底，避免阴影从卡片内部透出。
+    card: '#181d23',
+    wash: 'rgba(255, 255, 255, 0.06)',
+    washStrong: 'rgba(255, 255, 255, 0.1)',
+  },
+} as const;
 
 export const V9_ACCENTS = [
   { id: 'black', label: '黑色强调', value: '#151715' },
@@ -79,7 +118,7 @@ export const V9_WALLPAPERS: readonly V9WallpaperSpec[] = [
   {
     id: 'default',
     label: '默认',
-    css: 'background: #f7f7f5;',
+    css: 'background-image: radial-gradient(900px 520px at 8% -10%, rgba(174,205,235,.42), transparent 62%), radial-gradient(760px 480px at 100% 0%, rgba(246,236,214,.5), transparent 60%), linear-gradient(180deg, #edf2f7, #e4eaf1 55%, #dce3eb);',
   },
   {
     id: 'deep',
@@ -111,7 +150,7 @@ export const V9_RADII = {
   sheet: 28,
   attachment: 24,
   message: 18,
-  card: 16,
+  card: 20,
   control: 12,
   icon: 11,
   bubbleTail: 4,
@@ -168,6 +207,14 @@ export const V9_DARK_SHADOWS = {
 
 export function getV9Colors(mode: V9ThemeMode): V9Colors {
   return mode === 'dark' ? V9_DARK_COLORS : V9_LIGHT_COLORS;
+}
+
+/**
+ * 历史抽屉宽度：窄屏按屏宽缩放，始终留出可点击的遮罩区。
+ * 抽屉本体和它盖住状态栏的那条「顶部接缝」必须用同一个算值，否则会错位。
+ */
+export function getV9DrawerWidth(windowWidth: number) {
+  return Math.min(V9_SIZES.drawerWidth, windowWidth * 0.82);
 }
 
 export function getV9Accent(id: V9AccentId) {
