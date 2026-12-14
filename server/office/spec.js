@@ -350,7 +350,14 @@ function normalizeFile(raw, index, { limits, seenNames }) {
     }
     const document = documentSpec.normalizeDocumentSpec(raw.document);
     const template = docxTemplates.normalizeTemplate(raw.template, `files[${index}].template`);
-    const file = { format, name, binary: true, document, template };
+    // 是否"显式给了模板"必须一路保留：工具层要区分「模型写了 template」与
+    // 「模型省略、应继承用户计划」。validate 会把归一化结果作为 handler 入参，
+    // 二次归一化时若只看 template 字段就会把"省略"误判成"显式 minutes"。
+    const templateExplicit =
+      typeof raw.templateExplicit === 'boolean'
+        ? raw.templateExplicit
+        : raw.template !== undefined && raw.template !== null && String(raw.template).trim() !== '';
+    const file = { format, name, binary: true, document, template, templateExplicit };
     const workerTest = normalizeWorkerTest(raw.workerTest);
     if (workerTest) file.workerTest = workerTest;
     return file;

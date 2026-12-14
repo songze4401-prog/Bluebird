@@ -584,6 +584,122 @@ async function main() {
   const on = child('1');
   check('打开时能力表包含 docx', on.capability.includes('docx'));
 
+  // ================= H. 模板继承（P1 回归） =================
+  console.log('\nH. 模板继承与显式冲突');
+  const { unzip } = require(path.join(SERVER, 'office/docx/zip'));
+  function stylesOfTask(taskId) {
+    const bundle = service.readBundle(taskId);
+    if (!bundle) return '';
+    const bytes = service.resolveFile(bundle.manifest, bundle.manifest.files[0].fileId).bytes;
+    return unzip(bytes).get('word/styles.xml').toString('utf8');
+  }
+  const reportPlan = planModule.normalizeOutputPlan([
+    { name: '周报.docx', format: 'docx', template: 'report' },
+  ]);
+  const minutesPlan = planModule.normalizeOutputPlan([
+    { name: '纪要.docx', format: 'docx', template: 'minutes' },
+  ]);
+
+  // 用户选 report，模型省略 template：必须继承，而不是 409。
+  const inheritedReport = await officeTool.definition.handler(
+    { files: [{ format: 'docx', name: '周报.docx', document: doc }] },
+    { taskId: 'task-6b-inherit-report', outputPlan: reportPlan }
+  );
+  check('report 计划 + 模型省略模板 → ok=true', inheritedReport.ok === true, JSON.stringify(inheritedReport));
+  check(
+    '省略模板时继承 report（标题 18 pt）',
+    stylesOfTask('task-6b-inherit-report').includes('w:sz w:val="36"')
+  );
+
+  const inheritedMinutes = await officeTool.definition.handler(
+    { files: [{ format: 'docx', name: '纪要.docx', document: doc }] },
+    { taskId: 'task-6b-inherit-minutes', outputPlan: minutesPlan }
+  );
+  check('minutes 计划 + 模型省略模板 → ok=true', inheritedMinutes.ok === true);
+  check(
+    '省略模板时继承 minutes（标题 16 pt）',
+    stylesOfTask('task-6b-inherit-minutes').includes('w:sz w:val="32"')
+  );
+
+  // 显式冲突仍然拒绝，且不产生文件组。
+  const explicitConflict = await officeTool.definition.handler(
+    { files: [{ format: 'docx', name: '周报.docx', template: 'minutes', document: doc }] },
+    { taskId: 'task-6b-explicit-conflict', outputPlan: reportPlan }
+  );
+  check('显式模板与计划冲突 → ok=false', explicitConflict.ok === false);
+  check('显式冲突错误码仍为 office_template_mismatch', explicitConflict.code === 'office_template_mismatch');
+  check('显式冲突不产生文件组', !groupExists('task-6b-explicit-conflict'));
+
+  // 同一任务两份 DOCX、不同模板、模型乱序返回：按名称匹配，不按数组下标。
+  const multiPlan = planModule.normalizeOutputPlan([
+    { name: '甲.docx', format: 'docx', template: 'report' },
+    { name: '乙.docx', format: 'docx', template: 'minutes' },
+  ]);
+  const multi = await officeTool.definition.handler(
+    {
+      files: [
+        { format: 'docx', name: '乙.docx', document: doc },
+        { format: 'docx', name: '甲.docx', document: doc },
+      ],
+    },
+    { taskId: 'task-6b-multi-template', outputPlan: multiPlan }
+  );
+  check('两份不同模板 DOCX 乱序返回 → ok=true', multi.ok === true, JSON.stringify(multi));
+  const multiBundle = service.readBundle('task-6b-multi-template');
+  const multiStyles = {};
+  for (const entry of multiBundle.manifest.files) {
+    const bytes = service.resolveFile(multiBundle.manifest, entry.fileId).bytes;
+    multiStyles[entry.name] = unzip(bytes).get('word/styles.xml').toString('utf8');
+  }
+  check('乱序返回时乙继承 minutes', multiStyles['乙.docx'].includes('w:sz w:val="32"'));
+  check('乱序返回时甲继承 report', multiStyles['甲.docx'].includes('w:sz w:val="36"'));
+
+  // 无计划旧任务：模型省略 → 默认 minutes；模型显式 → 用模型值。
+  const legacyDefault = await officeTool.definition.handler(
+    { files: [{ format: 'docx', name: '旧任务.docx', document: doc }] },
+    { taskId: 'task-6b-legacy-default' }
+  );
+  check('无计划 + 省略模板 → 默认 minutes', legacyDefault.ok === true && stylesOfTask('task-6b-legacy-default').includes('w:sz w:val="32"'));
+  const legacyExplicit = await officeTool.definition.handler(
+    { files: [{ format: 'docx', name: '旧任务2.docx', template: 'report', document: doc }] },
+    { taskId: 'task-6b-legacy-explicit' }
+  );
+  check('无计划 + 显式 report → 用模型值', legacyExplicit.ok === true && stylesOfTask('task-6b-legacy-explicit').includes('w:sz w:val="36"'));
+
+  // validate 不能把"省略"变成"显式 minutes"：模拟框架把 validated.args 交给 handler。
+  const validated = officeTool.definition.validate({
+    files: [{ format: 'docx', name: '周报.docx', document: doc }],
+  });
+  check('validate 保留 templateExplicit=false', validated.ok === true && validated.args.files[0].templateExplicit === false);
+  const viaValidated = await officeTool.definition.handler(validated.args, {
+    taskId: 'task-6b-validated-inherit',
+    outputPlan: reportPlan,
+  });
+  check('经 validate 归一化后仍能继承计划模板', viaValidated.ok === true);
+
+  // 继承后的幂等：省略与显式同模板复用同一组；再次调用不再渲染。
+  const renderCallsBefore = (() => {
+    let count = 0;
+    const original = docxRenderer.renderAsync;
+    docxRenderer.renderAsync = async (...args) => {
+      count += 1;
+      return original(...args);
+    };
+    return { get: () => count, restore: () => { docxRenderer.renderAsync = original; } };
+  })();
+  const retryOmit = await officeTool.definition.handler(
+    { files: [{ format: 'docx', name: '周报.docx', document: doc }] },
+    { taskId: 'task-6b-inherit-report', outputPlan: reportPlan }
+  );
+  const retryExplicit = await officeTool.definition.handler(
+    { files: [{ format: 'docx', name: '周报.docx', template: 'report', document: doc }] },
+    { taskId: 'task-6b-inherit-report', outputPlan: reportPlan }
+  );
+  renderCallsBefore.restore();
+  check('继承后的同键重试复用', retryOmit.ok === true && retryOmit.reused === true);
+  check('省略与显式同模板命中同一组（指纹一致）', retryExplicit.ok === true && retryExplicit.reused === true);
+  check('继承重试不再渲染', renderCallsBefore.get() === 0, String(renderCallsBefore.get()));
+
   // ---- 收尾 ----
   await new Promise(resolve => setImmediate(resolve));
   await new Promise(resolve => setTimeout(resolve, 150));

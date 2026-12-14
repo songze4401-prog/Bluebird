@@ -174,6 +174,34 @@ function assertManifestMatchesPlan(plan, manifestFiles) {
 }
 
 /**
+ * 用用户计划解析每份 DOCX 的最终模板（阶段 6B P1）：
+ *   - 计划里有同名项 → 计划模板是权威来源；模型显式冲突才拒绝，省略则继承；
+ *   - 计划里没有该项（无计划 / 旧任务）→ 用模型显式值，缺省 minutes。
+ * 按规范化文件名匹配，与数组顺序无关；返回新数组，不修改入参。
+ */
+function applyPlanTemplates(plan, files) {
+  const byName = new Map(
+    (Array.isArray(plan) ? plan : []).map(item => [String(item.name).toLowerCase(), item])
+  );
+  return (Array.isArray(files) ? files : []).map(file => {
+    if (!file || file.format !== 'docx') return file;
+    const item = byName.get(String(file.name).toLowerCase());
+    if (!item) {
+      return { ...file, template: file.template || docxTemplates.DEFAULT_TEMPLATE };
+    }
+    const planned = item.template || docxTemplates.DEFAULT_TEMPLATE;
+    if (file.templateExplicit === true && file.template !== planned) {
+      throw new OfficeError('office_template_mismatch', '文档模板与制作计划不一致', 409, {
+        name: file.name,
+        expected: planned,
+        actual: file.template,
+      });
+    }
+    return { ...file, template: planned };
+  });
+}
+
+/**
  * 模板一致性（阶段 6B）：DOCX 文件必须使用任务计划里用户选的模板。
  * 模型只能在 document 里写内容，不能通过 template 覆盖用户选择。
  */
@@ -202,5 +230,6 @@ module.exports = {
   normalizeOutputPlan,
   assertFilesMatchPlan,
   assertManifestMatchesPlan,
+  applyPlanTemplates,
   assertTemplatesMatchPlan,
 };

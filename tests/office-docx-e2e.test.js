@@ -90,22 +90,23 @@ require.cache[openaiTarget] = {
             const hasToolResult = messages.some(message => message.role === 'tool');
             if (toolNames.includes('office_generate')) {
               if (!hasToolResult) {
+                // P1 回归：任务要求省略模板时，模型只给内容，模板应由计划继承。
+                const omitTemplate = messages.some(message =>
+                  String(message.content || '').includes('省略模板')
+                );
+                const file = {
+                  format: 'docx',
+                  name: '周会纪要.docx',
+                  document: DOCUMENT,
+                  ...(omitTemplate ? {} : { template: 'minutes' }),
+                };
                 return completion(null, [
                   {
                     id: 'call_docx',
                     type: 'function',
                     function: {
                       name: 'office_generate',
-                      arguments: JSON.stringify({
-                        files: [
-                          {
-                            format: 'docx',
-                            name: '周会纪要.docx',
-                            template: 'minutes',
-                            document: DOCUMENT,
-                          },
-                        ],
-                      }),
+                      arguments: JSON.stringify({ files: [file] }),
                     },
                   },
                 ]);
@@ -291,6 +292,35 @@ async function main() {
     '另存副本与下载字节一致',
     crypto.createHash('sha256').update(savedBytes).digest('hex') === sha
   );
+
+  // ---- P1 回归：模型省略 template，计划里的 report 必须被继承 ----
+  const omittedTask = await post('/agent-tasks', {
+    agentId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '省略模板：整理成 Word 工作报告',
+    context: '交付要求：一次生成 1 个文件。\n1. 周会纪要.docx（docx，模板 report）',
+    parentSessionId: sessionId,
+    parentUserText: '制作文件：整理成 Word 工作报告\n交付文件：周会纪要.docx',
+    idempotencyKey: 'office-docx-e2e-key-omit',
+    allowedTools: ['office_generate'],
+    outputPlan: [{ name: '周会纪要.docx', format: 'docx', template: 'report' }],
+  });
+  check('省略模板的任务创建 202', omittedTask.status === 202, omittedTask.text.slice(0, 200));
+  const omittedTaskId = omittedTask.json && omittedTask.json.task ? omittedTask.json.task.taskId : null;
+  const omittedDone = await waitForTerminal(omittedTaskId);
+  check('省略模板时任务 completed（不再 409）', Boolean(omittedDone) && omittedDone.status === 'completed', omittedDone && omittedDone.status);
+  const omittedList = await get(`/agent-tasks/${omittedTaskId}/office-files`);
+  check('省略模板时交付 ready', omittedList.status === 200 && omittedList.json.deliveryState === 'ready');
+  const omittedDownload = await get(
+    `/agent-tasks/${omittedTaskId}/office-files/${omittedList.json.files[0].fileId}/download`,
+    { raw: true }
+  );
+  check('省略模板时下载真实 DOCX', omittedDownload.status === 200 && container.verifyDocx(omittedDownload.buffer) === true);
+  const omittedStyles = require(path.join(SERVER, 'office/docx/zip'))
+    .unzip(omittedDownload.buffer)
+    .get('word/styles.xml')
+    .toString('utf8');
+  check('省略模板时继承 report（标题 18 pt）', omittedStyles.includes('w:sz w:val="36"'));
 
   // ---- 重启后可领取：释放单实例锁，新进程重新加载数据目录 ----
   try {

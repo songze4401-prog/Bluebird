@@ -70,7 +70,9 @@ const parameters = Object.freeze({
           template: Object.freeze({
             type: 'string',
             enum: Object.freeze(['minutes', 'report']),
-            description: 'format=docx 的模板；必须与任务计划一致，模型不能覆盖用户选择。',
+            description:
+              'format=docx 的模板；省略时自动继承任务计划里的模板（推荐省略）。' +
+              '显式提供时必须与计划一致，模型不能覆盖用户选择。',
           }),
           columns: Object.freeze({
             type: 'array',
@@ -145,15 +147,15 @@ const definition = Object.freeze({
         Array.isArray(context.outputPlan) && context.outputPlan.length
           ? context.outputPlan
           : null;
-      if (taskPlan) {
-        plan.assertFilesMatchPlan(taskPlan, normalized.files);
-        // 阶段 6B：DOCX 必须使用用户选的模板，模型不能覆盖。
-        plan.assertTemplatesMatchPlan(taskPlan, normalized.files);
-      }
+      if (taskPlan) plan.assertFilesMatchPlan(taskPlan, normalized.files);
+      // 阶段 6B P1：模板以用户计划为权威来源。模型省略 template 时按规范化
+      // 文件名继承计划里的模板；显式冲突才拒绝；无计划才回落到模型值/默认。
+      const resolvedFiles = plan.applyPlanTemplates(taskPlan, normalized.files);
+      if (taskPlan) plan.assertTemplatesMatchPlan(taskPlan, resolvedFiles);
       // 异步路径：单次渲染 + 实际字节计量；同步 prepareBundle 保留给旧调用方。
       const bundle = await service.prepareBundleAsync({
         taskId,
-        spec: { files: normalized.files },
+        spec: { files: resolvedFiles },
         signal: context.signal || null,
         // 任务截止时间与工具超时取较小值，排队/Worker/验证共用同一预算。
         deadlineAt: Number.isFinite(context.deadlineAt) ? context.deadlineAt : null,

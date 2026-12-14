@@ -467,8 +467,15 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 ### 13.2 模板与排版
 
 `server/office/docx/templates.js` 提供 `minutes`（会议纪要）与 `report`（工作报告）两种模板，只决定版式，
-不编造日期、负责人或决定。模板随任务持久化（`outputPlan[].template`）、参与业务指纹、传给执行者；
-模型只能写 `document`，`template` 与计划不一致返回 `office_template_mismatch`。
+不编造日期、负责人或决定。模板随任务持久化（`outputPlan[].template`）、参与业务指纹、传给执行者。
+
+模板解析以**用户计划为权威来源**（按规范化文件名匹配，与模型返回顺序无关）：
+
+- 模型省略 `template` → 自动继承计划里同名文件的模板；
+- 模型显式给出与计划冲突的模板 → `office_template_mismatch`（不生成任何文件）；
+- 只有用户计划与模型都没给模板时，才用默认 `minutes`；
+- 归一化会保留「是否显式提供」标记（`templateExplicit`），避免预校验把「省略」误判成「显式 minutes」；
+- 最终生效模板参与生成请求指纹：同一内容、同一模板，无论模型省略还是显式填写，都命中同一组。
 
 排版基线：A4 纵向、页边距 25 mm；正文 11–12 pt；中文宋体/黑体、西文 Times New Roman/Arial 分别声明；
 标题 `keepNext`；表格表头 `tblHeader` 重复、行 `cantSplit`；页脚「第 X 页 / 共 Y 页」使用真实 `PAGE` 域。
