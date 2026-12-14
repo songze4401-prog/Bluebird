@@ -937,6 +937,8 @@ async function executeToolCall(name, rawArgs, context) {
         taskId: context.taskId || null,
         runId: context.runId || null,
         getTask: typeof context.getTask === 'function' ? context.getTask : null,
+        // 阶段 6A：当前任务的输出计划（工具只按它校验，不读别的任务）。
+        outputPlan: Array.isArray(context.outputPlan) ? context.outputPlan : null,
         signal: controller.signal,
         workspacePendingFlow: pendingFlow === true,
       })
@@ -1090,6 +1092,9 @@ async function runAgentTurn({
   // 行为完全不变。
   taskId = null,
   runId = null,
+  // 阶段 6A：任务的输出计划（仅办公制作任务有值）。工具据此核对模型提交的
+  // 文件集合；普通任务为 null，行为完全不变。
+  outputPlan = null,
   // 只读任务状态查询由组合层注入，避免工具模块依赖任务业务层。
   getTask = null,
   // 通话专用动作（取消任务 / 审批裁决）；普通聊天不传，行为不变。
@@ -1216,6 +1221,8 @@ async function runAgentTurn({
       taskId,
       runId,
       getTask,
+      // 阶段 6A：只投影当前任务的计划；模型不能从别处拿到其他任务的计划。
+      outputPlan: Array.isArray(outputPlan) ? outputPlan : null,
       callTools,
       cache,
       abortSignal,

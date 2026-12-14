@@ -783,6 +783,9 @@ app.get('/', (req, res) => {
     // 绝不读取服务端环境变量。开关关闭时已交付文件仍可查看与下载。
     capabilities: {
       officeTools: officeGenerateTool.isEnabled(),
+      // 阶段 6A：可生成的格式清单。老服务没有该字段时，客户端只允许 5C 的三种；
+      // 关闭生成入口时清单为空（历史下载不依赖它）。
+      officeFormats: officeGenerateTool.isEnabled() ? officeGenerateTool.formats() : [],
     },
   });
 });

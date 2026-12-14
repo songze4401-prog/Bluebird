@@ -1,4 +1,4 @@
-/* global module */
+/* global module, Buffer */
 /**
  * 阶段 5A：办公文件服务（规格 → 渲染 → 存储 → 清单）。
  *
@@ -16,11 +16,42 @@ const spec = require('./spec');
 const renderers = require('./renderers');
 const blobStore = require('./blob-store');
 const manifest = require('./manifest');
+const conversionQueue = require('./conversion-queue');
 const { OfficeError } = require('./errors');
 
 function conflict(message, details) {
   return new OfficeError('office_request_conflict', message, 409, details);
 }
+
+function cancelled() {
+  return new OfficeError('office_cancelled', '文件生成已取消', 409);
+}
+
+function timedOut() {
+  return new OfficeError('office_timeout', '文件生成超时', 504);
+}
+
+function assertLive(signal) {
+  if (signal && signal.aborted) throw cancelled();
+}
+
+/**
+ * 同请求判定（阶段 6A 兼容分支）：
+ *   - 哈希相同 → 同请求；
+ *   - 渲染器版本升级后哈希会变，但内容没变：按已发布组记录的旧版本重算一次，
+ *     相同则复用旧字节，不因升级强制重生成。
+ * 旧组一定带 rendererVersion（5A 起就有）；缺失时按空串重算，同样只做等值比较。
+ */
+function isSamePreparedRequest(existing, normalized) {
+  if (existing.requestHash === normalized.requestHash) return true;
+  const legacyHash = spec.requestHashOf(normalized.files, {
+    rendererVersion: String(existing.rendererVersion || ''),
+  });
+  return legacyHash === existing.requestHash;
+}
+
+// 每实例一个队列：所有异步转换共享并发上限（首版 2）。
+const queue = conversionQueue.createConversionQueue();
 
 /**
  * 渲染前测量：用纯计数 sink 跑一遍渲染器，得到精确字节数。
@@ -67,7 +98,7 @@ function prepareBundle({ taskId, spec: input, signal = null, now = Date.now() } 
 
   const existing = blobStore.readPrepared(groupKey);
   if (existing) {
-    if (existing.requestHash !== normalized.requestHash) {
+    if (!isSamePreparedRequest(existing, normalized)) {
       throw conflict('同一任务的交付文件已存在且内容不同，请新建任务重做', { groupKey });
     }
     const reusedManifest = manifest.validateManifest(manifest.buildManifest(existing));
@@ -112,7 +143,10 @@ function prepareBundle({ taskId, spec: input, signal = null, now = Date.now() } 
         });
       }
     }
-    const { prepared, reused } = writer.commit();
+    const { prepared, reused } = writer.commit({
+      // 提交前逐文件回读校验格式容器：字节校验通过但容器不符的，不得发布。
+      verifyPart: (buffer, part) => renderers.verify(part.format, buffer),
+    });
     const builtManifest = manifest.validateManifest(manifest.buildManifest(prepared));
     const verified = verifyBundle(builtManifest);
     return { groupKey, manifest: builtManifest, prepared, reused, bytes: verified.bytes };
@@ -124,6 +158,159 @@ function prepareBundle({ taskId, spec: input, signal = null, now = Date.now() } 
 }
 
 /**
+ * 阶段 6A：异步准备一组交付文件。
+ *
+ * 与同步版的区别只有三点，其余（规格、组查找、写入器、清单、发布）全部复用：
+ *   1. 逐文件只渲染一次：不再 measure + render 两遍，写入时按实际字节计量；
+ *   2. 渲染器可以是异步的：块/行之间让出事件循环，取消与超时能在中途生效；
+ *   3. 并发受队列约束（每实例 2 个），排队时间计入本次转换预算。
+ *
+ * 旧格式与二进制格式走同一条路径、同一个写入器、同一份清单：
+ * 一组文件里可以同时有 md 与 testbin，仍然整组原子发布。
+ */
+async function prepareBundleAsync({
+  taskId,
+  spec: input,
+  signal = null,
+  now = Date.now(),
+  timeoutMs = spec.LIMITS.conversionTimeoutMs,
+} = {}) {
+  const normalized = spec.normalizeSpec(input);
+  const groupKey = blobStore.groupKeyFor(taskId);
+
+  const existing = blobStore.readPrepared(groupKey);
+  if (existing) {
+    if (!isSamePreparedRequest(existing, normalized)) {
+      throw conflict('同一任务的交付文件已存在且内容不同，请新建任务重做', { groupKey });
+    }
+    const reusedManifest = manifest.validateManifest(manifest.buildManifest(existing));
+    const verified = verifyBundle(reusedManifest);
+    return {
+      groupKey,
+      manifest: reusedManifest,
+      prepared: existing,
+      reused: true,
+      bytes: verified.bytes,
+    };
+  }
+
+  // 渲染前二次校验（格式实现自己的 validate）：不占并发槽，也不落任何字节。
+  for (const file of normalized.files) {
+    renderers.validate(file);
+  }
+
+  const startedAt = Date.now();
+  // 排队时间计入转换预算；排队期间取消/超时都会立刻退出。
+  const release = await queue.acquire({ signal, timeoutMs });
+  const controller = new AbortController();
+  let timedOutFlag = false;
+  const onAbort = () => controller.abort();
+  let timer = null;
+
+  if (signal) {
+    if (signal.aborted) {
+      release();
+      throw cancelled();
+    }
+    signal.addEventListener('abort', onAbort, { once: true });
+  }
+  const remaining = Math.max(0, timeoutMs - (Date.now() - startedAt));
+  timer = setTimeout(() => {
+    timedOutFlag = true;
+    controller.abort();
+  }, remaining);
+  if (typeof timer.unref === 'function') timer.unref();
+
+  let writer = null;
+  try {
+    writer = blobStore.createGroupWriter({
+      groupKey,
+      requestHash: normalized.requestHash,
+      rendererVersion: normalized.rendererVersion,
+      now,
+    });
+    let totalBytes = 0;
+    for (const file of normalized.files) {
+      assertLive(controller.signal);
+      const sink = writer.createSink({
+        name: file.name,
+        format: file.format,
+        mime: spec.mimeFor(file.format),
+        maxBytes: spec.LIMITS.maxFileBytes,
+      });
+      const bounded = createTotalBudgetSink(sink, {
+        name: file.name,
+        used: () => totalBytes,
+        maxTotalBytes: spec.LIMITS.maxTotalBytes,
+      });
+      // 只渲染一次：实际写入多少字节就计多少，不再先 measure 一遍。
+      const rendered = await renderers.renderAsync(file, bounded, {
+        signal: controller.signal,
+      });
+      const written = sink.close();
+      if (rendered.bytes !== written.bytes) {
+        throw new OfficeError('office_blob_write_failed', '渲染字节数与落盘字节数不一致', 500, {
+          name: file.name,
+          rendered: rendered.bytes,
+          written: written.bytes,
+        });
+      }
+      totalBytes += written.bytes;
+    }
+    if (totalBytes > spec.LIMITS.maxTotalBytes) {
+      throw new OfficeError('office_limit_exceeded', '整组文件超过总大小上限', 413, {
+        bytes: totalBytes,
+        maxBytes: spec.LIMITS.maxTotalBytes,
+      });
+    }
+    const { prepared, reused } = writer.commit({
+      verifyPart: (buffer, part) => renderers.verify(part.format, buffer),
+    });
+    const builtManifest = manifest.validateManifest(manifest.buildManifest(prepared));
+    const verified = verifyBundle(builtManifest);
+    return { groupKey, manifest: builtManifest, prepared, reused, bytes: verified.bytes };
+  } catch (error) {
+    if (writer) writer.abort();
+    if (timedOutFlag) throw timedOut();
+    if (controller.signal.aborted && !(error instanceof OfficeError && error.code === 'office_cancelled')) {
+      throw cancelled();
+    }
+    throw error;
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal) signal.removeEventListener('abort', onAbort);
+    release();
+  }
+}
+
+/**
+ * 总字节预算 sink：单文件上限由 writer 的 sink 负责，这里补「整组累计」。
+ * 只统计实际写入的字节，渲染器返回值只用于交叉核对。
+ */
+function createTotalBudgetSink(sink, { name, used, maxTotalBytes }) {
+  let written = 0;
+  return {
+    write(chunk) {
+      const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), 'utf8');
+      if (buffer.length === 0) return 0;
+      if (used() + written + buffer.length > maxTotalBytes) {
+        throw new OfficeError('office_limit_exceeded', '整组文件超过总大小上限', 413, {
+          name,
+          bytes: used() + written + buffer.length,
+          maxBytes: maxTotalBytes,
+        });
+      }
+      const result = sink.write(buffer);
+      written += buffer.length;
+      return result;
+    },
+    get bytes() {
+      return sink.bytes;
+    },
+  };
+}
+
+/**
  * 复核一组文件仍然可读：逐文件按清单的 size + sha256 复读。
  * 失败抛 office_blob_missing / office_blob_corrupted，由 5B 决定是「确认中断
  * 重试」还是「交付不可用」。
@@ -132,7 +319,13 @@ function verifyBundle(value) {
   const validated = manifest.validateManifest(value);
   let bytes = 0;
   for (const file of validated.files) {
-    blobStore.readBlob(file.blobKey, { sha256: file.sha256, sizeBytes: file.sizeBytes });
+    const buffer = blobStore.readBlob(file.blobKey, {
+      sha256: file.sha256,
+      sizeBytes: file.sizeBytes,
+    });
+    // 阶段 6A：长度/哈希只证明「读回的是同一串字节」，格式校验证明
+    // 「这串字节确实是该格式的容器」。未知格式不回落成文本校验。
+    renderers.verify(file.format, buffer);
     bytes += file.sizeBytes;
   }
   return { groupKey: validated.groupKey, files: validated.files.length, bytes };
@@ -201,6 +394,7 @@ function audit(options = {}) {
 module.exports = {
   KIND: manifest.KIND,
   prepareBundle,
+  prepareBundleAsync,
   verifyBundle,
   resolveFile,
   summarize,
@@ -208,4 +402,5 @@ module.exports = {
   manifestForTask,
   audit,
   measure,
+  conversionStats: () => queue.stats(),
 };

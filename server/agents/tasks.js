@@ -686,6 +686,8 @@ function publicTask(task, { includeResult = true } = {}) {
     idempotencyKey: task.idempotencyKey || null,
     // 业务请求指纹（仅办公制作任务写入；普通任务为 null）。
     requestFingerprint: task.requestFingerprint || null,
+    // 结构化输出计划（仅办公制作任务写入；旧任务为 null，沿用原交付规则）。
+    outputPlan: Array.isArray(task.outputPlan) ? clone(task.outputPlan) : null,
     route: task.route ? clone(task.route) : null,
     budget: task.budget ? clone(task.budget) : null,
     // B-06：Token 计量的只读视图（limit 在 budget.tokenBudget 内）。
@@ -1114,6 +1116,36 @@ function findAnyByIdempotencyKey(idempotencyKey) {
   return match ? publicTask(match) : null;
 }
 
+/**
+ * 阶段 6A：任务上的输出计划只做形状校验。
+ * 名称/格式的规范化在办公路由（server/office/plan.js）完成；这里不依赖办公模块，
+ * 保证普通任务栈与办公模块保持单向依赖。
+ */
+function normalizeTaskOutputPlan(value) {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value)) {
+    throw new AgentError('invalid_task', 'outputPlan 必须是数组');
+  }
+  if (value.length === 0 || value.length > 5) {
+    throw new AgentError('invalid_task', 'outputPlan 必须包含 1–5 项');
+  }
+  return value.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new AgentError('invalid_task', 'outputPlan 的每一项必须是对象');
+    }
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const format = typeof item.format === 'string' ? item.format.trim().toLowerCase() : '';
+    if (!name || !format) {
+      throw new AgentError('invalid_task', 'outputPlan 的每一项必须有 name 与 format');
+    }
+    const sourceId =
+      typeof item.sourceId === 'string' && item.sourceId.trim()
+        ? item.sourceId.trim().slice(0, 64)
+        : null;
+    return { name: name.slice(0, 200), format: format.slice(0, 16), sourceId };
+  });
+}
+
 function createTask({
   agentId = null,
   botId = null,
@@ -1136,6 +1168,9 @@ function createTask({
   // 阶段 5C P1（二次验收）：业务请求指纹。只在需要区分「同键同请求」与
   // 「同键不同请求」的入口（办公制作）写入；普通任务保持 null，语义不变。
   requestFingerprint = null,
+  // 阶段 6A：结构化输出计划（办公制作）。由路由按办公规格规范化后传入；
+  // 任务层只做形状/上限校验并原样持久化，不依赖办公模块。
+  outputPlan = null,
   route = null,
   budget = null,
   parentSessionId = null,
@@ -1315,6 +1350,7 @@ function createTask({
     typeof requestFingerprint === 'string' && requestFingerprint.trim()
       ? requestFingerprint.trim().slice(0, 64)
       : null;
+  const cleanOutputPlan = normalizeTaskOutputPlan(outputPlan);
   const cleanRoute = normalizeRoute(route);
   const cleanBudget = normalizeBudget(budget);
   const cleanParentTaskId =
@@ -1498,6 +1534,7 @@ function createTask({
     expectedDeliverables: cleanExpectedDeliverables,
     idempotencyKey: cleanIdempotencyKey,
     requestFingerprint: cleanRequestFingerprint,
+    outputPlan: cleanOutputPlan,
     route: cleanRoute,
     budget: cleanBudget,
     // S8：计划版本指针（Task Contract 新增可空字段）。由 Workflow Store 在任务

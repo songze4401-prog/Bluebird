@@ -19,6 +19,14 @@ function buildTaskInstruction(task) {
   ];
   if (task.context) lines.push(`必要上下文：${task.context}`);
   if (task.contextRef) lines.push(`上下文引用：${task.contextRef}`);
+  // 阶段 6A：用户制作计划是硬约束，执行者只能按计划交内容，不能改名称/格式/数量。
+  if (Array.isArray(task.outputPlan) && task.outputPlan.length) {
+    lines.push('必须交付的文件（名称、格式、数量固定，不得增删或改格式）：');
+    task.outputPlan.forEach((item, index) => {
+      const source = item.sourceId ? `，sourceId=${item.sourceId}` : '';
+      lines.push(`${index + 1}. ${item.name}（${item.format}${source}）`);
+    });
+  }
   lines.push(
     `允许的记忆工具：${task.allowedTools.length ? task.allowedTools.join('、') : '无'}`,
     '请完成该任务，并用简洁中文给出结果摘要、依据的记忆/知识 ID、发生的变更与仍需确认的事项。',

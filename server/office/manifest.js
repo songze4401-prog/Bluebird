@@ -18,7 +18,11 @@ const { OfficeError } = require('./errors');
 
 const KIND = 'office.bundle.v1';
 const SCHEMA_VERSION = 1;
-const PREVIEWABLE_FORMATS = Object.freeze(['txt', 'md', 'csv']);
+// 预览能力由格式描述表派生（阶段 6A）：二进制/未知容器不得回落成文本预览。
+// 对外仍保留这个常量名，旧调用方读到的是同一份 txt/md/csv 列表。
+const PREVIEWABLE_FORMATS = Object.freeze(
+  spec.FORMAT_KEYS.filter(format => spec.isPreviewable(format))
+);
 const FILE_ID_RE = /^of_[0-9a-f]{24}$/;
 const BLOB_KEY_RE = /^(grp_[0-9a-f]{32})\/(of_[0-9a-f]{24})\.bin$/;
 const SHA256_RE = /^[0-9a-f]{64}$/;
@@ -152,7 +156,7 @@ function summarize(manifest) {
       format: file.format,
       mime: file.mime,
       sizeBytes: file.sizeBytes,
-      previewable: PREVIEWABLE_FORMATS.includes(file.format),
+      previewable: spec.isPreviewable(file.format),
     })),
   };
 }

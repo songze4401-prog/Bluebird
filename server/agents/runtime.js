@@ -35,6 +35,8 @@ const { createSideEffectGuard } = require('./side-effect-guard');
 // 阶段 5B：办公交付物的清单读回与提交前可读性复核。office/* 是叶子模块
 // （只依赖 data-dir 与自身），不反向依赖 Agent 栈，因此这条边不制造新环。
 const officeService = require('../office/service');
+// 阶段 6A：输出计划与清单的一一匹配（提交前第二道闸）。
+const officePlan = require('../office/plan');
 const crashHook = require('./crash-hook');
 const opLedger = require('./op-ledger');
 const workflowStore = require('./workflow-store');
@@ -680,6 +682,8 @@ async function execute({
   taskId = null,
   taskType = null,
   goal = '',
+  // 阶段 6A：办公制作任务的输出计划（普通任务为 null）。
+  outputPlan = null,
   taskTools = null,
   budget = null,
   mode = 'direct_chat',
@@ -745,6 +749,8 @@ async function execute({
       userText,
       taskId,
       runId,
+      // 阶段 6A：只把当前任务的输出计划投影给工具，模型不能跨任务读取。
+      outputPlan: Array.isArray(outputPlan) ? outputPlan : null,
       temperature: config.modelProfile.temperature,
       maxTokens: config.modelProfile.maxTokens,
       timeout: config.modelProfile.timeoutMs,
@@ -1530,6 +1536,8 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
       taskId: task.taskId,
       taskType: task.taskType,
       goal: task.goal,
+      // 阶段 6A：任务计划随执行上下文下发给工具；旧任务没有计划时为 null。
+      outputPlan: Array.isArray(task.outputPlan) ? task.outputPlan : null,
       taskTools: task.allowedTools,
       runId,
       // 路由层冻结的 Fast/Slow 预算随任务落库，执行时不再读当前配置。
@@ -1654,6 +1662,20 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
           409,
           { reason: (error && error.code) || 'unreadable' }
         );
+      }
+      // 阶段 6A：任务带输出计划时，清单必须与计划逐项匹配（名称/格式/数量）。
+      // 工具准备阶段已核对一次；这里是提交前的第二道闸，防止计划在运行中被绕过。
+      if (Array.isArray(task.outputPlan) && task.outputPlan.length) {
+        try {
+          officePlan.assertManifestMatchesPlan(task.outputPlan, item.content.files);
+        } catch (error) {
+          throw new AgentError(
+            'office_output_mismatch',
+            '交付文件与制作计划不一致，本次不标记完成',
+            409,
+            (error && error.details) || null
+          );
+        }
       }
     }
 

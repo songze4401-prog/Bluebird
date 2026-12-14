@@ -750,6 +750,8 @@ function createRouter(overrides = {}) {
       // 阶段 5C P1 二次验收：仅办公制作入口会传业务请求指纹；
       // 普通任务保持 null，幂等语义与改造前一致。
       requestFingerprint: normalizeString(input.requestFingerprint) || null,
+      // 阶段 6A：用户制作计划随任务落库；模型只能按计划交内容，不能改计划。
+      outputPlan: Array.isArray(input.outputPlan) && input.outputPlan.length ? input.outputPlan : null,
       route: {
         routeId: decision.routeId,
         path: decision.path,

@@ -66,6 +66,58 @@ function render(file, sink, signal) {
   return { bytes };
 }
 
+/**
+ * 异步渲染（阶段 6A）：按行让出事件循环，取消/超时在行边界生效。
+ * 每 64 行让出一次，避免 1 万行的小表被 setImmediate 拖慢。
+ */
+async function renderAsync(file, sink, ctx = {}) {
+  const signal = ctx.signal || null;
+  let bytes = 0;
+  const push = buffer => {
+    sink.write(buffer);
+    bytes += buffer.length;
+  };
+
+  assertLive(signal);
+  push(BOM);
+  push(encodeRow(file.columns));
+  let index = 0;
+  for (const row of file.rows) {
+    assertLive(signal);
+    push(encodeRow(row));
+    index += 1;
+    if (index % 64 === 0) await new Promise(resolve => setImmediate(resolve));
+  }
+  return { bytes };
+}
+
+/** 格式校验：归一化后的表格必须有表头。 */
+function validate(file) {
+  if (!file || !Array.isArray(file.columns) || file.columns.length === 0) {
+    throw new OfficeError('office_spec_invalid', '表格必须提供表头', 400);
+  }
+  if (!Array.isArray(file.rows)) {
+    throw new OfficeError('office_spec_invalid', '表格 rows 必须是数组', 400);
+  }
+  return true;
+}
+
+/** 回读校验：我们写出的 CSV 一律带 UTF-8 BOM；没有 BOM 视为容器不符。 */
+function verify(buffer) {
+  if (!buffer || buffer.length < BOM.length) {
+    throw new OfficeError('office_format_mismatch', 'CSV 文件为空', 409);
+  }
+  if (!buffer.subarray(0, BOM.length).equals(BOM)) {
+    throw new OfficeError('office_format_mismatch', 'CSV 缺少 UTF-8 BOM', 409);
+  }
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch (_) {
+    throw new OfficeError('office_format_mismatch', 'CSV 不是合法 UTF-8', 409);
+  }
+  return true;
+}
+
 module.exports = {
   BOM,
   CRLF,
@@ -73,4 +125,7 @@ module.exports = {
   encodeCell,
   encodeRow,
   render,
+  renderAsync,
+  validate,
+  verify,
 };

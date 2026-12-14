@@ -437,6 +437,11 @@ export interface V9OfficeSource {
   /** 服务端能力开关（GET / 的 capabilities.officeTools）。 */
   isEnabled(): Promise<boolean>;
   /**
+   * 服务端可生成的格式（capabilities.officeFormats）。
+   * 老服务没有该字段时返回 5C 的三种格式；入口按「服务端 ∩ 客户端支持」取交集。
+   */
+  formats?(): Promise<string[]>;
+  /**
    * 按会话列出办公交付卡片（服务端 parentSessionId 持久关联）。
    * 服务端按任务类型过滤并游标分页：不把 limit 调大，用 nextCursor 持续访问历史。
    */

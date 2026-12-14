@@ -40,8 +40,48 @@ function render(file, sink, signal) {
   return { bytes: buffer.length };
 }
 
+/**
+ * 异步渲染（阶段 6A）：同样的单次遍历，但每块之间让出事件循环。
+ * 让出的目的不是"更快"，而是让外部取消/超时能在块边界真正生效；
+ * 只有同步 render 时，AbortSignal 要等整份文件写完才会被检查。
+ */
+async function renderAsync(file, sink, ctx = {}) {
+  const signal = ctx.signal || null;
+  const buffer = Buffer.from(normalizeText(file.text), 'utf8');
+  for (let offset = 0; offset < buffer.length; offset += CHUNK_BYTES) {
+    assertLive(signal);
+    sink.write(buffer.subarray(offset, offset + CHUNK_BYTES));
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  return { bytes: buffer.length };
+}
+
+/** 格式校验：归一化后的文本文件必须带正文。 */
+function validate(file) {
+  if (!file || typeof file.text !== 'string' || file.text.length === 0) {
+    throw new OfficeError('office_spec_invalid', '文本文件内容不能为空', 400);
+  }
+  return true;
+}
+
+/** 回读校验：文本格式必须是合法 UTF-8，且不能是空文件。 */
+function verify(buffer) {
+  if (!buffer || buffer.length === 0) {
+    throw new OfficeError('office_format_mismatch', '文本文件为空', 409);
+  }
+  try {
+    new TextDecoder('utf-8', { fatal: true }).decode(buffer);
+  } catch (_) {
+    throw new OfficeError('office_format_mismatch', '文本文件不是合法 UTF-8', 409);
+  }
+  return true;
+}
+
 module.exports = {
   CHUNK_BYTES,
   normalizeText,
   render,
+  renderAsync,
+  validate,
+  verify,
 };

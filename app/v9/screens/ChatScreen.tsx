@@ -187,6 +187,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
   // 制作入口显隐完全由服务端能力信息决定；交付卡片由查询接口渲染（权威数据源），
   // SSE（useBotResultStream 等价能力：officeSource.subscribeTaskEvents）只触发刷新。
   const [officeEnabled, setOfficeEnabled] = useState(false);
+  // 阶段 6A：可生成的格式由服务端声明，客户端只做交集；默认按 5C 的三种，
+  // 等服务端能力返回后再收敛（老服务没有该字段时保持三种）。
+  const [officeFormats, setOfficeFormats] = useState<string[]>(['txt', 'md', 'csv']);
   const [officeComposeOpen, setOfficeComposeOpen] = useState(false);
   // 交付列表状态机：切换会话立即清空、旧响应按代次/请求序号拒绝、
   // 服务端按任务类型过滤 + 游标分页（P1-2 / P2-2）。
@@ -207,6 +210,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
 
   // 制作入口显隐：跟随服务端能力开关（不读环境变量）；开关关闭时入口隐藏，
   // 已交付文件仍可查看与下载（卡片与刷新不依赖该开关）。
+  // 阶段 6A：格式清单同样来自服务端，入口与选项都按「服务端声明 ∩ 客户端支持」。
   useEffect(() => {
     if (!officeSource) return;
     let cancelled = false;
@@ -216,6 +220,14 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
         if (!cancelled) setOfficeEnabled(enabled);
       })
       .catch(() => {});
+    if (officeSource.formats) {
+      officeSource
+        .formats()
+        .then((formats) => {
+          if (!cancelled && Array.isArray(formats)) setOfficeFormats(formats);
+        })
+        .catch(() => {});
+    }
     return () => {
       cancelled = true;
     };
@@ -1653,7 +1665,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
         <ChatAttachmentSheet
           onClose={() => { setOverlay(null); setShowStickers(false); }}
           onAttach={addAttachment}
-          showOffice={officeEnabled}
+          showOffice={officeEnabled && officeFormats.length > 0}
           onOffice={() => {
             setOverlay(null);
             setOfficeComposeOpen(true);
@@ -1670,6 +1682,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
         <OfficeComposeSheet
           onClose={() => setOfficeComposeOpen(false)}
           onSubmit={submitOfficeCompose}
+          formats={officeFormats}
         />
       ) : null}
       {historyDrawerOpen && (
