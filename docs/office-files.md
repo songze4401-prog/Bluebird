@@ -513,3 +513,11 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 - 当前环境无 Word/LibreOffice，视觉验收（打开截图、跨页表格与页码目视检查）保留待办；
   自动验证已覆盖容器、结构、中文/列表/表格回读与完整 HTTP 链路。
 - 不做 DOCX 原件修改、PDF/XLSX/PPTX、图片嵌入与模板导入。
+
+## 14. 阶段 6B+1：分页预览底座（原型）
+
+6B+1 只交付内部命令与测试，不开放生产入口。分页预览的技术路线、离线引擎包与字体、
+隔离与资源约束、实测数据与排版核对结论见 **`docs/office-preview-engine.md`**；
+全页截图与缩略总览见 `docs/samples/office-preview/`。
+既有 `GET /preview` 文本摘要接口与 `server/office/preview.js` 保持不变；
+6B+2 再接入服务契约、缓存、开关与鉴权。
