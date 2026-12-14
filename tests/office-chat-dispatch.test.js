@@ -250,6 +250,11 @@ async function main() {
   });
   base = `http://127.0.0.1:${server.address().port}`;
 
+  // 能力开关信息（阶段 5C）：客户端入口显隐的唯一依据，不读环境变量。
+  const meta = await fetch(`${base}/`).then((res) => res.json());
+  check('GET / 暴露服务端能力开关', meta && typeof meta.capabilities === 'object');
+  check('officeTools 开关为 true（BLUEBIRD_OFFICE_TOOLS=1）', meta?.capabilities?.officeTools === true);
+
   // ---- 1. /chat 真实入口：主控调用派发工具，任务与原会话/原消息绑定 ----
   const created = await post('/sessions', { title: 'office-chat-e2e' });
   check('创建原会话', created.status === 201 || created.status === 200, created.text.slice(0, 200));

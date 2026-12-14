@@ -301,11 +301,28 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 - **并发/重试**：同任务同规格的第二次调用复用已发布文件组（`requestHash`），不会出现两组文件；运行层 side-effect ledger 在崩溃重试时先复用上次结果。
 - **崩溃**：产物提交沿用既有 pending-commit → 确认流程，`scanPendingCommits` 按引用补确认；提交后字节缺失由交付接口判为 `unavailable`，保留任务历史。
 
+## 10.7 阶段 5C：客户端适配
+
+| 项 | 落点 |
+| --- | --- |
+| API 层 | `lib/api/office-files.ts`（列表/预览/下载/另存/能力开关）+ `lib/api/endpoints.ts` 路径 |
+| 数据源 | `lib/adapters/office-files.ts`（六态归一、载荷构造、`createOfficeTaskSource`），经 `LiveSources` 注入页面 |
+| 制作入口 | 聊天附件面板「制作文件」→ `OfficeComposeSheet`：需求输入 + 文件行（md/csv/txt，最多 5 个）+ 幂等键；直接 `POST /agent-tasks`（`agentId=executor`、`taskType=office.file.generate`），契约由服务端注入，不传 `expectedDeliverables` |
+| 会话卡片 | `OfficeDeliveryCard`：六态、真实文件名/格式/大小、预览/下载/另存；按 `parentSessionId` 查询渲染，刷新/重启/分页后可恢复 |
+| 任务中心 | 已完成的 `office.file.generate` 任务可点开交付详情领取文件；**不显示停止任务按钮**；SSE 结果事件覆盖列表行时保留查询接口的 `taskType`，领取入口不会因刷新消失 |
+| 预览 | `OfficePreviewSheet`：txt/md 纯文本、csv 结构化表格（横向滚动），截断提示，下载完整原件 |
+| 能力开关 | `GET /` 新增 `capabilities.officeTools`（服务端最小扩展）；客户端据此显隐「制作文件」入口，不读服务端环境变量；开关关闭时已交付文件仍可查看与下载 |
+| 下载/另存 | Web 复用鉴权 Blob 下载；原生复用文件缓存 + 系统预览/分享；另存面板允许选择工作区目录与文件名（目录留空表示根目录，服务端按工作区沙箱规则创建目录）；同名同内容幂等，异内容返回 `office_save_conflict` 并把 `existingPath` 带到 UI 给出改名建议，绝不静默覆盖；副本与原件独立 |
+
+数据纪律（与 5B 一致）：查询接口是权威数据源；SSE（既有 `/agent-results/stream`）只触发刷新；任务与会话的关联来自服务端持久化的 `parentSessionId`，**不做模型回复文本匹配**；客户端不接触服务端文件路径；完整文件正文不写入聊天历史。
+
+能力边界（沿用 5B 说明）：通用聊天自然语言派发保留（`delegate_to_bot` 仍可用）；聊天入口能否触发文件制作取决于模型是否选择 `office.file.generate` 任务类型——确定性的制作走「制作文件」入口。
+
 ## 11. 明确不做 / 已知取舍
 
 - 不做 DOCX/XLSX/PDF（阶段 6）、PPTX（阶段 7）、在线编辑、外链、自动外发、
   跨任务版本树、历史上传迁移、独立文件中心。
-- 不做 5C 的客户端交互：界面无入口，`BLUEBIRD_OFFICE_TOOLS` 默认关闭；`/agent-tasks/*/office-files` 四个接口已登记为 api-only。
+- 5C 客户端入口随 `BLUEBIRD_OFFICE_TOOLS` 显隐，默认关闭；关闭后新建入口隐藏，但历史已交付文件仍可查看下载；`/agent-tasks/*/office-files` 四个接口已登记为 ui。
 - 不做在线编辑交付原件；另存得到的是独立副本。
 - 沿用**单实例写入假设**（与 `server/data/` 的既有约束一致）；没有跨进程文件锁。
 - 首版不承诺模型能单次生成上限大小的内容；限额只是闸门，不是目标。

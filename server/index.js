@@ -9,6 +9,8 @@ const { version: SERVER_VERSION } = require('../package.json');
 const retrieval = require('./retrieval');
 const { createRetrievalRouter } = require('./retrieval/routes');
 const { createAgentRouter } = require('./agents/routes');
+// 阶段 5C：能力开关信息（GET / 的 capabilities.officeTools）。
+const officeGenerateTool = require('./tool-office-generate');
 const agentRuntime = require('./agents/runtime');
 const orchestrationChat = require('./orchestration-chat');
 const agentApprovals = require('./agents/approvals');
@@ -777,6 +779,11 @@ app.get('/', (req, res) => {
     name: 'Bluebird API',
     status: 'online',
     version: SERVER_VERSION,
+    // 服务端能力开关（阶段 5C）：客户端据此决定是否显示「制作文件」入口，
+    // 绝不读取服务端环境变量。开关关闭时已交付文件仍可查看与下载。
+    capabilities: {
+      officeTools: officeGenerateTool.isEnabled(),
+    },
   });
 });
 

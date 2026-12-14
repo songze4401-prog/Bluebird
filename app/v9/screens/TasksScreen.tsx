@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon } from '../assets/icons';
-import type { V9ApprovalSource, V9ApprovalView, V9TaskSource, V9TaskView } from '../backend/types';
+import type { V9ApprovalSource, V9ApprovalView, V9OfficeDeliveryView, V9OfficeSource, V9TaskSource, V9TaskView } from '../backend/types';
 import { TaskDetailSheet } from '../components/tasks/TaskDetailSheet';
+import { OfficeDeliveryCard } from '../components/chat/OfficeDeliveryCard';
 import { V9GlassSurface } from '../components/primitives/GlassSurface';
 import {
   V9_COMPLETED_TASK,
@@ -17,9 +18,11 @@ import { useV9 } from '../V9Provider';
 export function TasksScreen({
   taskSource,
   approvalSource,
+  officeSource,
 }: {
   taskSource?: V9TaskSource;
   approvalSource?: V9ApprovalSource;
+  officeSource?: V9OfficeSource;
 }) {
   const { colors, fontScale, resolvedTheme, showToast, setOverlayOpen } = useV9();
   // 卡片材质：和导航胶囊同一块玻璃（内部铺壁纸虚化 + 洗色），
@@ -33,6 +36,8 @@ export function TasksScreen({
   const [doneTasks, setDoneTasks] = useState<V9TaskView[]>([]);
   const [approvals, setApprovals] = useState<V9ApprovalView[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [officeDetailId, setOfficeDetailId] = useState<string | null>(null);
+  const [officeDetail, setOfficeDetail] = useState<V9OfficeDeliveryView | null>(null);
   const runningTaskRef = useRef<React.ElementRef<typeof Pressable>>(null);
 
   // 数据源切换时，旧列表和详情不能继续操作新数据源。
@@ -45,6 +50,8 @@ export function TasksScreen({
       setSelectedId(null);
     }
     if (sources.approvalSource !== approvalSource) setApprovals([]);
+    setOfficeDetailId(null);
+    setOfficeDetail(null);
   }
 
   const finished = useRef(new Set<string>());
@@ -104,6 +111,9 @@ export function TasksScreen({
               badge: base?.badge ?? 'AG',
               status: event.type === 'delivery_failed' ? '投递失败' : '结果已回传',
               result: summary,
+              // SSE 只是刷新信号：覆盖列表行时必须保留查询接口已有的任务类型，
+              // 否则办公交付任务的「领取文件」入口会在结果到达后消失。
+              taskType: base?.taskType,
             },
             ...previous.filter((task) => task.id !== event.taskId),
           ];
@@ -130,9 +140,30 @@ export function TasksScreen({
     requestAnimationFrame(() => runningTaskRef.current?.focus());
   }
 
+  // 已完成的办公交付任务：点开即查询交付状态（查询接口为权威数据源）。
+  async function openOfficeDetail(taskId: string) {
+    if (!officeSource) return;
+    setOfficeDetailId(taskId);
+    setOfficeDetail(null);
+    setOverlayOpen(true);
+    try {
+      const view = await officeSource.listForTask(taskId);
+      setOfficeDetail(view);
+    } catch {
+      setOfficeDetail(null);
+      showToast('交付状态加载失败');
+    }
+  }
+
+  function closeOfficeDetail() {
+    setOfficeDetailId(null);
+    setOfficeDetail(null);
+    setOverlayOpen(false);
+  }
+
   useEffect(() => {
-    setOverlayOpen(detailOpen);
-  }, [detailOpen, setOverlayOpen]);
+    setOverlayOpen(detailOpen || officeDetailId !== null);
+  }, [detailOpen, officeDetailId, setOverlayOpen]);
 
   function toggleSchedule(id: V9ScheduledTask['id']) {
     const current = schedules.find((item) => item.id === id);
@@ -295,9 +326,25 @@ export function TasksScreen({
             </View>
           ) : (
             doneList.map((task, index) => (
-              <View
+              <Pressable
                 key={task.id}
                 testID={index === 0 ? 'tasks:completed-task' : `tasks:completed-task:${task.id}`}
+                accessibilityRole={
+                  task.taskType === 'office.file.generate' && officeSource
+                    ? 'button'
+                    : undefined
+                }
+                accessibilityLabel={
+                  task.taskType === 'office.file.generate' && officeSource
+                    ? `查看 ${task.title} 的交付文件`
+                    : undefined
+                }
+                disabled={busyId === task.id}
+                onPress={
+                  task.taskType === 'office.file.generate' && officeSource
+                    ? () => openOfficeDetail(task.id)
+                    : undefined
+                }
                 style={[styles.card, cardShadow, styles.taskCard, index > 0 && styles.cardSpaced]}
               >
                 <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
@@ -315,7 +362,13 @@ export function TasksScreen({
                     </Text>
                   ) : null}
                 </View>
-              </View>
+                {task.taskType === 'office.file.generate' && officeSource ? (
+                  <View style={[styles.officeHint, chipStyle]}>
+                    <Text style={[styles.officeHintText, { color: colors.sec }]}>领取文件</Text>
+                    <V9Icon name="chevron" size={12} color={colors.sec} />
+                  </View>
+                ) : null}
+              </Pressable>
             ))
           )}
         </View>
@@ -369,6 +422,46 @@ export function TasksScreen({
           onStop={stopTask}
         />
       )}
+      {officeDetailId ? (
+        <View testID="tasks:office-detail" accessibilityRole="alert" style={styles.officeSheet}>
+          <V9GlassSurface mode={resolvedTheme} radius={0} style={StyleSheet.absoluteFill} />
+          <Pressable
+            testID="tasks:office-detail-scrim"
+            accessibilityRole="button"
+            accessibilityLabel="关闭交付详情"
+            onPress={closeOfficeDetail}
+            style={styles.officeScrim}
+          />
+          <View style={styles.officeSheetBody}>
+            <View style={[styles.officeSheetHead, { borderBottomColor: colors.line }]}>
+              <Text style={[styles.title, { color: colors.ink }]}>交付文件</Text>
+              <Pressable
+                testID="tasks:office-detail-close"
+                accessibilityRole="button"
+                accessibilityLabel="关闭"
+                onPress={closeOfficeDetail}
+                style={[styles.iconButton, cardShadow]}
+              >
+                <V9Icon name="close" size={16} color={colors.ink} />
+              </Pressable>
+            </View>
+            <ScrollView style={styles.officeSheetScroll} contentContainerStyle={styles.officeSheetContent}>
+              {officeDetail ? (
+                <OfficeDeliveryCard
+                  delivery={officeDetail}
+                  officeSource={officeSource as V9OfficeSource}
+                  onToast={showToast}
+                />
+              ) : (
+                <View style={[styles.card, cardShadow, styles.emptyRow]}>
+                  <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
+                  <Text style={[styles.emptyText, { color: colors.mut }]}>正在读取交付状态…</Text>
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -377,6 +470,57 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     minHeight: 0,
+  },
+  officeHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    height: 24,
+  },
+  officeHintText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  officeSheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    overflow: 'hidden',
+    zIndex: 30,
+  },
+  officeScrim: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(21,23,21,.2)',
+  },
+  officeSheetBody: {
+    flex: 1,
+    minHeight: 0,
+    paddingTop: 40,
+  },
+  officeSheetHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+  },
+  officeSheetScroll: {
+    flex: 1,
+    minHeight: 0,
+  },
+  officeSheetContent: {
+    padding: 20,
+    gap: 10,
   },
   scroll: {
     flex: 1,

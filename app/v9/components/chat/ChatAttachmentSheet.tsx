@@ -43,6 +43,8 @@ export function ChatAttachmentSheet({
   onClose,
   onAttach,
   onRecent,
+  showOffice = false,
+  onOffice,
   stickers = [],
   showStickers = false,
   onSticker,
@@ -52,6 +54,9 @@ export function ChatAttachmentSheet({
   onClose: () => void;
   onAttach: (value: '拍照' | '相册' | '文件') => void;
   onRecent?: (label: string) => void;
+  /** 阶段 5C：制作文件入口。显隐由服务端能力开关决定，默认隐藏。 */
+  showOffice?: boolean;
+  onOffice?: () => void;
   stickers?: V9Sticker[];
   showStickers?: boolean;
   onSticker?: () => void;
@@ -123,6 +128,18 @@ export function ChatAttachmentSheet({
                   <Text style={[styles.quickText, { color: colors.ink }]}>{action.label}</Text>
                 </Pressable>
               ))}
+              {showOffice && onOffice ? (
+                <Pressable
+                  testID="chat:attach-action:office"
+                  accessibilityRole="button"
+                  accessibilityLabel="制作文件"
+                  onPress={onOffice}
+                  style={[styles.quickCard, { backgroundColor: glass.wash }]}
+                >
+                  <V9Icon name="file" size={26} strokeWidth={1.7} color={colors.ink} />
+                  <Text style={[styles.quickText, { color: colors.ink }]}>制作文件</Text>
+                </Pressable>
+              ) : null}
             </View>
             <View style={styles.recent}>
               {/* 第二排第一格：表情包。原「图片」标题已删除，避免与第一排的图片入口重复。 */}

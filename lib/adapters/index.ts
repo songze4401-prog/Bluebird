@@ -13,6 +13,7 @@ import type {
   V9HistorySource,
   V9MemorySource,
   V9ModelSource,
+  V9OfficeSource,
   V9ProfileSource,
   V9TaskSource,
   V9VoiceSource,
@@ -25,6 +26,7 @@ import { createDeviceSource } from './devices';
 import { createWorkspaceFileSource } from './files';
 import { createHistorySource } from './history';
 import { createMemorySource } from './memory';
+import { createOfficeTaskSource } from './office-files';
 import { createModelSource } from './models';
 import { createProfileSource } from './profile';
 import { createApprovalSource, createTaskSource } from './tasks';
@@ -44,6 +46,7 @@ export type LiveSources = {
   voiceSource?: V9VoiceSource;
   deviceSource?: V9DeviceSource;
   wechatSource?: V9WechatSource;
+  officeSource?: V9OfficeSource;
 };
 
 export function createLiveSources(): LiveSources {
@@ -60,6 +63,7 @@ export function createLiveSources(): LiveSources {
     voiceSource: createVoiceSource(),
     deviceSource: createDeviceSource(),
     wechatSource: createWechatSource(),
+    officeSource: createOfficeTaskSource(),
   };
 }
 
@@ -76,6 +80,7 @@ export { createWorkspaceFileSource, toFileEntry } from './files';
 export { formatChatTime, formatFileDate, formatFileSize, agentBadge } from './format';
 export { createHistorySource, groupSessionsByDate } from './history';
 export { isLive } from './live';
+export { createOfficeTaskSource } from './office-files';
 export {
   createMemorySource,
   MEMORY_STATUS_LABEL,

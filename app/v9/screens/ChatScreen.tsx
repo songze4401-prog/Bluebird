@@ -30,7 +30,9 @@ import { sendChatTurn } from '../data/chat-transport';
 import { collectDeviceContext, detectDeviceIntent, loadDeviceConnections } from '../device-context';
 import { V9_GLASS, V9_SIZES, getV9DrawerWidth } from '../theme';
 import { useV9 } from '../V9Provider';
-import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker, V9CallSource } from '../backend/types';
+import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker, V9CallSource, V9OfficeSource, V9OfficeDeliveryView } from '../backend/types';
+import { OfficeDeliveryCard } from '../components/chat/OfficeDeliveryCard';
+import { OfficeComposeSheet } from '../components/chat/OfficeComposeSheet';
 import { CallScreen } from '../components/call/CallScreen';
 import { CallPendingBanner } from '../components/call/CallPendingBanner';
 import { errorMessageWithHint, isApiError } from '../backend/errors';
@@ -44,7 +46,8 @@ type ChatOverlay = 'history' | 'attach' | 'call' | 'message-actions' | 'recall' 
 type ThreadRow =
   | { key: string; kind: 'message'; message: V9ChatMessage }
   | { key: string; kind: 'typing' }
-  | { key: string; kind: 'load-older' };
+  | { key: string; kind: 'load-older' }
+  | { key: string; kind: 'office-deliveries' };
 
 // 与服务端 MAX_FILE_BYTES 对齐：超限的文件不读进内存，直接提示。
 const MAX_FILE_BYTES = 10 * 1024 * 1024;
@@ -68,7 +71,7 @@ async function attachmentBase64(asset: { uri: string; file?: File }) {
   });
 }
 
-export function ChatScreen({ historySource, chatSource, voiceSource, callSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource }) {
+export function ChatScreen({ historySource, chatSource, voiceSource, callSource, officeSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource; officeSource?: V9OfficeSource }) {
   const { colors, resolvedTheme, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
   const glass = V9_GLASS[resolvedTheme];
   // 每次切换都分配新代次，A → B → A 也不能接受第一个 A 的回调。
@@ -179,9 +182,86 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   const revealTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const idCounter = useRef(0);
 
+  // ---- 办公交付（阶段 5C）----
+  // 制作入口显隐完全由服务端能力信息决定；交付卡片由查询接口渲染（权威数据源），
+  // SSE（useBotResultStream 等价能力：officeSource.subscribeTaskEvents）只触发刷新。
+  const [officeEnabled, setOfficeEnabled] = useState(false);
+  const [officeComposeOpen, setOfficeComposeOpen] = useState(false);
+  const [officeDeliveries, setOfficeDeliveries] = useState<V9OfficeDeliveryView[]>([]);
+  const officeDeliveriesRef = useRef<V9OfficeDeliveryView[]>([]);
+
+  const refreshOfficeDeliveries = useCallback(() => {
+    if (!officeSource) return;
+    officeSource
+      .listSessionDeliveries(sessionIdRef.current)
+      .then((rows) => {
+        setOfficeDeliveries(rows);
+      })
+      .catch(() => {
+        /* 查询失败保持现状：卡片自带重试入口 */
+      });
+  }, [officeSource]);
+
   function nextId(prefix: string) {
     idCounter.current += 1;
     return `${prefix}-${Date.now()}-${idCounter.current}`;
+  }
+
+  // 制作入口显隐：跟随服务端能力开关（不读环境变量）；开关关闭时入口隐藏，
+  // 已交付文件仍可查看与下载（卡片与刷新不依赖该开关）。
+  useEffect(() => {
+    if (!officeSource) return;
+    let cancelled = false;
+    officeSource
+      .isEnabled()
+      .then((enabled) => {
+        if (!cancelled) setOfficeEnabled(enabled);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [officeSource]);
+
+  // 会话切换 / 首次加载 → 拉取该会话的交付任务（服务端 parentSessionId 持久关联）。
+  useEffect(() => {
+    officeDeliveriesRef.current = officeDeliveries;
+  }, [officeDeliveries]);
+
+  useEffect(() => {
+    if (!officeSource) return;
+    refreshOfficeDeliveries();
+  }, [officeSource, loadedSessionId, refreshOfficeDeliveries]);
+
+  // 结果流（既有 /agent-results/stream）：只触发刷新，查询接口才是权威数据源。
+  // 该订阅自带断线重连与事件去重，不额外新增一套通知协议。
+  useEffect(() => {
+    if (!officeSource) return;
+    const controller = new AbortController();
+    officeSource
+      .subscribeTaskEvents(sessionIdRef.current, () => refreshOfficeDeliveries(), controller.signal)
+      .catch(() => {
+        /* 订阅失败静默：查询接口仍可用 */
+      });
+    return () => controller.abort();
+  }, [officeSource, loadedSessionId, refreshOfficeDeliveries]);
+
+  async function submitOfficeCompose(input: {
+    goal: string;
+    files: { name: string; format: 'md' | 'csv' | 'txt' }[];
+    clientMessageId: string;
+  }) {
+    if (!officeSource) return false;
+    const { taskId } = await officeSource.createTask({
+      sessionId: sessionIdRef.current,
+      parentMessageId: null,
+      goal: input.goal,
+      files: input.files,
+      clientMessageId: input.clientMessageId,
+    });
+    if (!taskId) throw new Error('任务创建失败');
+    refreshOfficeDeliveries();
+    return true;
   }
 
   useEffect(() => {
@@ -1241,11 +1321,15 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       .reverse()
       .map((message) => ({ key: message.id, kind: 'message' as const, message }));
 
+    // 办公交付卡片贴在最新位置：与会话绑定，数据来自查询接口（持久化在任务里）。
+    if (officeDeliveries.length > 0) {
+      rows.unshift({ key: 'office-deliveries', kind: 'office-deliveries' });
+    }
     if (typing) rows.unshift({ key: 'chat-typing', kind: 'typing' });
     if (hasMoreHistory) rows.push({ key: 'chat-load-older', kind: 'load-older' });
 
     return rows;
-  }, [messages, typing, hasMoreHistory]);
+  }, [messages, typing, hasMoreHistory, officeDeliveries]);
 
   // 气泡内部状态（步骤展开、待确认忙碌等）不在 data 里，必须经 extraData 触发重渲染。
   const threadExtraData = useMemo(
@@ -1295,6 +1379,26 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
             {loadingOlder ? '正在加载更早消息…' : '加载更早消息'}
           </Text>
         </Pressable>
+      );
+    }
+
+    if (item.kind === 'office-deliveries') {
+      if (officeDeliveries.length === 0) return null;
+      return (
+        <View testID="chat:office-deliveries" style={styles.officeDeliveries}>
+          {officeDeliveries
+            .slice()
+            .reverse()
+            .map((delivery) => (
+              <OfficeDeliveryCard
+                key={delivery.taskId}
+                delivery={delivery}
+                officeSource={officeSource as V9OfficeSource}
+                onToast={showToast}
+                onRefreshed={refreshOfficeDeliveries}
+              />
+            ))}
+        </View>
       );
     }
 
@@ -1487,6 +1591,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
         <ChatAttachmentSheet
           onClose={() => { setOverlay(null); setShowStickers(false); }}
           onAttach={addAttachment}
+          showOffice={officeEnabled}
+          onOffice={() => {
+            setOverlay(null);
+            setOfficeComposeOpen(true);
+          }}
           onRecent={chatSource ? undefined : (label) => showToast(`已选择 ${label}`)}
           stickers={stickers}
           showStickers={showStickers}
@@ -1495,6 +1604,12 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
           onStickerSelect={selectSticker}
         />
       )}
+      {officeComposeOpen && officeSource ? (
+        <OfficeComposeSheet
+          onClose={() => setOfficeComposeOpen(false)}
+          onSubmit={submitOfficeCompose}
+        />
+      ) : null}
       {historyDrawerOpen && (
         <ChatHistoryDrawer
           historySource={historySource}
@@ -1619,6 +1734,11 @@ const styles = StyleSheet.create({
     marginLeft: 2,
     fontSize: 10,
     lineHeight: 16.5,
+  },
+  officeDeliveries: {
+    gap: 10,
+    paddingTop: 6,
+    paddingBottom: 4,
   },
   loadOlder: {
     alignSelf: 'center',
