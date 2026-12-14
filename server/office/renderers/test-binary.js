@@ -75,7 +75,12 @@ async function renderAsync(file, sink, ctx = {}) {
         written,
       });
     }
-    await new Promise(resolve => setImmediate(resolve));
+    // 测试专用节流：让「渲染中途取消/超时」在快慢机器上都可复现。
+    if (Number.isInteger(file.delayMs) && file.delayMs > 0) {
+      await new Promise(resolve => setTimeout(resolve, file.delayMs));
+    } else {
+      await new Promise(resolve => setImmediate(resolve));
+    }
   }
   return { bytes: HEADER_BYTES + payload.length };
 }

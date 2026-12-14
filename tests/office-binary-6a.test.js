@@ -383,11 +383,14 @@ async function main() {
   const midPromise = service.prepareBundleAsync({
     taskId: 'task-6a-cancel-mid',
     spec: {
-      files: [{ format: 'testbin', name: '大文件.testbin', sizeBytes: 4 * 1024 * 1024 }],
+      files: [
+        // 2 MiB / 64 KiB = 32 块，每块 5ms：总时长 ~160ms，25ms 时取消必然在渲染中途。
+        { format: 'testbin', name: '大文件.testbin', sizeBytes: 2 * 1024 * 1024, delayMs: 5 },
+      ],
     },
     signal: midAbort.signal,
   });
-  setTimeout(() => midAbort.abort(), 10);
+  setTimeout(() => midAbort.abort(), 25);
   const cancelledMid = await expectCode(() => midPromise, 'office_cancelled');
   check('渲染中途取消 → office_cancelled', cancelledMid);
   check('取消后没有发布组', !groupExists('task-6a-cancel-mid'));
@@ -398,9 +401,11 @@ async function main() {
       service.prepareBundleAsync({
         taskId: 'task-6a-timeout',
         spec: {
-          files: [{ format: 'testbin', name: '超时.testbin', sizeBytes: 4 * 1024 * 1024 }],
+          files: [
+            { format: 'testbin', name: '超时.testbin', sizeBytes: 1024 * 1024, delayMs: 5 },
+          ],
         },
-        timeoutMs: 5,
+        timeoutMs: 10,
       }),
     'office_timeout'
   );

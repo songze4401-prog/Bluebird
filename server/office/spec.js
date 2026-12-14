@@ -384,9 +384,12 @@ function normalizeBinaryFile(raw, { format, name, limits, meta, index }) {
     });
   }
   const file = { format, name, binary: true, buffer };
-  // 测试专用注入点：只对 test 格式生效，用来模拟「流结束时报错」。
+  // 测试专用注入点：只对 test 格式生效，用来模拟「流结束时报错」与慢速渲染。
   if (meta.test === true && Number.isInteger(raw.failAfterBytes) && raw.failAfterBytes >= 0) {
     file.failAfterBytes = raw.failAfterBytes;
+  }
+  if (meta.test === true && Number.isInteger(raw.delayMs) && raw.delayMs >= 0 && raw.delayMs <= 1000) {
+    file.delayMs = raw.delayMs;
   }
   return file;
 }
