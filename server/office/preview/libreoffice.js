@@ -24,6 +24,7 @@ const { pathToFileURL } = require('url');
 const { previewError, remainingMs } = require('./engine');
 const {
   runProcess,
+  isPidAlive,
   startTreeRssSampler,
   snapshotSofficePids,
   lowerPriority,
@@ -168,6 +169,8 @@ function sweepStaleJobs(workRoot, { olderThanMs = 10 * 60 * 1000, now = Date.now
     if (!entry.isDirectory() || !entry.name.startsWith('job-')) continue;
     const full = path.join(workRoot, entry.name);
     try {
+      if (fs.existsSync(path.join(full, QUARANTINE_MARKER)) ||
+          [...quarantine].some(job => job.dir === path.resolve(full))) continue;
       const stat = fs.statSync(full);
       if (now - stat.mtimeMs < olderThanMs) continue;
       fs.rmSync(full, { recursive: true, force: true });
@@ -179,7 +182,53 @@ function sweepStaleJobs(workRoot, { olderThanMs = 10 * 60 * 1000, now = Date.now
   return { removed, scanned: entries.length };
 }
 
+// Shared across engine/runner instances in this Node process. Never retry killing
+// a stored PID (it might have been reused). Recheck on demand, without polling.
+const quarantine = new Set();
+const QUARANTINE_MARKER = '.unconfirmed-exit';
+
+function assertHealthy() {
+  for (const job of quarantine) {
+    let exited = false;
+    try {
+      exited = job.pids.length > 0 && job.pids.every(pid =>
+        Number.isSafeInteger(pid) && pid > 0 && job.alive(pid) === false);
+    } catch (_) {
+      // Unknown liveness must not permit another conversion.
+    }
+    if (!exited) throw previewError('office_preview_engine_unhealthy', '上次转换进程尚未确认退出');
+    if (job.dir) {
+      try {
+        fs.rmSync(job.dir, { recursive: true, force: true });
+      } catch (_) {
+        throw previewError('office_preview_engine_unhealthy', '上次转换目录尚未释放');
+      }
+    }
+    quarantine.delete(job);
+  }
+}
+
 function createLibreOfficeEngine(options = {}) {
+  function checkTermination(result, dir = null) {
+    if (!result.killFailed) return;
+    const kill = result.kill || {};
+    const pids = kill.remaining || [];
+    quarantine.add({ dir: dir && path.resolve(dir), pids, alive: options.isAlive || isPidAlive });
+    if (dir) {
+      try {
+        fs.writeFileSync(path.join(dir, QUARANTINE_MARKER), JSON.stringify(pids));
+      } catch (_) {
+        // The in-memory guard still protects this directory.
+      }
+    }
+    throw previewError('office_preview_kill_failed', '转换进程终止失败，可能仍有残留进程', {
+      reason: result.timedOut ? 'timeout' : result.cancelled ? 'cancelled' : 'unknown',
+      remainingPids: pids,
+      taskkill: kill.taskkill || null,
+      cleaned: false,
+    });
+  }
+
   const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_TIMEOUT_MS;
   const workRoot = options.workRoot || DEFAULT_WORK_ROOT;
   const substitutions = Array.isArray(options.substitutions)
@@ -213,12 +262,14 @@ function createLibreOfficeEngine(options = {}) {
       Number.isFinite(deadlineAt) && deadlineAt - Date.now() < VERSION_PROBE_TIMEOUT_MS
         ? Math.max(1, deadlineAt - Date.now())
         : VERSION_PROBE_TIMEOUT_MS;
+    assertHealthy();
     const result = await spawnProcess(sofficePath, ['--version'], {
       timeoutMs: budget,
       deadlineAt,
       signal,
       env: { ...process.env, SAL_FONTPATH: fontsDir || '' },
     });
+    checkTermination(result);
     const text = `${result.stdout || ''} ${result.stderr || ''}`;
     const match = /LibreOffice\s+([0-9][0-9A-Za-z.\-]*)/.exec(text);
     if (!match) {
@@ -289,6 +340,7 @@ function createLibreOfficeEngine(options = {}) {
         });
       }
     };
+    assertHealthy();
     checkBudget('before_version_probe');
     const engineVersion = await ensureVersion({ deadlineAt: deadline, signal });
     checkBudget('before_spawn');
@@ -351,6 +403,12 @@ function createLibreOfficeEngine(options = {}) {
     let sampler = null;
     // 采样前先记录已存在的 soffice 进程，避免把别的实例/残留算进本次转换。
     const existingPids = await snapshotSofficePids().catch(() => new Set());
+    try {
+      assertHealthy();
+    } catch (error) {
+      await removeDirWithRetry(jobDir);
+      throw error;
+    }
     const layoutStarted = Date.now();
     const result = await spawnProcess(sofficePath, args, {
       // 绝对截止时间贯穿启动与转换；不设下限（预算不足就立即超时）。
@@ -368,6 +426,13 @@ function createLibreOfficeEngine(options = {}) {
         }
       },
     });
+    if (result.killFailed) {
+      try {
+        checkTermination(result, jobDir);
+      } finally {
+        if (sampler) await sampler.stop();
+      }
+    }
     const rss = sampler
       ? await sampler.stop()
       : {
@@ -393,14 +458,6 @@ function createLibreOfficeEngine(options = {}) {
 
     if (result.expiredBeforeStart) {
       await fail('office_preview_timeout', '预览排版预算已耗尽', { phase: 'before_spawn' });
-    }
-    if (result.killFailed) {
-      // 终止失败：进程树可能仍有存活进程，必须显式报告而不是假装已取消/超时。
-      await fail('office_preview_kill_failed', '转换进程终止失败，可能仍有残留进程', {
-        reason: result.timedOut ? 'timeout' : result.cancelled ? 'cancelled' : 'unknown',
-        remainingPids: (result.kill && result.kill.remaining) || [],
-        taskkill: (result.kill && result.kill.taskkill) || null,
-      });
     }
     if (result.cancelled) {
       await fail('office_preview_cancelled', '预览排版已取消', {
@@ -508,6 +565,7 @@ function createLibreOfficeEngine(options = {}) {
 
   return {
     name: ENGINE_NAME,
+    assertHealthy,
     probe,
     layout,
     renderPage,

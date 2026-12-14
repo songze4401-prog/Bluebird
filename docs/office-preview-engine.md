@@ -95,9 +95,13 @@ vendor/office-preview/
   1. 超时/取消时先快照进程树（Windows 用 CIM 父子关系，POSIX 用进程组）；
   2. `taskkill /PID <pid> /T /F` **等待退出**并检查退出码/stderr（不再 fire-and-forget）；
   3. 轮询到进程树全部消失（默认 5s）后 `runProcess` 才 resolve；`close` 事件与终止确认都完成后
-     才删任务目录、释放槽位；
+     才按正常路径删除任务目录；
   4. 终止失败（仍有存活 PID）返回 `killFailed=true`，引擎抛 `office_preview_kill_failed` 并在
      details 里带 `remainingPids` 与 `taskkill` 结果，不伪装成已取消/超时。
+  5. 失败时保留目录并写入 `.unconfirmed-exit`。队列释放等待者，同一 Node 进程内所有
+     LibreOffice 实例在探测和转换前检查隔离记录。仍有存活或无法确认退出的 PID 时返回
+     `office_preview_engine_unhealthy`（503）。下一次调用确认全部退出并清理成功后自动恢复。
+     没有可核验 PID 时保持停用。重启后内存状态不保留，过期扫描跳过标记目录，需人工确认后清理。
 - **内存统计（P2-1）**：
   - 引擎侧：`startTreeRssSampler(rootPid, { excludePids })` 只统计本次转换根 PID 与其
     `soffice.bin` 子进程；转换前先快照已存在的 soffice PID 并排除；Windows 采样用

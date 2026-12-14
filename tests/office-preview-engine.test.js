@@ -591,6 +591,39 @@ async function main() {
   await expectCode(() => noTemplateEngine.layout(Buffer.from('docx'), { deadlineAt: Date.now() + 3000 }), 'office_preview_layout_failed');
   check('默认不复制任何 profile 模板', noTemplateSeen.marker === false);
 
+  // A failed termination must block queued work and replacement engines.
+  const isolated = fs.mkdtempSync(path.join(TMP, 'guard-'));
+  let live = true;
+  let launches = 0;
+  const guardedOptions = {
+    workRoot: isolated, version: '9.9', sofficePath: process.execPath,
+    isAlive: () => live,
+    spawnProcess: async () => {
+      launches += 1;
+      if (launches === 1) return { killFailed: true, timedOut: true, kill: { remaining: [123] } };
+      return { code: 1, stderr: 'no output' };
+    },
+  };
+  const createGuarded = () => runnerModule.createPreviewRunner({
+    engine: libreoffice.createLibreOfficeEngine(guardedOptions), workRoot: isolated, staleJobMs: 0,
+  });
+  const guarded = createGuarded();
+  const unhealthy = 'office_preview_engine_unhealthy';
+  const outcomes = await Promise.all([
+    expectCode(() => guarded.open(bytes), 'office_preview_kill_failed'),
+    expectCode(() => guarded.open(bytes), unhealthy),
+  ]);
+  check('终止失败返回明确错误', outcomes[0]);
+  check('排队转换被拒绝', outcomes[1] && launches === 1);
+  const saved = fs.readdirSync(isolated);
+  check('保留未退出进程目录', saved.length === 1);
+  const replacement = createGuarded();
+  check('重建引擎无法绕过隔离', await expectCode(() => replacement.open(bytes), unhealthy));
+  check('过期扫描不删除隔离目录', fs.existsSync(path.join(isolated, saved[0])));
+  check('重复提交不启动新进程', (await expectCode(() => guarded.open(bytes), unhealthy)) && launches === 1);
+  live = false;
+  check('确认退出后重新允许转换', (await expectCode(() => replacement.open(bytes), 'office_preview_layout_failed')) && launches === 2);
+  check('退出后清理保留目录', fs.readdirSync(isolated).length === 0);
   // ---- 收尾 ----
   try {
     fs.rmSync(TMP, { recursive: true, force: true });

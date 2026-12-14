@@ -29,6 +29,7 @@ const STATUS = Object.freeze({
   office_preview_unsupported: 415,
   office_preview_fonts_missing: 503,
   office_preview_kill_failed: 500,
+  office_preview_engine_unhealthy: 503,
 });
 
 function previewError(code, message, details = null) {

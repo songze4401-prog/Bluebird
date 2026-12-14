@@ -115,6 +115,7 @@ function createPreviewRunner({
     let handle = null;
     let session = null;
     try {
+      if (engine.assertHealthy) engine.assertHealthy();
       // 预算已包含排队时间：排队后剩余多少就用多少，不做任何放大。
       const remaining = remainingMs(deadlineAt);
       if (remaining <= 0) {

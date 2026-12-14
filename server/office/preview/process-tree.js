@@ -30,7 +30,7 @@ function isPidAlive(pid) {
     process.kill(pid, 0);
     return true;
   } catch (error) {
-    return Boolean(error && error.code === 'EPERM');
+    return !error || error.code !== 'ESRCH';
   }
 }
 
