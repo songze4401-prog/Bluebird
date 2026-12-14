@@ -88,22 +88,27 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
       showToast(`已选择 ${file.title}`);
       return;
     }
-    if (file.type === 'PNG' && fileSource.open) {
+    const openBinary = async () => {
+      if (!fileSource.open) {
+        showToast('当前平台不支持打开此文件');
+        return;
+      }
       try {
         await fileSource.open(file.id, file.title);
         showToast(`已打开 ${file.title}`);
       } catch {
         showToast('文件打开失败');
       }
-      return;
-    }
+    };
+    if (file.type === 'PNG') return openBinary();
     try {
       const result = await fileSource.read(file.id);
       setPreview({ file, ...result });
       setDraft(result.content);
       setEditing(false);
       setConfirmDelete(false);
-    } catch {
+    } catch (error) {
+      if ((error as { status?: number })?.status === 415) return openBinary();
       showToast('文件读取失败');
     }
   }

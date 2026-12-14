@@ -6,10 +6,12 @@ import type { V9RunningTask } from '../../data/tasks-files-mock';
 import { V9_RADII } from '../../theme';
 
 export function TaskDetailSheet({
+  live,
   task,
   onClose,
   onStop,
 }: {
+  live?: boolean;
   task: V9RunningTask;
   onClose: () => void;
   onStop: () => void;
@@ -41,14 +43,16 @@ export function TaskDetailSheet({
           <View style={styles.memoryItem}>
             <Text style={styles.memoryType}>{task.agent} · 运行中</Text>
             <Text style={styles.memoryHeading}>{task.title}</Text>
-            <Text style={styles.memoryParagraph}>检查文案、功能入口、键盘避让和弹层尺寸。</Text>
-            <Text style={styles.memorySource}>已运行 6 分钟 · 3 条风险</Text>
+            <Text style={styles.memoryParagraph}>{live ? task.status : '检查文案、功能入口、键盘避让和弹层尺寸。'}</Text>
+            {!live && <Text style={styles.memorySource}>已运行 6 分钟 · 3 条风险</Text>}
           </View>
-          <View style={styles.settingList}>
-            <View style={styles.settingRow}><Text style={styles.settingLabel}>执行者</Text><Text style={styles.settingValue}>{task.agent}</Text></View>
-            <View style={styles.settingRow}><Text style={styles.settingLabel}>当前步骤</Text><Text style={styles.settingValue}>检查输入区</Text></View>
-            <View style={[styles.settingRow, styles.settingRowLast]}><Text style={styles.settingLabel}>结果回传</Text><Text style={styles.settingValue}>等待完成</Text></View>
-          </View>
+          {!live && (
+            <View style={styles.settingList}>
+              <View style={styles.settingRow}><Text style={styles.settingLabel}>执行者</Text><Text style={styles.settingValue}>{task.agent}</Text></View>
+              <View style={styles.settingRow}><Text style={styles.settingLabel}>当前步骤</Text><Text style={styles.settingValue}>检查输入区</Text></View>
+              <View style={[styles.settingRow, styles.settingRowLast]}><Text style={styles.settingLabel}>结果回传</Text><Text style={styles.settingValue}>等待完成</Text></View>
+            </View>
+          )}
           <Pressable testID="tasks:task-stop" accessibilityRole="button" onPress={onStop} style={styles.stop}>
             <Text style={styles.stopText}>停止任务</Text>
           </Pressable>
