@@ -5,6 +5,7 @@
  * 所有接口复用 Bearer 鉴权与全局限流，响应不含 API Key 明文。
  */
 const express = require('express');
+const crypto = require('crypto');
 const registry = require('./registry');
 const config = require('./config');
 const credentials = require('./credentials');
@@ -36,6 +37,79 @@ function route(handler) {
     } catch (error) {
       sendError(res, error);
     }
+  };
+}
+
+// 阶段 5C P2-1：办公制作任务的「原消息」必须真实存在且可持久化。
+// 制作入口在聊天里没有现成消息，因此由服务端按幂等键落盘一条用户消息：
+//   - 消息 id = 客户端 clientMessageId（重试复用同一个键，不会追加第二条）；
+//   - 任务 parentMessageId 指向这条消息，刷新/历史分页后仍能反查任务；
+//   - 只有 office.file.generate 走这条路径，普通任务（/chat 委派）行为不变。
+const OFFICE_TASK_TYPE = 'office.file.generate';
+const PARENT_MESSAGE_ID_MAX = 200;
+
+function findSessionMessage(sessionId, messageId) {
+  try {
+    const messages = mainSessions.getMessages(sessionId);
+    if (!Array.isArray(messages)) return null;
+    return messages.find(message => message && message.id === messageId) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** 派发失败时回滚本次新追加的消息：不能留下只有「制作文件」却没有任务的气泡。 */
+function removeSessionMessage(sessionId, messageId) {
+  try {
+    const messages = mainSessions.getMessages(sessionId);
+    if (!Array.isArray(messages)) return;
+    const next = messages.filter(message => !message || message.id !== messageId);
+    if (next.length !== messages.length) mainSessions.replaceMessages(sessionId, next);
+  } catch (_) {
+    /* 回滚失败不覆盖原始错误；重试会复用同一条消息，不会重复追加。 */
+  }
+}
+
+/**
+ * 办公制作请求的业务指纹（阶段 5C P1 二次验收）。
+ * 覆盖任务类型、会话归属、制作需求与文件规格：文件规格（名称/格式/数量）
+ * 由客户端构造成 context 与 parentUserText，二者一起进指纹，无法用别的字段绕过。
+ */
+function officeRequestFingerprint(body, parentSessionId) {
+  const text = value => (typeof value === 'string' ? value.trim() : '');
+  return crypto
+    .createHash('sha256')
+    .update(
+      JSON.stringify({
+        taskType: OFFICE_TASK_TYPE,
+        parentSessionId,
+        goal: text(body.goal),
+        context: text(body.context),
+        parentUserText: text(body.parentUserText),
+      })
+    )
+    .digest('hex');
+}
+
+/**
+ * 同键请求是否等价：新任务比对持久化指纹；没有指纹的旧任务退化为
+ * 任务类型 + 会话 + 制作需求逐项比较（旧记录没有文件规格可比）。
+ */
+function isSameOfficeRequest(task, body, parentSessionId, fingerprint) {
+  if (task.requestFingerprint) return task.requestFingerprint === fingerprint;
+  const goal = typeof body.goal === 'string' ? body.goal.trim() : '';
+  return (
+    task.taskType === OFFICE_TASK_TYPE &&
+    (task.parentSessionId || null) === parentSessionId &&
+    String(task.goal || '').trim() === goal
+  );
+}
+
+function officeIdempotencyConflict(task) {
+  return {
+    error: '相同幂等键对应的制作需求不同，请修改需求后重新发起',
+    code: 'office_idempotency_conflict',
+    taskId: task.taskId,
   };
 }
 
@@ -682,34 +756,169 @@ function createAgentRouter({ requireAuth, auditAction = null } = {}) {
           code: 'agent_session_not_found',
         });
       }
+
+      // 阶段 5C P2-1：办公制作任务必须绑定真实原消息。
+      // 消息先落盘再派发，任务创建时就能写入 parentMessageId；任一步失败都不留半成品。
+      const isOfficeTask =
+        typeof body.taskType === 'string' && body.taskType.trim() === OFFICE_TASK_TYPE;
+      let parentMessageId =
+        typeof body.parentMessageId === 'string' && body.parentMessageId.trim()
+          ? body.parentMessageId.trim()
+          : null;
+      let parentMessage = null;
+      let createdParentMessageId = null;
+      let parentSessionId = null;
+      let officeFingerprint = null;
+      if (isOfficeTask) {
+        parentSessionId =
+          typeof body.parentSessionId === 'string' ? body.parentSessionId.trim() : '';
+        if (!parentSessionId) {
+          return res.status(400).json({
+            error: '办公制作任务必须指定原会话（parentSessionId）',
+            code: 'parent_session_missing',
+          });
+        }
+        if (!mainSessions.getSessionForUser(parentSessionId, resolveUserId(req))) {
+          return res.status(404).json({
+            error: '原会话不存在',
+            code: 'parent_session_missing',
+          });
+        }
+
+        // 阶段 5C P1 二次验收：同键必须同请求。
+        // 一致性检查放在任何消息落盘之前：冲突直接 409，不产生孤立消息。
+        const idempotencyKey =
+          typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+        const fingerprint = officeRequestFingerprint(body, parentSessionId);
+        officeFingerprint = fingerprint;
+        if (idempotencyKey) {
+          const existingTask = tasks.findAnyByIdempotencyKey(idempotencyKey);
+          if (existingTask) {
+            if (!isSameOfficeRequest(existingTask, body, parentSessionId, fingerprint)) {
+              return res.status(409).json(officeIdempotencyConflict(existingTask));
+            }
+            // 同键同请求：复用原任务与原消息，不追加任何东西。
+            const existingMessage = existingTask.parentMessageId
+              ? findSessionMessage(parentSessionId, existingTask.parentMessageId)
+              : null;
+            audit(req, 'agent.task.create', {
+              target: 'agent_task',
+              sessionId: existingTask.sessionId,
+              reason: existingTask.taskType,
+            });
+            return res.status(202).json({
+              task: existingTask,
+              parentMessage: existingMessage,
+              idempotent: true,
+            });
+          }
+        }
+
+        // 消息 id 优先用调用方给的 parentMessageId，其次用幂等键：两者都能让重试命中同一条消息。
+        const messageId =
+          parentMessageId ||
+          (typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+            ? body.idempotencyKey.trim()
+            : crypto.randomUUID());
+        if (messageId.length > PARENT_MESSAGE_ID_MAX) {
+          return res.status(400).json({
+            error: '原消息 id 过长',
+            code: 'invalid_parent_message',
+          });
+        }
+        const existing = findSessionMessage(parentSessionId, messageId);
+        if (existing) {
+          if (existing.role !== 'user') {
+            return res.status(400).json({
+              error: '原消息不是用户消息',
+              code: 'invalid_parent_message',
+            });
+          }
+          parentMessage = existing;
+        } else {
+          const content =
+            (typeof body.parentUserText === 'string' ? body.parentUserText.trim() : '') ||
+            (typeof body.goal === 'string' ? body.goal.trim() : '') ||
+            '制作文件';
+          const appended = mainSessions.appendMessages(parentSessionId, [
+            {
+              id: messageId,
+              role: 'user',
+              content: content.slice(0, 4000),
+              createdAt: new Date().toISOString(),
+            },
+          ]);
+          if (!appended || !appended[0]) {
+            return res.status(500).json({
+              error: '原消息落盘失败',
+              code: 'parent_message_write_failed',
+            });
+          }
+          parentMessage = appended[0];
+          createdParentMessageId = messageId;
+        }
+        parentMessageId = messageId;
+      }
+
       // 直接建任务的 API 与 delegate_to_bot 走同一条 Router 决策链，
       // 不再各自校验能力/工具/预算。
-      const { task } = agentRouter.dispatch(
-        {
-          agentId,
-          taskType: body.taskType,
-          goal: body.goal,
-          context: body.context,
-          contextRef: body.contextRef,
-          expectedDeliverables: body.expectedDeliverables,
-          allowedTools: body.allowedTools,
-          deadlineMs: body.deadlineMs,
-          priority: body.priority,
-          idempotencyKey: body.idempotencyKey,
-          workerSessionId: body.sessionId,
-          parentSessionId: body.parentSessionId,
-          parentMessageId: body.parentMessageId,
-          parentUserText: body.parentUserText,
-          dependsOn: body.dependsOn,
-        },
-        { source: 'api' }
-      );
+      let dispatched;
+      try {
+        dispatched = agentRouter.dispatch(
+          {
+            agentId,
+            taskType: body.taskType,
+            goal: body.goal,
+            context: body.context,
+            contextRef: body.contextRef,
+            expectedDeliverables: body.expectedDeliverables,
+            allowedTools: body.allowedTools,
+            deadlineMs: body.deadlineMs,
+            priority: body.priority,
+            idempotencyKey: body.idempotencyKey,
+            // 办公制作任务把业务指纹一起落库，后续同键请求据此判定等价/冲突。
+            requestFingerprint: isOfficeTask ? officeFingerprint : null,
+            workerSessionId: body.sessionId,
+            parentSessionId: isOfficeTask ? parentSessionId : body.parentSessionId,
+            parentMessageId,
+            parentUserText: body.parentUserText,
+            dependsOn: body.dependsOn,
+          },
+          { source: 'api' }
+        );
+      } catch (error) {
+        // 派发失败且没有留下任务时，撤回本次新追加的消息：不留下没有任务的假「制作文件」。
+        // 用全量任务按幂等键核对（不依赖调用方是否传 agentId）：任务真的落库了就保留消息。
+        if (createdParentMessageId && parentSessionId) {
+          const key =
+            typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+          const existingTask = key
+            ? tasks.allTasks().some(item => (item.idempotencyKey || null) === key)
+            : false;
+          if (!existingTask) removeSessionMessage(parentSessionId, createdParentMessageId);
+        }
+        throw error;
+      }
+      const { task } = dispatched;
+      // 预检之后仍命中已有任务（异常/并发路径）：再核对一次，不同请求不得当成重试。
+      if (isOfficeTask && dispatched.idempotent) {
+        if (!isSameOfficeRequest(task, body, parentSessionId, officeFingerprint)) {
+          if (createdParentMessageId && parentSessionId) {
+            removeSessionMessage(parentSessionId, createdParentMessageId);
+          }
+          return res.status(409).json(officeIdempotencyConflict(task));
+        }
+      }
       audit(req, 'agent.task.create', {
         target: 'agent_task',
         sessionId: task.sessionId,
         reason: task.taskType,
       });
-      res.status(202).json({ task: tasks.getTask(task.taskId) });
+      res.status(202).json({
+        task: tasks.getTask(task.taskId),
+        // 客户端据此把原消息即时放进聊天流；刷新后从历史读到同一条（id 相同）。
+        parentMessage: parentMessage || null,
+      });
     })
   );
 
@@ -724,16 +933,24 @@ function createAgentRouter({ requireAuth, auditAction = null } = {}) {
         typeof req.query.parentSessionId === 'string'
           ? req.query.parentSessionId
           : null;
+      const taskType =
+        typeof req.query.taskType === 'string' && req.query.taskType.trim()
+          ? req.query.taskType.trim()
+          : null;
+      const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
       // 不带 botId 即查全部 Agent：任务页要能看见 researcher/executor/reviewer
       // 的任务，默认只看历史 memory id 会把真实任务藏掉。
-      res.json({
-        tasks: botId
-          ? tasks.listTasks(botId, { limit: req.query.limit, parentSessionId })
-          : tasks.listTasksScoped({
-              parentSessionId,
-              limit: req.query.limit ?? 100,
-            }),
-      });
+      // 阶段 5C P2-2：taskType 在服务端过滤，cursor 做游标分页；
+      // 返回 nextCursor=null 表示已到末尾，普通调用方忽略该字段即可。
+      res.json(
+        tasks.listTasksPage({
+          botId,
+          parentSessionId,
+          taskType,
+          cursor,
+          limit: req.query.limit ?? 100,
+        })
+      );
     })
   );
 

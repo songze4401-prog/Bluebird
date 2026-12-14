@@ -14,8 +14,10 @@
  *     二进制按字节复制，不经过文本编码。
  */
 const express = require('express');
+const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
+const toolWorkspace = require('../tool-workspace');
 
 const tasks = require('../agents/tasks');
 const artifactStore = require('../agents/artifact-store');
@@ -254,6 +256,20 @@ function createOfficeFilesRouter({ requireAuth, workspaceFiles = null } = {}) {
         const expected = sha256(file.bytes);
 
         try {
+          // 另存允许选择工作区目录；目标目录不存在时按工作区沙箱规则创建。
+          // 先走 resolveWithinRoot 做路径收敛（拦 .. / 绝对路径 / 软链接逃逸），
+          // 再由 workspace.upload 走同一套写入校验，不放宽既有安全边界。
+          let targetDirectory;
+          try {
+            targetDirectory = toolWorkspace.resolveWithinRoot(directory);
+          } catch (pathError) {
+            throw new DeliveryError(
+              400,
+              String((pathError && pathError.code) || 'workspace_path_invalid'),
+              String((pathError && pathError.error) || '目录路径无效')
+            );
+          }
+          fs.mkdirSync(targetDirectory.absolutePath, { recursive: true });
           // upload 是异步的（内部 withWriteLock），必须 await，否则拿到的是 Promise。
           const saved = await workspace.upload({
             directory,

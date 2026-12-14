@@ -684,6 +684,8 @@ function publicTask(task, { includeResult = true } = {}) {
       ? [...task.expectedDeliverables]
       : null,
     idempotencyKey: task.idempotencyKey || null,
+    // 业务请求指纹（仅办公制作任务写入；普通任务为 null）。
+    requestFingerprint: task.requestFingerprint || null,
     route: task.route ? clone(task.route) : null,
     budget: task.budget ? clone(task.budget) : null,
     // B-06：Token 计量的只读视图（limit 在 budget.tokenBudget 内）。
@@ -1097,6 +1099,21 @@ function findByIdempotencyKey(agentId, idempotencyKey) {
   return match ? publicTask(match) : null;
 }
 
+/**
+ * 跨 Agent 按幂等键查找（阶段 5C P1 二次验收）。
+ * 办公制作任务的受理 Agent 由 Router 按任务类型选择，调用方不一定显式给 agentId；
+ * 冲突判定必须先于消息落盘，因此这里不依赖调用方传入的 Agent。
+ * 普通任务仍走 findByIdempotencyKey，行为不变。
+ */
+function findAnyByIdempotencyKey(idempotencyKey) {
+  const key = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+  if (!key) return null;
+  const match = Object.values(loadTasks().tasks).find(
+    task => (task.idempotencyKey || null) === key
+  );
+  return match ? publicTask(match) : null;
+}
+
 function createTask({
   agentId = null,
   botId = null,
@@ -1116,6 +1133,9 @@ function createTask({
   // 与 allowedTools 完全独立：工具可见 ≠ 必须交付；普通任务为 null，完成逻辑不变。
   expectedDeliverables = null,
   idempotencyKey = null,
+  // 阶段 5C P1（二次验收）：业务请求指纹。只在需要区分「同键同请求」与
+  // 「同键不同请求」的入口（办公制作）写入；普通任务保持 null，语义不变。
+  requestFingerprint = null,
   route = null,
   budget = null,
   parentSessionId = null,
@@ -1290,6 +1310,11 @@ function createTask({
   if (cleanIdempotencyKey && cleanIdempotencyKey.length > IDEMPOTENCY_KEY_MAX) {
     throw new AgentError('invalid_task', `idempotencyKey 不能超过 ${IDEMPOTENCY_KEY_MAX} 字`);
   }
+  // 请求指纹只做等值比较，不参与路由/执行；非法类型按缺失处理（不因它拒绝任务）。
+  const cleanRequestFingerprint =
+    typeof requestFingerprint === 'string' && requestFingerprint.trim()
+      ? requestFingerprint.trim().slice(0, 64)
+      : null;
   const cleanRoute = normalizeRoute(route);
   const cleanBudget = normalizeBudget(budget);
   const cleanParentTaskId =
@@ -1472,6 +1497,7 @@ function createTask({
     requiredContextKeys: cleanRequiredContextKeys,
     expectedDeliverables: cleanExpectedDeliverables,
     idempotencyKey: cleanIdempotencyKey,
+    requestFingerprint: cleanRequestFingerprint,
     route: cleanRoute,
     budget: cleanBudget,
     // S8：计划版本指针（Task Contract 新增可空字段）。由 Workflow Store 在任务
@@ -1591,6 +1617,87 @@ function listTasksScoped({ botId = null, parentSessionId = null, limit = 20 } = 
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
     .slice(0, max)
     .map(task => publicTask(task));
+}
+
+// 阶段 5C P2-2：服务端按任务类型过滤 + 游标分页。
+// 历史交付物不能靠「把 limit 调大」来覆盖：任务表有上限，窗口会随新任务漂移。
+// 游标是 (createdAt, taskId) 复合键，与列表排序（createdAt 倒序）严格一致；
+// 同一毫秒创建的任务也不会重复或漏页。非法游标显式 400，不静默从头开始。
+const TASK_PAGE_DEFAULT = 20;
+const TASK_PAGE_MAX = 100;
+const TASK_TYPE_MAX = 120;
+
+function encodeTaskCursor(task) {
+  return `${task.createdAt}|${task.taskId}`;
+}
+
+function decodeTaskCursor(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') {
+    throw new AgentError('invalid_cursor', '分页游标无效', 400);
+  }
+  const value = raw.trim();
+  if (!value) return null;
+  const separator = value.indexOf('|');
+  if (separator <= 0 || separator === value.length - 1) {
+    throw new AgentError('invalid_cursor', '分页游标无效', 400);
+  }
+  return {
+    createdAt: value.slice(0, separator),
+    taskId: value.slice(separator + 1),
+  };
+}
+
+function isOlderThanCursor(task, cursor) {
+  const createdAt = String(task.createdAt);
+  if (createdAt < cursor.createdAt) return true;
+  if (createdAt > cursor.createdAt) return false;
+  return String(task.taskId) < cursor.taskId;
+}
+
+function listTasksPage({
+  botId = null,
+  parentSessionId = null,
+  taskType = null,
+  limit = TASK_PAGE_DEFAULT,
+  cursor = null,
+} = {}) {
+  const max = Math.min(
+    Math.max(Number(limit) || TASK_PAGE_DEFAULT, 1),
+    TASK_PAGE_MAX
+  );
+  const agent = typeof botId === 'string' && botId.trim() ? botId.trim() : null;
+  if (agent) assertBot(agent);
+  const parent =
+    typeof parentSessionId === 'string' && parentSessionId.trim()
+      ? parentSessionId.trim()
+      : null;
+  const type =
+    typeof taskType === 'string' && taskType.trim()
+      ? taskType.trim().slice(0, TASK_TYPE_MAX)
+      : null;
+  const after = decodeTaskCursor(cursor);
+
+  let rows = Object.values(loadTasks().tasks)
+    .filter(task => !agent || (task.agentId || task.botId) === agent)
+    .filter(task => !parent || task.parentSessionId === parent)
+    .filter(task => !type || task.taskType === type)
+    // 全序排序：createdAt 倒序 + taskId 倒序。只按 createdAt 排时，同一毫秒
+    // 创建的任务顺序取决于插入顺序，与游标比较规则不一致会漏页。
+    .sort((a, b) => {
+      const byTime = String(b.createdAt).localeCompare(String(a.createdAt));
+      return byTime !== 0 ? byTime : String(b.taskId).localeCompare(String(a.taskId));
+    });
+  if (after) rows = rows.filter(task => isOlderThanCursor(task, after));
+
+  // 多取一条用于判断是否还有下一页；返回给调用方的仍只有 max 条。
+  const window = rows.slice(0, max + 1);
+  const hasMore = window.length > max;
+  const page = hasMore ? window.slice(0, max) : window;
+  return {
+    tasks: page.map(task => publicTask(task)),
+    nextCursor: hasMore && page.length ? encodeTaskCursor(page[page.length - 1]) : null,
+  };
 }
 
 // ② CAS：版本由存储层分配，调用方只读。每次真实落盘 +1，绝不信任写入方自报。
@@ -2989,6 +3096,7 @@ module.exports = {
   getRawTask,
   listTasks,
   listTasksScoped,
+  listTasksPage,
   listAllTasks,
   getRunUsage,
   updateTask,
@@ -3009,6 +3117,7 @@ module.exports = {
   getTaskDeadlineAt,
   convergeWaitingApprovalDeadline,
   findByIdempotencyKey,
+  findAnyByIdempotencyKey,
   priorityRank,
   acquireLease,
   renewLease,

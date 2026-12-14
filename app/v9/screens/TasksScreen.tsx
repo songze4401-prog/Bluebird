@@ -2,8 +2,9 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon } from '../assets/icons';
-import type { V9ApprovalSource, V9ApprovalView, V9TaskSource, V9TaskView } from '../backend/types';
+import type { V9ApprovalSource, V9ApprovalView, V9OfficeDeliveryView, V9OfficeSource, V9TaskSource, V9TaskView } from '../backend/types';
 import { TaskDetailSheet } from '../components/tasks/TaskDetailSheet';
+import { OfficeDeliveryCard } from '../components/chat/OfficeDeliveryCard';
 import { V9GlassSurface } from '../components/primitives/GlassSurface';
 import {
   V9_COMPLETED_TASK,
@@ -11,15 +12,24 @@ import {
   V9_SCHEDULED_TASKS,
   type V9ScheduledTask,
 } from '../data/tasks-files-mock';
+import {
+  applyTaskMeta,
+  liveResultOf,
+  mergeQueryTasks,
+  upsertLiveTask,
+  type LiveTaskResult,
+} from '../data/task-merge';
 import { V9_GLASS } from '../theme';
 import { useV9 } from '../V9Provider';
 
 export function TasksScreen({
   taskSource,
   approvalSource,
+  officeSource,
 }: {
   taskSource?: V9TaskSource;
   approvalSource?: V9ApprovalSource;
+  officeSource?: V9OfficeSource;
 }) {
   const { colors, fontScale, resolvedTheme, showToast, setOverlayOpen } = useV9();
   // 卡片材质：和导航胶囊同一块玻璃（内部铺壁纸虚化 + 洗色），
@@ -33,6 +43,8 @@ export function TasksScreen({
   const [doneTasks, setDoneTasks] = useState<V9TaskView[]>([]);
   const [approvals, setApprovals] = useState<V9ApprovalView[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
+  const [officeDetailId, setOfficeDetailId] = useState<string | null>(null);
+  const [officeDetail, setOfficeDetail] = useState<V9OfficeDeliveryView | null>(null);
   const runningTaskRef = useRef<React.ElementRef<typeof Pressable>>(null);
 
   // 数据源切换时，旧列表和详情不能继续操作新数据源。
@@ -45,22 +57,29 @@ export function TasksScreen({
       setSelectedId(null);
     }
     if (sources.approvalSource !== approvalSource) setApprovals([]);
+    setOfficeDetailId(null);
+    setOfficeDetail(null);
   }
 
   const finished = useRef(new Set<string>());
+  // 结果 SSE 已写入的终态：查询响应只补元数据，不得让状态/结果倒退。
+  const liveResults = useRef(new Map<string, LiveTaskResult>());
   useEffect(() => {
     let cancelled = false;
     finished.current.clear();
+    liveResults.current.clear();
     if (!taskSource) return;
     taskSource.listActive().then((rows) => {
-      if (!cancelled) setActiveTasks(rows.filter(row => !finished.current.has(row.id)));
+      if (cancelled) return;
+      // 进行中列表也可能是元数据来源（SSE 先于查询时，标题/执行者/任务类型都还没有）。
+      setDoneTasks(previous => applyTaskMeta(previous, rows));
+      setActiveTasks(rows.filter(row => !finished.current.has(row.id)));
     }).catch(() => { if (!cancelled) showToast('进行中任务加载失败'); });
     taskSource.listDone().then((rows) => {
       if (cancelled) return;
-      setDoneTasks(previous => {
-        const ids = new Set(previous.map(row => row.id));
-        return [...previous, ...rows.filter(row => !ids.has(row.id))];
-      });
+      // 按 taskId 合并：查询补齐 SSE 先到达时缺失的 taskType/标题/执行者，
+      // 同时保留 SSE 已写入的最新结果；重复的查询行不会产生第二行。
+      setDoneTasks(previous => mergeQueryTasks(previous, rows, liveResults.current));
     }).catch(() => { if (!cancelled) showToast('已完成任务加载失败'); });
     return () => { cancelled = true; };
   }, [taskSource, showToast]);
@@ -90,24 +109,11 @@ export function TasksScreen({
         finished.current.add(event.taskId);
         setSelectedId(id => id === event.taskId ? null : id);
         const known = activeTasksRef.current.find((task) => task.id === event.taskId);
-        const summary = event.summary
-          ?? (event.type === 'delivery_failed' ? '结果投递失败' : '结果已回传');
+        // 记下 SSE 的终态：之后到达的查询响应不得把结果覆盖回旧状态。
+        liveResults.current.set(event.taskId, liveResultOf(event));
         setActiveTasks((previous) => previous.filter((task) => task.id !== event.taskId));
-        setDoneTasks((previous) => {
-          const existing = previous.find((task) => task.id === event.taskId);
-          const base = existing ?? known;
-          return [
-            {
-              id: event.taskId,
-              title: base?.title ?? '子 Agent 任务',
-              agent: base?.agent ?? 'Agent',
-              badge: base?.badge ?? 'AG',
-              status: event.type === 'delivery_failed' ? '投递失败' : '结果已回传',
-              result: summary,
-            },
-            ...previous.filter((task) => task.id !== event.taskId),
-          ];
-        });
+        // 同一 taskId 只保留一行：重复事件覆盖旧行，元数据沿用已知值。
+        setDoneTasks((previous) => upsertLiveTask(previous, event, known));
       }
     }, controller.signal).catch(() => {
       // 订阅失败时保持静态列表；不影响任务页其它功能。
@@ -130,9 +136,30 @@ export function TasksScreen({
     requestAnimationFrame(() => runningTaskRef.current?.focus());
   }
 
+  // 已完成的办公交付任务：点开即查询交付状态（查询接口为权威数据源）。
+  async function openOfficeDetail(taskId: string) {
+    if (!officeSource) return;
+    setOfficeDetailId(taskId);
+    setOfficeDetail(null);
+    setOverlayOpen(true);
+    try {
+      const view = await officeSource.listForTask(taskId);
+      setOfficeDetail(view);
+    } catch {
+      setOfficeDetail(null);
+      showToast('交付状态加载失败');
+    }
+  }
+
+  function closeOfficeDetail() {
+    setOfficeDetailId(null);
+    setOfficeDetail(null);
+    setOverlayOpen(false);
+  }
+
   useEffect(() => {
-    setOverlayOpen(detailOpen);
-  }, [detailOpen, setOverlayOpen]);
+    setOverlayOpen(detailOpen || officeDetailId !== null);
+  }, [detailOpen, officeDetailId, setOverlayOpen]);
 
   function toggleSchedule(id: V9ScheduledTask['id']) {
     const current = schedules.find((item) => item.id === id);
@@ -295,9 +322,25 @@ export function TasksScreen({
             </View>
           ) : (
             doneList.map((task, index) => (
-              <View
+              <Pressable
                 key={task.id}
                 testID={index === 0 ? 'tasks:completed-task' : `tasks:completed-task:${task.id}`}
+                accessibilityRole={
+                  task.taskType === 'office.file.generate' && officeSource
+                    ? 'button'
+                    : undefined
+                }
+                accessibilityLabel={
+                  task.taskType === 'office.file.generate' && officeSource
+                    ? `查看 ${task.title} 的交付文件`
+                    : undefined
+                }
+                disabled={busyId === task.id}
+                onPress={
+                  task.taskType === 'office.file.generate' && officeSource
+                    ? () => openOfficeDetail(task.id)
+                    : undefined
+                }
                 style={[styles.card, cardShadow, styles.taskCard, index > 0 && styles.cardSpaced]}
               >
                 <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
@@ -315,7 +358,13 @@ export function TasksScreen({
                     </Text>
                   ) : null}
                 </View>
-              </View>
+                {task.taskType === 'office.file.generate' && officeSource ? (
+                  <View style={[styles.officeHint, chipStyle]}>
+                    <Text style={[styles.officeHintText, { color: colors.sec }]}>领取文件</Text>
+                    <V9Icon name="chevron" size={12} color={colors.sec} />
+                  </View>
+                ) : null}
+              </Pressable>
             ))
           )}
         </View>
@@ -369,6 +418,46 @@ export function TasksScreen({
           onStop={stopTask}
         />
       )}
+      {officeDetailId ? (
+        <View testID="tasks:office-detail" accessibilityRole="alert" style={styles.officeSheet}>
+          <V9GlassSurface mode={resolvedTheme} radius={0} style={StyleSheet.absoluteFill} />
+          <Pressable
+            testID="tasks:office-detail-scrim"
+            accessibilityRole="button"
+            accessibilityLabel="关闭交付详情"
+            onPress={closeOfficeDetail}
+            style={styles.officeScrim}
+          />
+          <View style={styles.officeSheetBody}>
+            <View style={[styles.officeSheetHead, { borderBottomColor: colors.line }]}>
+              <Text style={[styles.title, { color: colors.ink }]}>交付文件</Text>
+              <Pressable
+                testID="tasks:office-detail-close"
+                accessibilityRole="button"
+                accessibilityLabel="关闭"
+                onPress={closeOfficeDetail}
+                style={[styles.iconButton, cardShadow]}
+              >
+                <V9Icon name="close" size={16} color={colors.ink} />
+              </Pressable>
+            </View>
+            <ScrollView style={styles.officeSheetScroll} contentContainerStyle={styles.officeSheetContent}>
+              {officeDetail ? (
+                <OfficeDeliveryCard
+                  delivery={officeDetail}
+                  officeSource={officeSource as V9OfficeSource}
+                  onToast={showToast}
+                />
+              ) : (
+                <View style={[styles.card, cardShadow, styles.emptyRow]}>
+                  <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
+                  <Text style={[styles.emptyText, { color: colors.mut }]}>正在读取交付状态…</Text>
+                </View>
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      ) : null}
     </View>
   );
 }
@@ -377,6 +466,57 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
     minHeight: 0,
+  },
+  officeHint: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    borderRadius: 999,
+    paddingHorizontal: 10,
+    height: 24,
+  },
+  officeHintText: {
+    fontSize: 10,
+    fontWeight: '600',
+  },
+  officeSheet: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    overflow: 'hidden',
+    zIndex: 30,
+  },
+  officeScrim: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    top: 0,
+    bottom: 0,
+    backgroundColor: 'rgba(21,23,21,.2)',
+  },
+  officeSheetBody: {
+    flex: 1,
+    minHeight: 0,
+    paddingTop: 40,
+  },
+  officeSheetHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    paddingHorizontal: 20,
+    paddingTop: 8,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+  },
+  officeSheetScroll: {
+    flex: 1,
+    minHeight: 0,
+  },
+  officeSheetContent: {
+    padding: 20,
+    gap: 10,
   },
   scroll: {
     flex: 1,

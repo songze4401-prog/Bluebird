@@ -747,6 +747,9 @@ function createRouter(overrides = {}) {
       deadlineMs: normalized.deadlineMs,
       priority: normalized.priority,
       idempotencyKey: normalized.idempotencyKey,
+      // 阶段 5C P1 二次验收：仅办公制作入口会传业务请求指纹；
+      // 普通任务保持 null，幂等语义与改造前一致。
+      requestFingerprint: normalizeString(input.requestFingerprint) || null,
       route: {
         routeId: decision.routeId,
         path: decision.path,

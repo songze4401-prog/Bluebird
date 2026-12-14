@@ -1,0 +1,610 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+
+import { V9Icon } from '../../assets/icons';
+import type {
+  V9OfficeDeliveryView,
+  V9OfficeFileView,
+  V9OfficePreviewView,
+  V9OfficeSource,
+} from '../../backend/types';
+import { V9_GLASS, V9_RADII } from '../../theme';
+import { V9GlassSurface } from '../primitives/GlassSurface';
+import { useV9 } from '../../V9Provider';
+
+const STATE_ICON: Record<string, 'file' | 'check' | 'alert' | 'refresh' | 'close'> = {
+  making: 'refresh',
+  confirming: 'refresh',
+  ready: 'check',
+  failed: 'alert',
+  cancelled: 'close',
+  unavailable: 'alert',
+};
+
+const FORMAT_LABEL: Record<string, string> = {
+  md: 'Markdown',
+  csv: 'CSV',
+  txt: 'TXT',
+};
+
+/**
+ * 办公交付卡片（阶段 5C）。
+ *
+ * 六态由服务端查询接口归一（empty/confirming/unavailable/ready + 任务状态），
+ * 客户端不猜、不从模型回复文本判断。ready 态展示真实文件名/格式/大小，
+ * 支持预览、下载、另存工作区；同名冲突提示改名，绝不静默覆盖。
+ */
+export function OfficeDeliveryCard({
+  delivery,
+  officeSource,
+  onToast,
+  onRefreshed,
+  onLocateMessage,
+}: {
+  delivery: V9OfficeDeliveryView;
+  officeSource: V9OfficeSource;
+  onToast: (message: string) => void;
+  /** 交付状态刷新完成后回调（SSE 触发或用户点击重试后）。 */
+  onRefreshed?: () => void;
+  /** 定位到制作入口的原消息（P2-1）；任务中心没有聊天上下文时不传。 */
+  onLocateMessage?: (messageId: string) => void;
+}) {
+  const { colors, resolvedTheme } = useV9();
+  const glass = V9_GLASS[resolvedTheme];
+  // 预览弹层由卡片自持：聊天页与任务中心共用同一套交互。
+  const [preview, setPreview] = useState<V9OfficePreviewView | null>(null);
+  const [busyFileId, setBusyFileId] = useState<string | null>(null);
+  // 另存面板：用户可选择工作区目录和文件名；同名冲突时保留面板并给出改名建议，
+  // 绝不静默覆盖。目录留空表示工作区根目录。
+  const [saveTarget, setSaveTarget] = useState<{
+    file: V9OfficeFileView;
+    directory: string;
+    name: string;
+  } | null>(null);
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const isReady = delivery.state === 'ready';
+
+  async function openPreview(file: V9OfficeFileView) {
+    if (!file.previewable || busyFileId) return;
+    setBusyFileId(file.fileId);
+    try {
+      setPreview(await officeSource.preview(delivery.taskId, file.fileId));
+    } catch {
+      onToast('预览读取失败，请重试');
+    } finally {
+      if (mountedRef.current) setBusyFileId(null);
+    }
+  }
+
+  async function runDownload(file: V9OfficeFileView) {
+    if (busyFileId) return;
+    setBusyFileId(file.fileId);
+    try {
+      await officeSource.download(delivery.taskId, file.fileId, file.name, file.mime);
+      onToast(`已下载 ${file.name}`);
+    } catch {
+      onToast('下载失败，请重试');
+    } finally {
+      if (mountedRef.current) setBusyFileId(null);
+    }
+  }
+
+  async function runSave(target: { file: V9OfficeFileView; directory: string; name: string }) {
+    if (busyFileId) return;
+    const { file } = target;
+    setBusyFileId(file.fileId);
+    try {
+      const result = await officeSource.saveToWorkspace(delivery.taskId, file.fileId, {
+        directory: target.directory.trim() || '.',
+        name: target.name.trim() || file.name,
+      });
+      setSaveTarget(null);
+      onToast(
+        result.idempotent
+          ? `已保存（工作区已有相同副本）：${result.path}`
+          : `已另存到工作区：${result.path}`
+      );
+    } catch (error) {
+      const code = (error as { code?: string })?.code;
+      const existingPath = (error as { existingPath?: string })?.existingPath;
+      if (code === 'office_save_conflict') {
+        // 同名异内容：只建议文件名，保留用户选择的目录，绝不覆盖原文件。
+        const base = String(existingPath || file.name).split(/[\\/]/).pop() || file.name;
+        setSaveTarget({ ...target, name: nextName(base) });
+        onToast('工作区已有同名文件且内容不同，请改名后重试');
+      } else if (code === 'workspace_file_exists') {
+        setSaveTarget({ ...target, name: nextName(file.name) });
+        onToast('工作区已有同名文件，请改名后重试');
+      } else {
+        onToast('另存失败，请重试');
+      }
+    } finally {
+      if (mountedRef.current) setBusyFileId(null);
+    }
+  }
+
+  async function refresh() {
+    if (busyFileId) return;
+    setBusyFileId('refresh');
+    try {
+      await officeSource.listForTask(delivery.taskId);
+      onRefreshed?.();
+    } catch {
+      onToast('状态刷新失败，请重试');
+    } finally {
+      if (mountedRef.current) setBusyFileId(null);
+    }
+  }
+
+  return (
+    <View testID={`office:card:${delivery.taskId}`} style={styles.card}>
+      <V9GlassSurface mode={resolvedTheme} radius={16} style={StyleSheet.absoluteFill} />
+      <View style={styles.head}>
+        <View style={[styles.stateChip, { backgroundColor: glass.wash }]}>
+          <V9Icon
+            name={STATE_ICON[delivery.state] ?? 'file'}
+            size={13}
+            strokeWidth={1.8}
+            color={colors.sec}
+          />
+          <Text style={[styles.stateText, { color: colors.sec }]}>{delivery.stateLabel}</Text>
+        </View>
+        {delivery.refreshFailed ? (
+          <Pressable
+            testID="office:refresh"
+            accessibilityRole="button"
+            accessibilityLabel="刷新交付状态"
+            onPress={refresh}
+            style={[styles.iconButton, { backgroundColor: glass.wash }]}
+          >
+            <V9Icon name="refresh" size={14} strokeWidth={1.8} color={colors.ink} />
+          </Pressable>
+        ) : null}
+      </View>
+      <Text style={[styles.message, { color: colors.sec }]} numberOfLines={3}>
+        {delivery.message}
+      </Text>
+      {delivery.parentMessageId && onLocateMessage ? (
+        <Pressable
+          testID={`office:locate:${delivery.taskId}`}
+          accessibilityRole="button"
+          accessibilityLabel="查看制作这条交付的原消息"
+          onPress={() => onLocateMessage(delivery.parentMessageId as string)}
+          style={styles.locateRow}
+        >
+          <V9Icon name="chevron" size={11} color={colors.mut} />
+          <Text style={[styles.locateText, { color: colors.mut }]}>查看原消息</Text>
+        </Pressable>
+      ) : null}
+      {isReady ? (
+        <View style={styles.fileList}>
+          {delivery.files.map((file) => (
+            <View key={file.fileId} style={[styles.fileRow, { borderTopColor: colors.line }]}>
+              <V9Icon name="file" size={15} strokeWidth={1.7} color={colors.sec} />
+              <View style={styles.fileMain}>
+                <Text
+                  testID={`office:file-name:${file.fileId}`}
+                  style={[styles.fileName, { color: colors.ink }]}
+                  numberOfLines={2}
+                >
+                  {file.name}
+                </Text>
+                <Text style={[styles.fileMeta, { color: colors.mut }]}>
+                  {FORMAT_LABEL[file.format] ?? file.format} · {file.sizeLabel}
+                </Text>
+              </View>
+              {file.previewable ? (
+                <Pressable
+                  testID={`office:preview:${file.fileId}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`预览 ${file.name}`}
+                  onPress={() => openPreview(file)}
+                  style={[styles.fileAction, { backgroundColor: glass.wash }]}
+                >
+                  <Text style={[styles.fileActionText, { color: colors.ink }]}>预览</Text>
+                </Pressable>
+              ) : null}
+              <Pressable
+                testID={`office:download:${file.fileId}`}
+                accessibilityRole="button"
+                accessibilityLabel={`下载 ${file.name}`}
+                disabled={busyFileId === file.fileId}
+                onPress={() => runDownload(file)}
+                style={[styles.fileAction, { backgroundColor: glass.wash }]}
+              >
+                <Text style={[styles.fileActionText, { color: colors.ink }]}>
+                  {busyFileId === file.fileId ? '…' : '下载'}
+                </Text>
+              </Pressable>
+              <Pressable
+                testID={`office:save:${file.fileId}`}
+                accessibilityRole="button"
+                accessibilityLabel={`另存 ${file.name} 到工作区`}
+                disabled={busyFileId === file.fileId}
+                onPress={() =>
+                  setSaveTarget({ file, directory: '', name: file.name })
+                }
+                style={[styles.fileAction, { backgroundColor: glass.wash }]}
+              >
+                <Text style={[styles.fileActionText, { color: colors.ink }]}>另存</Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : null}
+      {saveTarget ? (
+        <View style={[styles.conflictBox, { backgroundColor: glass.wash }]}>
+          <Text style={[styles.conflictText, { color: colors.sec }]}>
+            另存到工作区（留空目录表示根目录；同名冲突会提示改名，绝不覆盖）：
+          </Text>
+          <TextInput
+            testID="office:save-directory"
+            accessibilityLabel="另存目录"
+            value={saveTarget.directory}
+            onChangeText={(value) => setSaveTarget({ ...saveTarget, directory: value })}
+            placeholder="工作区根目录"
+            placeholderTextColor={colors.mut}
+            style={[styles.conflictInput, { color: colors.ink, borderColor: colors.line }]}
+          />
+          <TextInput
+            testID="office:conflict-name"
+            accessibilityLabel="另存文件名"
+            value={saveTarget.name}
+            onChangeText={(value) => setSaveTarget({ ...saveTarget, name: value })}
+            style={[styles.conflictInput, { color: colors.ink, borderColor: colors.line }]}
+          />
+          <View style={styles.conflictActions}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="取消另存"
+              onPress={() => setSaveTarget(null)}
+              style={[styles.conflictButton, { backgroundColor: glass.wash }]}
+            >
+              <Text style={[styles.fileActionText, { color: colors.ink }]}>取消</Text>
+            </Pressable>
+            <Pressable
+              testID="office:conflict-save"
+              accessibilityRole="button"
+              accessibilityLabel="用新名字另存"
+              disabled={busyFileId === saveTarget.file.fileId || !saveTarget.name.trim()}
+              onPress={() => runSave(saveTarget)}
+              style={[styles.conflictButton, { backgroundColor: colors.ink }]}
+            >
+              <Text style={[styles.fileActionText, { color: colors.on }]}>另存</Text>
+            </Pressable>
+          </View>
+        </View>
+      ) : null}
+      {preview ? (
+        <OfficePreviewBody
+          preview={preview}
+          onClose={() => setPreview(null)}
+          onDownload={() => {
+            const file = delivery.files.find((item) => item.fileId === preview.fileId);
+            setPreview(null);
+            if (file) void runDownload(file);
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+function nextName(name: string): string {
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  const ext = dot > 0 ? name.slice(dot) : '';
+  return `${stem} (2)${ext}`;
+}
+
+/** 预览弹层：txt/md 纯文本；csv 结构化表格（横向滚动）；截断提示 + 下载完整原件。 */
+function OfficePreviewBody({
+  preview,
+  onClose,
+  onDownload,
+}: {
+  preview: V9OfficePreviewView;
+  onClose: () => void;
+  onDownload: () => void;
+}) {
+  const { colors, resolvedTheme } = useV9();
+  const glass = V9_GLASS[resolvedTheme];
+  const truncateNote = preview.truncated
+    ? preview.kind === 'table'
+      ? `预览仅显示前 100 行 / 30 列（共 ${preview.rowCount} 行），下载可获取完整原件。`
+      : '预览仅显示前 64 KB，下载可获取完整原件。'
+    : '';
+
+  return (
+    <>
+      <Pressable
+        testID="office:preview-scrim"
+        accessibilityRole="button"
+        accessibilityLabel="关闭预览"
+        onPress={onClose}
+        style={styles.previewScrim}
+      />
+      <View testID="office:preview-sheet" accessibilityRole="alert" style={styles.previewSheet}>
+        <V9GlassSurface mode={resolvedTheme} radius={0} style={StyleSheet.absoluteFill} />
+        <View style={[styles.previewHead, { borderBottomColor: colors.line }]}>
+          <View style={styles.previewTitleBox}>
+            <Text style={[styles.previewTitle, { color: colors.ink }]} numberOfLines={1}>
+              {preview.name}
+            </Text>
+            <Text style={[styles.previewMeta, { color: colors.mut }]}>
+              {FORMAT_LABEL[preview.format] ?? preview.format} · {preview.sizeLabel}
+            </Text>
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="下载完整原件"
+            onPress={onDownload}
+            style={[styles.previewDownload, { backgroundColor: glass.wash }]}
+          >
+            <Text style={[styles.fileActionText, { color: colors.ink }]}>下载原件</Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="关闭预览"
+            onPress={onClose}
+            style={[styles.previewClose, { backgroundColor: glass.wash }]}
+          >
+            <V9Icon name="close" size={14} color={colors.ink} />
+          </Pressable>
+        </View>
+        {truncateNote ? (
+          <Text testID="office:preview-truncated" style={[styles.truncateNote, { color: colors.mut }]}>
+            {truncateNote}
+          </Text>
+        ) : null}
+        {preview.kind === 'table' ? (
+          <ScrollView
+            testID="office:preview-table"
+            horizontal
+            showsHorizontalScrollIndicator
+            style={styles.previewBody}
+          >
+            <View>
+              <View style={[styles.tableRow, { borderBottomColor: colors.line }]}>
+                {preview.columns.map((column, index) => (
+                  <Text
+                    key={`h-${index}`}
+                    style={[styles.tableCell, styles.tableHead, { color: colors.ink }]}
+                    numberOfLines={1}
+                  >
+                    {column}
+                  </Text>
+                ))}
+              </View>
+              {preview.rows.map((row, rowIndex) => (
+                <View
+                  key={`r-${rowIndex}`}
+                  style={[styles.tableRow, rowIndex % 2 === 1 && styles.tableRowAlt]}
+                >
+                  {row.map((cell, cellIndex) => (
+                    <Text
+                      key={`c-${rowIndex}-${cellIndex}`}
+                      style={[styles.tableCell, { color: colors.sec }]}
+                      numberOfLines={1}
+                    >
+                      {cell}
+                    </Text>
+                  ))}
+                </View>
+              ))}
+              {preview.rows.length === 0 ? (
+                <Text style={[styles.previewText, { color: colors.mut }]}>（空表格）</Text>
+              ) : null}
+            </View>
+          </ScrollView>
+        ) : (
+          <ScrollView style={styles.previewBody} showsVerticalScrollIndicator>
+            <Text testID="office:preview-text" style={[styles.previewText, { color: colors.ink }]}>
+              {preview.text ?? ''}
+            </Text>
+          </ScrollView>
+        )}
+      </View>
+    </>
+  );
+}
+
+const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
+
+const styles = StyleSheet.create({
+  card: {
+    borderRadius: V9_RADII.card,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: 'rgba(16, 40, 68, 0.08)',
+    padding: 12,
+    gap: 8,
+  },
+  head: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  stateChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    borderRadius: V9_RADII.pill,
+    paddingHorizontal: 9,
+    height: 24,
+  },
+  stateText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  iconButton: {
+    width: 26,
+    height: 26,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 13,
+  },
+  message: {
+    fontSize: 12,
+    lineHeight: 17,
+  },
+  locateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  locateText: {
+    fontSize: 10,
+    fontWeight: '500',
+  },
+  fileList: {
+    gap: 0,
+  },
+  fileRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 44,
+    borderTopWidth: 1,
+    paddingVertical: 6,
+  },
+  fileMain: {
+    flex: 1,
+    minWidth: 0,
+  },
+  fileName: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  fileMeta: {
+    fontSize: 10,
+    marginTop: 2,
+  },
+  fileAction: {
+    minHeight: 30,
+    paddingHorizontal: 10,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  fileActionText: {
+    fontSize: 11,
+    fontWeight: '600',
+  },
+  conflictBox: {
+    borderRadius: 12,
+    padding: 10,
+    gap: 8,
+  },
+  conflictText: {
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  conflictInput: {
+    minHeight: 36,
+    borderWidth: 1,
+    borderRadius: 9,
+    paddingHorizontal: 10,
+    fontSize: 12,
+  },
+  conflictActions: {
+    flexDirection: 'row',
+    justifyContent: 'flex-end',
+    gap: 8,
+  },
+  conflictButton: {
+    minHeight: 32,
+    paddingHorizontal: 14,
+    borderRadius: 9,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewScrim: {
+    ...FILL,
+    zIndex: 40,
+    backgroundColor: 'rgba(21,23,21,.4)',
+  },
+  previewSheet: {
+    ...FILL,
+    zIndex: 41,
+    overflow: 'hidden',
+  },
+  previewHead: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingTop: 46,
+    paddingBottom: 12,
+    borderBottomWidth: 1,
+  },
+  previewTitleBox: {
+    flex: 1,
+    minWidth: 0,
+  },
+  previewTitle: {
+    fontSize: 15,
+    fontWeight: '600',
+  },
+  previewMeta: {
+    fontSize: 10,
+    marginTop: 2,
+  },
+  previewDownload: {
+    minHeight: 32,
+    paddingHorizontal: 12,
+    borderRadius: 10,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  previewClose: {
+    width: 32,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderRadius: 16,
+  },
+  truncateNote: {
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    fontSize: 11,
+  },
+  previewBody: {
+    flex: 1,
+    paddingHorizontal: 16,
+    paddingBottom: 30,
+  },
+  previewText: {
+    fontSize: 13,
+    lineHeight: 21,
+    paddingBottom: 24,
+  },
+  tableRow: {
+    flexDirection: 'row',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(16,40,68,.06)',
+  },
+  tableRowAlt: {
+    backgroundColor: 'rgba(16,40,68,.03)',
+  },
+  tableCell: {
+    width: 148,
+    maxWidth: 148,
+    fontSize: 12,
+    lineHeight: 18,
+    paddingHorizontal: 8,
+    paddingVertical: 7,
+  },
+  tableHead: {
+    fontWeight: '600',
+  },
+});
