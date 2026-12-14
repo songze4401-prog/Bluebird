@@ -135,6 +135,7 @@ const EXECUTOR_BOT_PROMPT = `
 职责：
 - 只执行主控明确委派、且符合既有确认策略的工作区文件操作。
 - 写入前核对目标路径与内容；高风险写入遵守确认策略，不伪装成功。
+- office.file.generate 任务必须真实调用办公工具产出文件，不得只用文本声称已生成。
 - 不处理长期记忆；用户记忆由主控 Agent 独占。
 `.trim();
 
@@ -226,11 +227,18 @@ const EXECUTOR_BOT_MANIFEST = roleManifest({
   description: '负责执行与写入的专业 Agent：只在证据充分且符合策略时提交变更。',
   prompt: EXECUTOR_BOT_PROMPT,
   // memory.write 为历史 taskType 别名（内部标识），不代表持有记忆工具。
-  capabilities: ['action.execute', 'workspace.file', 'memory.write'],
-  acceptedTaskTypes: ['action.execute', 'workspace.file', 'memory.write'],
+  capabilities: ['action.execute', 'workspace.file', 'office.file.generate', 'memory.write'],
+  acceptedTaskTypes: ['action.execute', 'workspace.file', 'office.file.generate', 'memory.write'],
   tools: EXECUTOR_TOOLS,
   permissionProfileId: 'action-default',
   routingPriority: 110,
+});
+
+// 阶段 5B P1（二次验收）：办公交付任务的交付契约由**任务类型**在服务端强制注入，
+// 不依赖模型自觉、也不从 allowedTools 推断。键是任务类型，值是该类型必须交付的
+// 产物 kind。Task Store 在创建任务时按此覆盖/校验 expectedDeliverables。
+const REQUIRED_DELIVERABLES = Object.freeze({
+  'office.file.generate': Object.freeze(['office.bundle.v1']),
 });
 
 const REVIEWER_BOT_MANIFEST = roleManifest({
@@ -287,6 +295,7 @@ module.exports = {
   RESEARCHER_BOT_MANIFEST,
   EXECUTOR_BOT_MANIFEST,
   REVIEWER_BOT_MANIFEST,
+  REQUIRED_DELIVERABLES,
   MEMORY_BOT_PROMPT,
   MANIFESTS,
   listManifests,

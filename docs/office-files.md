@@ -277,6 +277,19 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 
 失败沿用现有失败/重试/恢复机制（`errorCode = office_delivery_missing`，`result.errorCode` 同步），不新增任务状态、不改变 Artifact Commit 协议。
 
+**二次验收（P1 第二轮）：专用任务类型 `office.file.generate`**
+
+仅靠模型自觉声明 `expectedDeliverables` 仍会漏（真实 `/chat` 复现：模型派发 `action.execute` 且不带契约，执行模型跳过工具只说「已生成」→ `completed` 且 0 个交付产物）。因此新增**专用任务类型**：
+
+- `executor` 受理 `office.file.generate`；`REQUIRED_DELIVERABLES['office.file.generate'] = ['office.bundle.v1']` 由服务端持有。
+- `tasks.createTask` 按任务类型强制注入契约：模型**遗漏** → 服务端补齐（契约依然存在，不静默降级）；模型**填了别的 kind** → `invalid_task` 显式拒绝，不悄悄改写。
+- 判定只认结构化任务类型，不做自然语言匹配，也不看 `allowedTools`。
+- `BLUEBIRD_OFFICE_TOOLS` 关闭时：派发工具与 Router 都拒绝 `office.file.generate`（否则任务注定无法完成）。
+
+**能力边界（如实说明）**：通用聊天入口依赖模型选择 `office.file.generate`；若模型派发的是 `action.execute` 且自己不声明契约，服务端不做正则/关键词推断（那是被明确禁止的做法），这类任务不会交付文件。因此 5C 的「生成文件」入口必须是**确定性**的：直接以 `taskType: 'office.file.generate'` 创建任务（`POST /agent-tasks` 已支持），不经过「让模型猜」的环节。
+
+**异步落盘修复（P2）**：`server/agents/state-cache.js` 使用了 `path.dirname` 却没有引入 `path`，导致 agent-throttle / circuit-breaker 等异步状态**从未真正落盘**（每次 save 都抛 `ReferenceError` 被吞掉，只留 `state_async_write_failed` 日志）。已修复；同时测试退出顺序改为「断开连接 → 服务关闭 → 等异步落盘落定 → 清理临时目录 → 退出」，消除 Windows 上 `UV_HANDLE_CLOSING` 崩溃。
+
 ### 10.6 验证矩阵补充
 
 - **真实聊天入口**：`tests/office-chat-dispatch.test.js` 从 `POST /chat` 起，经主控模型调用 `delegate_to_bot`、executor 调用 `office_generate`、清单提交、任务完成，最后 HTTP 下载；同时断言 `parentSessionId` / `parentMessageId` 绑定到原会话与用户消息。

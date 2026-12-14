@@ -11,6 +11,7 @@
  * 模型调用用 openai 模块级 stub，零真实网络/费用；其余全走生产代码。
  */
 const fs = require('fs');
+const http = require('http');
 const os = require('os');
 const path = require('path');
 const assert = require('node:assert');
@@ -109,10 +110,11 @@ require.cache[openaiTarget] = {
                       name: 'delegate_to_bot',
                       arguments: JSON.stringify({
                         botId: 'executor',
-                        taskType: 'action.execute',
+                        // P1 回归：模型遗漏 expectedDeliverables。交付契约必须由
+                        // 服务端按任务类型注入，不能靠模型自觉，也不做文本推断。
+                        taskType: 'office.file.generate',
                         goal: '整理成会议纪要，再给我一份行动项表',
                         allowedTools: ['office_generate'],
-                        expectedDeliverables: ['office.bundle.v1'],
                       }),
                     },
                   },
@@ -188,39 +190,47 @@ function check(name, cond, extra = '') {
   }
 }
 
-function post(urlPath, body) {
-  return fetch(`${base}${urlPath}`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: 'Bearer office-chat-token',
-    },
-    body: JSON.stringify(body),
-  }).then(async res => {
-    const text = await res.text();
-    let json = null;
-    try {
-      json = JSON.parse(text);
-    } catch (_) {
-      /* SSE */
+// P2：用无 keep-alive 的 http.request 取代 fetch。undici 的 keep-alive 连接
+// 会在进程退出阶段留下待关闭句柄，Windows（Node 24）上触发 UV_HANDLE_CLOSING 崩溃；
+// agent:false 让每个请求用完即关，退出时没有残留网络句柄。
+function httpRequest(method, urlPath, body) {
+  return new Promise((resolve, reject) => {
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
+    const headers = { Authorization: 'Bearer office-chat-token' };
+    if (payload) {
+      headers['Content-Type'] = 'application/json';
+      headers['Content-Length'] = String(payload.length);
     }
-    return { status: res.status, json, text };
+    const req = http.request(
+      `${base}${urlPath}`,
+      { method, headers, agent: false },
+      res => {
+        const chunks = [];
+        res.on('data', chunk => chunks.push(chunk));
+        res.on('end', () => {
+          const buffer = Buffer.concat(chunks);
+          let json = null;
+          try {
+            json = JSON.parse(buffer.toString('utf8'));
+          } catch (_) {
+            /* SSE / binary */
+          }
+          resolve({ status: res.statusCode, json, text: buffer.toString('utf8'), buffer });
+        });
+      }
+    );
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
   });
 }
 
+function post(urlPath, body) {
+  return httpRequest('POST', urlPath, body);
+}
+
 function get(urlPath) {
-  return fetch(`${base}${urlPath}`, {
-    headers: { Authorization: 'Bearer office-chat-token' },
-  }).then(async res => {
-    const buffer = Buffer.from(await res.arrayBuffer());
-    let json = null;
-    try {
-      json = JSON.parse(buffer.toString('utf8'));
-    } catch (_) {
-      /* binary */
-    }
-    return { status: res.status, json, buffer };
-  });
+  return httpRequest('GET', urlPath);
 }
 
 async function waitForTerminal(id, timeoutMs = 15000) {
@@ -268,9 +278,13 @@ async function main() {
   check('任务带原会话归属', scoped.length >= 1);
   const createdTask = scoped[0];
   taskId = createdTask ? createdTask.taskId : null;
+  check(
+    '任务类型为办公交付（office.file.generate）',
+    !!createdTask && createdTask.taskType === 'office.file.generate'
+  );
   check('任务 parentSessionId = 原会话', !!createdTask && createdTask.parentSessionId === sessionId);
   check(
-    '派发声明的交付契约已持久化',
+    '交付契约由服务端按任务类型注入并持久化（模型未声明）',
     !!createdTask &&
       JSON.stringify(createdTask.expectedDeliverables) === JSON.stringify(['office.bundle.v1'])
   );
@@ -330,11 +344,21 @@ async function main() {
     )
   );
 
+  // P2：退出顺序必须是「断开连接 → 服务关闭 → 等异步状态写盘落定 → 清理临时
+  // 目录 → 退出」。顺序错了会出现两类问题：
+  //   1. keep-alive 连接未关闭 → Windows（Node 24）上 UV_HANDLE_CLOSING 崩溃；
+  //   2. 先删临时目录 → state-cache 的 setImmediate 异步写盘失败（写盘噪声日志）。
   try {
+    if (server && typeof server.closeAllConnections === 'function') {
+      server.closeAllConnections();
+    }
     if (server) await new Promise(resolve => server.close(resolve));
   } catch (_) {
     /* ignore */
   }
+  // 让 state-cache 的 setImmediate 写盘（agent-throttle / circuit-breaker 等）先落定。
+  await new Promise(resolve => setImmediate(resolve));
+  await new Promise(resolve => setTimeout(resolve, 120));
   try {
     fs.rmSync(TMP, { recursive: true, force: true });
   } catch (_) {

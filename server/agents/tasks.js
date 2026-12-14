@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { writeFileAtomicSync } = require('../atomic-write');
-const { getManifest, isKnownBot } = require('./manifest');
+const { getManifest, isKnownBot, REQUIRED_DELIVERABLES } = require('./manifest');
 const { AgentError, conflictError, budgetExceededError } = require('./errors');
 const taskStore = require('./task-store');
 const stateMachine = require('./state-machine');
@@ -1169,7 +1169,7 @@ function createTask({
   }
   // 必需交付物：只接受 kind 字符串（长度口径与产物存储一致），去重、上限 8。
   // 这里不判断交付物「能不能生成」——那是执行期的责任；这里只保证声明可持久化。
-  const cleanExpectedDeliverables = Array.isArray(expectedDeliverables)
+  let cleanExpectedDeliverables = Array.isArray(expectedDeliverables)
     ? [
         ...new Set(
           expectedDeliverables
@@ -1180,6 +1180,24 @@ function createTask({
     : null;
   if (cleanExpectedDeliverables && cleanExpectedDeliverables.length > 8) {
     throw new AgentError('invalid_task', 'expectedDeliverables 数量超限');
+  }
+  // 阶段 5B P1（二次验收）：交付类任务类型的契约由服务端按任务类型强制注入。
+  // 模型遗漏 → 服务端补齐（契约仍然存在，不静默降级）；
+  // 模型填了别的东西 → 显式拒绝，而不是悄悄改写。
+  // 这里只认任务类型，不认 allowedTools，也不做任何自然语言判断。
+  const requiredByTaskType = REQUIRED_DELIVERABLES[taskType] || null;
+  if (requiredByTaskType) {
+    const declared = cleanExpectedDeliverables || [];
+    const conflicts = declared.filter(kind => !requiredByTaskType.includes(kind));
+    if (conflicts.length) {
+      throw new AgentError(
+        'invalid_task',
+        `任务类型 ${taskType} 的交付契约由服务端固定为 ${requiredByTaskType.join('、')}，不能声明其它交付物`,
+        400,
+        { expectedDeliverables: requiredByTaskType, rejectedDeliverables: conflicts }
+      );
+    }
+    cleanExpectedDeliverables = requiredByTaskType.slice();
   }
   const cleanSession =
     typeof workerSessionId === 'string' && workerSessionId.trim()

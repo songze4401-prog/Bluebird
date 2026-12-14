@@ -13,6 +13,8 @@ const { textLength } = require('./text-utils');
 // 阶段 5B P1：开关关闭时不向模型推荐未启用的办公工具/交付契约。
 const officeGenerate = require('./tool-office-generate');
 const OFFICE_ENABLED = officeGenerate.isEnabled();
+const OFFICE_TASK_TYPE = 'office.file.generate';
+const { REQUIRED_DELIVERABLES } = require('./agents/manifest');
 const OFFICE_KIND = 'office.bundle.v1';
 const DELIVERABLES_MAX = 8;
 
@@ -78,6 +80,25 @@ function validate(args) {
   }
   if (!manifest.acceptedTaskTypes.includes(args.taskType)) {
     return { ok: false, error: `taskType 不在 ${botId} 受理范围` };
+  }
+  // 办公交付任务类型的契约由服务端按任务类型强制注入；开关关闭时不允许派发，
+  // 否则任务注定无法完成（工具根本没注册）。
+  if (args.taskType === OFFICE_TASK_TYPE && !OFFICE_ENABLED) {
+    return { ok: false, error: '办公文件工具未启用，不能派发 office.file.generate 任务' };
+  }
+  if (args.taskType === OFFICE_TASK_TYPE && args.expectedDeliverables !== undefined) {
+    const declared = Array.isArray(args.expectedDeliverables) ? args.expectedDeliverables : null;
+    const required = REQUIRED_DELIVERABLES[OFFICE_TASK_TYPE] || [];
+    if (
+      !declared ||
+      declared.length !== required.length ||
+      declared.some(kind => !required.includes(kind))
+    ) {
+      return {
+        ok: false,
+        error: `office.file.generate 的交付契约由服务端固定为 ${required.join('、')}；请省略该参数或原样声明`,
+      };
+    }
   }
   const goal = typeof args.goal === 'string' ? args.goal.trim() : '';
   if (!goal) return { ok: false, error: '缺少必填参数 goal' };
@@ -153,8 +174,9 @@ const definition = Object.freeze({
     '用户明确要求「派给子代理 / 让代理去做 / 交给别的 Agent」时，直接按任务类型选择最合适的 botId' +
     '（联网调研、资料整理 → researcher；执行操作、写文件 → executor）并立即调用，' +
     (OFFICE_ENABLED
-      ? '需要交付文档或表格文件 → executor，并同时声明 expectedDeliverables:["office.bundle.v1"]；' +
-        '声明后任务必须真的写出这些文件才算完成，模型口头声称不算。'
+      ? '需要交付文档或表格文件 → executor，taskType 用 office.file.generate；' +
+        '该类型的交付契约（必须产出 office.bundle.v1）由服务端强制注入，' +
+        '任务必须真的写出文件才算完成，模型口头声称不算，也不需要再传 expectedDeliverables。'
       : '') +
     '不要反问用户选哪个 Agent，更不要声称自己「没有子代理工具」；' +
     '只有用户完全没提代理、你也判断不了该不该派发时，才先向用户确认。' +
@@ -170,7 +192,11 @@ const definition = Object.freeze({
       }),
       taskType: Object.freeze({
         type: 'string',
-        description: `任务类型；必须是目标 Agent 受理的类型。可选值：${TASK_TYPE_GUIDE}`,
+        description:
+          `任务类型；必须是目标 Agent 受理的类型。可选值：${TASK_TYPE_GUIDE}。` +
+          (OFFICE_ENABLED
+            ? '需要交付文件时用 executor 的 office.file.generate（服务端已固定交付契约）。'
+            : ''),
       }),
       expectedDeliverables: Object.freeze({
         type: 'array',
@@ -198,7 +224,7 @@ const definition = Object.freeze({
         description:
           '可选：进一步收窄本任务可用的工具（须在目标 Agent 白名单内）。' +
           (OFFICE_ENABLED
-            ? '收窄后目标 Agent 只能用列出的工具：需要生成交付文件时必须包含 office_generate，否则它看不到该工具。'
+            ? '收窄后目标 Agent 只能用列出的工具：office.file.generate 任务必须包含 office_generate，否则它看不到该工具。'
             : ''),
       }),
     }),

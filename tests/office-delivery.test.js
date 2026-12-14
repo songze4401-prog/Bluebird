@@ -333,12 +333,17 @@ test.after(async () => {
   }
 });
 
-async function dispatchTask(goal, allowedTools = ['office_generate'], expectedDeliverables = null) {
+async function dispatchTask(
+  goal,
+  allowedTools = ['office_generate'],
+  expectedDeliverables = null,
+  taskType = 'action.execute'
+) {
   const main = mainSessions.createSession({ title: '办公交付主控' });
   const result = await dispatchTool.handler(
     {
       botId: 'executor',
-      taskType: 'action.execute',
+      taskType,
       goal,
       ...(allowedTools ? { allowedTools } : {}),
       ...(expectedDeliverables ? { expectedDeliverables } : {}),
@@ -778,6 +783,34 @@ test('P1 复现二：工具参数错误后模型仍声称已生成 → 不得 co
   assert.equal(task.errorCode, 'office_delivery_missing');
   assert.equal(task.result.errorCode, 'office_delivery_missing');
   assert.equal(officeRefs(task).length, 0);
+});
+
+test('办公交付任务类型：契约由服务端注入，模型遗漏也不静默降级', async () => {
+  // 模型只派发任务类型，不带 expectedDeliverables：契约仍然存在。
+  const { taskId } = await dispatchTask(
+    'OFFICE_E2E 类型化交付',
+    ['office_generate'],
+    null,
+    'office.file.generate'
+  );
+  const created = tasks.getTask(taskId);
+  assert.equal(created.taskType, 'office.file.generate');
+  assert.deepEqual(created.expectedDeliverables, ['office.bundle.v1']);
+  const finished = await waitForTask(taskId);
+  assert.equal(finished.status, 'completed', JSON.stringify(finished.errorCode));
+  assert.deepEqual(finished.expectedDeliverables, ['office.bundle.v1']);
+  assert.equal(officeRefs(finished).length, 1);
+});
+
+test('办公交付任务类型：错误填写契约被显式拒绝（不静默改写）', () => {
+  const checked = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: 'x',
+    expectedDeliverables: ['memory'],
+  });
+  assert.equal(checked.ok, false);
+  assert.ok(checked.error.includes('服务端固定'));
 });
 
 test('普通任务即使 allowedTools 含 office_generate，没有交付契约也能正常完成', async () => {
