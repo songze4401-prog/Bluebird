@@ -355,7 +355,12 @@ async function main() {
       },
     },
   });
-  check('killProcessTree 调用 taskkill /PID /T /F', Boolean(taskkillCall) && taskkillCall.args.join(' ') === '/PID 4242 /T /F', taskkillCall && taskkillCall.args.join(' '));
+  if (process.platform === 'win32') {
+    check('killProcessTree 调用 taskkill /PID /T /F', Boolean(taskkillCall) && taskkillCall.args.join(' ') === '/PID 4242 /T /F', taskkillCall && taskkillCall.args.join(' '));
+  } else {
+    // POSIX 用进程组 kill(-pid)，不调用 taskkill。
+    check('非 Windows 平台使用进程组终止（不调用 taskkill）', taskkillCall === null);
+  }
   check('killProcessTree 收集父子进程树', killOk.pids.includes(4242) && killOk.pids.includes(4243));
   check('轮询确认全部退出后 ok=true', killOk.ok === true && killOk.remaining.length === 0);
   const killBad = await processTree.killProcessTree(5252, {
@@ -367,7 +372,11 @@ async function main() {
     },
   });
   check('taskkill 失败时 ok=false 且保留剩余 PID', killBad.ok === false && killBad.remaining.includes(5252));
-  check('taskkill 错误被记录', Boolean(killBad.taskkill) && killBad.taskkill.error === 'spawn_error');
+  if (process.platform === 'win32') {
+    check('taskkill 错误被记录', Boolean(killBad.taskkill) && killBad.taskkill.error === 'spawn_error');
+  } else {
+    check('非 Windows 平台不记录 taskkill 结果', killBad.taskkill === null);
+  }
 
   // ================= D. 适配器（无引擎） =================
   console.log('\nD. LibreOffice 适配器与离线约束');
