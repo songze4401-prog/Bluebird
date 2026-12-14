@@ -730,3 +730,201 @@ describe('备份与恢复：清单 + 产物 + 二进制一起走', () => {
     }
   });
 });
+
+// ---------------------------------------------------------------- 正文完整性（P1 修复）
+//
+// 架构验收指出的 P1：清单正文错配时备份仍可能成功。根因是旧实现只校验了
+// 「正文可解析 + 清单 schema」，没有把正文与索引记录对上（id/kind/artifactVersion/
+// contentHash），也没有重算正文实际哈希；索引结构损坏还会被当成空索引。
+// 下面五条用例逐条钉住修复后的语义。
+
+describe('正文完整性：索引 ↔ 正文 ↔ 二进制', () => {
+  function contentPathOf(dataDir, artifactId) {
+    return path.join(dataDir, 'agents', 'artifact-contents', `${artifactId}.json`);
+  }
+
+  function cloneDataDir() {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bluebird-office-clone-'));
+    fs.cpSync(TMP, dir, { recursive: true });
+    return dir;
+  }
+
+  function persistBundle(taskId, name, text) {
+    const bundle = service.prepareBundle({
+      taskId,
+      spec: { files: [mdFile(name, text)] },
+    });
+    const artifact = artifactStore.persist({
+      kind: manifestModule.KIND,
+      content: bundle.manifest,
+      taskId,
+    });
+    artifactStore.confirmRefs(
+      [{ kind: artifact.kind, id: artifact.id, version: artifact.version }],
+      { taskId }
+    );
+    return { bundle, artifact };
+  }
+
+  test('两个任务的清单正文相互错配时校验失败（id 对不上）', () => {
+    const a = persistBundle('task-mispair-a', '甲.md', '甲的内容');
+    const b = persistBundle('task-mispair-b', '乙.md', '乙的内容');
+
+    const clone = cloneDataDir();
+    try {
+      // 把 B 的正文覆盖到 A 的 id 上：索引 A 指向的正文里 id 是 B
+      fs.copyFileSync(contentPathOf(clone, b.artifact.id), contentPathOf(clone, a.artifact.id));
+
+      const check = backup.verifyOfficeBundles(clone);
+      const problem = check.problems.find(item => item.artifactId === a.artifact.id);
+      assert.ok(problem, JSON.stringify(check.problems));
+      assert.equal(problem.code, 'office_content_mismatch');
+      assert.ok(problem.fields.includes('id'), JSON.stringify(problem.fields));
+
+      // 备份侧同一结论：整轮失败，且细分原因指向正文错配
+      const created = backup.createBackup({ dataDir: clone, outRoot: BACKUP_ROOT });
+      assert.equal(created.ok, false);
+      assert.equal(created.error.code, 'office_bundle_incomplete');
+      assert.equal(created.error.reason, 'office_content_mismatch');
+    } finally {
+      fs.rmSync(clone, { recursive: true, force: true });
+    }
+  });
+
+  test('清单内容变化但索引哈希未更新时校验失败（重算哈希）', () => {
+    const target = persistBundle('task-hash-stale', '会变的.md', '原始内容');
+    const clone = cloneDataDir();
+    try {
+      const file = contentPathOf(clone, target.artifact.id);
+      const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+      // 只改正文内容，不动 contentHash：索引记录看起来仍然"自洽"
+      record.content = { ...record.content, createdAt: '2000-01-01T00:00:00.000Z' };
+      fs.writeFileSync(file, JSON.stringify(record));
+
+      const check = backup.verifyOfficeBundles(clone);
+      const problem = check.problems.find(item => item.artifactId === target.artifact.id);
+      assert.ok(problem, JSON.stringify(check.problems));
+      assert.equal(problem.code, 'office_content_mismatch');
+      assert.ok(problem.fields.includes('contentHash'));
+      assert.equal(problem.expectedHash, target.artifact.contentHash);
+      assert.notEqual(problem.actualHash, problem.expectedHash);
+
+      const created = backup.createBackup({ dataDir: clone, outRoot: BACKUP_ROOT });
+      assert.equal(created.ok, false);
+      assert.equal(created.error.reason, 'office_content_mismatch');
+    } finally {
+      fs.rmSync(clone, { recursive: true, force: true });
+    }
+  });
+
+  test('产物索引存在但结构无效时不允许按空索引处理', () => {
+    const clone = cloneDataDir();
+    const storeFile = path.join(clone, 'agents', 'agent-artifacts.json');
+    try {
+      fs.mkdirSync(path.dirname(storeFile), { recursive: true });
+      // 结构损坏：artifacts 是数组
+      fs.writeFileSync(storeFile, JSON.stringify({ version: 2, artifacts: [] }));
+      const index = backup.readArtifactIndex(clone);
+      assert.equal(index.ok, false);
+      assert.equal(index.reason, 'invalid_shape');
+      assert.equal(index.artifacts, null);
+
+      const check = backup.verifyOfficeBundles(clone);
+      assert.equal(check.checked, 0);
+      assert.ok(check.problems.some(item => item.code === 'office_store_invalid'));
+
+      const created = backup.createBackup({ dataDir: clone, outRoot: BACKUP_ROOT });
+      assert.equal(created.ok, false);
+      assert.equal(created.error.code, 'office_bundle_incomplete');
+      assert.equal(created.error.reason, 'office_store_invalid');
+
+      // 无法解析同样是损坏，不是空索引。这里备份会在更早的「逐文件 JSON 校验」
+      // 就被拦住（invalid_data_file:invalid_json），也是 fail-closed；办公组校验
+      // 自身同样必须报 office_store_invalid。
+      fs.writeFileSync(storeFile, '{ not json');
+      const broken = backup.readArtifactIndex(clone);
+      assert.equal(broken.ok, false);
+      assert.equal(broken.reason, 'unreadable');
+      const brokenCheck = backup.verifyOfficeBundles(clone);
+      assert.ok(brokenCheck.problems.some(item => item.code === 'office_store_invalid'));
+      const createdBroken = backup.createBackup({ dataDir: clone, outRoot: BACKUP_ROOT });
+      assert.equal(createdBroken.ok, false);
+    } finally {
+      fs.rmSync(clone, { recursive: true, force: true });
+    }
+  });
+
+  test('校验只读指定目录：快照被篡改时生产目录的结论不受影响', () => {
+    // 自建一份办公产物，不依赖同文件内其它用例的执行顺序。
+    const own = persistBundle('task-scope-prod', '生产目录.md', '生产目录里的内容');
+
+    const created = backup.createBackup({ dataDir: TMP, outRoot: BACKUP_ROOT });
+    assert.equal(created.ok, true, JSON.stringify(created.error));
+
+    const productionBefore = backup.verifyOfficeBundles(TMP);
+    assert.equal(productionBefore.problems.length, 0, JSON.stringify(productionBefore.problems));
+    assert.ok(productionBefore.checked >= 1);
+
+    const artifactId = own.artifact.id;
+    const tampered = fs.mkdtempSync(path.join(os.tmpdir(), 'bluebird-office-scope-'));
+    try {
+      fs.cpSync(created.snapshotDir, tampered, { recursive: true });
+      const file = path.join(tampered, 'agents', 'artifact-contents', `${artifactId}.json`);
+      const record = JSON.parse(fs.readFileSync(file, 'utf8'));
+      record.content = { ...record.content, createdAt: '2000-01-01T00:00:00.000Z' };
+      fs.writeFileSync(file, JSON.stringify(record));
+
+      const snapshotCheck = backup.verifyOfficeBundles(tampered);
+      assert.ok(snapshotCheck.problems.some(item => item.code === 'office_content_mismatch'));
+
+      // 生产目录读的是它自己的文件，结论不变（不误读、也不被快照影响）
+      const productionAfter = backup.verifyOfficeBundles(TMP);
+      assert.equal(productionAfter.checked, productionBefore.checked);
+      assert.equal(productionAfter.problems.length, 0);
+    } finally {
+      fs.rmSync(tampered, { recursive: true, force: true });
+    }
+  });
+
+  test('无办公产物的旧快照保持兼容（checked=0，备份与校验照常通过）', () => {
+    const legacy = fs.mkdtempSync(path.join(os.tmpdir(), 'bluebird-office-legacy-'));
+    try {
+      fs.writeFileSync(
+        path.join(legacy, 'sessions.json'),
+        JSON.stringify({ version: 1, sessions: [], messages: {} })
+      );
+      // 只有非办公产物的索引：仍然算「没有办公产物」
+      fs.mkdirSync(path.join(legacy, 'agents'), { recursive: true });
+      fs.writeFileSync(
+        path.join(legacy, 'agents', 'agent-artifacts.json'),
+        JSON.stringify({
+          version: 2,
+          artifacts: {
+            'art_other': {
+              id: 'art_other',
+              kind: 'conclusion',
+              version: 1,
+              contentHash: 'a'.repeat(64),
+              status: 'active',
+              commit: 'committed',
+            },
+          },
+        })
+      );
+
+      const check = backup.verifyOfficeBundles(legacy);
+      assert.equal(check.checked, 0);
+      assert.equal(check.problems.length, 0);
+
+      const created = backup.createBackup({ dataDir: legacy, outRoot: BACKUP_ROOT });
+      assert.equal(created.ok, true, JSON.stringify(created.error));
+      assert.deepEqual(created.officeBundles, { checked: 0, files: 0, bytes: 0 });
+
+      const verified = backup.verifySnapshot(created.snapshotDir);
+      assert.equal(verified.ok, true, JSON.stringify(verified.problems));
+      assert.equal(verified.office.checked, 0);
+    } finally {
+      fs.rmSync(legacy, { recursive: true, force: true });
+    }
+  });
+});

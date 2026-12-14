@@ -171,12 +171,19 @@ CSV 细节：
 1. **跳过 staging**：`agents/office-files/.staging.tmp-*` 不进快照，并在
    `skipped` 里报告。半组文件永远不构成可交付结果，恢复它没有意义；同时避免
    一个随时消失的目录把一致性复核拖成 `source_changed_during_copy`。
-2. **交付文件组校验（fail-closed）**：`verifyOfficeBundles()` 读
-   `agents/agent-artifacts.json`，对每个 `kind = office.bundle.v1` 的产物读出清单正文，
-   逐个核对 `blobKey` 指向的二进制是否存在、长度与 SHA-256 是否与清单一致。
-   任何一处不符 → 本次备份失败（`office_bundle_incomplete`），快照目录改名
-   `.incomplete`；`verifySnapshot()` / `restoreSnapshot()` 的恢复后复核走同一段逻辑，
-   所以「恢复出来打不开」会在当场被拦住，而不是等到用户下载时才发现。
+2. **交付文件组校验（fail-closed）**：`verifyOfficeBundles(baseDir)` 校验三层，任何一层对不上就让本次备份失败：
+
+   | 层 | 校验内容 |
+   | --- | --- |
+   | 产物索引 `agents/agent-artifacts.json` | 存在但**无法解析或结构无效**（`artifacts` 不是普通对象）→ 直接失败，**绝不按空索引处理**（否则一份索引损坏的备份会「验证通过」） |
+   | 清单正文 `agents/artifact-contents/<id>.json` | 与索引记录逐项对齐 **id / kind / artifactVersion / contentHash**；并用正文实际内容重算 SHA-256，与索引记录和正文自述的 `contentHash` 双向比对（哈希口径与 `server/agents/artifact-store.js` 的 `normalizeContent` 完全一致） |
+   | 二进制 `agents/office-files/<blobKey>` | 清单点名的每个文件必须存在，长度与 SHA-256 与清单一致 |
+
+   错配（把 A 的正文放到 B 的 id 下）在第二层就暴露：正文记录里的 `id` 与索引键不一致。内容被改但索引哈希没更新，在重算哈希时暴露。
+
+   校验**只读传入的目录**（备份时是快照目录，恢复复核时是恢复目标目录），不会回落到当前生产数据目录；因此也不会为了复用 `artifact-store` 而反向依赖产物库（那会把校验指向生产数据）。
+
+   任何一处不符 → 本次备份失败（`office_bundle_incomplete`，`error.reason` 给出细分码：`office_store_invalid` / `office_content_mismatch` / `office_blob_missing` 等），快照目录改名 `.incomplete`；`verifySnapshot()` / `restoreSnapshot()` 的恢复后复核走同一段逻辑，所以「恢复出来打不开」会在当场被拦住，而不是等到用户下载时才发现。
 
 `MANIFEST.json` 里新增 `officeBundles: {checked, files, bytes}`，记录这次备份核对了
 几个清单、几个文件、多少字节。旧快照没有这些字段照常可读（checked=0）。
