@@ -666,6 +666,10 @@ module.exports = {
   isSensitive,
   contributionSourceTypes,
   confidenceWeight,
+  // memory-retrieval 从本模块解构 CATEGORY 做类别过滤；此前漏导出，
+  // 导致线上每次带类别过滤的检索都抛 "Cannot read properties of undefined
+  // (reading 'TEMPORARY_STATE')"，长期记忆整条读路径降级为 retrieval_error。
+  CATEGORY,
   TYPE_WEIGHTS,
   SOURCE_TYPES,
   SEARCHABLE_CATEGORIES,
