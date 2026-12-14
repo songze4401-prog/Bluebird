@@ -47,7 +47,7 @@ flowchart LR
     - **持久化** — sessions/memory/tasks/events/outbox/index（原子写；保留策略已实现：会话 200 / 消息 1000 / 分页 200）
     - **监控** — trace、metrics、alerts、health（已验证 / 只读）
   - **工程保障** — 测试、CI、覆盖率、文档（通过；计数对齐 scripts/test-coverage-baseline.json 单一基线）
-    - **后端测试** — 195 文件 / 3304 项；真实 HTTP + stub（通过）
+    - **后端测试** — 195 文件 / 3311 项；真实 HTTP + stub（通过）
     - **前端测试** — 50 套 / 615 项；apiFetch mock（通过 / 无 App E2E）
     - **CI** — GitHub Actions；push 仅 main、PR 指向 main，覆盖率脚本单次执行（通过）
     - **文档** — AGENTS/docs/README 计数同源（scripts/sync-doc-counts.js 单一基线，CI --check 兜底）
@@ -106,3 +106,11 @@ flowchart LR
 ## 8. 架构结论
 
 当前架构是**模块化单体 + 单用户本地持久化**，不是微服务。主控聊天、Context、记忆、检索、Agent 工具与审批均有真实调用链。P0-01（Bot 会话身份被复用为记忆 scope）已由 R-01 闭合：读写同为用户级作用域、委派以 `parentUserId` 接地、Bot 直接对话也走 `resolveUserId`（证据：`REPAIR_ROADMAP.md` §6、`tests/memory-user-scope.test.js`、`tests/agent-dispatch.test.js`）。剩余真实边界见 §7：多用户 ACL、分布式任务队列、跨进程 Worker 仍未实现。
+
+## 分片会话库升级与恢复
+
+升级前先暂停写入，用 `node scripts/bluebird-backup.js --data-dir <数据目录> --out-dir <备份根目录>` 备份完整目录，再用 `node scripts/bluebird-restore-drill.js --data-dir <数据目录> --out-dir <备份根目录>` 在隔离目录验证。核对会话数量、消息条数与附件。切换期间只运行一个服务实例。
+
+旧版固定文件名分片仍可读取。新写入先生成独立版本的分片，再原子替换 `sessions.json`。读取以索引中的 `messageFiles` 为准。旧服务只认固定文件名，**升级后有写入时不能直接回滚旧程序**。回退前保留当前目录副本，使用兼容版本或在独立目录恢复升级前快照，核对升级后的增量再切换。
+
+历史孤立分片不会自动删除或重新挂载。只在备份副本上比对 `sessions/` 文件清单与 `messageFiles` 取值，核实缺失文件和未引用文件。对照删除记录、备份时间和会话归属后再决定是否恢复，避免把已删除的对话重新导入。备份期间若有并发写入，需在暂停写入后重新制作并验证快照。

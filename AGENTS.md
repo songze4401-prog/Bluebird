@@ -219,7 +219,7 @@ Run lint and typecheck before declaring any task done.
 
 ### Tests
 
-195 files, 3304 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
+195 files, 3311 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
 
 ```bash
 node --test --test-concurrency=1 tests/memory.test.js tests/emotion.test.js tests/sticker-markers.test.js tests/streaming-segments.test.js tests/backup.test.js tests/context-engine.test.js tests/devices.test.js tests/monitoring.test.js tests/voice-persistence.test.js tests/wechat-ilink.test.js   # node:test suites (286)
@@ -371,7 +371,7 @@ node tests/retrieval-cross-session.test.js # 5
 node tests/retrieval-embeddings.test.js    # 10 — vector namespace reset, batch backfill, incremental embedding, reranker HTTP contract/fallback, engine rerank order, vector/reranker deadline downgrade
 node tests/session-ownership.test.js       # 28 — session ownership (multi-user P0 blocker): /sessions list filtered by userId, foreign session ids return 404 on /sessions/:id, /history, /presence, /chat, /chat/stream, /retrieval/search, /history/clear, /history/recall and DELETE with data unchanged, legacy sessions migrated to instance user, own operations still work
 node tests/session-scope-e2e.test.js       # 19 — live HTTP end-to-end for E2/E3
-node tests/sessions.test.js                # 65 — sessions: legacy migration, CRUD/isolation, 1000-message retention, /history cursor pagination, trim metadata
+node tests/sessions.test.js                # 72 — sessions: legacy migration, CRUD/isolation, 1000-message retention, /history cursor pagination, trim metadata
 node tests/sessions-recovery.test.js       # 37
 node tests/skills.test.js                  # 16
 node tests/sticker-repo.test.js            # 60 — sticker repo: sha256 dedupe, magic-byte validation, physical delete, legacy stickers.json migration, keyword/semantic search, candidate injection & [sticker:ID] reply validation
