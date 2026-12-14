@@ -598,7 +598,7 @@ describe('阶段 6A：格式能力与输出计划', () => {
     expect(officeFormatOptions(null)).toEqual(['md', 'csv', 'txt']);
     expect(officeFormatOptions(['txt', 'md'])).toEqual(['md', 'txt']);
     // 服务端声明了客户端不认识的格式：交集为空，不硬编码放行。
-    expect(officeFormatOptions(['docx', 'pdf'])).toEqual([]);
+    expect(officeFormatOptions(['pdf', 'pptx'])).toEqual([]);
     expect(officeFormatOptions([])).toEqual([]);
   });
 
@@ -638,5 +638,78 @@ describe('阶段 6A：格式能力与输出计划', () => {
     expect(utils.getByTestId('office:format:1:md')).toBeTruthy();
     expect(utils.queryByTestId('office:format:1:csv')).toBeNull();
     expect(utils.queryByTestId('office:format:1:txt')).toBeNull();
+  });
+});
+
+describe('阶段 6B：Word 入口与模板', () => {
+  it('服务端声明 docx 时，可用格式包含 Word 且排在首位', () => {
+    expect(officeFormatOptions(['txt', 'md', 'csv', 'docx'])).toEqual(['docx', 'md', 'csv', 'txt']);
+    // 老服务没有 officeFormats：仍然只有 5C 的三种。
+    expect(officeFormatOptions(undefined)).toEqual(['md', 'csv', 'txt']);
+    expect(officeFormatOptions(['docx'])).toEqual(['docx']);
+  });
+
+  it('DOCX 载荷带模板，context 与 outputPlan 都不丢字段', () => {
+    const payload = buildOfficeTaskPayload({
+      sessionId: 's1',
+      parentMessageId: null,
+      goal: '整理 Word 会议纪要',
+      files: [
+        { name: '周会纪要.docx', format: 'docx', template: 'minutes' },
+        { name: '行动项.csv', format: 'csv' },
+      ],
+      clientMessageId: 'office-docx-1',
+    });
+    expect(payload.outputPlan).toEqual([
+      { name: '周会纪要.docx', format: 'docx', template: 'minutes' },
+      { name: '行动项.csv', format: 'csv' },
+    ]);
+    expect(payload.context).toContain('周会纪要.docx（docx，模板 minutes）');
+  });
+
+  it('制作面板为 docx 提供模板选择，提交时带上用户选择', async () => {
+    const { default: safeAreaMock } = jest.requireActual(
+      'react-native-safe-area-context/jest/mock'
+    );
+    const onSubmit = jest.fn().mockResolvedValue(false);
+    const utils = await render(
+      <SafeAreaProviderStub mock={safeAreaMock}>
+        <V9Provider>
+          <OfficeComposeSheet onClose={jest.fn()} onSubmit={onSubmit} formats={['docx', 'md']} />
+          <V9Toast />
+        </V9Provider>
+      </SafeAreaProviderStub>
+    );
+    // 默认第一行就是 Word，默认模板为会议纪要。
+    expect(utils.getByTestId('office:file-name:1').props.value).toBe('文档.docx');
+    expect(utils.getByTestId('office:template:1:minutes')).toBeTruthy();
+    expect(utils.queryByTestId('office:format:1:csv')).toBeNull();
+
+    await fireEvent.press(utils.getByTestId('office:template:1:report'));
+    await fireEvent.changeText(utils.getByTestId('office:compose-goal'), '整理 Word 会议纪要');
+    await fireEvent.press(utils.getByTestId('office:compose-submit'));
+
+    await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
+    expect(onSubmit.mock.calls[0][0].files[0]).toEqual({
+      name: '文档.docx',
+      format: 'docx',
+      template: 'report',
+    });
+  });
+
+  it('DOCX 摘要提示透传到预览视图', () => {
+    const view = toOfficePreviewView({
+      fileId: 'of_1',
+      name: '周会纪要.docx',
+      format: 'docx',
+      mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      sizeBytes: 1024,
+      kind: 'text',
+      text: '项目周会纪要',
+      truncated: false,
+      note: '内容摘要，排版以下载文件为准',
+    });
+    expect(view.note).toBe('内容摘要，排版以下载文件为准');
+    expect(view.format).toBe('docx');
   });
 });

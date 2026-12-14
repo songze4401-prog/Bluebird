@@ -22,6 +22,7 @@ const STATE_ICON: Record<string, 'file' | 'check' | 'alert' | 'refresh' | 'close
 };
 
 const FORMAT_LABEL: Record<string, string> = {
+  docx: 'Word',
   md: 'Markdown',
   csv: 'CSV',
   txt: 'TXT',
@@ -359,6 +360,11 @@ function OfficePreviewBody({
             <V9Icon name="close" size={14} color={colors.ink} />
           </Pressable>
         </View>
+        {preview.note ? (
+          <Text testID="office:preview-note" style={[styles.truncateNote, { color: colors.mut }]}>
+            {preview.note}
+          </Text>
+        ) : null}
         {truncateNote ? (
           <Text testID="office:preview-truncated" style={[styles.truncateNote, { color: colors.mut }]}>
             {truncateNote}

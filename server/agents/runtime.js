@@ -684,6 +684,8 @@ async function execute({
   goal = '',
   // 阶段 6A：办公制作任务的输出计划（普通任务为 null）。
   outputPlan = null,
+  // 阶段 6B：任务截止时间（epoch ms），工具/Worker/验证共用同一预算。
+  deadlineAt = null,
   taskTools = null,
   budget = null,
   mode = 'direct_chat',
@@ -751,6 +753,7 @@ async function execute({
       runId,
       // 阶段 6A：只把当前任务的输出计划投影给工具，模型不能跨任务读取。
       outputPlan: Array.isArray(outputPlan) ? outputPlan : null,
+      deadlineAt: Number.isFinite(deadlineAt) ? deadlineAt : null,
       temperature: config.modelProfile.temperature,
       maxTokens: config.modelProfile.maxTokens,
       timeout: config.modelProfile.timeoutMs,
@@ -1379,6 +1382,8 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
     // 并把任务收敛成 timed_out（而不是被误判成用户取消）。
     const deadlineMs =
       Number.isInteger(task.deadlineMs) && task.deadlineMs > 0 ? task.deadlineMs : null;
+    // 阶段 6B：把同一个截止时间传给工具层（含排队、Worker 与验证）。
+    const taskDeadlineAt = deadlineMs ? runningSince + deadlineMs : null;
     if (deadlineMs) {
       const remaining = Math.max(0, deadlineMs - (Date.now() - runningSince));
       deadlineTimer = setTimeout(() => {
@@ -1538,6 +1543,7 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
       goal: task.goal,
       // 阶段 6A：任务计划随执行上下文下发给工具；旧任务没有计划时为 null。
       outputPlan: Array.isArray(task.outputPlan) ? task.outputPlan : null,
+      deadlineAt: taskDeadlineAt,
       taskTools: task.allowedTools,
       runId,
       // 路由层冻结的 Fast/Slow 预算随任务落库，执行时不再读当前配置。

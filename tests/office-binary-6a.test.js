@@ -567,7 +567,7 @@ async function main() {
   check(
     '计划里的未知格式被拒绝',
     await expectCode(
-      () => planModule.normalizeOutputPlan([{ name: 'A.docx', format: 'docx' }]),
+      () => planModule.normalizeOutputPlan([{ name: 'A.xlsx', format: 'xlsx' }]),
       'office_format_unsupported'
     )
   );

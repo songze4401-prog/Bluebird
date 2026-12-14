@@ -109,3 +109,19 @@ describe('制作面板幂等键（OfficeComposeSheet）', () => {
     expect(new Set(keys).size).toBe(5);
   });
 });
+
+describe('阶段 6B：DOCX 模板参与幂等签名', () => {
+  it('同一份内容换模板视为新请求（换新幂等键）', () => {
+    const minutes = officeComposeSignature('整理纪要', [
+      { name: '纪要.docx', format: 'docx', template: 'minutes' },
+    ]);
+    const report = officeComposeSignature('整理纪要', [
+      { name: '纪要.docx', format: 'docx', template: 'report' },
+    ]);
+    expect(report).not.toBe(minutes);
+    // 非 docx 文件没有模板，签名不受影响。
+    expect(officeComposeSignature('整理纪要', [{ name: '纪要.md', format: 'md' }])).toBe(
+      officeComposeSignature('整理纪要', [{ name: '纪要.md', format: 'md', template: '' }])
+    );
+  });
+});

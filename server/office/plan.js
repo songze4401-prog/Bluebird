@@ -14,6 +14,7 @@
  * 沿用 5B 的「模型提交什么就交付什么」规则，行为不变。
  */
 const spec = require('./spec');
+const docxTemplates = require('./docx/templates');
 const { OfficeError } = require('./errors');
 
 // sourceId 是模型侧的内容键（sources 的键名），不是路径或文件名。
@@ -61,7 +62,7 @@ function normalizeOutputPlan(raw, { limits = spec.LIMITS } = {}) {
         allowed: spec.capabilityFormats(),
       });
     }
-    if (meta.generatable !== true) {
+    if (!spec.isGeneratable(format)) {
       throw new OfficeError('office_format_unavailable', '该格式当前不可生成', 409, {
         index,
         format,
@@ -84,7 +85,12 @@ function normalizeOutputPlan(raw, { limits = spec.LIMITS } = {}) {
       }
       sourceId = value;
     }
-    return { name, format, sourceId };
+    // 阶段 6B：Word 模板随计划持久化；缺省取默认模板，非法值显式拒绝。
+    const template =
+      format === 'docx'
+        ? docxTemplates.normalizeTemplate(item.template, `outputPlan[${index}].template`)
+        : null;
+    return { name, format, sourceId, ...(template ? { template } : {}) };
   });
 }
 
@@ -167,9 +173,34 @@ function assertManifestMatchesPlan(plan, manifestFiles) {
   return assertFilesMatchPlan(plan, manifestFiles);
 }
 
+/**
+ * 模板一致性（阶段 6B）：DOCX 文件必须使用任务计划里用户选的模板。
+ * 模型只能在 document 里写内容，不能通过 template 覆盖用户选择。
+ */
+function assertTemplatesMatchPlan(plan, files) {
+  if (!Array.isArray(plan) || plan.length === 0) return true;
+  const byName = new Map(plan.map(item => [String(item.name).toLowerCase(), item]));
+  for (const file of Array.isArray(files) ? files : []) {
+    if (!file || file.format !== 'docx') continue;
+    const item = byName.get(String(file.name).toLowerCase());
+    if (!item) continue; // 名称/格式不符已由 assertFilesMatchPlan 拒绝
+    const expected = item.template || docxTemplates.DEFAULT_TEMPLATE;
+    const actual = file.template || docxTemplates.DEFAULT_TEMPLATE;
+    if (expected !== actual) {
+      throw new OfficeError('office_template_mismatch', '文档模板与制作计划不一致', 409, {
+        name: file.name,
+        expected,
+        actual,
+      });
+    }
+  }
+  return true;
+}
+
 module.exports = {
   SOURCE_ID_RE,
   normalizeOutputPlan,
   assertFilesMatchPlan,
   assertManifestMatchesPlan,
+  assertTemplatesMatchPlan,
 };

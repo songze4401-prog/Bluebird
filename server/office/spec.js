@@ -17,6 +17,8 @@
  */
 const crypto = require('crypto');
 const { OfficeError } = require('./errors');
+const documentSpec = require('./document-spec');
+const docxTemplates = require('./docx/templates');
 
 // 渲染器版本随渲染语义变化而升；清单里记录它，便于日后判定「同一份规格
 // 在不同渲染器版本下产出不同字节」。
@@ -57,6 +59,16 @@ const BASE_FORMATS = Object.freeze({
     preview: 'table',
     generatable: true,
     persistent: true,
+  }),
+  // 阶段 6B：可编辑 Word。独立开关默认关闭；关闭后只保留历史读取/下载。
+  docx: Object.freeze({
+    ext: '.docx',
+    mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    binary: true,
+    preview: 'docx',
+    generatable: true,
+    persistent: true,
+    flag: 'docx',
   }),
 });
 
@@ -115,8 +127,22 @@ const LIMITS = Object.freeze({
 const FORMAT_KEYS = Object.freeze(Object.keys(FORMATS));
 
 /** 生产能力表：可生成、非测试格式。客户端据此取交集，服务端据此声明能力。 */
+/** 生成开关：DOCX 由独立环境变量控制，默认关闭（历史读取不受影响）。 */
+function generationFlagEnabled(flag) {
+  if (flag === 'docx') return String(process.env.BLUEBIRD_OFFICE_DOCX || '').trim() === '1';
+  return true;
+}
+
+/** 当前能否新建该格式：格式表声明可生成 + 开关打开。 */
+function isGeneratable(format) {
+  const meta = FORMATS[format];
+  return Boolean(
+    meta && meta.generatable === true && (!meta.flag || generationFlagEnabled(meta.flag))
+  );
+}
+
 function capabilityFormats() {
-  return FORMAT_KEYS.filter(key => FORMATS[key].generatable === true && FORMATS[key].test !== true);
+  return FORMAT_KEYS.filter(key => isGeneratable(key) && FORMATS[key].test !== true);
 }
 
 function formatMeta(format) {
@@ -314,6 +340,21 @@ function normalizeFile(raw, index, { limits, seenNames }) {
   seenNames.add(key);
 
   const meta = FORMATS[format];
+  // 阶段 6B：DOCX 的输入是结构化文档，不是原始字节；渲染在 Worker 里完成。
+  if (format === 'docx') {
+    if (!isGeneratable(format)) {
+      throw new OfficeError('office_format_unavailable', '该格式当前不可生成', 409, {
+        index,
+        format,
+      });
+    }
+    const document = documentSpec.normalizeDocumentSpec(raw.document);
+    const template = docxTemplates.normalizeTemplate(raw.template, `files[${index}].template`);
+    const file = { format, name, binary: true, document, template };
+    const workerTest = normalizeWorkerTest(raw.workerTest);
+    if (workerTest) file.workerTest = workerTest;
+    return file;
+  }
   if (meta.binary) {
     return normalizeBinaryFile(raw, { format, name, limits, meta, index });
   }
@@ -413,6 +454,15 @@ function stableStringify(value) {
  * 二进制格式只放长度与哈希——绝不把几 MB 的 Buffer 展开成 JSON。
  */
 function fileForRequestHash(file) {
+  // DOCX：内容模型 + 模板就是业务输入，直接参与哈希（不含生成库版本）。
+  if (file && file.document) {
+    return {
+      format: file.format,
+      name: file.name,
+      template: file.template,
+      document: file.document,
+    };
+  }
   if (!file || file.binary !== true) return file;
   return {
     format: file.format,
@@ -421,6 +471,21 @@ function fileForRequestHash(file) {
     sizeBytes: file.buffer.length,
     sha256: crypto.createHash('sha256').update(file.buffer).digest('hex'),
   };
+}
+
+/**
+ * 测试专用 Worker 同步点：只有显式开关下才接受，且字段白名单极窄。
+ * 生产进程不会带 BLUEBIRD_OFFICE_WORKER_TEST_HOOKS。
+ */
+function normalizeWorkerTest(raw) {
+  if (String(process.env.BLUEBIRD_OFFICE_WORKER_TEST_HOOKS || '').trim() !== '1') return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const result = {};
+  if (Number.isInteger(raw.delayMs) && raw.delayMs >= 0 && raw.delayMs <= 10000) {
+    result.delayMs = raw.delayMs;
+  }
+  if (raw.crash === 'exit') result.crash = 'exit';
+  return Object.keys(result).length ? result : null;
 }
 
 function requestHashOf(files, { rendererVersion = RENDERER_VERSION } = {}) {
@@ -463,6 +528,8 @@ module.exports = {
   LIMITS,
   RESERVED_BASENAMES,
   testFormatsEnabled,
+  generationFlagEnabled,
+  isGeneratable,
   capabilityFormats,
   formatMeta,
   isPreviewable,

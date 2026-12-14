@@ -256,7 +256,11 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
 
   async function submitOfficeCompose(input: {
     goal: string;
-    files: { name: string; format: 'md' | 'csv' | 'txt' }[];
+    files: {
+      name: string;
+      format: 'md' | 'csv' | 'txt' | 'docx';
+      template?: 'minutes' | 'report';
+    }[];
     clientMessageId: string;
   }) {
     if (!officeSource) return false;

@@ -56,6 +56,22 @@ const parameters = Object.freeze({
             type: 'string',
             description: 'txt / md 的正文。md 首版按纯文本存储与预览。',
           }),
+          document: Object.freeze({
+            type: 'object',
+            description:
+              'format=docx 时的文档内容（DocumentSpec v1）：{version:1,title,blocks:[...]}。' +
+              'blocks 支持 heading(level 1-3)、paragraph(runs[{text,bold,italic}])、' +
+              'bulletList/numberedList(items[{text,level}])、table(columns,rows)、pageBreak。' +
+              '只写用户提供的事实，不编造日期、负责人或决定。示例：' +
+              '{"version":1,"title":"周会纪要","blocks":[{"type":"heading","level":1,"text":"会议决定"},' +
+              '{"type":"paragraph","runs":[{"text":"周五前完成联调","bold":true}]},' +
+              '{"type":"table","columns":["事项","负责人"],"rows":[["联调","小王"]]}]}',
+          }),
+          template: Object.freeze({
+            type: 'string',
+            enum: Object.freeze(['minutes', 'report']),
+            description: 'format=docx 的模板；必须与任务计划一致，模型不能覆盖用户选择。',
+          }),
           columns: Object.freeze({
             type: 'array',
             items: Object.freeze({ type: 'string' }),
@@ -100,7 +116,7 @@ function formatBytes(bytes) {
 const definition = Object.freeze({
   name: 'office_generate',
   description:
-    '生成办公文件（txt / md / csv）并作为本次任务的交付物。一次调用提交整组文件；' +
+    '生成办公文件（txt / md / csv / docx）并作为本次任务的交付物。一次调用提交整组文件；' +
     '返回「已准备」和文件数量，文件要等任务完成后才能在任务里领取。' +
     '只能在已派发的任务里使用；模型只提供内容、文件名和格式，不提供路径。',
   parameters,
@@ -129,12 +145,18 @@ const definition = Object.freeze({
         Array.isArray(context.outputPlan) && context.outputPlan.length
           ? context.outputPlan
           : null;
-      if (taskPlan) plan.assertFilesMatchPlan(taskPlan, normalized.files);
+      if (taskPlan) {
+        plan.assertFilesMatchPlan(taskPlan, normalized.files);
+        // 阶段 6B：DOCX 必须使用用户选的模板，模型不能覆盖。
+        plan.assertTemplatesMatchPlan(taskPlan, normalized.files);
+      }
       // 异步路径：单次渲染 + 实际字节计量；同步 prepareBundle 保留给旧调用方。
       const bundle = await service.prepareBundleAsync({
         taskId,
         spec: { files: normalized.files },
         signal: context.signal || null,
+        // 任务截止时间与工具超时取较小值，排队/Worker/验证共用同一预算。
+        deadlineAt: Number.isFinite(context.deadlineAt) ? context.deadlineAt : null,
       });
       const count = bundle.manifest.files.length;
       return {
