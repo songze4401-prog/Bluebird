@@ -3,7 +3,7 @@
  *
  * expo-document-picker / expo-file-system/legacy 均为文件内替身；
  * chatSource 注入 mock，验证「选文件 → base64 上传 → 随消息带 fileIds →
- * 气泡展示文件名/大小」，以及大小上限拦截与老数据源的 mock 回退。
+ * 气泡展示文件名/大小」，以及大小上限拦截与老数据源的明确提示。
  */
 import React from 'react';
 import { Animated } from 'react-native';
@@ -144,14 +144,14 @@ describe('文件入口', () => {
 });
 
 describe('没有 uploadFile 的数据源', () => {
-  it('保持 mock 演示行为：只加本地 chip，不调选择器', async () => {
+  it('提示不支持文件上传，不添加本地附件', async () => {
     const chatSource = makeChatSource();
     const utils = await wrap(<ChatScreen chatSource={chatSource} />);
 
     await openSheetAndPickFile(utils);
 
-    await waitFor(() => expect(utils.getByText('已添加')).toBeTruthy());
+    await waitFor(() => expect(utils.getByText('当前服务不支持文件上传')).toBeTruthy());
     expect(DocumentPicker.getDocumentAsync).not.toHaveBeenCalled();
-    expect(utils.getByTestId('chat:pending-attachment:0')).toBeTruthy();
+    expect(utils.queryByTestId('chat:pending-attachment:0')).toBeNull();
   });
 });

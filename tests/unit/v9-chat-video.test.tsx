@@ -3,7 +3,7 @@
  *
  * expo-image-picker / expo-file-system/legacy 均为文件内替身；
  * chatSource 注入 mock，验证「选视频 → 裸流上传 → 发送 → 轮询 → 摘要气泡」
- * 与「任务失败 → 失败气泡」「无 uploadVideo 数据源保持 mock 行为」。
+ * 与「任务失败 → 失败气泡」「无 uploadVideo 数据源明确提示」。
  * 轮询间隔 5s，用 fake timers 推进。
  */
 import React from 'react';
@@ -201,19 +201,12 @@ describe('视频发送与自动分析', () => {
 });
 
 describe('无 uploadVideo 的数据源', () => {
-  it('保持 mock 演示行为：视频 chip 入列，不调上传接口', async () => {
+  it('提示不支持视频分析，不添加无法发送的视频', async () => {
     const chatSource = makeChatSource();
     const utils = await wrap(<ChatScreen chatSource={chatSource} />);
-
     await openSheetAndPickVideo(utils);
-    await waitFor(() => expect(utils.getByText('已添加')).toBeTruthy());
-    // composer 里的视频 chip 只有图标；名字随发送后的用户气泡出现。
-    expect(chatSource.uploadVideo).toBeUndefined();
-
-    await fireEvent.press(utils.getByTestId('chat:send-button'));
-    // 数据源缺 uploadVideo/getVideoJob：没有分析链路，视频只随用户气泡展示，
-    // 不出「分析中」占位也不调任何视频接口。
-    await waitFor(() => expect(utils.getByText('clip.mp4')).toBeTruthy());
-    expect(utils.queryByText(/画面分析中/)).toBeNull();
+    await waitFor(() => expect(utils.getByText(/当前环境不支持视频分析/)).toBeTruthy());
+    expect(utils.queryByText('已添加')).toBeNull();
+    expect(chatSource.send).not.toHaveBeenCalled();
   });
 });

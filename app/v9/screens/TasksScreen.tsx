@@ -28,33 +28,50 @@ export function TasksScreen({
   const cardShadow = { shadowColor: colors.ink };
   const chipStyle = { backgroundColor: glass.wash };
   const [schedules, setSchedules] = useState<V9ScheduledTask[]>(V9_SCHEDULED_TASKS);
-  const [detailOpen, setDetailOpen] = useState(false);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const [activeTasks, setActiveTasks] = useState<V9TaskView[]>([]);
   const [doneTasks, setDoneTasks] = useState<V9TaskView[]>([]);
   const [approvals, setApprovals] = useState<V9ApprovalView[]>([]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const runningTaskRef = useRef<React.ElementRef<typeof Pressable>>(null);
 
-  // 注入真实数据源时读后端任务与待审批；未注入或失败时回退冻结 mock。
+  // 数据源切换时，旧列表和详情不能继续操作新数据源。
+  const [sources, setSources] = useState({ taskSource, approvalSource });
+  if (sources.taskSource !== taskSource || sources.approvalSource !== approvalSource) {
+    setSources({ taskSource, approvalSource });
+    if (sources.taskSource !== taskSource) {
+      setActiveTasks([]);
+      setDoneTasks([]);
+      setSelectedId(null);
+    }
+    if (sources.approvalSource !== approvalSource) setApprovals([]);
+  }
+
+  const finished = useRef(new Set<string>());
   useEffect(() => {
-    if (!taskSource && !approvalSource) return;
     let cancelled = false;
-    Promise.all([
-      taskSource ? taskSource.listActive() : Promise.resolve([] as V9TaskView[]),
-      taskSource ? taskSource.listDone() : Promise.resolve([] as V9TaskView[]),
-      approvalSource ? approvalSource.listPending() : Promise.resolve([] as V9ApprovalView[]),
-    ])
-      .then(([active, done, pending]) => {
-        if (cancelled) return;
-        setActiveTasks(active);
-        setDoneTasks(done);
-        setApprovals(pending);
-      })
-      .catch(() => {
-        // 静默回退 mock。
+    finished.current.clear();
+    if (!taskSource) return;
+    taskSource.listActive().then((rows) => {
+      if (!cancelled) setActiveTasks(rows.filter(row => !finished.current.has(row.id)));
+    }).catch(() => { if (!cancelled) showToast('进行中任务加载失败'); });
+    taskSource.listDone().then((rows) => {
+      if (cancelled) return;
+      setDoneTasks(previous => {
+        const ids = new Set(previous.map(row => row.id));
+        return [...previous, ...rows.filter(row => !ids.has(row.id))];
       });
+    }).catch(() => { if (!cancelled) showToast('已完成任务加载失败'); });
     return () => { cancelled = true; };
-  }, [taskSource, approvalSource]);
+  }, [taskSource, showToast]);
+
+  useEffect(() => {
+    let cancelled = false;
+    approvalSource?.listPending().then(rows => {
+      if (!cancelled) setApprovals(rows);
+    }).catch(() => { if (!cancelled) showToast('待审批列表加载失败'); });
+    return () => { cancelled = true; };
+  }, [approvalSource, showToast]);
 
   // 子 Agent 结果实时推送：结果一到就把对应任务从「进行中」移到「已完成」，
   // 并带上结果摘要。聊天页不显示这些消息，任务页是唯一展示位置。
@@ -70,6 +87,8 @@ export function TasksScreen({
     taskSource.subscribeResults((events) => {
       if (disposed) return;
       for (const event of events) {
+        finished.current.add(event.taskId);
+        setSelectedId(id => id === event.taskId ? null : id);
         const known = activeTasksRef.current.find((task) => task.id === event.taskId);
         const summary = event.summary
           ?? (event.type === 'delivery_failed' ? '结果投递失败' : '结果已回传');
@@ -103,10 +122,11 @@ export function TasksScreen({
   const live = Boolean(taskSource || approvalSource);
   const runningList = live ? activeTasks : [V9_RUNNING_TASK as V9TaskView];
   const doneList = live ? doneTasks : [V9_COMPLETED_TASK as V9TaskView];
-  const runningTask = runningList[0];
+  const runningTask = runningList.find(task => task.id === selectedId);
+  const detailOpen = Boolean(runningTask);
 
   function closeDetail() {
-    setDetailOpen(false);
+    setSelectedId(null);
     requestAnimationFrame(() => runningTaskRef.current?.focus());
   }
 
@@ -249,7 +269,7 @@ export function TasksScreen({
                 ref={index === 0 ? runningTaskRef : undefined}
                 testID={index === 0 ? 'tasks:running-task' : `tasks:running-task:${task.id}`}
                 accessibilityRole="button"
-                onPress={() => setDetailOpen(true)}
+                onPress={() => setSelectedId(task.id)}
                 style={[styles.card, cardShadow, styles.taskCard, index > 0 && styles.cardSpaced]}
               >
                 <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
@@ -300,6 +320,7 @@ export function TasksScreen({
           )}
         </View>
 
+        {!live && (
         <View style={styles.section}>
           <View style={styles.sectionHead}>
             <Text style={[styles.sectionTitle, { color: colors.mut }]}>定时任务</Text>
@@ -337,10 +358,12 @@ export function TasksScreen({
               </View>
             ))}
           </View>
-        </View>
+          </View>
+        )}
       </ScrollView>
       {detailOpen && runningTask && (
         <TaskDetailSheet
+          live={live}
           task={runningTask}
           onClose={closeDetail}
           onStop={stopTask}
