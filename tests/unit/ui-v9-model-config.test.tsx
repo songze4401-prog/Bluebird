@@ -6,7 +6,7 @@
  * setTimeout 假成功，"保存"只弹 toast，界面完全没接线。
  */
 import React from 'react';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, within } from '@testing-library/react-native';
 
 import { CustomModelPage, ModelPage } from '../../app/v9/screens/settings/ModelPages';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
@@ -186,4 +186,97 @@ test('模型 ID 允许聚合供应商的 / 命名', async () => {
   await act(async () => { await fireEvent.press(utils.getByTestId('settings:test-button')); });
   expect(calls).toContain('add:deepseek-ai/DeepSeek-V3:https://api.siliconflow.cn/v1');
   expect(utils.getByTestId('settings:test-status').props.children).toBe('连接成功');
+});
+
+function duplicateNameSource(overrides: Partial<V9ModelSource> = {}): V9ModelSource {
+  return {
+    ...makeSource(),
+    async list() {
+      return [
+        { id: 'm1', name: 'M1', description: '工具 · 文本', providerId: 'p1', providerName: '供应商一' },
+        { id: 'm1', name: 'M1', description: '工具 · 文本', providerId: 'p2', providerName: '供应商二' },
+      ];
+    },
+    async getDefault() {
+      return { providerId: 'p1', modelId: 'm1' };
+    },
+    ...overrides,
+  };
+}
+
+test('不同供应商的同名模型只有一处「默认」标识（B15）', async () => {
+  const utils = await wrap(<ModelPage onBack={() => {}} onCustom={() => {}} modelSource={duplicateNameSource()} />);
+  await act(async () => {});
+
+  const p1Card = utils.getByTestId('settings:provider-card:p1');
+  const p2Card = utils.getByTestId('settings:provider-card:p2');
+  expect(within(p1Card).getByText(/默认 M1 在用/)).toBeTruthy();
+  expect(within(p2Card).queryByText(/默认 M1 在用/)).toBeNull();
+  expect(utils.getAllByText(/默认 M1 在用/)).toHaveLength(1);
+});
+
+test('切换失败恢复原默认，成功后唯一默认且可重试（B16）', async () => {
+  let fail = true;
+  let currentDefault = { providerId: 'p1', modelId: 'm1' };
+  const setDefault = jest.fn(async (providerId: string, modelId: string) => {
+    if (fail) throw new Error('设置失败');
+    currentDefault = { providerId, modelId };
+  });
+  const getDefault = jest.fn(async () => currentDefault);
+  const utils = await wrap(
+    <ModelPage
+      onBack={() => {}}
+      onCustom={() => {}}
+      modelSource={duplicateNameSource({ setDefault, getDefault })}
+    />
+  );
+  await act(async () => {});
+
+  await fireEvent.press(utils.getByTestId('settings:provider-card:p2'));
+  // 展开态一次只保留一个供应商，此时页面上唯一的 m1 行属于供应商二。
+  await act(async () => { await fireEvent.press(utils.getByTestId('settings:model-card:m1')); });
+
+  // 失败后不把原默认的在用标志丢掉。
+  expect(setDefault).toHaveBeenCalledWith('p2', 'm1');
+  expect(within(utils.getByTestId('settings:provider-card:p1')).getByText(/默认 M1 在用/)).toBeTruthy();
+  expect(within(utils.getByTestId('settings:provider-card:p2')).queryByText(/默认 M1 在用/)).toBeNull();
+
+  // 同一项可以重试，成功后才切换到供应商二。
+  fail = false;
+  await act(async () => { await fireEvent.press(utils.getByTestId('settings:model-card:m1')); });
+  expect(setDefault).toHaveBeenCalledTimes(2);
+  expect(within(utils.getByTestId('settings:provider-card:p2')).getByText(/默认 M1 在用/)).toBeTruthy();
+  expect(within(utils.getByTestId('settings:provider-card:p1')).queryByText(/默认 M1 在用/)).toBeNull();
+});
+
+test('真实模型列表为空时显示空态，不回退示例供应商（B17）', async () => {
+  const source = duplicateNameSource({
+    list: jest.fn().mockResolvedValue([]),
+    getDefault: jest.fn().mockResolvedValue(null),
+  });
+  const utils = await wrap(<ModelPage onBack={() => {}} onCustom={() => {}} modelSource={source} />);
+  await act(async () => {});
+
+  expect(utils.getByTestId('settings:model-empty')).toBeTruthy();
+  expect(utils.queryByText(/已连接 ·/)).toBeNull();
+  expect(utils.queryByText('DeepSeek Flash')).toBeNull();
+});
+
+test('模型加载失败显示错误态与重试入口（B17）', async () => {
+  let fail = true;
+  const list = jest.fn(async () => {
+    if (fail) throw new Error('offline');
+    return [{ id: 'm1', name: 'M1', description: '工具 · 文本', providerId: 'p1', providerName: '供应商一' }];
+  });
+  const utils = await wrap(
+    <ModelPage onBack={() => {}} onCustom={() => {}} modelSource={duplicateNameSource({ list })} />
+  );
+  await act(async () => {});
+
+  expect(utils.getByTestId('settings:model-load-error')).toBeTruthy();
+  expect(utils.queryByText('DeepSeek Flash')).toBeNull();
+
+  fail = false;
+  await act(async () => { await fireEvent.press(utils.getByText('重试')); });
+  expect(utils.getByTestId('settings:provider-card:p1')).toBeTruthy();
 });

@@ -108,9 +108,13 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
     return () => { cancelled = true; };
   }, [voiceSource]);
 
+  // 真实数据源下等保存回执再更新界面：失败时保持已确认配置，
+  // 否则界面显示已切换、服务端仍是旧值，且相同选项会被“已在用”判断挡住重试。
   async function apply(patch: Partial<V9VoiceConfig>): Promise<boolean> {
-    setConfig((previous) => ({ ...previous, ...patch }));
-    if (!voiceSource) return true;
+    if (!voiceSource) {
+      setConfig((previous) => ({ ...previous, ...patch }));
+      return true;
+    }
     try {
       setConfig(await voiceSource.saveConfig(patch));
       return true;

@@ -1,5 +1,5 @@
 import React, { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Animated, FlatList, Platform, Pressable, StyleSheet, Text, View, type ImageSourcePropType } from 'react-native';
+import { Animated, FlatList, Platform, Pressable, StyleSheet, Text, useWindowDimensions, View, type ImageSourcePropType } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 import * as DocumentPicker from 'expo-document-picker';
 import { readAsStringAsync } from 'expo-file-system/legacy';
@@ -28,7 +28,7 @@ import { formatVideoSummary, videoFailureMessage } from '../data/video-summary';
 import { applyToolStreamEvent, type V9AgentStep } from '../data/agent-steps';
 import { sendChatTurn } from '../data/chat-transport';
 import { collectDeviceContext, detectDeviceIntent, loadDeviceConnections } from '../device-context';
-import { V9_GLASS, V9_SIZES } from '../theme';
+import { V9_GLASS, V9_SIZES, getV9DrawerWidth } from '../theme';
 import { useV9 } from '../V9Provider';
 import type { V9HistorySource, V9ChatSource, V9ChatReplyView, V9VoiceSource, V9Sticker, V9CallSource } from '../backend/types';
 import { CallScreen } from '../components/call/CallScreen';
@@ -76,6 +76,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
   const navigation = useRef(0);
   const recalling = useRef(false);
   const messages = chatMessages;
+  const { width: windowWidth } = useWindowDimensions();
   // 已加载会话的即时守卫。用 ref 而不是闭包里的 state：
   // loadSession 被首屏 effect 依赖，若把它做成随 loadedSessionId 变化的回调，
   // 每次加载完成都会重新触发该 effect，重复请求“最近会话”。
@@ -1372,7 +1373,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource 
       ? (Platform.OS === 'web' ? 366 : keyboardHeight + 74)
       : 124;
 
-  const mainTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [0, V9_SIZES.drawerWidth] });
+  // 主层位移与抽屉宽度共用同一个测量值，窄屏上两者不再错位。
+  const mainTranslateX = historyDrawerProgress.interpolate({ inputRange: [0, 1], outputRange: [0, getV9DrawerWidth(windowWidth)] });
 
   return (
     <View testID="chat:screen" style={styles.screen}>

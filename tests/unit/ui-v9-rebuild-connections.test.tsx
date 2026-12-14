@@ -3,6 +3,7 @@
 import React from 'react';
 import { Animated, Alert, StyleSheet } from 'react-native';
 import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
+import AsyncStorage from '@react-native-async-storage/async-storage';
 
 import { ConnectionDetailPage, ConnectionsPage } from '../../app/v9/screens/settings/ConnectionPages';
 import { SettingsScreen } from '../../app/v9/screens/settings/SettingsScreen';
@@ -48,8 +49,12 @@ jest.mock('expo-file-system/legacy', () => ({
   },
 }));
 
-import * as Calendar from 'expo-calendar';
-import AsyncStorage from '@react-native-async-storage/async-storage';
+// ESLint 的 import/namespace 无法静态解析 expo-calendar 的 CJS 导出结构，
+// 这里用类型明确的 mock 引用；被替身的接口形状在类型里固定下来。
+const calendarMock = jest.requireMock('expo-calendar') as {
+  requestCalendarPermissionsAsync: jest.Mock;
+  getCalendarsAsync: jest.Mock;
+};
 
 const EXPECTED = [
   { id: 'github', title: 'GitHub', account: 'songze4401', description: '连接后，Bluebird 可以读取你授权的仓库信息、Issue 和 Pull Request，并在聊天中直接引用。' },
@@ -67,12 +72,12 @@ beforeEach(async () => {
   // 连接状态持久化在本机：每个用例从干净状态开始，避免上一个用例的授权串进来。
   await AsyncStorage.clear();
   // 默认授予日历权限，并返回两个日历：只有个别用例改成拒绝/挂起。
-  jest.mocked(Calendar.requestCalendarPermissionsAsync).mockResolvedValue({
+  jest.mocked(calendarMock.requestCalendarPermissionsAsync).mockResolvedValue({
     granted: true,
     canAskAgain: true,
     status: 'granted',
   } as never);
-  jest.mocked(Calendar.getCalendarsAsync).mockResolvedValue([
+  jest.mocked(calendarMock.getCalendarsAsync).mockResolvedValue([
     { id: 'cal-1', title: '工作' },
     { id: 'cal-2', title: '个人' },
   ] as never);
@@ -190,7 +195,7 @@ describe('v9 连接详情页', () => {
     await fireEvent.press(utils.getByTestId('settings:connections'));
     await fireEvent.press(utils.getByTestId('settings:connections:toggle:system-calendar'));
 
-    await waitFor(() => expect(Calendar.requestCalendarPermissionsAsync).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(calendarMock.requestCalendarPermissionsAsync).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(utils.getByText('日历 已连接')).toBeTruthy());
     expect(utils.getByText('已授权 · 2 个日历')).toBeTruthy();
     expect(
@@ -221,7 +226,7 @@ describe('v9 连接详情页', () => {
 
   it('日历原生模块不可用时弹窗提示改用开发构建，而不是一闪而过', async () => {
     const alertSpy = jest.spyOn(Alert, 'alert').mockImplementation(() => undefined);
-    jest.mocked(Calendar.requestCalendarPermissionsAsync).mockRejectedValue(
+    jest.mocked(calendarMock.requestCalendarPermissionsAsync).mockRejectedValue(
       new Error("Cannot find native module 'ExpoCalendar'")
     );
 

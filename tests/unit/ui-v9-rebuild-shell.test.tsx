@@ -155,4 +155,24 @@ describe('v9 应用外壳', () => {
       uri: 'file:///v9-wallpaper.jpg',
     });
   });
+
+  it('深色主题叠浅壁纸时渲染可读性遮罩（B28）', async () => {
+    const dark = await renderShell({ themePreference: 'dark', wallpaper: 'light' });
+    expect(dark.getByTestId('v9-wallpaper-scrim')).toBeTruthy();
+
+    const custom = await renderShell({
+      themePreference: 'dark',
+      wallpaper: 'custom',
+      customWallpaperUri: 'file:///white-wallpaper.jpg',
+    });
+    expect(custom.getByTestId('v9-wallpaper-scrim')).toBeTruthy();
+  });
+
+  it('浅色主题或深色壁纸不额外压暗（B28）', async () => {
+    const light = await renderShell({ themePreference: 'light', wallpaper: 'light' });
+    expect(light.queryByTestId('v9-wallpaper-scrim')).toBeNull();
+
+    const deep = await renderShell({ themePreference: 'dark', wallpaper: 'deep' });
+    expect(deep.queryByTestId('v9-wallpaper-scrim')).toBeNull();
+  });
 });

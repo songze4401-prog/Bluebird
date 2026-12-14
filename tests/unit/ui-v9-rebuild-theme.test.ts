@@ -13,6 +13,8 @@ import {
   V9_RADII,
   V9_SIZES,
   V9_WALLPAPERS,
+  getV9DrawerWidth,
+  getV9WallpaperScrim,
 } from '../../app/v9/theme';
 
 describe('v9 设计令牌', () => {
@@ -118,5 +120,26 @@ describe('v9 设计令牌', () => {
       navHide: 200,
       toast: 2200,
     });
+  });
+});
+
+describe('v9 响应式与可读性（阶段 4）', () => {
+  it('抽屉宽度：窄屏按 0.82 缩放，宽屏封顶 320（B29）', () => {
+    expect(getV9DrawerWidth(320)).toBeCloseTo(262.4);
+    expect(getV9DrawerWidth(360)).toBeCloseTo(295.2);
+    expect(getV9DrawerWidth(390)).toBeCloseTo(319.8);
+    expect(getV9DrawerWidth(430)).toBe(V9_SIZES.drawerWidth);
+    // 旋转/首帧的非法宽度不产生 0 宽抽屉。
+    expect(getV9DrawerWidth(0)).toBe(V9_SIZES.drawerWidth);
+    expect(getV9DrawerWidth(Number.NaN)).toBe(V9_SIZES.drawerWidth);
+  });
+
+  it('深色主题叠浅壁纸时加深底层，深壁纸不重复压暗（B28）', () => {
+    expect(getV9WallpaperScrim('dark', 'light')).toBe('rgba(6, 9, 19, 0.62)');
+    expect(getV9WallpaperScrim('dark', 'custom')).toBe('rgba(6, 9, 19, 0.62)');
+    expect(getV9WallpaperScrim('dark', 'deep')).toBeNull();
+    expect(getV9WallpaperScrim('dark', 'default')).toBeNull();
+    expect(getV9WallpaperScrim('light', 'light')).toBeNull();
+    expect(getV9WallpaperScrim('light', 'custom')).toBeNull();
   });
 });
