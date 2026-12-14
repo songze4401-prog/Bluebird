@@ -21,6 +21,7 @@ import {
   toProfileView,
   toTaskView,
   toV9Memory,
+  toV9MemoryWrite,
   toV9Model,
 } from '../../lib/adapters';
 
@@ -217,6 +218,31 @@ describe('toV9Memory', () => {
     expect(view.sourceSessionId).toBe('s1');
     expect(view.sourceCount).toBe(2);
     expect('validTo' in view).toBe(false);
+  });
+});
+
+describe('toV9MemoryWrite', () => {
+  it('动作翻中文并区分已写入/未写入', () => {
+    const view = toV9MemoryWrite({
+      at: '2026-12-13T02:00:00.000Z',
+      sessionId: 'sess-1234567890',
+      written: true,
+      action: 'create',
+      reason: 'new_fact',
+      id: 'mem-1',
+    });
+    expect(view.head).toBe('新增 · 已写入');
+    expect(view.reason).toBe('new_fact');
+    expect(view.small).toBe('会话 sess-123 · 条目 mem-1');
+    expect(view.time).toContain('12月13日');
+  });
+
+  it('错误码优先于原因，缺失字段不留正文', () => {
+    const view = toV9MemoryWrite({ written: false, action: 'update', errorCode: 'write_failed' });
+    expect(view.head).toBe('更新 · 未写入');
+    expect(view.reason).toBe('write_failed');
+    expect(view.small).toBe('—');
+    expect(view.time).toBe('');
   });
 });
 

@@ -107,3 +107,13 @@ describe('v9 历史抽屉', () => {
     expect(utils.queryByTestId('chat:history-item:recruitment-risk')).toBeNull();
   });
 });
+
+it('真实历史失败时不显示任何样例条目，允许重试', async () => {
+  const source = makeSource();
+  (source.list as jest.Mock).mockRejectedValueOnce(new Error('offline'));
+  const u = await renderDrawer(source);
+  expect(u.queryAllByTestId(/chat:history-item:/)).toHaveLength(0);
+  await fireEvent.press(u.getByText('历史加载失败，点击重试'));
+  expect(source.list).toHaveBeenCalledTimes(2);
+  expect(u.getAllByTestId(/chat:history-item:/).length).toBeGreaterThan(0);
+});

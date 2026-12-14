@@ -236,6 +236,26 @@ export function toVideoTimelineEvents(payload: unknown): {
 export function createChatSource(): V9ChatSource | undefined {
   if (!isLive()) return undefined;
   return {
+    async recall(sessionId, messageId) {
+      const response = await apiFetch(API_PATHS.historyRecall, {
+        method: 'POST',
+        body: JSON.stringify({ sessionId, messageId }),
+        allowErrorStatus: true,
+      });
+      const result = await response.json();
+      const partial = response.status === 503 && result?.partial && result.messagesRecalled;
+      if (!partial && (!response.ok || !result?.ok)) {
+        throw new ApiError(result?.error || '撤回失败', { status: response.status });
+      }
+      if (result.sessionId !== sessionId || !Array.isArray(result.removedIds) ||
+          !result.removedIds.includes(messageId)) {
+        throw new Error('撤回结果不完整，请刷新历史');
+      }
+      return {
+        removedIds: result.removedIds,
+        warning: partial ? '消息已撤回，但记忆清理失败，请检查记忆库' : undefined,
+      };
+    },
     async loadHistory(sessionId: string) {
       return (await fetchHistoryPage(sessionId)).messages;
     },

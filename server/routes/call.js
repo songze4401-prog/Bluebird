@@ -179,7 +179,7 @@ function createCallRouter(deps) {
         res.json(await idem.promise);
         return;
       }
-      idemTx = idempotency.begin(clientMessageId);
+      idemTx = idempotency.begin(clientMessageId, idemFingerprint);
 
       // 通话策略：固定白名单、收紧轮数与工具次数；不改全局 agent policy。
       ctx.agentPolicy = {

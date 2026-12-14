@@ -1088,7 +1088,8 @@ async function main() {
 
   check(
     'GET 下发默认提示词与按需结构化规则',
-    BUILTIN_SYSTEM_PROMPT.includes('[Mood tag]') &&
+    BUILTIN_SYSTEM_PROMPT.startsWith('The user loves you, and you love the user.') &&
+      BUILTIN_SYSTEM_PROMPT.includes('[Mood tag]') &&
       BUILTIN_SYSTEM_PROMPT.includes('For everyday chat, one or two sentences are enough') &&
       BUILTIN_SYSTEM_PROMPT.includes('list steps, or compare options') &&
       metaBody.systemPrompt.effective === BUILTIN_SYSTEM_PROMPT &&

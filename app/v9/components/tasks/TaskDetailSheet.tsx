@@ -8,10 +8,12 @@ import { V9GlassSurface } from '../primitives/GlassSurface';
 import { useV9 } from '../../V9Provider';
 
 export function TaskDetailSheet({
+  live,
   task,
   onClose,
   onStop,
 }: {
+  live?: boolean;
   task: V9RunningTask;
   onClose: () => void;
   onStop: () => void;
@@ -51,14 +53,16 @@ export function TaskDetailSheet({
           <View style={styles.memoryItem}>
             <Text style={[styles.memoryType, { color: colors.mut }]}>{task.agent} · 运行中</Text>
             <Text style={[styles.memoryHeading, { color: colors.ink }]}>{task.title}</Text>
-            <Text style={[styles.memoryParagraph, { color: colors.sec }]}>检查文案、功能入口、键盘避让和弹层尺寸。</Text>
-            <Text style={[styles.memorySource, { color: colors.mut }]}>已运行 6 分钟 · 3 条风险</Text>
+            <Text style={[styles.memoryParagraph, { color: colors.sec }]}>{live ? task.status : '检查文案、功能入口、键盘避让和弹层尺寸。'}</Text>
+            {!live && <Text style={[styles.memorySource, { color: colors.mut }]}>已运行 6 分钟 · 3 条风险</Text>}
           </View>
+          {!live && (
           <View style={[styles.settingList, { backgroundColor: glass.wash, borderColor: glass.hairline }]}>
             <View style={[styles.settingRow, { borderBottomColor: colors.line }]}><Text style={[styles.settingLabel, { color: colors.ink }]}>执行者</Text><Text style={[styles.settingValue, { color: colors.sec }]}>{task.agent}</Text></View>
             <View style={[styles.settingRow, { borderBottomColor: colors.line }]}><Text style={[styles.settingLabel, { color: colors.ink }]}>当前步骤</Text><Text style={[styles.settingValue, { color: colors.sec }]}>检查输入区</Text></View>
             <View style={[styles.settingRow, styles.settingRowLast]}><Text style={[styles.settingLabel, { color: colors.ink }]}>结果回传</Text><Text style={[styles.settingValue, { color: colors.sec }]}>等待完成</Text></View>
           </View>
+          )}
           <Pressable testID="tasks:task-stop" accessibilityRole="button" onPress={onStop} style={[styles.stop, { backgroundColor: glass.wash, borderColor: glass.hairline }]}>
             <Text style={[styles.stopText, { color: colors.ink }]}>停止任务</Text>
           </Pressable>

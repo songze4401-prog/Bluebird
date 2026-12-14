@@ -45,8 +45,11 @@ public sealed partial class ChatViewModel : ObservableObject
 
     partial void OnIsSendingChanged(bool value) => OnPropertyChanged(nameof(IsNotSending));
 
+    private long _historyGeneration;
+
     partial void OnSelectedSessionChanged(SessionItem? value)
     {
+        _historyGeneration++;
         if (value is null)
         {
             return;
@@ -137,6 +140,7 @@ public sealed partial class ChatViewModel : ObservableObject
 
     private async Task LoadHistoryAsync(string sessionId)
     {
+        var generation = _historyGeneration;
         Messages.Clear();
         _nextCursor = null;
         OnPropertyChanged(nameof(CanLoadOlder));
@@ -145,11 +149,13 @@ public sealed partial class ChatViewModel : ObservableObject
         {
             var page = await _services.Api.GetAsync<HistoryResponse>(
                 $"/history?sessionId={Uri.EscapeDataString(sessionId)}&limit=200");
+            if (generation != _historyGeneration) return;
             AppendHistory(page);
             StatusText = string.Empty;
         }
         catch (Exception ex)
         {
+            if (generation != _historyGeneration) return;
             StatusText = $"历史加载失败：{ex.Message}";
         }
     }
@@ -162,14 +168,17 @@ public sealed partial class ChatViewModel : ObservableObject
             return;
         }
 
+        var generation = _historyGeneration;
         try
         {
             var page = await _services.Api.GetAsync<HistoryResponse>(
                 $"/history?sessionId={Uri.EscapeDataString(SelectedSession.Id)}&limit=200&before={Uri.EscapeDataString(_nextCursor)}");
+            if (generation != _historyGeneration) return;
             PrependHistory(page);
         }
         catch (Exception ex)
         {
+            if (generation != _historyGeneration) return;
             StatusText = $"更早历史加载失败：{ex.Message}";
         }
     }

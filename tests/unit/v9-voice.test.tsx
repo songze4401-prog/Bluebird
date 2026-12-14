@@ -2,7 +2,7 @@
 
 import React from 'react';
 import { Animated, Pressable } from 'react-native';
-import { fireEvent, render, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import type { V9ChatSource, V9VoiceConfig, V9VoiceProfile, V9VoiceSource } from '../../app/v9/backend/types';
 import { parseChatReply } from '../../app/v9/backend/chat-reply';
@@ -491,5 +491,35 @@ describe('v9 契约修复（P3-2 / P3-3 / P3-4）', () => {
     await fireEvent.press(utils.getByTestId('chat:send-button'));
 
     await waitFor(() => expect(utils.getByText(/服务商侧限流了/)).toBeTruthy());
+  });
+});
+
+describe('v9 语音保存失败恢复（阶段 4）', () => {
+  it('保存失败恢复已确认音色，并可重选同一项（B25）', async () => {
+    let fail = true;
+    const saveConfig = jest.fn(async (patch: Partial<V9VoiceConfig>) => {
+      if (fail) throw new Error('offline');
+      return { ...CONFIG, ...patch } as V9VoiceConfig;
+    });
+    const source = makeSource({ saveConfig });
+    const utils = await wrap(<VoicePage onBack={jest.fn()} voiceSource={source} />);
+    await waitFor(() => expect(utils.getByTestId('settings:voice:profile:p_default')).toBeTruthy());
+
+    await act(async () => {
+      await fireEvent.press(utils.getByTestId('settings:voice:profile:p_male'));
+    });
+    await waitFor(() => expect(utils.getByText('设置保存失败')).toBeTruthy());
+    // 失败后界面必须停留在服务端已确认的配置，不能显示成已切换。
+    expect(utils.getByText(/千问语音 · 使用中/)).toBeTruthy();
+    expect(utils.queryByText(/男声播报 · 使用中/)).toBeNull();
+
+    // 同一项可以再次点击重试，成功后只保留一个「使用中」。
+    fail = false;
+    await act(async () => {
+      await fireEvent.press(utils.getByTestId('settings:voice:profile:p_male'));
+    });
+    await waitFor(() => expect(saveConfig).toHaveBeenCalledTimes(2));
+    expect(utils.getByText(/男声播报 · 使用中/)).toBeTruthy();
+    expect(utils.queryByText(/千问语音 · 使用中/)).toBeNull();
   });
 });

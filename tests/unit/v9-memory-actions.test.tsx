@@ -5,8 +5,7 @@ import { Animated } from 'react-native';
 import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 
 import type { V9Memory, V9MemoryStatus } from '../../app/v9/data/settings-mock';
-import type { V9MemorySource, V9ProfileSource } from '../../app/v9/backend/types';
-import { V9Toast } from '../../app/v9/components/primitives/Toast';
+import type { V9MemorySource, V9ProfileSource } from '../../app/v9/backend/types';import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { MemoryPage } from '../../app/v9/screens/settings/MemoryPage';
 import { V9Provider } from '../../app/v9/V9Provider';
 
@@ -182,5 +181,120 @@ describe('v9 记忆治理动作', () => {
     await waitFor(() =>
       expect(utils.queryByTestId('settings:memory:profile-row:mem-live-1')).toBeNull()
     );
+  });
+});
+
+function makeProfileSource(items: V9Memory[]): V9ProfileSource {
+  return {
+    load: jest.fn().mockResolvedValue({
+      activeCount: items.length,
+      digest: '',
+      groups: items.length ? [{ type: '偏好', items }] : [],
+      feedback: [],
+    }),
+  };
+}
+
+async function renderWithProfile(source: V9MemorySource, profileSource: V9ProfileSource) {
+  return render(
+    <V9Provider>
+      <MemoryPage onBack={jest.fn()} memorySource={source} profileSource={profileSource} />
+      <V9Toast />
+    </V9Provider>
+  );
+}
+
+describe('v9 记忆纠正与加载状态（阶段 3）', () => {
+  it('画像行的纠正进入纠正编辑器，不再触发确认弹层崩溃（B11）', async () => {
+    const utils = await renderWithProfile(makeSource(), makeProfileSource([ITEMS[0]]));
+    await fireEvent.press(utils.getByTestId('settings:memory:tabs:profile'));
+    await waitFor(() =>
+      expect(utils.getByTestId('settings:memory:profile-row:mem-live-1')).toBeTruthy()
+    );
+
+    const row = utils.getByTestId('settings:memory:profile-row:mem-live-1');
+    await fireEvent.press(within(row).getByText('纠正'));
+
+    expect(utils.getByTestId('settings:memory:correction').props.value).toBe('用户喜欢喝冰红茶');
+    expect(utils.queryByTestId('settings:memory:confirm')).toBeNull();
+  });
+
+  it('纠正保存调用服务端并使用回执中的权威 ID（B12）', async () => {
+    const correct = jest.fn().mockResolvedValue({ id: 'mem-live-9', supersededId: 'mem-live-1' });
+    const source = makeSource({ correct });
+    const utils = await renderPage(source);
+    await openRow(utils, 'mem-live-1');
+
+    await fireEvent.press(utils.getByTestId('settings:memory:action-correct'));
+    await fireEvent.changeText(utils.getByTestId('settings:memory:correction'), '用户喜欢喝绿茶');
+    await fireEvent.press(utils.getByTestId('settings:memory:save-correction'));
+
+    await waitFor(() => expect(correct).toHaveBeenCalledTimes(1));
+    const [targetId, content, feedbackId] = correct.mock.calls[0];
+    expect(targetId).toBe('mem-live-1');
+    expect(content).toBe('用户喜欢喝绿茶');
+    expect(typeof feedbackId).toBe('string');
+    expect(feedbackId.length).toBeGreaterThan(3);
+
+    expect(utils.getByText('已纠正，新版本生效，旧版本保留为历史')).toBeTruthy();
+    expect(utils.getByTestId('settings:memory:row:mem-live-9')).toBeTruthy();
+    expect(within(utils.getByTestId('settings:memory:row:mem-live-1')).getByText('历史版本')).toBeTruthy();
+  });
+
+  it('纠正保存失败时不伪装成功（B12）', async () => {
+    const correct = jest.fn().mockRejectedValue(new Error('offline'));
+    const source = makeSource({ correct });
+    const utils = await renderPage(source);
+    await openRow(utils, 'mem-live-1');
+
+    await fireEvent.press(utils.getByTestId('settings:memory:action-correct'));
+    await fireEvent.changeText(utils.getByTestId('settings:memory:correction'), '用户喜欢喝绿茶');
+    await fireEvent.press(utils.getByTestId('settings:memory:save-correction'));
+
+    await waitFor(() => expect(utils.getByText('纠正失败，请重试')).toBeTruthy());
+    expect(utils.queryByText('已纠正，新版本生效，旧版本保留为历史')).toBeNull();
+    expect(within(utils.getByTestId('settings:memory:row:mem-live-1')).getByText('用户喜欢喝冰红茶')).toBeTruthy();
+  });
+
+  it('加载失败显示错误态，不把样例标成真实数据（B13）', async () => {
+    const source = makeSource({ list: jest.fn().mockRejectedValue(new Error('offline')) });
+    const utils = await renderPage(source);
+
+    await waitFor(() => expect(utils.getByText('加载失败')).toBeTruthy());
+    expect(utils.queryByText('真实数据')).toBeNull();
+    expect(utils.getByTestId('settings:memory:load-error')).toBeTruthy();
+    const stats = within(utils.getByTestId('settings:memory:overview-stats'));
+    expect(stats.queryByText('9')).toBeNull();
+    expect(utils.queryByTestId('settings:memory:pending')).toBeNull();
+  });
+
+  it('真实空列表显示空态，不回退示例记忆（B13）', async () => {
+    const source = makeSource({ list: jest.fn().mockResolvedValue([]) });
+    const utils = await renderPage(source);
+
+    await waitFor(() => expect(utils.getByText('真实数据')).toBeTruthy());
+    expect(utils.getByText('还没有长期记忆')).toBeTruthy();
+    await fireEvent.press(utils.getByTestId('settings:memory:tabs:manage'));
+    expect(utils.getByText('还没有长期记忆')).toBeTruthy();
+    expect(utils.queryByTestId('settings:memory:row:mem-pref-1')).toBeNull();
+  });
+
+  it('真实模式写入台账使用服务端记录（B13）', async () => {
+    const listWrites = jest.fn().mockResolvedValue([
+      {
+        id: 'w1',
+        head: '新增 · 已写入',
+        reason: 'new_fact',
+        time: '12月13日 10:00',
+        small: '会话 s1 · 条目 mem-1',
+      },
+    ]);
+    const source = makeSource({ listWrites });
+    const utils = await renderPage(source);
+
+    await fireEvent.press(utils.getByTestId('settings:memory:tabs:writes'));
+    await waitFor(() => expect(utils.getByText('新增 · 已写入')).toBeTruthy());
+    expect(listWrites).toHaveBeenCalledTimes(1);
+    expect(utils.queryByText('更新 · 已写入')).toBeNull();
   });
 });

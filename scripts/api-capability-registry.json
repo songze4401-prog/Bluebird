@@ -237,9 +237,11 @@
         {
           "name": "画像反馈 POST /profile/feedback",
           "probe": "API_PATHS.profileFeedback",
-          "ui": false,
-          "consumers": [],
-          "note": "Memory Center 画像页的确认/否认/纠正；feedbackId 幂等，结果写审计。 v7 界面移除后暂无前端消费者。"
+          "ui": true,
+          "consumers": [
+            "lib/adapters/memory.ts"
+          ],
+          "note": "v9 记忆页「纠正」走版本化反馈：服务端新建 active 条目并保留旧版本，feedbackId 幂等，结果写审计。"
         }
       ]
     },

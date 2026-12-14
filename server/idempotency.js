@@ -100,7 +100,7 @@ function loadStore() {
 
 let store = loadStore();
 
-// key -> Promise<response body>。只在首个请求进行中存在；完成/失败即移除。
+// key -> { fingerprint, promise }。只在首个请求进行中存在；完成/失败即移除。
 const inFlight = new Map();
 
 function prune() {
@@ -139,8 +139,10 @@ function check(key, fp) {
     delete store.entries[key];
   }
 
-  if (inFlight.has(key)) {
-    return { state: 'in_flight', promise: inFlight.get(key) };
+  const pending = inFlight.get(key);
+  if (pending) {
+    if (pending.fingerprint !== fp) return { state: 'conflict' };
+    return { state: 'in_flight', promise: pending.promise };
   }
 
   return { state: 'miss' };
@@ -150,7 +152,7 @@ function check(key, fp) {
  * 开始一次请求：返回一个 Promise 给并发的重复请求等待。
  * 调用方必须在成功时 settle(body)、失败时 reject(err)，两者都只能调用一次。
  */
-function begin(key) {
+function begin(key, fp) {
   if (!key) return { promise: null, settle: () => {}, reject: () => {} };
 
   let settle;
@@ -161,7 +163,7 @@ function begin(key) {
   });
   // 避免并发等待方收到 unhandled rejection；失败路径会显式 reject。
   promise.catch(() => {});
-  inFlight.set(key, promise);
+  inFlight.set(key, { fingerprint: fp, promise });
 
   let done = false;
   return {
