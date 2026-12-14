@@ -33,3 +33,7 @@ artifacts/v9-preview/test-data/
 # 语音模块：API Key 与合成音频均为本机数据，绝不入库
 server/data/voice-config.json
 server/data/voice-audio/
+
+# 阶段 6B+1 预览原型：本地临时产物（CLI 输出、离线引擎包），不入库
+.tmp/
+vendor/office-preview/
