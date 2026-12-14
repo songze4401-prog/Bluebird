@@ -26,9 +26,22 @@ jest.mock('expo-file-system', () => ({
   File: jest.fn(),
   Paths: { cache: '/tmp' },
 }));
+jest.mock('../../lib/api/client', () => ({
+  API_BASE: 'http://127.0.0.1:3000',
+  TIMEOUTS: {
+    default: 15_000,
+    chat: 200_000,
+    stream: 200_000,
+    presence: 10_000,
+    upload: 60_000,
+  },
+  apiFetch: jest.fn(),
+}));
 
+import { apiFetch } from '../../lib/api/client';
 import {
   buildOfficeTaskPayload,
+  createOfficeTaskSource,
   nextOfficeFileName,
   OFFICE_DELIVERY_STATE_LABEL,
   previewTruncateNote,
@@ -90,7 +103,7 @@ function readyDelivery(): OfficeDeliveryDto {
 function sourceOf(overrides: Partial<V9OfficeSource> = {}): V9OfficeSource {
   const base: V9OfficeSource = {
     isEnabled: jest.fn().mockResolvedValue(true),
-    listSessionDeliveries: jest.fn().mockResolvedValue([]),
+    listSessionDeliveries: jest.fn().mockResolvedValue({ deliveries: [], nextCursor: null }),
     listForTask: jest.fn().mockResolvedValue(null),
     preview: jest.fn().mockResolvedValue({
       fileId: 'f_md',
@@ -226,7 +239,10 @@ describe('制作请求载荷（buildOfficeTaskPayload）', () => {
     expect(JSON.stringify(payload).includes('expectedDeliverables')).toBe(false);
     expect(payload.idempotencyKey).toBe('office-123-abc');
     expect(payload.parentSessionId).toBe('s1');
-    expect(payload.parentMessageId).toBeNull();
+    // P2-1：消息 id 由幂等键派生，服务端据此落盘原消息并写回 parentMessageId。
+    expect(payload.parentMessageId).toBe('office-123-abc');
+    expect(payload.parentUserText).toContain('制作文件：整理会议纪要');
+    expect(payload.parentUserText).toContain('会议纪要.md');
     expect(payload.context).toContain('2 个文件');
     expect(payload.context).toContain('会议纪要.md');
   });
@@ -449,6 +465,114 @@ describe('任务中心（办公交付领取）', () => {
     await waitFor(() => expect(utils.getByText('会议纪要.md')).toBeTruthy());
     expect(utils.getByTestId('office:download:f_md')).toBeTruthy();
     expect(utils.queryByTestId('tasks:task-stop')).toBeNull();
+  });
+});
+
+describe('办公任务数据源契约（P2-1 / P2-2）', () => {
+  const ENV_KEY = 'EXPO_PUBLIC_API_URL';
+  let previous: string | undefined;
+
+  beforeEach(() => {
+    previous = process.env[ENV_KEY];
+    process.env[ENV_KEY] = 'http://127.0.0.1:3000';
+    (apiFetch as jest.Mock).mockReset();
+  });
+
+  afterEach(() => {
+    if (previous === undefined) delete process.env[ENV_KEY];
+    else process.env[ENV_KEY] = previous;
+  });
+
+  it('createTask：parentMessageId 由幂等键派生，服务端回传的原消息被解析', async () => {
+    (apiFetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      status: 202,
+      json: async () => ({
+        task: { taskId: 'task-1', parentMessageId: 'office-key-1' },
+        parentMessage: {
+          id: 'office-key-1',
+          content: '制作文件：整理纪要',
+          createdAt: '2026-12-14T10:00:00.000Z',
+        },
+      }),
+    });
+    const source = createOfficeTaskSource();
+    expect(source).toBeTruthy();
+    const created = await source!.createTask({
+      sessionId: 's1',
+      parentMessageId: null,
+      goal: '整理纪要',
+      files: [{ name: '纪要.md', format: 'md' }],
+      clientMessageId: 'office-key-1',
+    });
+
+    expect(created).toEqual({
+      taskId: 'task-1',
+      parentMessageId: 'office-key-1',
+      parentMessage: {
+        id: 'office-key-1',
+        content: '制作文件：整理纪要',
+        createdAt: '2026-12-14T10:00:00.000Z',
+      },
+    });
+    const [path, init] = (apiFetch as jest.Mock).mock.calls[0];
+    expect(path).toBe('/agent-tasks');
+    const body = JSON.parse(init.body);
+    expect(body.parentMessageId).toBe('office-key-1');
+    expect(body.idempotencyKey).toBe('office-key-1');
+    expect(body.parentUserText).toContain('制作文件：整理纪要');
+    // 交付契约由服务端按任务类型注入，客户端绝不传。
+    expect(body.expectedDeliverables).toBeUndefined();
+  });
+
+  it('listSessionDeliveries：服务端按类型过滤 + 游标分页，客户端不再自行截取最近 N 条', async () => {
+    const officeTask = taskOf({
+      taskId: 't-office',
+      status: 'completed',
+      parentMessageId: 'm-1',
+    });
+    const plainTask = taskOf({ taskId: 't-plain', taskType: 'action.execute' });
+    (apiFetch as jest.Mock).mockImplementation(async (path: string) => {
+      if (path.startsWith('/agent-tasks?')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ tasks: [officeTask, plainTask], nextCursor: 'cursor-2' }),
+        };
+      }
+      if (path === '/agent-tasks/t-office/office-files') {
+        return {
+          ok: true,
+          status: 200,
+          json: async () =>
+            deliveryOf({
+              taskId: 't-office',
+              status: 'completed',
+              deliveryState: 'ready',
+              fileCount: 0,
+            }),
+        };
+      }
+      throw new Error(`unexpected path ${path}`);
+    });
+
+    const source = createOfficeTaskSource();
+    const page = await source!.listSessionDeliveries('s1');
+
+    expect(page.nextCursor).toBe('cursor-2');
+    expect(page.deliveries).toHaveLength(1);
+    expect(page.deliveries[0].taskId).toBe('t-office');
+    // 任务 → 原消息的关联透传到卡片视图（旧任务为 null）。
+    expect(page.deliveries[0].parentMessageId).toBe('m-1');
+    expect((apiFetch as jest.Mock).mock.calls[0][0]).toBe(
+      '/agent-tasks?parentSessionId=s1&limit=20&taskType=office.file.generate'
+    );
+
+    // 翻页：游标原样带给服务端，不在客户端放大 limit。
+    await source!.listSessionDeliveries('s1', { cursor: 'cursor-2' });
+    expect((apiFetch as jest.Mock).mock.calls.at(-2)[0]).toBe(
+      '/agent-tasks?parentSessionId=s1&limit=20&taskType=office.file.generate&cursor=cursor-2'
+    );
   });
 });
 

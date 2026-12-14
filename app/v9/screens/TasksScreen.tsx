@@ -12,6 +12,13 @@ import {
   V9_SCHEDULED_TASKS,
   type V9ScheduledTask,
 } from '../data/tasks-files-mock';
+import {
+  applyTaskMeta,
+  liveResultOf,
+  mergeQueryTasks,
+  upsertLiveTask,
+  type LiveTaskResult,
+} from '../data/task-merge';
 import { V9_GLASS } from '../theme';
 import { useV9 } from '../V9Provider';
 
@@ -55,19 +62,24 @@ export function TasksScreen({
   }
 
   const finished = useRef(new Set<string>());
+  // 结果 SSE 已写入的终态：查询响应只补元数据，不得让状态/结果倒退。
+  const liveResults = useRef(new Map<string, LiveTaskResult>());
   useEffect(() => {
     let cancelled = false;
     finished.current.clear();
+    liveResults.current.clear();
     if (!taskSource) return;
     taskSource.listActive().then((rows) => {
-      if (!cancelled) setActiveTasks(rows.filter(row => !finished.current.has(row.id)));
+      if (cancelled) return;
+      // 进行中列表也可能是元数据来源（SSE 先于查询时，标题/执行者/任务类型都还没有）。
+      setDoneTasks(previous => applyTaskMeta(previous, rows));
+      setActiveTasks(rows.filter(row => !finished.current.has(row.id)));
     }).catch(() => { if (!cancelled) showToast('进行中任务加载失败'); });
     taskSource.listDone().then((rows) => {
       if (cancelled) return;
-      setDoneTasks(previous => {
-        const ids = new Set(previous.map(row => row.id));
-        return [...previous, ...rows.filter(row => !ids.has(row.id))];
-      });
+      // 按 taskId 合并：查询补齐 SSE 先到达时缺失的 taskType/标题/执行者，
+      // 同时保留 SSE 已写入的最新结果；重复的查询行不会产生第二行。
+      setDoneTasks(previous => mergeQueryTasks(previous, rows, liveResults.current));
     }).catch(() => { if (!cancelled) showToast('已完成任务加载失败'); });
     return () => { cancelled = true; };
   }, [taskSource, showToast]);
@@ -97,27 +109,11 @@ export function TasksScreen({
         finished.current.add(event.taskId);
         setSelectedId(id => id === event.taskId ? null : id);
         const known = activeTasksRef.current.find((task) => task.id === event.taskId);
-        const summary = event.summary
-          ?? (event.type === 'delivery_failed' ? '结果投递失败' : '结果已回传');
+        // 记下 SSE 的终态：之后到达的查询响应不得把结果覆盖回旧状态。
+        liveResults.current.set(event.taskId, liveResultOf(event));
         setActiveTasks((previous) => previous.filter((task) => task.id !== event.taskId));
-        setDoneTasks((previous) => {
-          const existing = previous.find((task) => task.id === event.taskId);
-          const base = existing ?? known;
-          return [
-            {
-              id: event.taskId,
-              title: base?.title ?? '子 Agent 任务',
-              agent: base?.agent ?? 'Agent',
-              badge: base?.badge ?? 'AG',
-              status: event.type === 'delivery_failed' ? '投递失败' : '结果已回传',
-              result: summary,
-              // SSE 只是刷新信号：覆盖列表行时必须保留查询接口已有的任务类型，
-              // 否则办公交付任务的「领取文件」入口会在结果到达后消失。
-              taskType: base?.taskType,
-            },
-            ...previous.filter((task) => task.id !== event.taskId),
-          ];
-        });
+        // 同一 taskId 只保留一行：重复事件覆盖旧行，元数据沿用已知值。
+        setDoneTasks((previous) => upsertLiveTask(previous, event, known));
       }
     }, controller.signal).catch(() => {
       // 订阅失败时保持静态列表；不影响任务页其它功能。

@@ -39,12 +39,15 @@ export function OfficeDeliveryCard({
   officeSource,
   onToast,
   onRefreshed,
+  onLocateMessage,
 }: {
   delivery: V9OfficeDeliveryView;
   officeSource: V9OfficeSource;
   onToast: (message: string) => void;
   /** 交付状态刷新完成后回调（SSE 触发或用户点击重试后）。 */
   onRefreshed?: () => void;
+  /** 定位到制作入口的原消息（P2-1）；任务中心没有聊天上下文时不传。 */
+  onLocateMessage?: (messageId: string) => void;
 }) {
   const { colors, resolvedTheme } = useV9();
   const glass = V9_GLASS[resolvedTheme];
@@ -168,6 +171,18 @@ export function OfficeDeliveryCard({
       <Text style={[styles.message, { color: colors.sec }]} numberOfLines={3}>
         {delivery.message}
       </Text>
+      {delivery.parentMessageId && onLocateMessage ? (
+        <Pressable
+          testID={`office:locate:${delivery.taskId}`}
+          accessibilityRole="button"
+          accessibilityLabel="查看制作这条交付的原消息"
+          onPress={() => onLocateMessage(delivery.parentMessageId as string)}
+          style={styles.locateRow}
+        >
+          <V9Icon name="chevron" size={11} color={colors.mut} />
+          <Text style={[styles.locateText, { color: colors.mut }]}>查看原消息</Text>
+        </Pressable>
+      ) : null}
       {isReady ? (
         <View style={styles.fileList}>
           {delivery.files.map((file) => (
@@ -439,6 +454,17 @@ const styles = StyleSheet.create({
   message: {
     fontSize: 12,
     lineHeight: 17,
+  },
+  locateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+    alignSelf: 'flex-start',
+    paddingVertical: 2,
+  },
+  locateText: {
+    fontSize: 10,
+    fontWeight: '500',
   },
   fileList: {
     gap: 0,

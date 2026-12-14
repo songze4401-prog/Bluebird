@@ -20,6 +20,7 @@ import type {
   V9OfficeFileView,
   V9OfficePreviewView,
   V9OfficeSource,
+  V9OfficeTaskCreated,
 } from '../../app/v9/backend/types';
 import {
   downloadTaskOfficeFile,
@@ -148,6 +149,8 @@ export function toOfficeDeliveryView(
     message,
     fileCount: files.length,
     files,
+    // 任务 → 原消息的持久关联：任务中心与聊天卡片都据此定位制作入口。
+    parentMessageId: task.parentMessageId ?? null,
     refreshFailed: delivery.refreshFailed === true,
   };
 }
@@ -190,6 +193,20 @@ export interface OfficeComposeInput {
   clientMessageId: string;
 }
 
+/**
+ * 制作入口在聊天历史里的用户消息正文（P2-1）。
+ * 服务端把这段文本按 clientMessageId 幂等落盘，任务与消息因此有真实、可回放的关联；
+ * 刷新或历史分页后读到的是同一条消息，而不是仅存在于内存里的临时气泡。
+ */
+export function officeParentMessageText(input: {
+  goal: string;
+  files: { name: string }[];
+}): string {
+  const names = input.files.map((file) => file.name).filter(Boolean);
+  const first = `制作文件：${input.goal}`;
+  return names.length ? `${first}\n交付文件：${names.join('、')}` : first;
+}
+
 export function buildOfficeTaskPayload(input: OfficeComposeInput): {
   agentId: string;
   taskType: string;
@@ -209,8 +226,9 @@ export function buildOfficeTaskPayload(input: OfficeComposeInput): {
     // 任务类型注入，这里绝不传 expectedDeliverables。
     context: `交付要求：一次生成 ${list.length} 个文件。\n${list.join('\n')}`,
     parentSessionId: input.sessionId,
-    parentMessageId: input.parentMessageId,
-    parentUserText: '制作文件',
+    // 制作入口没有现成消息：id 由幂等键派生，服务端据此落盘（重试不重复追加）。
+    parentMessageId: input.parentMessageId ?? input.clientMessageId,
+    parentUserText: officeParentMessageText(input),
     idempotencyKey: input.clientMessageId,
   };
 }
@@ -274,22 +292,48 @@ async function deliveryViewOfTask(task: OfficeTaskDto): Promise<V9OfficeDelivery
   }
 }
 
+/** 交付列表默认页大小：服务端按任务类型过滤 + 游标分页，不靠调大 limit 拿全量。 */
+const DELIVERY_PAGE_SIZE = 20;
+const DELIVERY_PAGE_MAX = 50;
+
 export function createOfficeTaskSource(): V9OfficeSource | undefined {
   if (!isLive()) return undefined;
   return {
     async isEnabled() {
       return isOfficeComposeEnabled();
     },
-    async listSessionDeliveries(sessionId) {
-      const response = await apiFetch(API_PATHS.agentTasksBySession(sessionId, 50));
+    async listSessionDeliveries(sessionId, options = {}) {
+      const limit = Math.min(
+        Math.max(Number(options.limit) || DELIVERY_PAGE_SIZE, 1),
+        DELIVERY_PAGE_MAX
+      );
+      // 服务端按 taskType 过滤：不再先取最近 N 条任务再在客户端筛，
+      // 历史交付物不会被普通任务挤出窗口。
+      const response = await apiFetch(
+        API_PATHS.agentTasksBySession(sessionId, limit, {
+          taskType: OFFICE_TASK_TYPE,
+          cursor: options.cursor ?? null,
+        })
+      );
       if (!response.ok) {
         throw new Error('任务列表读取失败');
       }
-      const payload = (await response.json()) as { tasks?: OfficeTaskDto[] };
+      const payload = (await response.json()) as {
+        tasks?: OfficeTaskDto[];
+        nextCursor?: string | null;
+      };
+      // 服务端已按类型过滤；这里再兜一层，防止旧服务端忽略参数时混入普通任务。
       const officeTasks = (payload?.tasks ?? []).filter(
         (task) => task && task.taskType === OFFICE_TASK_TYPE
       );
-      return Promise.all(officeTasks.map((task) => deliveryViewOfTask(task)));
+      const deliveries = await Promise.all(officeTasks.map((task) => deliveryViewOfTask(task)));
+      return {
+        deliveries,
+        nextCursor:
+          typeof payload?.nextCursor === 'string' && payload.nextCursor
+            ? payload.nextCursor
+            : null,
+      };
     },
     async subscribeTaskEvents(sessionId, onEvent, signal) {
       // 复用任务页同一套 SSE（含 snapshot 与退避重连）；这里只做「刷新触发器」，
@@ -339,7 +383,7 @@ export function createOfficeTaskSource(): V9OfficeSource | undefined {
       const result = await saveTaskOfficeFileToWorkspace(taskId, fileId, options);
       return { path: result.path, idempotent: result.idempotent === true };
     },
-    async createTask(input) {
+    async createTask(input): Promise<V9OfficeTaskCreated> {
       const payload = buildOfficeTaskPayload(input);
       const response = await apiFetch(API_PATHS.agentTaskCreate, {
         method: 'POST',
@@ -356,8 +400,27 @@ export function createOfficeTaskSource(): V9OfficeSource | undefined {
           (body as { error?: string })?.error || `创建制作任务失败（${response.status}）`;
         throw new Error(detail);
       }
-      const created = (await response.json()) as { task?: { taskId?: string } };
-      return { taskId: created?.task?.taskId ?? '' };
+      const created = (await response.json()) as {
+        task?: { taskId?: string; parentMessageId?: string | null };
+        parentMessage?: { id?: string; content?: string; createdAt?: string } | null;
+      };
+      const message = created?.parentMessage;
+      const parentMessage =
+        message && typeof message.id === 'string' && message.id
+          ? {
+              id: message.id,
+              content: typeof message.content === 'string' ? message.content : '',
+              createdAt:
+                typeof message.createdAt === 'string'
+                  ? message.createdAt
+                  : new Date().toISOString(),
+            }
+          : null;
+      return {
+        taskId: created?.task?.taskId ?? '',
+        parentMessageId: created?.task?.parentMessageId ?? parentMessage?.id ?? null,
+        parentMessage,
+      };
     },
   };
 }

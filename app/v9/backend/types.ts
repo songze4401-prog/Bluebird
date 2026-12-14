@@ -396,8 +396,20 @@ export interface V9OfficeDeliveryView {
   message: string;
   fileCount: number;
   files: V9OfficeFileView[];
+  /**
+   * 制作入口落盘的原消息 id（阶段 5C P2-1）。
+   * 任务与消息的关联来自服务端持久化字段，刷新/分页后仍可定位；旧任务为 null。
+   */
+  parentMessageId?: string | null;
   /** 交付状态查询失败：卡片显示重试，不伪装成其它状态。 */
   refreshFailed?: boolean;
+}
+
+/** 办公交付分页结果（服务端按任务类型过滤 + 游标分页）。 */
+export interface V9OfficeDeliveryPage {
+  deliveries: V9OfficeDeliveryView[];
+  /** 下一页游标；null 表示已到末尾。 */
+  nextCursor: string | null;
 }
 
 /** 办公文件预览视图：txt/md 纯文本，csv 结构化表格。 */
@@ -424,8 +436,14 @@ export interface V9OfficePreviewView {
 export interface V9OfficeSource {
   /** 服务端能力开关（GET / 的 capabilities.officeTools）。 */
   isEnabled(): Promise<boolean>;
-  /** 按会话列出全部办公交付卡片（服务端 parentSessionId 持久关联）。 */
-  listSessionDeliveries(sessionId: string): Promise<V9OfficeDeliveryView[]>;
+  /**
+   * 按会话列出办公交付卡片（服务端 parentSessionId 持久关联）。
+   * 服务端按任务类型过滤并游标分页：不把 limit 调大，用 nextCursor 持续访问历史。
+   */
+  listSessionDeliveries(
+    sessionId: string,
+    options?: { cursor?: string | null; limit?: number }
+  ): Promise<V9OfficeDeliveryPage>;
   /** 按任务 ID 读取交付视图；非办公任务返回 null。 */
   listForTask(taskId: string): Promise<V9OfficeDeliveryView | null>;
   preview(taskId: string, fileId: string): Promise<V9OfficePreviewView>;
@@ -449,7 +467,8 @@ export interface V9OfficeSource {
   /**
    * 确定性制作入口：直接创建 office.file.generate 任务。
    * 交付契约由服务端按任务类型注入；clientMessageId 是幂等键，
-   * 重试必须复用同一个值。
+   * 重试必须复用同一个值。服务端同时把「制作文件」用户消息幂等落盘，
+   * 并把 parentMessageId 写进任务，刷新/分页后仍能定位原消息。
    */
   createTask(input: {
     sessionId: string;
@@ -457,7 +476,22 @@ export interface V9OfficeSource {
     goal: string;
     files: { name: string; format: 'md' | 'csv' | 'txt' }[];
     clientMessageId: string;
-  }): Promise<{ taskId: string }>;
+  }): Promise<V9OfficeTaskCreated>;
+}
+
+/** 制作任务创建结果：任务 + 服务端落盘的原消息。 */
+export interface V9OfficeTaskCreated {
+  taskId: string;
+  /** 任务记录上的 parentMessageId（服务端权威值）。 */
+  parentMessageId: string | null;
+  /** 本次请求落盘/复用的用户消息；旧服务端不返回时为 null。 */
+  parentMessage: V9OfficeParentMessage | null;
+}
+
+export interface V9OfficeParentMessage {
+  id: string;
+  content: string;
+  createdAt: string;
 }
 
 /** 子 Agent 结果推送事件（来自 /agent-results/stream）。 */

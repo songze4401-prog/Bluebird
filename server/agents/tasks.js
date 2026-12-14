@@ -1593,6 +1593,87 @@ function listTasksScoped({ botId = null, parentSessionId = null, limit = 20 } = 
     .map(task => publicTask(task));
 }
 
+// 阶段 5C P2-2：服务端按任务类型过滤 + 游标分页。
+// 历史交付物不能靠「把 limit 调大」来覆盖：任务表有上限，窗口会随新任务漂移。
+// 游标是 (createdAt, taskId) 复合键，与列表排序（createdAt 倒序）严格一致；
+// 同一毫秒创建的任务也不会重复或漏页。非法游标显式 400，不静默从头开始。
+const TASK_PAGE_DEFAULT = 20;
+const TASK_PAGE_MAX = 100;
+const TASK_TYPE_MAX = 120;
+
+function encodeTaskCursor(task) {
+  return `${task.createdAt}|${task.taskId}`;
+}
+
+function decodeTaskCursor(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') {
+    throw new AgentError('invalid_cursor', '分页游标无效', 400);
+  }
+  const value = raw.trim();
+  if (!value) return null;
+  const separator = value.indexOf('|');
+  if (separator <= 0 || separator === value.length - 1) {
+    throw new AgentError('invalid_cursor', '分页游标无效', 400);
+  }
+  return {
+    createdAt: value.slice(0, separator),
+    taskId: value.slice(separator + 1),
+  };
+}
+
+function isOlderThanCursor(task, cursor) {
+  const createdAt = String(task.createdAt);
+  if (createdAt < cursor.createdAt) return true;
+  if (createdAt > cursor.createdAt) return false;
+  return String(task.taskId) < cursor.taskId;
+}
+
+function listTasksPage({
+  botId = null,
+  parentSessionId = null,
+  taskType = null,
+  limit = TASK_PAGE_DEFAULT,
+  cursor = null,
+} = {}) {
+  const max = Math.min(
+    Math.max(Number(limit) || TASK_PAGE_DEFAULT, 1),
+    TASK_PAGE_MAX
+  );
+  const agent = typeof botId === 'string' && botId.trim() ? botId.trim() : null;
+  if (agent) assertBot(agent);
+  const parent =
+    typeof parentSessionId === 'string' && parentSessionId.trim()
+      ? parentSessionId.trim()
+      : null;
+  const type =
+    typeof taskType === 'string' && taskType.trim()
+      ? taskType.trim().slice(0, TASK_TYPE_MAX)
+      : null;
+  const after = decodeTaskCursor(cursor);
+
+  let rows = Object.values(loadTasks().tasks)
+    .filter(task => !agent || (task.agentId || task.botId) === agent)
+    .filter(task => !parent || task.parentSessionId === parent)
+    .filter(task => !type || task.taskType === type)
+    // 全序排序：createdAt 倒序 + taskId 倒序。只按 createdAt 排时，同一毫秒
+    // 创建的任务顺序取决于插入顺序，与游标比较规则不一致会漏页。
+    .sort((a, b) => {
+      const byTime = String(b.createdAt).localeCompare(String(a.createdAt));
+      return byTime !== 0 ? byTime : String(b.taskId).localeCompare(String(a.taskId));
+    });
+  if (after) rows = rows.filter(task => isOlderThanCursor(task, after));
+
+  // 多取一条用于判断是否还有下一页；返回给调用方的仍只有 max 条。
+  const window = rows.slice(0, max + 1);
+  const hasMore = window.length > max;
+  const page = hasMore ? window.slice(0, max) : window;
+  return {
+    tasks: page.map(task => publicTask(task)),
+    nextCursor: hasMore && page.length ? encodeTaskCursor(page[page.length - 1]) : null,
+  };
+}
+
 // ② CAS：版本由存储层分配，调用方只读。每次真实落盘 +1，绝不信任写入方自报。
 function bumpStateVersion(task) {
   task.stateVersion = (Number.isInteger(task.stateVersion) ? task.stateVersion : 0) + 1;
@@ -2989,6 +3070,7 @@ module.exports = {
   getRawTask,
   listTasks,
   listTasksScoped,
+  listTasksPage,
   listAllTasks,
   getRunUsage,
   updateTask,

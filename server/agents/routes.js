@@ -5,6 +5,7 @@
  * 所有接口复用 Bearer 鉴权与全局限流，响应不含 API Key 明文。
  */
 const express = require('express');
+const crypto = require('crypto');
 const registry = require('./registry');
 const config = require('./config');
 const credentials = require('./credentials');
@@ -37,6 +38,36 @@ function route(handler) {
       sendError(res, error);
     }
   };
+}
+
+// 阶段 5C P2-1：办公制作任务的「原消息」必须真实存在且可持久化。
+// 制作入口在聊天里没有现成消息，因此由服务端按幂等键落盘一条用户消息：
+//   - 消息 id = 客户端 clientMessageId（重试复用同一个键，不会追加第二条）；
+//   - 任务 parentMessageId 指向这条消息，刷新/历史分页后仍能反查任务；
+//   - 只有 office.file.generate 走这条路径，普通任务（/chat 委派）行为不变。
+const OFFICE_TASK_TYPE = 'office.file.generate';
+const PARENT_MESSAGE_ID_MAX = 200;
+
+function findSessionMessage(sessionId, messageId) {
+  try {
+    const messages = mainSessions.getMessages(sessionId);
+    if (!Array.isArray(messages)) return null;
+    return messages.find(message => message && message.id === messageId) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** 派发失败时回滚本次新追加的消息：不能留下只有「制作文件」却没有任务的气泡。 */
+function removeSessionMessage(sessionId, messageId) {
+  try {
+    const messages = mainSessions.getMessages(sessionId);
+    if (!Array.isArray(messages)) return;
+    const next = messages.filter(message => !message || message.id !== messageId);
+    if (next.length !== messages.length) mainSessions.replaceMessages(sessionId, next);
+  } catch (_) {
+    /* 回滚失败不覆盖原始错误；重试会复用同一条消息，不会重复追加。 */
+  }
 }
 
 function createAgentRouter({ requireAuth, auditAction = null } = {}) {
@@ -682,34 +713,127 @@ function createAgentRouter({ requireAuth, auditAction = null } = {}) {
           code: 'agent_session_not_found',
         });
       }
+
+      // 阶段 5C P2-1：办公制作任务必须绑定真实原消息。
+      // 消息先落盘再派发，任务创建时就能写入 parentMessageId；任一步失败都不留半成品。
+      const isOfficeTask =
+        typeof body.taskType === 'string' && body.taskType.trim() === OFFICE_TASK_TYPE;
+      let parentMessageId =
+        typeof body.parentMessageId === 'string' && body.parentMessageId.trim()
+          ? body.parentMessageId.trim()
+          : null;
+      let parentMessage = null;
+      let createdParentMessageId = null;
+      let parentSessionId = null;
+      if (isOfficeTask) {
+        parentSessionId =
+          typeof body.parentSessionId === 'string' ? body.parentSessionId.trim() : '';
+        if (!parentSessionId) {
+          return res.status(400).json({
+            error: '办公制作任务必须指定原会话（parentSessionId）',
+            code: 'parent_session_missing',
+          });
+        }
+        if (!mainSessions.getSessionForUser(parentSessionId, resolveUserId(req))) {
+          return res.status(404).json({
+            error: '原会话不存在',
+            code: 'parent_session_missing',
+          });
+        }
+        // 消息 id 优先用调用方给的 parentMessageId，其次用幂等键：两者都能让重试命中同一条消息。
+        const messageId =
+          parentMessageId ||
+          (typeof body.idempotencyKey === 'string' && body.idempotencyKey.trim()
+            ? body.idempotencyKey.trim()
+            : crypto.randomUUID());
+        if (messageId.length > PARENT_MESSAGE_ID_MAX) {
+          return res.status(400).json({
+            error: '原消息 id 过长',
+            code: 'invalid_parent_message',
+          });
+        }
+        const existing = findSessionMessage(parentSessionId, messageId);
+        if (existing) {
+          if (existing.role !== 'user') {
+            return res.status(400).json({
+              error: '原消息不是用户消息',
+              code: 'invalid_parent_message',
+            });
+          }
+          parentMessage = existing;
+        } else {
+          const content =
+            (typeof body.parentUserText === 'string' ? body.parentUserText.trim() : '') ||
+            (typeof body.goal === 'string' ? body.goal.trim() : '') ||
+            '制作文件';
+          const appended = mainSessions.appendMessages(parentSessionId, [
+            {
+              id: messageId,
+              role: 'user',
+              content: content.slice(0, 4000),
+              createdAt: new Date().toISOString(),
+            },
+          ]);
+          if (!appended || !appended[0]) {
+            return res.status(500).json({
+              error: '原消息落盘失败',
+              code: 'parent_message_write_failed',
+            });
+          }
+          parentMessage = appended[0];
+          createdParentMessageId = messageId;
+        }
+        parentMessageId = messageId;
+      }
+
       // 直接建任务的 API 与 delegate_to_bot 走同一条 Router 决策链，
       // 不再各自校验能力/工具/预算。
-      const { task } = agentRouter.dispatch(
-        {
-          agentId,
-          taskType: body.taskType,
-          goal: body.goal,
-          context: body.context,
-          contextRef: body.contextRef,
-          expectedDeliverables: body.expectedDeliverables,
-          allowedTools: body.allowedTools,
-          deadlineMs: body.deadlineMs,
-          priority: body.priority,
-          idempotencyKey: body.idempotencyKey,
-          workerSessionId: body.sessionId,
-          parentSessionId: body.parentSessionId,
-          parentMessageId: body.parentMessageId,
-          parentUserText: body.parentUserText,
-          dependsOn: body.dependsOn,
-        },
-        { source: 'api' }
-      );
+      let dispatched;
+      try {
+        dispatched = agentRouter.dispatch(
+          {
+            agentId,
+            taskType: body.taskType,
+            goal: body.goal,
+            context: body.context,
+            contextRef: body.contextRef,
+            expectedDeliverables: body.expectedDeliverables,
+            allowedTools: body.allowedTools,
+            deadlineMs: body.deadlineMs,
+            priority: body.priority,
+            idempotencyKey: body.idempotencyKey,
+            workerSessionId: body.sessionId,
+            parentSessionId: isOfficeTask ? parentSessionId : body.parentSessionId,
+            parentMessageId,
+            parentUserText: body.parentUserText,
+            dependsOn: body.dependsOn,
+          },
+          { source: 'api' }
+        );
+      } catch (error) {
+        // 派发失败且没有留下任务时，撤回本次新追加的消息：不留下没有任务的假「制作文件」。
+        // 用全量任务按幂等键核对（不依赖调用方是否传 agentId）：任务真的落库了就保留消息。
+        if (createdParentMessageId && parentSessionId) {
+          const key =
+            typeof body.idempotencyKey === 'string' ? body.idempotencyKey.trim() : '';
+          const existingTask = key
+            ? tasks.allTasks().some(item => (item.idempotencyKey || null) === key)
+            : false;
+          if (!existingTask) removeSessionMessage(parentSessionId, createdParentMessageId);
+        }
+        throw error;
+      }
+      const { task } = dispatched;
       audit(req, 'agent.task.create', {
         target: 'agent_task',
         sessionId: task.sessionId,
         reason: task.taskType,
       });
-      res.status(202).json({ task: tasks.getTask(task.taskId) });
+      res.status(202).json({
+        task: tasks.getTask(task.taskId),
+        // 客户端据此把原消息即时放进聊天流；刷新后从历史读到同一条（id 相同）。
+        parentMessage: parentMessage || null,
+      });
     })
   );
 
@@ -724,16 +848,24 @@ function createAgentRouter({ requireAuth, auditAction = null } = {}) {
         typeof req.query.parentSessionId === 'string'
           ? req.query.parentSessionId
           : null;
+      const taskType =
+        typeof req.query.taskType === 'string' && req.query.taskType.trim()
+          ? req.query.taskType.trim()
+          : null;
+      const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
       // 不带 botId 即查全部 Agent：任务页要能看见 researcher/executor/reviewer
       // 的任务，默认只看历史 memory id 会把真实任务藏掉。
-      res.json({
-        tasks: botId
-          ? tasks.listTasks(botId, { limit: req.query.limit, parentSessionId })
-          : tasks.listTasksScoped({
-              parentSessionId,
-              limit: req.query.limit ?? 100,
-            }),
-      });
+      // 阶段 5C P2-2：taskType 在服务端过滤，cursor 做游标分页；
+      // 返回 nextCursor=null 表示已到末尾，普通调用方忽略该字段即可。
+      res.json(
+        tasks.listTasksPage({
+          botId,
+          parentSessionId,
+          taskType,
+          cursor,
+          limit: req.query.limit ?? 100,
+        })
+      );
     })
   );
 

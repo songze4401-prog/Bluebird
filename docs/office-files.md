@@ -309,7 +309,7 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 | 数据源 | `lib/adapters/office-files.ts`（六态归一、载荷构造、`createOfficeTaskSource`），经 `LiveSources` 注入页面 |
 | 制作入口 | 聊天附件面板「制作文件」→ `OfficeComposeSheet`：需求输入 + 文件行（md/csv/txt，最多 5 个）+ 幂等键；直接 `POST /agent-tasks`（`agentId=executor`、`taskType=office.file.generate`），契约由服务端注入，不传 `expectedDeliverables` |
 | 会话卡片 | `OfficeDeliveryCard`：六态、真实文件名/格式/大小、预览/下载/另存；按 `parentSessionId` 查询渲染，刷新/重启/分页后可恢复 |
-| 任务中心 | 已完成的 `office.file.generate` 任务可点开交付详情领取文件；**不显示停止任务按钮**；SSE 结果事件覆盖列表行时保留查询接口的 `taskType`，领取入口不会因刷新消失 |
+| 任务中心 | 已完成的 `office.file.generate` 任务可点开交付详情领取文件；**不显示停止任务按钮**；SSE 结果事件与查询结果按 `taskId` 合并（见 §10.8） |
 | 预览 | `OfficePreviewSheet`：txt/md 纯文本、csv 结构化表格（横向滚动），截断提示，下载完整原件 |
 | 能力开关 | `GET /` 新增 `capabilities.officeTools`（服务端最小扩展）；客户端据此显隐「制作文件」入口，不读服务端环境变量；开关关闭时已交付文件仍可查看与下载 |
 | 下载/另存 | Web 复用鉴权 Blob 下载；原生复用文件缓存 + 系统预览/分享；另存面板允许选择工作区目录与文件名（目录留空表示根目录，服务端按工作区沙箱规则创建目录）；同名同内容幂等，异内容返回 `office_save_conflict` 并把 `existingPath` 带到 UI 给出改名建议，绝不静默覆盖；副本与原件独立 |
@@ -317,6 +317,37 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 数据纪律（与 5B 一致）：查询接口是权威数据源；SSE（既有 `/agent-results/stream`）只触发刷新；任务与会话的关联来自服务端持久化的 `parentSessionId`，**不做模型回复文本匹配**；客户端不接触服务端文件路径；完整文件正文不写入聊天历史。
 
 能力边界（沿用 5B 说明）：通用聊天自然语言派发保留（`delegate_to_bot` 仍可用）；聊天入口能否触发文件制作取决于模型是否选择 `office.file.generate` 任务类型——确定性的制作走「制作文件」入口。
+
+### 10.8 架构验收修复（5C P1/P2）
+
+**P1-1 任务页乱序（查询 / SSE）**
+
+- 两路数据各有所长：查询接口是元数据权威来源（`taskType`、标题、执行者），结果 SSE 是终态与结果摘要的权威来源。两者到达顺序不确定，因此**按 `taskId` 合并**，不再「谁先到谁占坑、后来者按 ID 去重丢弃」。
+- SSE 先到：先建占位行展示结果，`listActive` / `listDone` 返回后补齐元数据；SSE 先于所有查询到达时，任务类型在查询返回后补上，「领取文件」入口不会消失。
+- 查询先到 / 重复事件：SSE 只覆盖状态与结果，同一 `taskId` 始终只有一行；重复事件幂等。
+- 状态不倒退：SSE 已写入的终态记在 `liveResults`，迟到的查询响应只补元数据，不得把状态/结果回退。
+- 规则落在 `app/v9/data/task-merge.ts`（纯函数），任务页只负责放进 state。
+
+**P1-2 聊天交付跨会话竞态**
+
+- `refreshOfficeDeliveries` 的每次请求携带三元组（会话 id、`generation` 代次、请求序号）；响应落地前逐项校验，任一项过期即丢弃。
+- 切换会话时 `beginSession` **同步清空**旧交付列表并推进代次：A→B 不会短暂显示 A 的卡片；A→B→A 时第一次 A 的迟到响应也进不来。
+- 同一会话内多次刷新（SSE 密集事件、用户点重试）由请求序号裁决：后发请求胜出，旧响应不得覆盖新响应。
+- 查询失败保持现状（卡片自带重试），后续成功刷新仍能落地；SSE 断线重连后的 snapshot 刷新走同一条路径，重复快照不会产生重复卡片。
+- 状态机落在 `app/v9/data/office-delivery-feed.ts`（`useOfficeDeliveryFeed`），聊天页只消费状态与动作。
+
+**P2-1 原消息关联（parentMessageId 不再固定为 null）**
+
+- 制作入口没有现成消息：客户端把 `clientMessageId`（幂等键）作为消息 id 的派生根，`POST /agent-tasks` 在派发前把「制作文件：…」用户消息**幂等落盘**到 `parentSessionId` 对应的会话，并把 `parentMessageId` 写进任务记录。
+- 重试复用同一个幂等键：消息 id 相同 → 不重复追加；任务 idempotencyKey 相同 → 返回同一个任务。
+- 显式传入的 `parentMessageId` 必须指向该会话里已存在的**用户**消息；否则 400（`invalid_parent_message`），且不创建任务。缺少 `parentSessionId` → 400（`parent_session_missing`）。派发失败且没有留下任务时，本次新追加的消息会被撤回，不留「只有消息没有任务」的假记录。
+- 响应体在 `{ task }` 之外新增 `parentMessage`（`{ id, content, createdAt }`）：客户端即时渲染，刷新后从历史读到同一条（id 相同）。交付卡片带 `parentMessageId`，聊天页提供「查看原消息」定位；消息不在已加载的历史页时如实提示先加载更早消息。
+
+**P2-2 历史交付的服务端筛选与分页**
+
+- `GET /agent-tasks` 新增 `taskType`（服务端精确过滤）与 `cursor`（`createdAt|taskId` 复合游标，与倒序排序严格一致，同毫秒创建也不重不漏）；响应新增 `nextCursor`，`null` 表示已到末尾。非法游标显式 400（`invalid_cursor`），不静默从头开始。
+- 客户端 `listSessionDeliveries(sessionId, { cursor, limit })` 每页 20 条（上限 50），不再「取最近 50 条再在客户端过滤」；聊天页在还有下一页时显示「加载更早的交付文件」，逐页向更早翻。
+- 既有调用方不受影响：不带 `taskType` / `cursor` 时行为与改造前一致（多出的 `nextCursor` 可忽略）。
 
 ## 11. 明确不做 / 已知取舍
 

@@ -80,8 +80,19 @@ export const API_PATHS = {
   agentTaskCancel: (taskId: string) =>
     `/agent-tasks/${encodeURIComponent(taskId)}/cancel`,
   /** 按原会话过滤任务列表（办公交付卡片用）：服务端 listTasksScoped 支持该参数。 */
-  agentTasksBySession: (sessionId: string, limit = 50) =>
-    `/agent-tasks?parentSessionId=${encodeURIComponent(sessionId)}&limit=${limit}`,
+  agentTasksBySession: (
+    sessionId: string,
+    limit = 50,
+    options: { taskType?: string; cursor?: string | null } = {}
+  ) => {
+    const parts = [
+      `parentSessionId=${encodeURIComponent(sessionId)}`,
+      `limit=${encodeURIComponent(String(limit))}`,
+    ];
+    if (options.taskType) parts.push(`taskType=${encodeURIComponent(options.taskType)}`);
+    if (options.cursor) parts.push(`cursor=${encodeURIComponent(options.cursor)}`);
+    return `/agent-tasks?${parts.join('&')}`;
+  },
 
   // 办公交付文件（阶段 5C）：列表 / 预览 / 下载 / 另存工作区。
   // 客户端只拿 fileId 与接口路径，绝不接触服务端文件路径。
