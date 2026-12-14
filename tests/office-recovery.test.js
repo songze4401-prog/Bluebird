@@ -176,6 +176,8 @@ test('崩溃窗口 A：文件已准备但任务无引用，列表为空且字节
 });
 
 test('崩溃窗口 B 恢复前：未确认产物显示「文件确认中」，下载 409 且不返回内容', async () => {
+  // 重启后的进程从磁盘读到的事实：任务已 completed，产物仍 pending-commit。
+  assert.equal(artifactStore.get(unconfirmed.artifactId).commit, 'pending-commit');
   const list = await request('GET', `/agent-tasks/${unconfirmed.taskId}/office-files`);
   assert.equal(list.status, 200);
   assert.equal(list.body.deliveryState, 'confirming');
