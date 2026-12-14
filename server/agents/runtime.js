@@ -32,6 +32,9 @@ const approvalDeadline = require('./approval-deadline');
 const conflictRecord = require('./conflict-record');
 const artifactCommit = require('./artifact-commit');
 const { createSideEffectGuard } = require('./side-effect-guard');
+// 阶段 5B：办公交付物的清单读回与提交前可读性复核。office/* 是叶子模块
+// （只依赖 data-dir 与自身），不反向依赖 Agent 栈，因此这条边不制造新环。
+const officeService = require('../office/service');
 const crashHook = require('./crash-hook');
 const opLedger = require('./op-ledger');
 const workflowStore = require('./workflow-store');
@@ -620,7 +623,7 @@ function extractEvidence(name, result, evidence, changes) {
 
 // ③ §11 第 1 步的生产者：把工具实际产出、值得长期留存的输出登记为产物候选。
 // 这里只收集元数据（引用/决定），正文不复制到产物存储，避免重复与泄漏。
-function collectArtifacts(name, result, artifacts) {
+function collectArtifacts(name, result, artifacts, taskId = null) {
   if (!result || result.ok !== true) return;
   if (name === 'memory_remember') {
     for (const id of [result.entryId, result.targetId]) {
@@ -633,6 +636,19 @@ function collectArtifacts(name, result, artifacts) {
           pending: result.pending === true,
         },
         // §16：工具产出的来源标签（并集传播，生产者只能追加）。
+        sourceLabels: [`tool:${name}`],
+      });
+    }
+  }
+  if (name === 'office_generate' && result.prepared === true && taskId) {
+    // 清单从存储读回，不取工具返回值：模型消息里不带 blobKey/哈希/路径，
+    // 提交进产物的必须是磁盘上那份已发布的清单。
+    const bundle = officeService.readBundle(taskId);
+    if (bundle) {
+      // 一份清单承载全部文件：产物协议按 kind 去重，逐文件提交会把前面的挤掉。
+      artifacts.push({
+        kind: officeService.KIND,
+        content: bundle.manifest,
         sourceLabels: [`tool:${name}`],
       });
     }
@@ -727,6 +743,8 @@ async function execute({
       memoryScopeSessionId,
       userId,
       userText,
+      taskId,
+      runId,
       temperature: config.modelProfile.temperature,
       maxTokens: config.modelProfile.maxTokens,
       timeout: config.modelProfile.timeoutMs,
@@ -815,7 +833,7 @@ async function execute({
           }
         }
         extractEvidence(result.name, result.result, evidence, changes);
-        collectArtifacts(result.name, result.result, artifactInputs);
+        collectArtifacts(result.name, result.result, artifactInputs, taskId);
         if (result.ok && result.name === 'memory_search') {
           safeEvent(
             botId,
@@ -1603,6 +1621,42 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
     // 产物来源：工具产出的持久对象（如记忆写入）+ 本次最终回复本身（message）。
     const produced = Array.isArray(result.artifacts) ? result.artifacts.slice() : [];
     produced.push({ kind: 'message', content: { text: summary } });
+
+    // 阶段 5B P1：派发时声明的交付契约在此硬闸。
+    // 只认已经准备好的产物候选，不读模型回复、不根据 allowedTools 推断——
+    // 「我生成好了」这类文本没有任何证明力。
+    const required = Array.isArray(task.expectedDeliverables)
+      ? task.expectedDeliverables
+      : [];
+    if (required.length) {
+      const missing = required.filter(kind => !produced.some(item => item && item.kind === kind && item.content));
+      if (missing.length) {
+        throw new AgentError(
+          'office_delivery_missing',
+          '任务缺少必需的交付产物，不能标记为完成',
+          409,
+          { expectedDeliverables: required, missingDeliverables: missing }
+        );
+      }
+    }
+
+    // 阶段 5B：交付文件在落盘前重新核对可读性（清单点名的每个字节必须还在，
+    // 长度与哈希一致）。校验失败不进入 completed：宁可走既有重试/恢复，
+    // 也不交一份「任务成功但文件打不开」的结果。
+    for (const item of produced) {
+      if (!item || item.kind !== officeService.KIND) continue;
+      try {
+        officeService.verifyBundle(item.content);
+      } catch (error) {
+        throw new AgentError(
+          'office_bundle_unavailable',
+          '交付文件在提交前不可读，本次不标记完成',
+          409,
+          { reason: (error && error.code) || 'unreadable' }
+        );
+      }
+    }
+
     const artifactRefs = artifactCommit.persistTaskArtifacts({
       taskId: task.taskId,
       runId: result.runId || runId,

@@ -66,6 +66,11 @@
       "file": "server/routes/wechat.js",
       "mount": "/wechat",
       "mountExpr": "app.use('/wechat', createWechatRouter"
+    },
+    {
+      "file": "server/routes/office-files.js",
+      "mount": "",
+      "mountExpr": "app.use(createOfficeFilesRouter"
     }
   ],
   "families": [
@@ -715,6 +720,41 @@
             "lib/adapters/wechat.ts"
           ],
           "note": "停止长轮询并清空账号与 context_token；不会操作微信侧的任何数据。"
+        }
+      ]
+    },
+    {
+      "id": "office-files",
+      "title": "办公交付文件",
+      "prefix": "/agent-tasks/:taskId/office-files",
+      "capabilities": [
+        {
+          "name": "任务交付文件列表",
+          "probe": "/agent-tasks/:taskId/office-files",
+          "ui": false,
+          "consumers": [],
+          "note": "阶段 5B：只有任务成功且引用已确认才返回文件；无办公产物的旧任务返回空列表。客户端接入在 5C。"
+        },
+        {
+          "name": "交付文件预览",
+          "probe": "/office-files/:fileId/preview",
+          "ui": false,
+          "consumers": [],
+          "note": "txt/md 纯文本、csv 结构化表格；64 KiB / 100 行 / 30 列上限，显式返回 truncated。"
+        },
+        {
+          "name": "交付文件下载",
+          "probe": "/office-files/:fileId/download",
+          "ui": false,
+          "consumers": [],
+          "note": "校验清单归属与字节哈希后输出原件；确认中断 409，文件缺失 409 且不返回内容。"
+        },
+        {
+          "name": "交付文件另存工作区",
+          "probe": "/office-files/:fileId/save-to-workspace",
+          "ui": false,
+          "consumers": [],
+          "note": "复用工作区写入路径（原子落盘/配额/同名 409）；同名同内容重试幂等返回同一副本。"
         }
       ]
     }

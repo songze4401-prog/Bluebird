@@ -18,6 +18,9 @@ const { getInstanceUserId } = require('../user-scope');
 const { CONTRACT_VERSION } = require('./contract');
 const orchestrator = require('../context/orchestrator');
 const workspaceTools = require('../tool-workspace');
+// 阶段 5B P1：交付类任务类型的契约映射与办公工具开关（未启用时不允许派发）。
+const { REQUIRED_DELIVERABLES } = require('./manifest');
+const officeGenerateTool = require('../tool-office-generate');
 const {
   WORKSPACE_WRITE_TOOLS,
   WORKSPACE_COMMAND_TOOLS,
@@ -616,6 +619,18 @@ function createRouter(overrides = {}) {
 
     const normalized = internal.normalized;
     const agentId = decision.selectedAgentId;
+
+    // 阶段 5B P1：交付类任务类型的契约由服务端按任务类型强制注入（Task Store 落库）。
+    // 办公工具未启用时直接拒绝派发，否则任务注定无法完成。
+    const requiredDeliverables = REQUIRED_DELIVERABLES[decision.taskType] || null;
+    if (requiredDeliverables && !officeGenerateTool.isEnabled()) {
+      throw new AgentError(
+        'office_tools_disabled',
+        '办公文件工具未启用，不能派发该交付任务类型',
+        409,
+        { taskType: decision.taskType, expectedDeliverables: requiredDeliverables }
+      );
+    }
     const existing = taskStore.findByIdempotencyKey(agentId, normalized.idempotencyKey);
     if (existing) {
       writeRouteEvent(appendEvent, agentId, 'route.decided', decision, {
@@ -721,6 +736,12 @@ function createRouter(overrides = {}) {
       requiredContextKeys:
         Array.isArray(input.requiredContextKeys) && input.requiredContextKeys.length
           ? input.requiredContextKeys
+          : null,
+      // 阶段 5B P1：交付契约原样交给 Task Store 归一化并持久化；
+      // Router 不根据 allowedTools 推断交付要求。
+      expectedDeliverables:
+        Array.isArray(input.expectedDeliverables) && input.expectedDeliverables.length
+          ? input.expectedDeliverables
           : null,
       allowedTools: normalized.allowedTools,
       deadlineMs: normalized.deadlineMs,

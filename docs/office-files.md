@@ -195,11 +195,118 @@ CSV 细节：
 
 **首版只审计，不自动删除**：已提交的原件永不自动清理（任务书 §5.6）。删不删由人决定。
 
-## 10. 明确不做 / 已知取舍
+## 10. 阶段 5B：工具、提交与领取
+
+### 10.1 开关与可见性
+
+| 项 | 值 |
+| --- | --- |
+| 注册开关 | `BLUEBIRD_OFFICE_TOOLS=1`，**默认关闭**（5B 只交付服务端能力，用户入口留到 5C） |
+| 可见性 | 工具登记为 `callOnly: true`：只有任务策略显式列出时才出现在模型工具清单里 |
+| 主控直聊 | 策略 `allowedTools=null`，看不到该工具；即便模型知道名字，handler 也会因缺 `taskId` 拒绝 |
+| 任务侧 | `executor`（Action Bot）的 manifest 白名单包含 `office_generate`；任务 `allowedTools` 需包含它 |
+
+工具只在**已绑定任务的执行上下文**里工作：`context.taskId` 由运行层注入（`runTask → execute → runAgentTurn → handler`），模型无法伪造。工具参数只有内容、文件名、格式；不接受路径、代码或远程地址。
+
+### 10.2 提交路径（未改变既有协议）
+
+```
+office_generate → service.prepareBundle → 文件组发布
+        ↓
+runtime.collectArtifacts 读回清单（不取工具返回值，模型消息里没有内部键）
+        ↓
+提交前复核：清单点名的字节必须还在（office_bundle_unavailable 则不得 completed）
+        ↓
+artifactCommit.persistTaskArtifacts → 一份 office.bundle.v1（kind 去重）
+        ↓
+transitionTask(completed) + confirmRefs（既有五步协议，未改）
+```
+
+- 工具返回值只有 `prepared`、`fileCount`、文件名/格式/大小——**不返回下载地址**。
+- 「文件准备完成」不等于「任务完成」：任务失败/取消时清单不会进入 `result.artifacts`，文件组成为无引用组（审计可见，不自动删除）。
+- 同任务同规格复用同一组文件；同任务不同规格 → `office_request_conflict`（409，要重做请新建任务）。
+
+### 10.3 HTTP 接口（`server/routes/office-files.js`）
+
+路径沿用仓库既有前缀 `/agent-tasks`（任务书建议的 `/tasks` 与主线不一致，按主线落地）：
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `GET /agent-tasks/:taskId/office-files` | 交付状态 + 文件摘要；旧任务返回 `deliveryState: "empty"` |
+| `GET /agent-tasks/:taskId/office-files/:fileId/preview` | txt/md 纯文本、csv 结构化表格；显式 `truncated` |
+| `GET /agent-tasks/:taskId/office-files/:fileId/download` | 校验后输出原件（文件名/类型/长度正确） |
+| `POST /agent-tasks/:taskId/office-files/:fileId/save-to-workspace` | 用户显式另存，返回副本标识 |
+
+交付状态（每次请求现算，不存第二份状态）：
+
+| 状态 | 条件 | 行为 |
+| --- | --- | --- |
+| `empty` | 任务结果里没有 office 产物 | 200 + 空列表 |
+| `confirming` | 引用存在但产物尚未 `committed` | 200 + 「文件确认中」；下载 409 |
+| `unavailable` | 产物不可用 / 正文读不回来 / 字节缺失或哈希不符 | 200 + 「不可用」；下载 409 且不返回内容 |
+| `ready` | 上述都通过 | 200 + 文件摘要，可预览/下载/另存 |
+
+访问范围：所有接口 `requireAuth`；文件 ID 不授予访问权——每次请求都从**该任务已提交的清单**取归属，A 任务的 `fileId` 在 B 任务下必然 404。清单正文按 `{id,version}` 从产物库复读（contentHash 校验），不信任客户端传入的清单。
+
+另存工作区复用 `server/routes/workspace-files.js` 的写入路径：原子落盘、配额、同名 409；**同名且字节一致**视为同一次请求的重试，幂等返回同一副本；同名但内容不同 → 409 `office_save_conflict`，绝不覆盖。副本被编辑不影响原件。
+
+预览预算：64 KiB / CSV 100 行、30 列；按完整字符与单元格截断，不劈开多字节字符。
+
+### 10.5 交付契约：防止「只说不生成」（架构验收 P1 修复）
+
+仅凭 `allowedTools` 包含 `office_generate` **不能**推断任务必须交文件——那会误伤普通任务。
+任务在**派发时显式声明**交付要求，比如：
+
+```json
+{
+  "botId": "executor",
+  "taskType": "action.execute",
+  "goal": "整理成会议纪要，再给我一份行动项表",
+  "allowedTools": ["office_generate"],
+  "expectedDeliverables": ["office.bundle.v1"]
+}
+```
+
+- `delegate_to_bot` 校验后经 Router → `tasks.createTask` 持久化到任务记录（`publicTask` 可见）；重试与启动恢复直接读同一个任务记录，契约不会丢失。
+- 完成提交前有两道闸：
+  1. `runTask` 检查 `result.artifacts` 的**产物候选**是否覆盖每个声明的 kind；缺任何一个抛 `office_delivery_missing`；办公清单还要通过 `verifyBundle`（文件存在、长度、哈希）。
+  2. `tasks.transitionTask(..., to:'completed')` 再核对最终 `result.artifacts` 引用（带 version）覆盖所有必需 kind；缺则同样拒绝。
+- 两道闸都**不读模型回复文本**：「已生成」这类措辞没有任何证明力。
+- `expectedDeliverables` 为 `null`/空数组的任务完全走原来的完成路径，普通任务不受影响。
+- 开关关闭时，`delegate_to_bot` 的提示词与参数说明不出现办公工具，并拒绝声明办公交付契约（不能创建一个注定失败的任务）。
+
+失败沿用现有失败/重试/恢复机制（`errorCode = office_delivery_missing`，`result.errorCode` 同步），不新增任务状态、不改变 Artifact Commit 协议。
+
+**二次验收（P1 第二轮）：专用任务类型 `office.file.generate`**
+
+仅靠模型自觉声明 `expectedDeliverables` 仍会漏（真实 `/chat` 复现：模型派发 `action.execute` 且不带契约，执行模型跳过工具只说「已生成」→ `completed` 且 0 个交付产物）。因此新增**专用任务类型**：
+
+- `executor` 受理 `office.file.generate`；`REQUIRED_DELIVERABLES['office.file.generate'] = ['office.bundle.v1']` 由服务端持有。
+- `tasks.createTask` 按任务类型强制注入契约：模型**遗漏** → 服务端补齐（契约依然存在，不静默降级）；模型**填了别的 kind** → `invalid_task` 显式拒绝，不悄悄改写。
+- 判定只认结构化任务类型，不做自然语言匹配，也不看 `allowedTools`。
+- `BLUEBIRD_OFFICE_TOOLS` 关闭时：派发工具与 Router 都拒绝 `office.file.generate`（否则任务注定无法完成）。
+
+**能力边界（如实说明）**：通用聊天入口依赖模型选择 `office.file.generate`；若模型派发的是 `action.execute` 且自己不声明契约，服务端不做正则/关键词推断（那是被明确禁止的做法），这类任务不会交付文件。因此 5C 的「生成文件」入口必须是**确定性**的：直接以 `taskType: 'office.file.generate'` 创建任务（`POST /agent-tasks` 已支持），不经过「让模型猜」的环节。
+
+**异步落盘修复（P2）**：`server/agents/state-cache.js` 使用了 `path.dirname` 却没有引入 `path`，导致 agent-throttle / circuit-breaker 等异步状态**从未真正落盘**（每次 save 都抛 `ReferenceError` 被吞掉，只留 `state_async_write_failed` 日志）。已修复；同时测试退出顺序改为「断开连接 → 服务关闭 → 等异步落盘落定 → 清理临时目录 → 退出」，消除 Windows 上 `UV_HANDLE_CLOSING` 崩溃。
+
+### 10.6 验证矩阵补充
+
+- **真实聊天入口**：`tests/office-chat-dispatch.test.js` 从 `POST /chat` 起，经主控模型调用 `delegate_to_bot`、executor 调用 `office_generate`、清单提交、任务完成，最后 HTTP 下载；同时断言 `parentSessionId` / `parentMessageId` 绑定到原会话与用户消息。
+- **真实进程恢复**：`tests/office-recovery.test.js` 用两个隔离子进程分别停在「文件已准备、未提交」与「结果已写入、产物未确认」的窗口后硬退出；父进程只调用现有 `runtime.initializeTaskQueue()` 恢复，验证未确认产物恢复前不可下载、恢复后可下载且哈希一致、重复恢复不产生重复产物/文件组。
+
+### 10.4 取消、重试与恢复
+
+- **取消**：运行期取消会中止模型调用与工具（`signal`），`prepareBundle` 抛 `office_cancelled` 并丢弃 staging；任务不进入 completed，因此不交付。
+- **并发/重试**：同任务同规格的第二次调用复用已发布文件组（`requestHash`），不会出现两组文件；运行层 side-effect ledger 在崩溃重试时先复用上次结果。
+- **崩溃**：产物提交沿用既有 pending-commit → 确认流程，`scanPendingCommits` 按引用补确认；提交后字节缺失由交付接口判为 `unavailable`，保留任务历史。
+
+## 11. 明确不做 / 已知取舍
 
 - 不做 DOCX/XLSX/PDF（阶段 6）、PPTX（阶段 7）、在线编辑、外链、自动外发、
   跨任务版本树、历史上传迁移、独立文件中心。
-- 不做 5B 的工具注册与派发、不做 5C 的客户端交互。
+- 不做 5C 的客户端交互：界面无入口，`BLUEBIRD_OFFICE_TOOLS` 默认关闭；`/agent-tasks/*/office-files` 四个接口已登记为 api-only。
+- 不做在线编辑交付原件；另存得到的是独立副本。
 - 沿用**单实例写入假设**（与 `server/data/` 的既有约束一致）；没有跨进程文件锁。
 - 首版不承诺模型能单次生成上限大小的内容；限额只是闸门，不是目标。
 - CSV 的公式前缀用单引号；不同表格软件对它的呈现不完全一致。

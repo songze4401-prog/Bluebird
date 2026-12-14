@@ -421,6 +421,7 @@ const { createModelProvidersRouter } = require('./routes/model-providers');
 const { createMemoryRouter } = require('./routes/memory');
 const { createDevicesRouter } = require('./routes/devices');
 const { createWorkspaceFilesRouter } = require('./routes/workspace-files');
+const { createOfficeFilesRouter } = require('./routes/office-files');
 const { createVoiceRouter } = require('./routes/voice');
 const { createWechatRouter } = require('./routes/wechat');
 const wechatChannelConfig = require('./wechat-config');
@@ -726,6 +727,9 @@ app.use(createMemoryRouter({
 app.use(createDevicesRouter({ requireAuth, resolveUserId, auditAction }));
 // 文件管理 UI 与 Agent 工具共用同一 Bluebird 工作区根目录及路径沙箱。
 app.use('/workspace', createWorkspaceFilesRouter({ requireAuth }));
+// 阶段 5B：办公交付文件（列表 / 预览 / 下载 / 另存）。统一 requireAuth，
+// 文件 ID 不授予访问权：每次请求都按该任务已提交的清单核对归属。
+app.use(createOfficeFilesRouter({ requireAuth }));
 app.use(createVoiceRouter({ requireAuth }));
 
 // 通话：ASR（multipart 裸流）+ 前台回合。回合走独立 path='call'，

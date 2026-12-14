@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { writeFileAtomicSync } = require('../atomic-write');
-const { getManifest, isKnownBot } = require('./manifest');
+const { getManifest, isKnownBot, REQUIRED_DELIVERABLES } = require('./manifest');
 const { AgentError, conflictError, budgetExceededError } = require('./errors');
 const taskStore = require('./task-store');
 const stateMachine = require('./state-machine');
@@ -679,6 +679,10 @@ function publicTask(task, { includeResult = true } = {}) {
     requiredContextKeys: Array.isArray(task.requiredContextKeys)
       ? [...task.requiredContextKeys]
       : null,
+    // 阶段 5B P1：派发时声明的必需交付物（普通任务为 null）。
+    expectedDeliverables: Array.isArray(task.expectedDeliverables)
+      ? [...task.expectedDeliverables]
+      : null,
     idempotencyKey: task.idempotencyKey || null,
     route: task.route ? clone(task.route) : null,
     budget: task.budget ? clone(task.budget) : null,
@@ -1108,6 +1112,9 @@ function createTask({
   // FM-2 交接上下文丢失（§17）：委派方声明的必需约束/决策键名。
   // 执行入口按 context（JSON 对象）与 contextRef（已验证产物）核对，缺失即阻断。
   requiredContextKeys = null,
+  // 阶段 5B P1：派发时声明的必需交付产物 kind（如 office.bundle.v1）。
+  // 与 allowedTools 完全独立：工具可见 ≠ 必须交付；普通任务为 null，完成逻辑不变。
+  expectedDeliverables = null,
   idempotencyKey = null,
   route = null,
   budget = null,
@@ -1159,6 +1166,38 @@ function createTask({
     : null;
   if (cleanRequiredContextKeys && cleanRequiredContextKeys.length > 12) {
     throw new AgentError('invalid_task', 'requiredContextKeys 数量超限');
+  }
+  // 必需交付物：只接受 kind 字符串（长度口径与产物存储一致），去重、上限 8。
+  // 这里不判断交付物「能不能生成」——那是执行期的责任；这里只保证声明可持久化。
+  let cleanExpectedDeliverables = Array.isArray(expectedDeliverables)
+    ? [
+        ...new Set(
+          expectedDeliverables
+            .filter(kind => typeof kind === 'string' && kind.trim())
+            .map(kind => kind.trim().slice(0, 40))
+        ),
+      ]
+    : null;
+  if (cleanExpectedDeliverables && cleanExpectedDeliverables.length > 8) {
+    throw new AgentError('invalid_task', 'expectedDeliverables 数量超限');
+  }
+  // 阶段 5B P1（二次验收）：交付类任务类型的契约由服务端按任务类型强制注入。
+  // 模型遗漏 → 服务端补齐（契约仍然存在，不静默降级）；
+  // 模型填了别的东西 → 显式拒绝，而不是悄悄改写。
+  // 这里只认任务类型，不认 allowedTools，也不做任何自然语言判断。
+  const requiredByTaskType = REQUIRED_DELIVERABLES[taskType] || null;
+  if (requiredByTaskType) {
+    const declared = cleanExpectedDeliverables || [];
+    const conflicts = declared.filter(kind => !requiredByTaskType.includes(kind));
+    if (conflicts.length) {
+      throw new AgentError(
+        'invalid_task',
+        `任务类型 ${taskType} 的交付契约由服务端固定为 ${requiredByTaskType.join('、')}，不能声明其它交付物`,
+        400,
+        { expectedDeliverables: requiredByTaskType, rejectedDeliverables: conflicts }
+      );
+    }
+    cleanExpectedDeliverables = requiredByTaskType.slice();
   }
   const cleanSession =
     typeof workerSessionId === 'string' && workerSessionId.trim()
@@ -1431,6 +1470,7 @@ function createTask({
     priority: cleanPriority,
     contextRef: cleanContextRef,
     requiredContextKeys: cleanRequiredContextKeys,
+    expectedDeliverables: cleanExpectedDeliverables,
     idempotencyKey: cleanIdempotencyKey,
     route: cleanRoute,
     budget: cleanBudget,
@@ -2076,11 +2116,39 @@ function transitionTask(taskId, options = {}) {
   // 校验失败直接抛 artifact_* 错误，任务保持 running，由调用方转入 retrying/recovery。
   // 空引用放行：没有产物要求的任务保持既有完成路径。
   if (options.to === 'completed') {
-    artifactStore.assertRefsCommitReady(
+    const refs =
       options.result && Array.isArray(options.result.artifacts)
         ? options.result.artifacts
-        : []
-    );
+        : [];
+    // 阶段 5B P1：任务声明了必需交付物就必须有对应产物引用才能 completed。
+    // 只看已提交的引用，不看模型说了什么、也不看任务有哪些工具——
+    // allowedTools 含 office_generate 不代表这个任务必须交文件。
+    const required = Array.isArray(task.expectedDeliverables)
+      ? task.expectedDeliverables
+      : [];
+    if (required.length) {
+      const missing = required.filter(
+        kind =>
+          !refs.some(
+            ref =>
+              ref &&
+              ref.kind === kind &&
+              typeof ref.id === 'string' &&
+              ref.id &&
+              Number.isInteger(ref.version) &&
+              ref.version >= 1
+          )
+      );
+      if (missing.length) {
+        throw new AgentError(
+          'office_delivery_missing',
+          '任务缺少必需的交付产物，不能标记为完成',
+          409,
+          { expectedDeliverables: required, missingDeliverables: missing }
+        );
+      }
+    }
+    artifactStore.assertRefsCommitReady(refs);
   }
   applyTransition(task, options.to);
   const patch = { ...options };
