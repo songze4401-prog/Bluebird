@@ -1,6 +1,6 @@
 {
   "ok": true,
-  "generatedAt": "2026-12-14T17:00:50.780Z",
+  "generatedAt": "2026-12-14T18:22:15.910Z",
   "system": {
     "platform": "win32",
     "release": "10.0.26100",
@@ -50,38 +50,47 @@
       "bytes": 12772,
       "cold": [
         {
-          "layoutMs": 19388,
-          "firstPageRenderMs": 4242,
-          "totalMs": 23630,
-          "rssPeakKb": 551520,
-          "eventLoopP95Ms": 20.3,
-          "eventLoopMaxMs": 25.1,
+          "layoutMs": 26523,
+          "firstPageRenderMs": 1310,
+          "totalMs": 27833,
+          "rssPeakKb": 540620,
+          "rssSamples": 43,
+          "rssPeakProcessCount": 1,
+          "rssIntervalMs": 500,
+          "eventLoopP95Ms": 23.2,
+          "eventLoopMaxMs": 127.1,
           "embeddedFonts": [
-            "NotoSerifCJKsc-Bold",
             "NotoSerifCJKsc-Regular",
-            "NotoSansCJKsc-Bold"
+            "NotoSansCJKsc-Bold",
+            "NotoSerifCJKsc-Bold"
           ]
         },
         {
-          "layoutMs": 17859,
-          "firstPageRenderMs": 635,
-          "totalMs": 18494,
-          "rssPeakKb": 532456,
-          "eventLoopP95Ms": 20.6,
-          "eventLoopMaxMs": 30.4,
+          "layoutMs": 25875,
+          "firstPageRenderMs": 822,
+          "totalMs": 26697,
+          "rssPeakKb": 541960,
+          "rssSamples": 52,
+          "rssPeakProcessCount": 1,
+          "rssIntervalMs": 500,
+          "eventLoopP95Ms": 22.2,
+          "eventLoopMaxMs": 88.5,
           "embeddedFonts": [
-            "NotoSerifCJKsc-Bold",
+            "NotoSansCJKsc-Bold",
             "NotoSerifCJKsc-Regular",
-            "NotoSansCJKsc-Bold"
+            "NotoSerifCJKsc-Bold"
           ]
         },
         {
-          "layoutMs": 17498,
-          "firstPageRenderMs": 717,
-          "totalMs": 18215,
-          "rssPeakKb": 543704,
-          "eventLoopP95Ms": 20.6,
-          "eventLoopMaxMs": 71.1,
+          "layoutMs": 22847,
+          "firstPageRenderMs": 814,
+          "totalMs": 23661,
+          "rssPeakKb": 541680,
+          "rssSamples": 45,
+          "rssPeakProcessCount": 1,
+          "rssIntervalMs": 500,
+          "eventLoopP95Ms": 22.2,
+          "eventLoopMaxMs": 32.2,
           "embeddedFonts": [
             "NotoSerifCJKsc-Bold",
             "NotoSansCJKsc-Bold",
@@ -91,20 +100,20 @@
       ],
       "hot": {
         "firstPageMs": [
-          169,
-          85,
-          86,
-          82,
-          80,
-          79,
-          73,
-          84,
+          131,
+          76,
           74,
-          76
+          74,
+          83,
+          78,
+          74,
+          75,
+          76,
+          73
         ],
-        "medianMs": 81,
-        "p95Ms": 169,
-        "maxMs": 169
+        "medianMs": 76,
+        "p95Ms": 131,
+        "maxMs": 131
       },
       "pages": [
         {
@@ -113,7 +122,7 @@
           "width": 960,
           "height": 1358,
           "bytes": 160099,
-          "renderMs": 169
+          "renderMs": 161
         },
         {
           "page": 2,
@@ -121,7 +130,7 @@
           "width": 960,
           "height": 1358,
           "bytes": 31982,
-          "renderMs": 81
+          "renderMs": 57
         },
         {
           "page": 3,
@@ -129,132 +138,10 @@
           "width": 960,
           "height": 1358,
           "bytes": 76397,
-          "renderMs": 86
+          "renderMs": 66
         }
       ],
       "pageCount": 3,
-      "fonts": {
-        "status": "ok",
-        "version": "noto-cjk-2.004",
-        "families": [
-          "Noto Serif CJK SC",
-          "Noto Sans CJK SC"
-        ],
-        "missing": []
-      },
-      "embeddedFonts": [
-        "NotoSerifCJKsc-Bold",
-        "NotoSansCJKsc-Bold",
-        "NotoSerifCJKsc-Regular"
-      ],
-      "pageTurnsMs": [
-        81,
-        86
-      ],
-      "pageTurnsMedianMs": 84,
-      "hd": {
-        "width": 1600,
-        "height": 2263,
-        "bytes": 288538
-      },
-      "overview": "overview-minutes.png",
-      "pdfBytes": 136938
-    },
-    "report": {
-      "bytes": 13440,
-      "cold": [
-        {
-          "layoutMs": 15889,
-          "firstPageRenderMs": 616,
-          "totalMs": 16505,
-          "rssPeakKb": 535184,
-          "eventLoopP95Ms": 20.5,
-          "eventLoopMaxMs": 36.7,
-          "embeddedFonts": [
-            "NotoSerifCJKsc-Bold",
-            "NotoSerifCJKsc-Regular",
-            "NotoSansCJKsc-Bold"
-          ]
-        },
-        {
-          "layoutMs": 17628,
-          "firstPageRenderMs": 483,
-          "totalMs": 18111,
-          "rssPeakKb": 542720,
-          "eventLoopP95Ms": 20.6,
-          "eventLoopMaxMs": 37,
-          "embeddedFonts": [
-            "NotoSansCJKsc-Bold",
-            "NotoSerifCJKsc-Regular",
-            "NotoSerifCJKsc-Bold"
-          ]
-        },
-        {
-          "layoutMs": 14342,
-          "firstPageRenderMs": 551,
-          "totalMs": 14893,
-          "rssPeakKb": 537660,
-          "eventLoopP95Ms": 20.7,
-          "eventLoopMaxMs": 25.1,
-          "embeddedFonts": [
-            "NotoSerifCJKsc-Regular",
-            "NotoSerifCJKsc-Bold",
-            "NotoSansCJKsc-Bold"
-          ]
-        }
-      ],
-      "hot": {
-        "firstPageMs": [
-          124,
-          79,
-          77,
-          79,
-          74,
-          76,
-          77,
-          78,
-          74,
-          75
-        ],
-        "medianMs": 77,
-        "p95Ms": 124,
-        "maxMs": 124
-      },
-      "pages": [
-        {
-          "page": 1,
-          "file": "report/p01-w960.png",
-          "width": 960,
-          "height": 1358,
-          "bytes": 161527,
-          "renderMs": 140
-        },
-        {
-          "page": 2,
-          "file": "report/p02-w960.png",
-          "width": 960,
-          "height": 1358,
-          "bytes": 143962,
-          "renderMs": 76
-        },
-        {
-          "page": 3,
-          "file": "report/p03-w960.png",
-          "width": 960,
-          "height": 1358,
-          "bytes": 90728,
-          "renderMs": 68
-        },
-        {
-          "page": 4,
-          "file": "report/p04-w960.png",
-          "width": 960,
-          "height": 1358,
-          "bytes": 77711,
-          "renderMs": 74
-        }
-      ],
-      "pageCount": 4,
       "fonts": {
         "status": "ok",
         "version": "noto-cjk-2.004",
@@ -270,42 +157,192 @@
         "NotoSansCJKsc-Bold"
       ],
       "pageTurnsMs": [
-        76,
-        68,
-        74
+        57,
+        66
       ],
-      "pageTurnsMedianMs": 74,
+      "pageTurnsMedianMs": 62,
+      "hd": {
+        "width": 1600,
+        "height": 2263,
+        "bytes": 288538
+      },
+      "nodeRender": {
+        "rssBeforeKb": 98024,
+        "rssAfterKb": 141940,
+        "peakKb": 127984,
+        "deltaKb": 43916,
+        "peakDeltaKb": 29960
+      },
+      "overview": "overview-minutes.png",
+      "pdfBytes": 136938
+    },
+    "report": {
+      "bytes": 13440,
+      "cold": [
+        {
+          "layoutMs": 14561,
+          "firstPageRenderMs": 739,
+          "totalMs": 15300,
+          "rssPeakKb": 550808,
+          "rssSamples": 30,
+          "rssPeakProcessCount": 1,
+          "rssIntervalMs": 500,
+          "eventLoopP95Ms": 20.5,
+          "eventLoopMaxMs": 48.1,
+          "embeddedFonts": [
+            "NotoSerifCJKsc-Bold",
+            "NotoSerifCJKsc-Regular",
+            "NotoSansCJKsc-Bold"
+          ]
+        },
+        {
+          "layoutMs": 14589,
+          "firstPageRenderMs": 650,
+          "totalMs": 15239,
+          "rssPeakKb": 541520,
+          "rssSamples": 30,
+          "rssPeakProcessCount": 1,
+          "rssIntervalMs": 500,
+          "eventLoopP95Ms": 22.2,
+          "eventLoopMaxMs": 33.8,
+          "embeddedFonts": [
+            "NotoSansCJKsc-Bold",
+            "NotoSerifCJKsc-Bold",
+            "NotoSerifCJKsc-Regular"
+          ]
+        },
+        {
+          "layoutMs": 14690,
+          "firstPageRenderMs": 689,
+          "totalMs": 15379,
+          "rssPeakKb": 542856,
+          "rssSamples": 30,
+          "rssPeakProcessCount": 1,
+          "rssIntervalMs": 500,
+          "eventLoopP95Ms": 22.1,
+          "eventLoopMaxMs": 29.1,
+          "embeddedFonts": [
+            "NotoSerifCJKsc-Regular",
+            "NotoSansCJKsc-Bold",
+            "NotoSerifCJKsc-Bold"
+          ]
+        }
+      ],
+      "hot": {
+        "firstPageMs": [
+          124,
+          73,
+          75,
+          76,
+          80,
+          76,
+          78,
+          76,
+          80,
+          73
+        ],
+        "medianMs": 76,
+        "p95Ms": 124,
+        "maxMs": 124
+      },
+      "pages": [
+        {
+          "page": 1,
+          "file": "report/p01-w960.png",
+          "width": 960,
+          "height": 1358,
+          "bytes": 161527,
+          "renderMs": 124
+        },
+        {
+          "page": 2,
+          "file": "report/p02-w960.png",
+          "width": 960,
+          "height": 1358,
+          "bytes": 143962,
+          "renderMs": 79
+        },
+        {
+          "page": 3,
+          "file": "report/p03-w960.png",
+          "width": 960,
+          "height": 1358,
+          "bytes": 90728,
+          "renderMs": 69
+        },
+        {
+          "page": 4,
+          "file": "report/p04-w960.png",
+          "width": 960,
+          "height": 1358,
+          "bytes": 77711,
+          "renderMs": 71
+        }
+      ],
+      "pageCount": 4,
+      "fonts": {
+        "status": "ok",
+        "version": "noto-cjk-2.004",
+        "families": [
+          "Noto Serif CJK SC",
+          "Noto Sans CJK SC"
+        ],
+        "missing": []
+      },
+      "embeddedFonts": [
+        "NotoSansCJKsc-Bold",
+        "NotoSerifCJKsc-Bold",
+        "NotoSerifCJKsc-Regular"
+      ],
+      "pageTurnsMs": [
+        79,
+        69,
+        71
+      ],
+      "pageTurnsMedianMs": 71,
       "hd": {
         "width": 1600,
         "height": 2263,
         "bytes": 292675
       },
+      "nodeRender": {
+        "rssBeforeKb": 137916,
+        "rssAfterKb": 171864,
+        "peakKb": 158416,
+        "deltaKb": 33948,
+        "peakDeltaKb": 20500
+      },
       "overview": "overview-report.png",
-      "pdfBytes": 183625
+      "pdfBytes": 183627
     }
   },
   "longDocument": {
-    "sourceBytes": 13159,
+    "sourceBytes": 13160,
     "pageCount": 47,
-    "layoutMs": 14118,
-    "firstPageMs": 104,
-    "lastPageMs": 78,
-    "rssPeakKb": 527788,
-    "eventLoopP95Ms": 20.1,
-    "totalMs": 14712
+    "layoutMs": 14770,
+    "firstPageMs": 110,
+    "lastPageMs": 76,
+    "rssPeakKb": 526900,
+    "eventLoopP95Ms": 21.3,
+    "totalMs": 15490
   },
   "concurrency": {
     "requests": 3,
     "allSucceeded": true,
-    "totalMs": 43781,
+    "totalMs": 48856,
     "stats": {
       "opened": 3,
       "failed": 0,
+      "disposed": 0,
+      "disposedOnInitFailure": 0,
       "closed": 3,
       "activeLayouts": 0,
       "peakLayouts": 1,
       "pagesRendered": 3,
       "pagesFromCache": 0,
+      "nodeRssBaselineKb": 140284,
+      "nodeRssPeakKb": 146896,
+      "nodeRenderPeakDeltaKb": 6612,
       "queue": {
         "active": 0,
         "queued": 0,
@@ -317,13 +354,37 @@
   },
   "cancel": {
     "code": "office_preview_cancelled",
-    "ms": 859,
-    "leftoverJobDirs": 0
+    "ms": 3412,
+    "leftoverJobDirs": 0,
+    "kill": {
+      "pids": [
+        19408,
+        25344,
+        21584
+      ],
+      "taskkill": {
+        "code": 0,
+        "error": null,
+        "stderr": ""
+      }
+    }
   },
   "timeout": {
     "code": "office_preview_timeout",
-    "ms": 1884,
-    "leftoverJobDirs": 0
+    "ms": 4139,
+    "leftoverJobDirs": 0,
+    "kill": {
+      "pids": [
+        24856,
+        8956,
+        15644
+      ],
+      "taskkill": {
+        "code": 0,
+        "error": null,
+        "stderr": ""
+      }
+    }
   },
   "corrupt": {
     "code": "office_preview_layout_failed"
@@ -340,6 +401,5 @@
   "orphansAfter": {
     "count": 0,
     "pids": []
-  },
-  "sofficeRssAfterKb": 176
+  }
 }

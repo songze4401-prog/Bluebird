@@ -23,7 +23,6 @@ const {
   sweepStaleJobs,
 } = require(path.join(ROOT, 'server/office/preview/libreoffice'));
 const { createPreviewRunner } = require(path.join(ROOT, 'server/office/preview/runner'));
-const { sampleSofficeRssKb } = require(path.join(ROOT, 'server/office/preview/process-tree'));
 
 function parseArgs(argv) {
   const args = { out: path.join(ROOT, 'docs/samples/office-preview'), pages: 'all', width: 960 };
@@ -214,6 +213,9 @@ async function main() {
         firstPageRenderMs: measured.ms - measured.result.meta.layoutMs,
         totalMs: measured.ms,
         rssPeakKb: measured.result.meta.rssPeakKb,
+        rssSamples: measured.result.meta.rss ? measured.result.meta.rss.samples : null,
+        rssPeakProcessCount: measured.result.meta.rss ? measured.result.meta.rss.peakProcessCount : null,
+        rssIntervalMs: measured.result.meta.rss ? measured.result.meta.rss.intervalMs : null,
         eventLoopP95Ms: measured.p95Ms,
         eventLoopMaxMs: measured.maxMs,
         embeddedFonts: measured.result.meta.embeddedFonts,
@@ -229,12 +231,15 @@ async function main() {
       entry.fonts = meta.fonts;
       entry.embeddedFonts = meta.embeddedFonts;
 
-      // 逐页渲染（960）并导出全页 PNG。
+      // 逐页渲染（960）并导出全页 PNG；同时记录 Node 侧（pdfjs + canvas）新增内存。
+      const nodeBeforeKb = Math.round(process.memoryUsage().rss / 1024);
+      let nodePeakKb = nodeBeforeKb;
       const pageImages = [];
       const pageTimes = [];
       for (let page = 1; page <= meta.pageCount; page += 1) {
         const started = Date.now();
         const image = await session.renderPage(page, args.width);
+        nodePeakKb = Math.max(nodePeakKb, Math.round(process.memoryUsage().rss / 1024));
         pageTimes.push(Date.now() - started);
         const fileName = `p${String(page).padStart(2, '0')}-w${args.width}.png`;
         fs.writeFileSync(path.join(sampleOut, fileName), image.buffer);
@@ -254,6 +259,14 @@ async function main() {
       const hd = await session.renderPage(1, 1600);
       fs.writeFileSync(path.join(sampleOut, `p01-w1600.png`), hd.buffer);
       entry.hd = { width: hd.width, height: hd.height, bytes: hd.buffer.length };
+      const nodeAfterKb = Math.round(process.memoryUsage().rss / 1024);
+      entry.nodeRender = {
+        rssBeforeKb: nodeBeforeKb,
+        rssAfterKb: nodeAfterKb,
+        peakKb: nodePeakKb,
+        deltaKb: Math.max(0, nodeAfterKb - nodeBeforeKb),
+        peakDeltaKb: Math.max(0, nodePeakKb - nodeBeforeKb),
+      };
       await buildContactSheet(pageImages, path.join(outDir, `overview-${sample.key}.png`));
       entry.overview = `overview-${sample.key}.png`;
     } finally {
@@ -341,15 +354,17 @@ async function main() {
     const pending = runner.open(bytes, { timeoutMs: 60000, signal: controller.signal });
     setTimeout(() => controller.abort(), 400);
     let code = null;
+    let kill = null;
     try {
       await pending;
     } catch (error) {
       code = error.code || null;
+      kill = (error.details && error.details.kill) || null;
     }
     const jobsLeft = fs.existsSync(workRoot)
       ? fs.readdirSync(workRoot).filter(name => name.startsWith('job-')).length
       : 0;
-    metrics.cancel = { code, ms: Date.now() - started, leftoverJobDirs: jobsLeft };
+    metrics.cancel = { code, ms: Date.now() - started, leftoverJobDirs: jobsLeft, kill };
   }
 
   // ---- 超时（预算 1500ms） ----
@@ -358,13 +373,15 @@ async function main() {
     const runner = createPreviewRunner({ engine, maxConcurrent: 1, workRoot });
     const started = Date.now();
     let code = null;
+    let kill = null;
     try {
       await runner.open(bytes, { timeoutMs: 1500 });
     } catch (error) {
       code = error.code || null;
+      kill = (error.details && error.details.kill) || null;
     }
     const jobsLeft = fs.readdirSync(workRoot).filter(name => name.startsWith('job-')).length;
-    metrics.timeout = { code, ms: Date.now() - started, leftoverJobDirs: jobsLeft };
+    metrics.timeout = { code, ms: Date.now() - started, leftoverJobDirs: jobsLeft, kill };
   }
 
   // ---- 损坏文件 ----
@@ -414,7 +431,6 @@ async function main() {
   const pidsAfter = listSofficePids();
   const newOrphans = pidsAfter.filter(pid => !pidsBefore.includes(pid));
   metrics.orphansAfter = { count: newOrphans.length, pids: newOrphans };
-  metrics.sofficeRssAfterKb = await sampleSofficeRssKb();
   metrics.workRoot = workRoot;
 
   // 清理临时工作目录

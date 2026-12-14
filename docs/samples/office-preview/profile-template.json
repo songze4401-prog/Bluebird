@@ -1,0 +1,126 @@
+{
+  "ok": true,
+  "generatedAt": "2026-12-14T18:28:32.006Z",
+  "engine": {
+    "version": "26.8.3.1",
+    "fonts": "noto-cjk-2.004"
+  },
+  "sample": "docs/samples/office-6b/minutes.docx",
+  "profileTemplate": {
+    "buildMs": 13520,
+    "buildOk": true,
+    "files": 135
+  },
+  "baseline": {
+    "runs": [
+      {
+        "layoutMs": 15091,
+        "firstPageMs": 286,
+        "totalMs": 15751,
+        "rssPeakKb": 540032,
+        "rssSamples": 30,
+        "rssPeakProcessCount": 1,
+        "pageCount": 3,
+        "page1Sha256": "da273b3e9fc15e783e41ea585280a112550069ff85abd58de17e06f51d24d34a",
+        "embeddedFonts": [
+          "NotoSansCJKsc-Bold",
+          "NotoSerifCJKsc-Bold",
+          "NotoSerifCJKsc-Regular"
+        ]
+      },
+      {
+        "layoutMs": 14466,
+        "firstPageMs": 172,
+        "totalMs": 15005,
+        "rssPeakKb": 531600,
+        "rssSamples": 29,
+        "rssPeakProcessCount": 1,
+        "pageCount": 3,
+        "page1Sha256": "da273b3e9fc15e783e41ea585280a112550069ff85abd58de17e06f51d24d34a",
+        "embeddedFonts": [
+          "NotoSerifCJKsc-Bold",
+          "NotoSerifCJKsc-Regular",
+          "NotoSansCJKsc-Bold"
+        ]
+      },
+      {
+        "layoutMs": 14754,
+        "firstPageMs": 155,
+        "totalMs": 15277,
+        "rssPeakKb": 550800,
+        "rssSamples": 30,
+        "rssPeakProcessCount": 1,
+        "pageCount": 3,
+        "page1Sha256": "da273b3e9fc15e783e41ea585280a112550069ff85abd58de17e06f51d24d34a",
+        "embeddedFonts": [
+          "NotoSansCJKsc-Bold",
+          "NotoSerifCJKsc-Regular",
+          "NotoSerifCJKsc-Bold"
+        ]
+      }
+    ],
+    "layoutMedianMs": 14754,
+    "firstPageMedianMs": 172,
+    "rssPeakMaxKb": 550800
+  },
+  "withTemplate": {
+    "runs": [
+      {
+        "layoutMs": 9025,
+        "firstPageMs": 173,
+        "totalMs": 9564,
+        "rssPeakKb": 540624,
+        "rssSamples": 18,
+        "rssPeakProcessCount": 1,
+        "pageCount": 3,
+        "page1Sha256": "da273b3e9fc15e783e41ea585280a112550069ff85abd58de17e06f51d24d34a",
+        "embeddedFonts": [
+          "NotoSerifCJKsc-Regular",
+          "NotoSerifCJKsc-Bold",
+          "NotoSansCJKsc-Bold"
+        ]
+      },
+      {
+        "layoutMs": 8807,
+        "firstPageMs": 135,
+        "totalMs": 9318,
+        "rssPeakKb": 552160,
+        "rssSamples": 17,
+        "rssPeakProcessCount": 1,
+        "pageCount": 3,
+        "page1Sha256": "da273b3e9fc15e783e41ea585280a112550069ff85abd58de17e06f51d24d34a",
+        "embeddedFonts": [
+          "NotoSansCJKsc-Bold",
+          "NotoSerifCJKsc-Regular",
+          "NotoSerifCJKsc-Bold"
+        ]
+      },
+      {
+        "layoutMs": 8856,
+        "firstPageMs": 120,
+        "totalMs": 9347,
+        "rssPeakKb": 544472,
+        "rssSamples": 17,
+        "rssPeakProcessCount": 1,
+        "pageCount": 3,
+        "page1Sha256": "da273b3e9fc15e783e41ea585280a112550069ff85abd58de17e06f51d24d34a",
+        "embeddedFonts": [
+          "NotoSansCJKsc-Bold",
+          "NotoSerifCJKsc-Regular",
+          "NotoSerifCJKsc-Bold"
+        ]
+      }
+    ],
+    "layoutMedianMs": 8856,
+    "firstPageMedianMs": 135,
+    "rssPeakMaxKb": 552160
+  },
+  "layoutIdentical": true,
+  "page1Sha256": "da273b3e9fc15e783e41ea585280a112550069ff85abd58de17e06f51d24d34a",
+  "improvement": {
+    "layoutSavedMs": 5898,
+    "layoutSavedPct": 40,
+    "rssDeltaKb": 1360
+  },
+  "note": "profileTemplateDir 默认关闭；本对比只验证复制预生成 profile 的收益与排版一致性，不启用常驻 LibreOffice。"
+}

@@ -28,6 +28,7 @@ const STATUS = Object.freeze({
   office_preview_text_failed: 500,
   office_preview_unsupported: 415,
   office_preview_fonts_missing: 503,
+  office_preview_kill_failed: 500,
 });
 
 function previewError(code, message, details = null) {
@@ -41,6 +42,15 @@ const CONTRACT_METHODS = Object.freeze([
   'extractPageText',
   'dispose',
 ]);
+
+/**
+ * 绝对截止时间预算：排队、版本探测、启动、转换共用同一 deadlineAt。
+ * 返回剩余毫秒；已耗尽返回 0（调用方必须立即失败，不得把预算放大）。
+ */
+function remainingMs(deadlineAt, now = Date.now()) {
+  if (!Number.isFinite(deadlineAt)) return Number.POSITIVE_INFINITY;
+  return Math.max(0, deadlineAt - now);
+}
 
 function assertEngineContract(engine) {
   if (!engine || typeof engine !== 'object') {
@@ -94,6 +104,7 @@ module.exports = {
   STATUS,
   CONTRACT_METHODS,
   previewError,
+  remainingMs,
   assertEngineContract,
   validateMeta,
 };

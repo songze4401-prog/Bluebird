@@ -226,6 +226,30 @@ async function main() {
     await expectCode(() => badRunner.open(bytes), 'office_preview_layout_failed')
   );
   check('失败计数', badRunner.stats().failed === 1);
+  check('P2-2：元数据校验失败后已 dispose 句柄', badMetaEngine.state.disposed === 1, String(badMetaEngine.state.disposed));
+  check('P2-2：记录初始化失败释放次数', badRunner.stats().disposedOnInitFailure === 1);
+
+  // 会话初始化阶段抛错（元数据读取器异常）也必须释放。
+  const throwingEngine = createFakeEngine();
+  const originalLayout = throwingEngine.layout;
+  throwingEngine.layout = async options => {
+    const handle = await originalLayout.call(throwingEngine, options);
+    Object.defineProperty(handle, 'meta', {
+      get() {
+        throw new Error('meta getter failed');
+      },
+    });
+    return handle;
+  };
+  const throwingRunner = runnerModule.createPreviewRunner({ engine: throwingEngine });
+  let initError = null;
+  try {
+    await throwingRunner.open(bytes);
+  } catch (error) {
+    initError = error;
+  }
+  check('P2-2：会话初始化异常向上抛出', Boolean(initError) && initError.message === 'meta getter failed');
+  check('P2-2：会话初始化异常后已 dispose', throwingEngine.state.disposed === 1, String(throwingEngine.state.disposed));
 
   // 单槽并发：两次打开串行执行，峰值 1。
   const slow = createFakeEngine({ layoutDelayMs: 80 });
@@ -273,10 +297,11 @@ async function main() {
     timeoutMs: 900,
   });
   const childPid = Number(String(timedOut.stdout).trim().split(/\s+/)[0]);
-  await new Promise(resolve => setTimeout(resolve, 400));
   check('超时标记', timedOut.timedOut === true);
-  check('超时后父进程已退出', Number.isInteger(timedOut.pid) && !isAlive(timedOut.pid));
-  check('超时后子进程被终止（整棵进程树）', Number.isInteger(childPid) && childPid > 0 && !isAlive(childPid), String(childPid));
+  // 关键：runProcess 只有在确认进程树退出后才 resolve，这里不再等待。
+  check('超时返回时父进程已退出', Number.isInteger(timedOut.pid) && !isAlive(timedOut.pid));
+  check('超时返回时子进程已退出（整棵进程树）', Number.isInteger(childPid) && childPid > 0 && !isAlive(childPid), String(childPid));
+  check('超时结果带终止确认信息', Boolean(timedOut.kill) && timedOut.kill.ok === true && timedOut.killFailed === false);
 
   const abortController = new AbortController();
   const cancelScript = `
@@ -292,9 +317,57 @@ async function main() {
   setTimeout(() => abortController.abort(), 250);
   const cancelled = await pending;
   const cancelledChild = Number(String(cancelled.stdout).trim().split(/\s+/)[0]);
-  await new Promise(resolve => setTimeout(resolve, 400));
   check('取消标记', cancelled.cancelled === true);
-  check('取消后子进程被终止', Number.isInteger(cancelledChild) && cancelledChild > 0 && !isAlive(cancelledChild), String(cancelledChild));
+  check('取消返回时子进程已退出', Number.isInteger(cancelledChild) && cancelledChild > 0 && !isAlive(cancelledChild), String(cancelledChild));
+  check('取消结果带终止确认信息', Boolean(cancelled.kill) && cancelled.kill.ok === true && cancelled.killFailed === false);
+
+  // P1-1：终止失败必须被识别（不挂起、不假装成功）。
+  const fakeKill = await processTree.runProcess(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+    timeoutMs: 300,
+    killTimeoutMs: 150,
+    deps: {
+      killProcessTree: async pid => ({ ok: false, pids: [pid], remaining: [pid], taskkill: { code: 1, error: 'denied' } }),
+    },
+  });
+  check('终止失败时 killFailed=true', fakeKill.timedOut === true && fakeKill.killFailed === true);
+  check('终止失败时仍返回且带残留 PID', Array.isArray(fakeKill.kill.remaining) && fakeKill.kill.remaining.length === 1);
+  // 上面被故意"终止失败"的子进程仍在跑，测试自己清掉它。
+  try {
+    process.kill(fakeKill.pid, 'SIGKILL');
+  } catch (_) {
+    /* ignore */
+  }
+
+  // killProcessTree 单元：taskkill 参数、错误透传、轮询确认。
+  let taskkillCall = null;
+  let aliveFlags = [true, true, false];
+  const killOk = await processTree.killProcessTree(4242, {
+    timeoutMs: 500,
+    deps: {
+      listProcesses: async () => [
+        { pid: 4242, ppid: 1, rssKb: 10 },
+        { pid: 4243, ppid: 4242, rssKb: 20 },
+      ],
+      isAlive: pid => (pid === 4242 ? aliveFlags.shift() !== false : false),
+      spawnAndWait: async (cmd, args) => {
+        taskkillCall = { cmd, args };
+        return { code: 0, stdout: '', stderr: '', error: null };
+      },
+    },
+  });
+  check('killProcessTree 调用 taskkill /PID /T /F', Boolean(taskkillCall) && taskkillCall.args.join(' ') === '/PID 4242 /T /F', taskkillCall && taskkillCall.args.join(' '));
+  check('killProcessTree 收集父子进程树', killOk.pids.includes(4242) && killOk.pids.includes(4243));
+  check('轮询确认全部退出后 ok=true', killOk.ok === true && killOk.remaining.length === 0);
+  const killBad = await processTree.killProcessTree(5252, {
+    timeoutMs: 120,
+    deps: {
+      listProcesses: async () => [{ pid: 5252, ppid: 1, rssKb: 10 }],
+      isAlive: () => true,
+      spawnAndWait: async () => ({ code: null, stdout: '', stderr: 'denied', error: 'spawn_error' }),
+    },
+  });
+  check('taskkill 失败时 ok=false 且保留剩余 PID', killBad.ok === false && killBad.remaining.includes(5252));
+  check('taskkill 错误被记录', Boolean(killBad.taskkill) && killBad.taskkill.error === 'spawn_error');
 
   // ================= D. 适配器（无引擎） =================
   console.log('\nD. LibreOffice 适配器与离线约束');
@@ -364,6 +437,150 @@ async function main() {
     { env: { ...process.env, BLUEBIRD_OFFICE_SOFFICE: path.join(TMP, 'no-such', 'soffice.com') }, encoding: 'utf8' }
   );
   check('CLI 无引擎时退出码 2 且输出 JSON', cli.status === 2 && String(cli.stdout).includes('office_preview_engine_missing'), String(cli.status));
+
+  // ================= E. 超时预算（P1-2） =================
+  console.log('\nE. 绝对截止时间预算');
+  check('remainingMs 计算剩余预算', Math.abs(engineModule.remainingMs(Date.now() + 500) - 500) <= 20);
+  check('remainingMs 过期返回 0', engineModule.remainingMs(Date.now() - 1000) === 0);
+  const expired = await processTree.runProcess(process.execPath, ['-e', 'setTimeout(() => {}, 5000)'], {
+    deadlineAt: Date.now() - 10,
+  });
+  check('预算耗尽不启动新进程', expired.expiredBeforeStart === true && expired.pid === null && expired.timedOut === true);
+  const shortStarted = Date.now();
+  let killCalledAt = 0;
+  const realKill = processTree.killProcessTree;
+  const shortBudget = await processTree.runProcess(process.execPath, ['-e', 'setTimeout(() => {}, 30000)'], {
+    deadlineAt: shortStarted + 250,
+    deps: {
+      killProcessTree: async (pid, options) => {
+        killCalledAt = Date.now();
+        return realKill(pid, options);
+      },
+    },
+  });
+  // 计时器在 ~250ms 触发（不被放大到 1 秒）；总耗时包含终止确认，单独记录。
+  check(
+    '亚秒预算在约 250ms 触发终止（不放大到 1 秒）',
+    shortBudget.timedOut === true && killCalledAt - shortStarted >= 180 && killCalledAt - shortStarted < 800,
+    `${killCalledAt - shortStarted}ms`
+  );
+  check('终止确认完成后才返回（无残留进程）', shortBudget.killFailed === false && shortBudget.kill.ok === true);
+
+  // 引擎：预算贯穿版本探测与启动。
+  const calls = [];
+  const fakeSpawn = async (command, args, opts) => {
+    calls.push({ command, args, opts });
+    return { code: null, timedOut: true, cancelled: false, killFailed: false, kill: { ok: true, pids: [], remaining: [] }, stdout: '', stderr: '' };
+  };
+  const budgetEngine = libreoffice.createLibreOfficeEngine({
+    sofficePath: process.execPath,
+    workRoot: TMP,
+    version: '9.9.9',
+    spawnProcess: fakeSpawn,
+  });
+  const expiredDeadline = Date.now() - 1;
+  check(
+    '引擎预算耗尽 → office_preview_timeout 且不启动进程',
+    (await expectCode(() => budgetEngine.layout(Buffer.from('docx'), { deadlineAt: expiredDeadline }), 'office_preview_timeout')) &&
+      calls.length === 0
+  );
+  const futureDeadline = Date.now() + 400;
+  check(
+    '引擎把同一 deadlineAt 传给子进程',
+    (await expectCode(() => budgetEngine.layout(Buffer.from('docx'), { deadlineAt: futureDeadline }), 'office_preview_timeout')) &&
+      calls.length === 1 &&
+      calls[0].opts.deadlineAt === futureDeadline &&
+      calls[0].opts.timeoutMs === undefined
+  );
+  const unversioned = libreoffice.createLibreOfficeEngine({
+    sofficePath: process.execPath,
+    workRoot: TMP,
+    spawnProcess: fakeSpawn,
+  });
+  const before = calls.length;
+  check(
+    '未缓存版本时预算耗尽也不探测',
+    (await expectCode(() => unversioned.layout(Buffer.from('docx'), { deadlineAt: Date.now() - 1 }), 'office_preview_timeout')) &&
+      calls.length === before
+  );
+  check(
+    '版本探测超时映射为 office_preview_timeout',
+    await expectCode(() => unversioned.layout(Buffer.from('docx'), { deadlineAt: Date.now() + 500 }), 'office_preview_timeout')
+  );
+
+  // ================= F. 进程树 RSS（P2-1） =================
+  console.log('\nF. 进程树内存采样');
+  const snapshot = [
+    { pid: 10, ppid: 1, rssKb: 100 },
+    { pid: 11, ppid: 10, rssKb: 50 },
+    { pid: 12, ppid: 11, rssKb: 30 },
+    { pid: 99, ppid: 1, rssKb: 999 },
+  ];
+  const tree = processTree.collectTree(snapshot, 10);
+  check('collectTree 只收根与后代', tree.has(10) && tree.has(11) && tree.has(12) && !tree.has(99));
+  let sampleRound = 0;
+  const sampler = processTree.startTreeRssSampler(10, {
+    intervalMs: 25,
+    deps: {
+      listProcesses: async () => {
+        sampleRound += 1;
+        if (sampleRound === 1) return snapshot;
+        // 第二轮：根进程退出，子进程与孙进程仍在（启动器先退的典型情况）。
+        return [
+          { pid: 11, ppid: 1, rssKb: 50 },
+          { pid: 12, ppid: 11, rssKb: 30 },
+          { pid: 99, ppid: 1, rssKb: 999 },
+        ];
+      },
+      isAlive: pid => pid !== 10,
+    },
+  });
+  await new Promise(resolve => setTimeout(resolve, 90));
+  const rss = await sampler.stop();
+  check('按根 PID 树统计峰值（100+50+30）', rss.peakKb === 180, String(rss.peakKb));
+  check('根退出后继续跟踪子进程', rss.pids.includes(11) && rss.pids.includes(12) && !rss.pids.includes(99));
+  check('采样带间隔与进程数记录', rss.intervalMs === 25 && rss.samples >= 2 && rss.peakProcessCount >= 2);
+
+  // ================= G. profile 模板复制（性能原型） =================
+  console.log('\nG. 预生成 profile 模板复制');
+  const templateDir = path.join(TMP, 'profile-template');
+  fs.mkdirSync(path.join(templateDir, 'user'), { recursive: true });
+  fs.writeFileSync(path.join(templateDir, 'user', 'marker.txt'), 'template-marker');
+  fs.writeFileSync(path.join(templateDir, 'user', 'registrymodifications.xcu'), '<old/>');
+  const seen = {};
+  const inspectSpawn = async (command, args) => {
+    const arg = args.find(item => item.startsWith('-env:UserInstallation='));
+    const profilePath = require('url').fileURLToPath(arg.slice('-env:UserInstallation='.length));
+    seen.profilePath = profilePath;
+    seen.marker = fs.existsSync(path.join(profilePath, 'user', 'marker.txt'));
+    seen.xcu = fs.readFileSync(path.join(profilePath, 'user', 'registrymodifications.xcu'), 'utf8');
+    return { code: 1, timedOut: false, cancelled: false, killFailed: false, kill: null, stdout: '', stderr: 'no pdf' };
+  };
+  const templateEngine = libreoffice.createLibreOfficeEngine({
+    sofficePath: process.execPath,
+    workRoot: TMP,
+    version: '9.9.9',
+    profileTemplateDir: templateDir,
+    spawnProcess: inspectSpawn,
+  });
+  const templateCode = await expectCode(() => templateEngine.layout(Buffer.from('docx'), { deadlineAt: Date.now() + 3000 }), 'office_preview_layout_failed');
+  check('模板文件被复制进任务 profile', templateCode && seen.marker === true);
+  check('复制后仍写入当前字体替换表', String(seen.xcu).includes('FontPairs') && !String(seen.xcu).includes('<old/>'));
+  check('任务目录在失败后已清理', !fs.existsSync(path.dirname(seen.profilePath)));
+  const noTemplateSeen = {};
+  const noTemplateEngine = libreoffice.createLibreOfficeEngine({
+    sofficePath: process.execPath,
+    workRoot: TMP,
+    version: '9.9.9',
+    spawnProcess: async (command, args) => {
+      const arg = args.find(item => item.startsWith('-env:UserInstallation='));
+      const profilePath = require('url').fileURLToPath(arg.slice('-env:UserInstallation='.length));
+      noTemplateSeen.marker = fs.existsSync(path.join(profilePath, 'user', 'marker.txt'));
+      return { code: 1, timedOut: false, cancelled: false, killFailed: false, kill: null, stdout: '', stderr: 'no pdf' };
+    },
+  });
+  await expectCode(() => noTemplateEngine.layout(Buffer.from('docx'), { deadlineAt: Date.now() + 3000 }), 'office_preview_layout_failed');
+  check('默认不复制任何 profile 模板', noTemplateSeen.marker === false);
 
   // ---- 收尾 ----
   try {

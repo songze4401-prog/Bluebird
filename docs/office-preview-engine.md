@@ -81,18 +81,36 @@ vendor/office-preview/
 - 验证：PDF 嵌入字体只含 `NotoSerifCJKsc-*` / `NotoSansCJKsc-*`，不含 SimSun/SimHei/TimesNewRoman/Arial。
 - 缺失：`probe().fonts.status = 'missing'` 并列出缺失文件；`fontVersion` 变为 `*-missing`。
 
-## 5. 隔离与资源约束
+## 5. 隔离与资源约束（含验收修订 P1-1 / P1-2 / P2-1 / P2-2）
 
 - **每次转换**独立临时目录：`job-<rand>/{in,out,profile,tmp}`；profile 通过
   `-env:UserInstallation` 指向任务目录，不读写用户桌面配置；`TMP/TEMP` 也指向任务目录。
 - 固定参数：`--headless --norestore --invisible --nodefault --nolockcheck --nologo --nofirststartwizard
   --convert-to pdf:writer_pdf_Export`；不执行宏，不加载外部资源。
-- **单槽**：`runner` 复用 6A `conversion-queue`，默认 `maxConcurrent=1`；排队时间计入超时预算。
-- **终止**：超时/取消 → `taskkill /PID <pid> /T /F`（POSIX 用进程组 `kill(-pid)`）杀整棵树，
-  等 `close` 后再删任务目录、释放槽位；迟到消息不触发任何提交。
+- **单槽**：`runner` 复用 6A `conversion-queue`，默认 `maxConcurrent=1`。
+- **绝对截止时间预算（P1-2）**：`runner.open` 以 `deadlineAt = now + 预算` 贯穿排队、版本探测、
+  进程启动与转换；引擎不再用 `Math.max(1000, budget)` 放大剩余预算。预算耗尽时：
+  排队前/后、版本探测前、启动前任一检查点立即抛 `office_preview_timeout`，不启动新进程。
+- **终止并确认（P1-1）**：
+  1. 超时/取消时先快照进程树（Windows 用 CIM 父子关系，POSIX 用进程组）；
+  2. `taskkill /PID <pid> /T /F` **等待退出**并检查退出码/stderr（不再 fire-and-forget）；
+  3. 轮询到进程树全部消失（默认 5s）后 `runProcess` 才 resolve；`close` 事件与终止确认都完成后
+     才删任务目录、释放槽位；
+  4. 终止失败（仍有存活 PID）返回 `killFailed=true`，引擎抛 `office_preview_kill_failed` 并在
+     details 里带 `remainingPids` 与 `taskkill` 结果，不伪装成已取消/超时。
+- **内存统计（P2-1）**：
+  - 引擎侧：`startTreeRssSampler(rootPid, { excludePids })` 只统计本次转换根 PID 与其
+    `soffice.bin` 子进程；转换前先快照已存在的 soffice PID 并排除；Windows 采样用
+    `tasklist /FI "IMAGENAME eq soffice.bin"`（约 250ms/次，间隔 750ms，上一次未返回则跳过本轮），
+    POSIX 用 `ps` 父子树；记录 `peakKb`、`samples`、`peakProcessCount`、`pids`。
+  - Node 侧：渲染阶段单独记录 `process.memoryUsage().rss` 的前/后与峰值（见 §7）。
+  - 局限：采样是间隔抽样，可能漏掉短于间隔的瞬时峰值；Windows 上 tasklist 只列到
+    `soffice.bin` 工作进程（启动器 `soffice.com` 不常驻列表时进程数为 1）；RSS 含共享页；
+    Node 侧内存含 pdfjs/canvas 缓存，GC 后不一定立即回落。
+- **资源释放（P2-2）**：`runner.open` 在拿到 handle 后若元数据校验或会话初始化抛错，
+  必定 `engine.dispose(handle)`（删除临时目录、关闭 PDF 文档）再向上抛错。
 - **残留清理**：`sweepStaleJobs(workRoot, { olderThanMs })` 只删过期的 `job-*` 目录；runner 启动时执行。
-- **内存口径**：`rssPeakKb` 用 `tasklist` 汇总 `soffice.bin` 工作集（隔离评测机上即本次进程树）；
-  不以 JS 堆上限代替实际 RSS。
+- **诊断开关**：`BLUEBIRD_OFFICE_PREVIEW_NO_RSS=1` 可跳过采样用于 A/B 对比（仅本地诊断）。
 
 ## 6. 开发命令
 
@@ -112,41 +130,61 @@ BLUEBIRD_OFFICE_PREVIEW_FONTS=<bundle>/Fonts \
 node scripts/office-preview-eval.js --out docs/samples/office-preview
 ```
 
-## 7. 实测数据（2026-12-15）
+## 7. 实测数据（2026-12-15，修订后）
 
 环境：Windows 11（10.0.26100）x64、Intel i3-9100F 4 核、12 GB 内存、Node v22.22.2；
 引擎 LibreOffice 26.8.3.1；字体 `noto-cjk-2.004`；依赖 `pdfjs-dist` + `@napi-rs/canvas@1.2.1`。
-完整数据见 `docs/samples/office-preview/metrics.json`。
+完整数据见 `docs/samples/office-preview/metrics.json` 与 `profile-template.json`。
+说明：测量在共享开发机上进行，冷启动数值受机器负载影响有波动（同一份 minutes 在两次评测中
+分别为 18–24s 与 23–28s）；重型测试全部串行执行。
 
 | 指标 | 目标 | 实测（minutes / report） | 结论 |
 | --- | --- | --- | --- |
-| 冷启动首屏（3 次） | ≤ 5000 ms | 总耗时 18.2–23.6 s / 14.9–18.1 s；其中排版 17.5–19.4 s / 14.3–17.6 s | **超标**，见 §7.1 |
-| 热读首页（PDF 已生成，10 次） | ≤ 500 ms | 中位 81 ms / 77 ms；P95 169 ms / 124 ms | 达标 |
-| 翻页（第 2 页起） | — | 81–86 ms / 68–76 ms | — |
-| 峰值进程树 RSS | ≤ 512 MiB | 520–539 MiB | 略超约 5% |
-| 主服务事件循环 P95 | ≤ 100 ms | 20.3–20.7 ms | 达标 |
+| 冷启动首屏（3 次） | ≤ 5000 ms | 总耗时 23.7–27.8 s / 15.2–15.4 s；其中排版 22.8–26.5 s / 14.6–14.7 s | **超标**，见 §7.1 |
+| 热读首页（PDF 已生成，10 次） | ≤ 500 ms | 中位 76 ms / 76 ms；P95 131 ms / 124 ms | 达标 |
+| 翻页（第 2 页起） | — | 57–66 ms / 69–79 ms | — |
+| 峰值进程树 RSS（引擎侧） | ≤ 512 MiB | 527.9–529.3 MiB / 528.8–537.9 MiB | 略超 3–5% |
+| Node 侧渲染内存增量 | — | +43.9 MB（98→142 MB）/ +33.9 MB（138→172 MB） | 单独记录 |
+| 主服务事件循环 P95 | ≤ 100 ms | 22.2–23.2 ms / 20.5–22.2 ms | 达标 |
 | 高清档 1600 宽 | — | 1600×2263，288 KB / 293 KB | — |
 | 中间 PDF | — | 137 KB / 184 KB（3 / 4 页） | — |
-| 30 页以上长文 | — | 47 页，排版 14.1 s，首页 104 ms，末页 78 ms，RSS 528 MiB | — |
-| 并发 3 次打开 | 串行不超载 | 峰值 1，全部成功，总 43.8 s | — |
-| 快速取消（400 ms 后 abort） | 终止并清理 | `office_preview_cancelled`，859 ms，残留 job 目录 0 | — |
-| 超时（预算 1500 ms） | 终止并清理 | `office_preview_timeout`，1.88 s，残留 job 目录 0 | — |
+| 30 页以上长文 | — | 47 页，排版 14.8 s，首页 110 ms，末页 76 ms，RSS 526.9 MiB | — |
+| 并发 3 次打开 | 串行不超载 | 峰值 1，全部成功，总 48.9 s | — |
+| 快速取消（400 ms 后 abort） | 终止并确认 | `office_preview_cancelled`，3.41 s（含终止确认），残留 job 0，taskkill 0 | — |
+| 超时（预算 1500 ms） | 终止并确认 | `office_preview_timeout`，4.14 s（1.5 s 预算 + 终止确认），残留 job 0 | — |
 | 损坏文件 | 显式失败 | `office_preview_layout_failed` | — |
 | 无引擎 | 显式不可用 | `office_preview_engine_missing`（probe 与 layout 均明确） | — |
 | 重启残留清理 | 清理过期目录 | 过期 `job-*` 被删除，未过期保留 | — |
 | 关闭后孤儿进程 | 0 | 0 | 达标 |
 
+采样口径：引擎侧 RSS 每 750 ms 采一次（本次 minutes 43–52 次、report 30 次采样，进程数 1）；
+取消/超时结果里的 `kill.pids` 为 CIM 进程树快照（3 个 PID），`taskkill` 退出码 0。
+
 ### 7.1 冷启动超标的瓶颈分析
 
-- 冷启动耗时 = LibreOffice 进程启动（~7–8 s，热 profile 实测 7.6 s）+ 每次转换新建 profile（~7–10 s）
-  + 首次页面光栅化（首次 ~600 ms，含 pdfjs/canvas 模块加载；后续 ~70–90 ms）。
-- 主要成本在 LO 自身启动与首次 profile 初始化，不在文档转换本身（3–4 页文档转换 < 1 s）。
-- 可选优化（未在 6B+1 实施，留 6B+2 评估）：
-  1. 预热 profile 模板（拷贝预初始化 profile 到任务目录，跳过首次初始化；需解决 profile 迁移锁问题）；
-  2. 常驻转换进程（`--accept` 监听 + 按任务隔离临时目录），把冷启动降到一次；代价是隔离性弱于每转换一进程；
-  3. 预生成 PDF 缓存（6B+2 磁盘缓存）后，二次打开无需再启动 LO。
-- RSS 略超 512 MiB（~5%）：主要来自 LO 进程加载全部模块与字体；可在 6B+2 用更小的 LO 模块集或
-  进程内存上限调优复测。
+- 冷启动耗时 = LibreOffice 进程启动（~7–8 s，热 profile 复用实测 7.6 s）+ 每次转换新建 profile
+  （~7–10 s）+ 首次页面光栅化（首次 ~0.7–1.3 s，含 pdfjs/canvas 模块加载；后续 ~60–80 ms）。
+- 文档转换本身 < 1 s；瓶颈在 LO 自身启动与首次 profile 初始化。
+- 可选优化（评估见 §7.2）：预生成 profile 模板复制可省约 40% 冷启动时间（14.75 s → 8.86 s），
+  仍高于 5 s 目标；进一步需要常驻转换进程（本轮明确**不默认启用**）或 PDF 磁盘缓存（6B+2）。
+- RSS 略超 512 MiB（3–5%）：来自 LO 进程加载全部模块与字体；模板复制不改变峰值（537.9→539.2 MiB）。
+
+### 7.2 性能原型：预生成 profile 模板复制
+
+`scripts/office-preview-profile-bench.js` 先用一次真实转换生成热 profile 模板（13.5 s，135 个文件，
+约 1 MB），再对比「每次新建空 profile」与「复制模板到任务目录后启动」。**默认关闭**，
+只有显式传 `profileTemplateDir` 才启用；不引入常驻 LibreOffice。
+
+| 指标（minutes.docx，各 3 次） | 新建空 profile | 复制预生成模板 | 变化 |
+| --- | --- | --- | --- |
+| 冷启动排版中位 | 14754 ms | 8856 ms | −5898 ms（−40%） |
+| 首屏渲染中位 | 172 ms | 135 ms | −37 ms |
+| 峰值进程树 RSS 最大 | 537.9 MiB | 539.2 MiB | +1.3 MiB |
+| 首页 PNG SHA-256 | `da273b3e9f…` | `da273b3e9f…`（6 次全部一致） | 排版结果一致 |
+
+结论：模板复制能显著降低冷启动（约 40%），但受 LO 启动下限（~8 s）约束仍未达到 5 s 目标；
+峰值内存无改善。生产是否启用留 6B+2 决策（需权衡隔离性：模板复制仍是每转换独立 profile 目录，
+隔离性与新建空 profile 相同，只是省去首次初始化）。
 
 ## 8. 排版核对结论（两份真实样例）
 
@@ -165,8 +203,11 @@ node scripts/office-preview-eval.js --out docs/samples/office-preview
 ## 9. 已知限制与 6B+2 待办
 
 - 无跨会话磁盘缓存、无 HTTP/鉴权/开关/并发去重/ETag/搜索接口（6B+2）。
-- 冷启动超标（见 §7.1）；RSS 略超 512 MiB。
+- 冷启动超标（见 §7.1）；RSS 略超 512 MiB；模板复制原型可省约 40% 冷启动但仍未达标。
 - 离线包体积大（解包 ~1.6 GB，未裁剪），需部署脚本/介质分发，不进 Git。
 - 仅 Windows x64 实测；Linux 发行物需对应 LO 构建与 `soffice` 路径。
 - `sweepStaleJobs` 仅按目录年龄清理；6B+2 需要按实例/进程存活判定。
+- Windows 进程树 RSS 采样用 tasklist 过滤（只含 `soffice.bin`），CIM 仅用于终止前快照；
+  CIM 被禁用时终止快照退化为仅根 PID（已用 tasklist 回退采样）。
+- 模板复制方案默认关闭（`profileTemplateDir` 未设置即新建空 profile）。
 - 预览不修改原件；预览图不得当原件下载（6B+2/6B+3 落实）。

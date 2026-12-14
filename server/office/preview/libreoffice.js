@@ -1,6 +1,6 @@
 /* global module, Buffer, process */
 /**
- * 阶段 6B+1：LibreOffice headless 引擎适配器。
+ * 阶段 6B+1：LibreOffice headless 引擎适配器（验收 P1-1 / P1-2 / P2-1 修订）。
  *
  * 隔离模型（任务书 §4.4/§4.5）：
  *   - 每次转换一个独立临时目录（in/out/profile/tmp），profile 用
@@ -8,7 +8,10 @@
  *   - 固定程序路径与参数，不执行宏、不加载外部资源（--nolockcheck 等）；
  *   - 中文字体通过 SAL_FONTPATH 指向随包字体目录 + profile 内字体替换表
  *     （宋体→Noto Serif CJK SC、黑体→Noto Sans CJK SC 等）；
- *   - 超时/取消由 process-tree 杀掉整个进程树，再清理临时目录。
+ *   - 预算用绝对截止时间 deadlineAt：版本探测、进程启动、转换共用；耗尽立即失败；
+ *   - 超时/取消由 process-tree 杀整个进程树并确认退出，再清理临时目录。
+ *   - 可选 profileTemplateDir：把预生成的 profile 模板复制进任务目录（性能原型，
+ *     默认关闭；不引入常驻 LibreOffice）。
  *
  * 引擎二进制不随 Git 提交：probe() 通过显式路径/环境变量定位离线包，
  * 找不到时返回 available:false 并给出明确原因。
@@ -18,8 +21,14 @@ const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const { pathToFileURL } = require('url');
-const { previewError } = require('./engine');
-const { runProcess, startRssSampler, lowerPriority } = require('./process-tree');
+const { previewError, remainingMs } = require('./engine');
+const {
+  runProcess,
+  startTreeRssSampler,
+  snapshotSofficePids,
+  lowerPriority,
+  RSS_SAMPLE_INTERVAL_MS,
+} = require('./process-tree');
 const pdfPages = require('./pdf-pages');
 const fontsManifest = require('./fonts.manifest.json');
 
@@ -27,6 +36,7 @@ const ENGINE_NAME = 'libreoffice';
 const DEFAULT_TIMEOUT_MS = 60000;
 const DEFAULT_WORK_ROOT = path.join(os.tmpdir(), 'bluebird-office-preview');
 const REPO_ROOT = path.join(__dirname, '..', '..', '..');
+const VERSION_PROBE_TIMEOUT_MS = 20000;
 
 function isWindows() {
   return process.platform === 'win32';
@@ -45,7 +55,6 @@ function resolveSoffice(options = {}) {
   const explicit = options.sofficePath || process.env.BLUEBIRD_OFFICE_SOFFICE || null;
   const candidate = explicit || defaultSofficePath();
   if (candidate && fs.existsSync(candidate)) return candidate;
-  // Windows 上若只给了 soffice.exe，也接受（.com 是控制台包装，优先 .com）。
   if (candidate && isWindows() && candidate.endsWith('.exe')) {
     const com = candidate.replace(/\.exe$/i, '.com');
     if (fs.existsSync(com)) return com;
@@ -57,7 +66,6 @@ function resolveFontsDir(sofficePath, options = {}) {
   const explicit = options.fontsDir || process.env.BLUEBIRD_OFFICE_PREVIEW_FONTS || null;
   if (explicit) return explicit;
   if (!sofficePath) return null;
-  // 离线包布局：<bundle>/program/soffice.com + <bundle>/Fonts
   return path.join(path.dirname(path.dirname(sofficePath)), 'Fonts');
 }
 
@@ -177,14 +185,10 @@ function createLibreOfficeEngine(options = {}) {
   const substitutions = Array.isArray(options.substitutions)
     ? options.substitutions
     : fontsManifest.substitutions;
+  // 仅测试注入：默认使用真实 runProcess。
+  const spawnProcess = typeof options.spawnProcess === 'function' ? options.spawnProcess : runProcess;
+  const profileTemplateDir = options.profileTemplateDir || null;
   let versionCache = options.version || null;
-
-  async function ensureVersion() {
-    if (versionCache) return versionCache;
-    const info = await probe();
-    if (info.available) versionCache = info.version;
-    return versionCache;
-  }
 
   function resolvePaths() {
     const sofficePath = resolveSoffice(options);
@@ -192,7 +196,7 @@ function createLibreOfficeEngine(options = {}) {
     return { sofficePath, fontsDir };
   }
 
-  async function probe() {
+  async function probe({ deadlineAt = null, signal = null } = {}) {
     const { sofficePath, fontsDir } = resolvePaths();
     const fonts = fontStatus(fontsDir);
     if (!sofficePath) {
@@ -205,8 +209,14 @@ function createLibreOfficeEngine(options = {}) {
         reason: 'office_preview_engine_missing',
       };
     }
-    const result = await runProcess(sofficePath, ['--version'], {
-      timeoutMs: 20000,
+    const budget =
+      Number.isFinite(deadlineAt) && deadlineAt - Date.now() < VERSION_PROBE_TIMEOUT_MS
+        ? Math.max(1, deadlineAt - Date.now())
+        : VERSION_PROBE_TIMEOUT_MS;
+    const result = await spawnProcess(sofficePath, ['--version'], {
+      timeoutMs: budget,
+      deadlineAt,
+      signal,
       env: { ...process.env, SAL_FONTPATH: fontsDir || '' },
     });
     const text = `${result.stdout || ''} ${result.stderr || ''}`;
@@ -224,6 +234,7 @@ function createLibreOfficeEngine(options = {}) {
         detail: tail(text) || (result.spawnError ? String(result.spawnError) : null),
       };
     }
+    versionCache = match[1];
     return {
       available: true,
       engine: ENGINE_NAME,
@@ -233,7 +244,31 @@ function createLibreOfficeEngine(options = {}) {
     };
   }
 
-  async function layout(bytes, { signal = null, timeoutMs: budget = timeoutMs, workRoot: root } = {}) {
+  async function ensureVersion({ deadlineAt, signal }) {
+    if (versionCache) return versionCache;
+    if (remainingMs(deadlineAt) <= 0) {
+      throw previewError('office_preview_timeout', '预览排版预算已耗尽', {
+        phase: 'version_probe',
+        deadlineAt,
+      });
+    }
+    const info = await probe({ deadlineAt, signal });
+    if (!info.available) {
+      if (info.reason === 'office_preview_timeout' || remainingMs(deadlineAt) <= 0) {
+        throw previewError('office_preview_timeout', '预览排版预算已耗尽', {
+          phase: 'version_probe',
+          deadlineAt,
+        });
+      }
+      throw previewError('office_preview_engine_missing', '排版引擎不可用', { reason: info.reason });
+    }
+    return info.version;
+  }
+
+  async function layout(
+    bytes,
+    { signal = null, timeoutMs: budget = timeoutMs, deadlineAt = null, workRoot: root } = {}
+  ) {
     const { sofficePath, fontsDir } = resolvePaths();
     if (!sofficePath) {
       throw previewError('office_preview_engine_missing', '未找到离线排版引擎（LibreOffice headless）');
@@ -241,6 +276,23 @@ function createLibreOfficeEngine(options = {}) {
     if (!Buffer.isBuffer(bytes) || bytes.length === 0) {
       throw previewError('office_preview_layout_failed', '输入字节为空');
     }
+    const startedAt = Date.now();
+    // 绝对截止时间：调用方给的 deadlineAt 优先；否则由本次预算换算。
+    const deadline = Number.isFinite(deadlineAt)
+      ? deadlineAt
+      : startedAt + Math.max(1, Number.isFinite(budget) ? budget : timeoutMs);
+    const checkBudget = phase => {
+      if (remainingMs(deadline) <= 0) {
+        throw previewError('office_preview_timeout', '预览排版预算已耗尽', {
+          phase,
+          deadlineAt: deadline,
+        });
+      }
+    };
+    checkBudget('before_version_probe');
+    const engineVersion = await ensureVersion({ deadlineAt: deadline, signal });
+    checkBudget('before_spawn');
+
     const baseRoot = root || workRoot;
     fs.mkdirSync(baseRoot, { recursive: true });
     const jobDir = fs.mkdtempSync(path.join(baseRoot, 'job-'));
@@ -251,6 +303,18 @@ function createLibreOfficeEngine(options = {}) {
     for (const dir of [inDir, outDir, profileDir, tmpDir]) fs.mkdirSync(dir, { recursive: true });
     const inputPath = path.join(inDir, 'input.docx');
     fs.writeFileSync(inputPath, bytes);
+
+    // 性能原型：预生成 profile 模板复制（默认关闭）。模板只含用户配置，
+    // 复制后仍写入当前字体替换表，保持与随包字体清单一致。
+    let profileTemplateUsed = false;
+    if (profileTemplateDir && fs.existsSync(profileTemplateDir)) {
+      try {
+        fs.cpSync(profileTemplateDir, profileDir, { recursive: true, force: true });
+        profileTemplateUsed = true;
+      } catch (_) {
+        profileTemplateUsed = false;
+      }
+    }
 
     // 预置字体替换表（LO 首次启动会合并进自己的 profile）。
     const userDir = path.join(profileDir, 'user');
@@ -284,30 +348,70 @@ function createLibreOfficeEngine(options = {}) {
       TMPDIR: tmpDir,
     };
 
-    const engineVersion = await ensureVersion();
-    const sampler = startRssSampler({ intervalMs: 200 });
-    const started = Date.now();
-    const result = await runProcess(sofficePath, args, {
-      timeoutMs: Math.max(1000, budget),
+    let sampler = null;
+    // 采样前先记录已存在的 soffice 进程，避免把别的实例/残留算进本次转换。
+    const existingPids = await snapshotSofficePids().catch(() => new Set());
+    const layoutStarted = Date.now();
+    const result = await spawnProcess(sofficePath, args, {
+      // 绝对截止时间贯穿启动与转换；不设下限（预算不足就立即超时）。
+      deadlineAt: deadline,
       signal,
       env,
-      onSpawn: pid => lowerPriority(pid),
+      onSpawn: pid => {
+        lowerPriority(pid);
+        // 诊断开关：BLUEBIRD_OFFICE_PREVIEW_NO_RSS=1 时不采样（仅用于 A/B 对比）。
+        if (String(process.env.BLUEBIRD_OFFICE_PREVIEW_NO_RSS || '') !== '1') {
+          sampler = startTreeRssSampler(pid, {
+            intervalMs: Math.max(500, RSS_SAMPLE_INTERVAL_MS),
+            excludePids: existingPids,
+          });
+        }
+      },
     });
-    const rss = await sampler.stop();
-    const layoutMs = Date.now() - started;
+    const rss = sampler
+      ? await sampler.stop()
+      : {
+          peakKb: 0,
+          peakSumKb: 0,
+          samples: 0,
+          peakProcessCount: 0,
+          pids: [],
+          intervalMs: RSS_SAMPLE_INTERVAL_MS,
+        };
+    const layoutMs = Date.now() - layoutStarted;
 
     const fail = async (code, message, details = {}) => {
-      await removeDirWithRetry(jobDir);
+      const cleaned = await removeDirWithRetry(jobDir);
       throw previewError(code, message, {
         ...details,
         layoutMs,
         rssPeakKb: rss.peakKb,
+        rss,
+        cleaned,
       });
     };
 
-    if (result.cancelled) await fail('office_preview_cancelled', '预览排版已取消');
+    if (result.expiredBeforeStart) {
+      await fail('office_preview_timeout', '预览排版预算已耗尽', { phase: 'before_spawn' });
+    }
+    if (result.killFailed) {
+      // 终止失败：进程树可能仍有存活进程，必须显式报告而不是假装已取消/超时。
+      await fail('office_preview_kill_failed', '转换进程终止失败，可能仍有残留进程', {
+        reason: result.timedOut ? 'timeout' : result.cancelled ? 'cancelled' : 'unknown',
+        remainingPids: (result.kill && result.kill.remaining) || [],
+        taskkill: (result.kill && result.kill.taskkill) || null,
+      });
+    }
+    if (result.cancelled) {
+      await fail('office_preview_cancelled', '预览排版已取消', {
+        kill: result.kill ? { pids: result.kill.pids, taskkill: result.kill.taskkill } : null,
+      });
+    }
     if (result.timedOut) {
-      await fail('office_preview_timeout', '预览排版超时', { timeoutMs: budget });
+      await fail('office_preview_timeout', '预览排版超时', {
+        deadlineAt: deadline,
+        kill: result.kill ? { pids: result.kill.pids, taskkill: result.kill.taskkill } : null,
+      });
     }
     if (result.spawnError) {
       await fail('office_preview_engine_missing', '无法启动排版引擎', { reason: result.spawnError });
@@ -356,6 +460,16 @@ function createLibreOfficeEngine(options = {}) {
         pages: opened.pages,
         layoutMs,
         rssPeakKb: rss.peakKb,
+        rss: {
+          peakKb: rss.peakKb,
+          peakSumKb: rss.peakSumKb === undefined ? rss.peakKb : rss.peakSumKb,
+          samples: rss.samples,
+          peakProcessCount: rss.peakProcessCount,
+          intervalMs: rss.intervalMs,
+          pids: rss.pids,
+        },
+        profileTemplate: profileTemplateUsed ? 'used' : 'none',
+        deadlineAt: deadline,
         sourceSha256: crypto.createHash('sha256').update(bytes).digest('hex'),
         sourceBytes: bytes.length,
         createdAt: new Date().toISOString(),
@@ -399,7 +513,7 @@ function createLibreOfficeEngine(options = {}) {
     renderPage,
     extractPageText,
     dispose,
-    options: { timeoutMs, workRoot },
+    options: { timeoutMs, workRoot, profileTemplateDir },
   };
 }
 
