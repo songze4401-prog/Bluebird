@@ -252,6 +252,36 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 
 预览预算：64 KiB / CSV 100 行、30 列；按完整字符与单元格截断，不劈开多字节字符。
 
+### 10.5 交付契约：防止「只说不生成」（架构验收 P1 修复）
+
+仅凭 `allowedTools` 包含 `office_generate` **不能**推断任务必须交文件——那会误伤普通任务。
+任务在**派发时显式声明**交付要求，比如：
+
+```json
+{
+  "botId": "executor",
+  "taskType": "action.execute",
+  "goal": "整理成会议纪要，再给我一份行动项表",
+  "allowedTools": ["office_generate"],
+  "expectedDeliverables": ["office.bundle.v1"]
+}
+```
+
+- `delegate_to_bot` 校验后经 Router → `tasks.createTask` 持久化到任务记录（`publicTask` 可见）；重试与启动恢复直接读同一个任务记录，契约不会丢失。
+- 完成提交前有两道闸：
+  1. `runTask` 检查 `result.artifacts` 的**产物候选**是否覆盖每个声明的 kind；缺任何一个抛 `office_delivery_missing`；办公清单还要通过 `verifyBundle`（文件存在、长度、哈希）。
+  2. `tasks.transitionTask(..., to:'completed')` 再核对最终 `result.artifacts` 引用（带 version）覆盖所有必需 kind；缺则同样拒绝。
+- 两道闸都**不读模型回复文本**：「已生成」这类措辞没有任何证明力。
+- `expectedDeliverables` 为 `null`/空数组的任务完全走原来的完成路径，普通任务不受影响。
+- 开关关闭时，`delegate_to_bot` 的提示词与参数说明不出现办公工具，并拒绝声明办公交付契约（不能创建一个注定失败的任务）。
+
+失败沿用现有失败/重试/恢复机制（`errorCode = office_delivery_missing`，`result.errorCode` 同步），不新增任务状态、不改变 Artifact Commit 协议。
+
+### 10.6 验证矩阵补充
+
+- **真实聊天入口**：`tests/office-chat-dispatch.test.js` 从 `POST /chat` 起，经主控模型调用 `delegate_to_bot`、executor 调用 `office_generate`、清单提交、任务完成，最后 HTTP 下载；同时断言 `parentSessionId` / `parentMessageId` 绑定到原会话与用户消息。
+- **真实进程恢复**：`tests/office-recovery.test.js` 用两个隔离子进程分别停在「文件已准备、未提交」与「结果已写入、产物未确认」的窗口后硬退出；父进程只调用现有 `runtime.initializeTaskQueue()` 恢复，验证未确认产物恢复前不可下载、恢复后可下载且哈希一致、重复恢复不产生重复产物/文件组。
+
 ### 10.4 取消、重试与恢复
 
 - **取消**：运行期取消会中止模型调用与工具（`signal`），`prepareBundle` 抛 `office_cancelled` 并丢弃 staging；任务不进入 completed，因此不交付。

@@ -679,6 +679,10 @@ function publicTask(task, { includeResult = true } = {}) {
     requiredContextKeys: Array.isArray(task.requiredContextKeys)
       ? [...task.requiredContextKeys]
       : null,
+    // 阶段 5B P1：派发时声明的必需交付物（普通任务为 null）。
+    expectedDeliverables: Array.isArray(task.expectedDeliverables)
+      ? [...task.expectedDeliverables]
+      : null,
     idempotencyKey: task.idempotencyKey || null,
     route: task.route ? clone(task.route) : null,
     budget: task.budget ? clone(task.budget) : null,
@@ -1108,6 +1112,9 @@ function createTask({
   // FM-2 交接上下文丢失（§17）：委派方声明的必需约束/决策键名。
   // 执行入口按 context（JSON 对象）与 contextRef（已验证产物）核对，缺失即阻断。
   requiredContextKeys = null,
+  // 阶段 5B P1：派发时声明的必需交付产物 kind（如 office.bundle.v1）。
+  // 与 allowedTools 完全独立：工具可见 ≠ 必须交付；普通任务为 null，完成逻辑不变。
+  expectedDeliverables = null,
   idempotencyKey = null,
   route = null,
   budget = null,
@@ -1159,6 +1166,20 @@ function createTask({
     : null;
   if (cleanRequiredContextKeys && cleanRequiredContextKeys.length > 12) {
     throw new AgentError('invalid_task', 'requiredContextKeys 数量超限');
+  }
+  // 必需交付物：只接受 kind 字符串（长度口径与产物存储一致），去重、上限 8。
+  // 这里不判断交付物「能不能生成」——那是执行期的责任；这里只保证声明可持久化。
+  const cleanExpectedDeliverables = Array.isArray(expectedDeliverables)
+    ? [
+        ...new Set(
+          expectedDeliverables
+            .filter(kind => typeof kind === 'string' && kind.trim())
+            .map(kind => kind.trim().slice(0, 40))
+        ),
+      ]
+    : null;
+  if (cleanExpectedDeliverables && cleanExpectedDeliverables.length > 8) {
+    throw new AgentError('invalid_task', 'expectedDeliverables 数量超限');
   }
   const cleanSession =
     typeof workerSessionId === 'string' && workerSessionId.trim()
@@ -1431,6 +1452,7 @@ function createTask({
     priority: cleanPriority,
     contextRef: cleanContextRef,
     requiredContextKeys: cleanRequiredContextKeys,
+    expectedDeliverables: cleanExpectedDeliverables,
     idempotencyKey: cleanIdempotencyKey,
     route: cleanRoute,
     budget: cleanBudget,
@@ -2076,11 +2098,39 @@ function transitionTask(taskId, options = {}) {
   // 校验失败直接抛 artifact_* 错误，任务保持 running，由调用方转入 retrying/recovery。
   // 空引用放行：没有产物要求的任务保持既有完成路径。
   if (options.to === 'completed') {
-    artifactStore.assertRefsCommitReady(
+    const refs =
       options.result && Array.isArray(options.result.artifacts)
         ? options.result.artifacts
-        : []
-    );
+        : [];
+    // 阶段 5B P1：任务声明了必需交付物就必须有对应产物引用才能 completed。
+    // 只看已提交的引用，不看模型说了什么、也不看任务有哪些工具——
+    // allowedTools 含 office_generate 不代表这个任务必须交文件。
+    const required = Array.isArray(task.expectedDeliverables)
+      ? task.expectedDeliverables
+      : [];
+    if (required.length) {
+      const missing = required.filter(
+        kind =>
+          !refs.some(
+            ref =>
+              ref &&
+              ref.kind === kind &&
+              typeof ref.id === 'string' &&
+              ref.id &&
+              Number.isInteger(ref.version) &&
+              ref.version >= 1
+          )
+      );
+      if (missing.length) {
+        throw new AgentError(
+          'office_delivery_missing',
+          '任务缺少必需的交付产物，不能标记为完成',
+          409,
+          { expectedDeliverables: required, missingDeliverables: missing }
+        );
+      }
+    }
+    artifactStore.assertRefsCommitReady(refs);
   }
   applyTransition(task, options.to);
   const patch = { ...options };

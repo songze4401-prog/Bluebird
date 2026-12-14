@@ -722,6 +722,12 @@ function createRouter(overrides = {}) {
         Array.isArray(input.requiredContextKeys) && input.requiredContextKeys.length
           ? input.requiredContextKeys
           : null,
+      // 阶段 5B P1：交付契约原样交给 Task Store 归一化并持久化；
+      // Router 不根据 allowedTools 推断交付要求。
+      expectedDeliverables:
+        Array.isArray(input.expectedDeliverables) && input.expectedDeliverables.length
+          ? input.expectedDeliverables
+          : null,
       allowedTools: normalized.allowedTools,
       deadlineMs: normalized.deadlineMs,
       priority: normalized.priority,

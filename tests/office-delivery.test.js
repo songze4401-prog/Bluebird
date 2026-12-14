@@ -187,11 +187,15 @@ test.before(async () => {
         ? 'BIG'
         : allText.includes('OFFICE_FAIL_AFTER')
           ? 'FAIL_AFTER'
-          : allText.includes('OFFICE_FAIL')
-            ? 'FAIL'
-            : allText.includes('OFFICE_HANG')
-              ? 'HANG'
-              : 'E2E';
+          : allText.includes('OFFICE_SKIP')
+            ? 'SKIP'
+            : allText.includes('OFFICE_BADARGS')
+              ? 'BADARGS'
+              : allText.includes('OFFICE_FAIL')
+                ? 'FAIL'
+                : allText.includes('OFFICE_HANG')
+                  ? 'HANG'
+                  : 'E2E';
 
       // 工具已经生成、随后模型调用失败：模拟「文件已准备但任务没完成」的崩溃窗口。
       if (marker === 'FAIL_AFTER' && hasToolResult) {
@@ -206,6 +210,28 @@ test.before(async () => {
         // 挂住不返回：让任务停在运行中，供取消用例在真实执行期打断。
         heldResponses.add(res);
         res.on('close', () => heldResponses.delete(res));
+        return;
+      }
+      // P1 复现：模型跳过工具 / 传错参数，随后用文本声称「已生成」。
+      if (marker === 'SKIP') {
+        json(res, 200, completion('已经生成好了（实际没有调用任何工具）'));
+        return;
+      }
+      if (marker === 'BADARGS') {
+        if (toolNames.includes('office_generate') && !hasToolResult) {
+          json(res, 200, completion(null, [
+            {
+              id: 'call_bad_args',
+              type: 'function',
+              function: {
+                name: 'office_generate',
+                arguments: JSON.stringify({ files: [{ format: 'docx', name: '错误.docx' }] }),
+              },
+            },
+          ]));
+          return;
+        }
+        json(res, 200, completion('已经生成好了（工具参数其实被拒绝了）'));
         return;
       }
       if (toolNames.includes('office_generate') && !hasToolResult) {
@@ -307,10 +333,16 @@ test.after(async () => {
   }
 });
 
-async function dispatchTask(goal, allowedTools = ['office_generate']) {
+async function dispatchTask(goal, allowedTools = ['office_generate'], expectedDeliverables = null) {
   const main = mainSessions.createSession({ title: '办公交付主控' });
   const result = await dispatchTool.handler(
-    { botId: 'executor', taskType: 'action.execute', goal, allowedTools },
+    {
+      botId: 'executor',
+      taskType: 'action.execute',
+      goal,
+      ...(allowedTools ? { allowedTools } : {}),
+      ...(expectedDeliverables ? { expectedDeliverables } : {}),
+    },
     {
       sessionId: main.id,
       userText: goal,
@@ -697,4 +729,82 @@ test('提交后字节缺失：列表 unavailable，下载 409 且不返回内容
   } finally {
     fs.writeFileSync(blobPath, backup);
   }
+});
+
+
+// ---------------------------------------------------------------- P1：交付契约
+
+test('派发时声明的 expectedDeliverables 持久化到任务记录（不与 allowedTools 混同）', async () => {
+  const { taskId } = await dispatchTask(
+    'OFFICE_E2E 带交付契约的任务',
+    ['office_generate'],
+    ['office.bundle.v1']
+  );
+  const created = tasks.getTask(taskId);
+  assert.deepEqual(created.expectedDeliverables, ['office.bundle.v1']);
+  const finished = await waitForTask(taskId);
+  assert.equal(finished.status, 'completed');
+  assert.deepEqual(finished.expectedDeliverables, ['office.bundle.v1']);
+  assert.equal(officeRefs(finished).length, 1);
+
+  // 普通任务（无契约）不被影响
+  const plain = await dispatchTask('OFFICE_SKIP 普通整理任务', null);
+  assert.equal(plain.taskId && tasks.getTask(plain.taskId).expectedDeliverables, null);
+});
+
+test('P1 复现一：模型跳过 office_generate 只回复「已生成」→ 不得 completed', async () => {
+  const { taskId } = await dispatchTask(
+    'OFFICE_SKIP 只说不生成',
+    ['office_generate'],
+    ['office.bundle.v1']
+  );
+  const task = await waitForTask(taskId);
+  assert.equal(task.status, 'failed', JSON.stringify({ code: task.lastErrorCode, result: task.result }));
+  assert.equal(task.errorCode, 'office_delivery_missing');
+  assert.equal(task.result.errorCode, 'office_delivery_missing');
+  assert.equal(officeRefs(task).length, 0);
+  const list = await request('GET', `/agent-tasks/${taskId}/office-files`);
+  assert.equal(list.body.deliveryState, 'empty');
+});
+
+test('P1 复现二：工具参数错误后模型仍声称已生成 → 不得 completed', async () => {
+  const { taskId } = await dispatchTask(
+    'OFFICE_BADARGS 参数错误',
+    ['office_generate'],
+    ['office.bundle.v1']
+  );
+  const task = await waitForTask(taskId);
+  assert.equal(task.status, 'failed', JSON.stringify({ code: task.lastErrorCode, result: task.result }));
+  assert.equal(task.errorCode, 'office_delivery_missing');
+  assert.equal(task.result.errorCode, 'office_delivery_missing');
+  assert.equal(officeRefs(task).length, 0);
+});
+
+test('普通任务即使 allowedTools 含 office_generate，没有交付契约也能正常完成', async () => {
+  const { taskId } = await dispatchTask('OFFICE_SKIP 普通任务：只整理文字', ['office_generate'], null);
+  const task = await waitForTask(taskId);
+  assert.equal(task.status, 'completed');
+  assert.equal(officeRefs(task).length, 0);
+  assert.equal(task.result && typeof task.result.summary, 'string');
+});
+
+test('开关关闭时不推荐办公工具，且拒绝声明办公交付契约', () => {
+  const script = [
+    "process.env.BLUEBIRD_OFFICE_TOOLS = '';",
+    `const tool = require(${JSON.stringify(path.join(ROOT, 'server/tool-dispatch-bot.js'))}).definition;`,
+    `const office = require(${JSON.stringify(path.join(ROOT, 'server/tool-office-generate.js'))});`,
+
+    "console.log(JSON.stringify({ prompt: tool.description, schema: JSON.stringify(tool.parameters), declared: tool.validate({ botId: 'executor', taskType: 'action.execute', goal: 'x', expectedDeliverables: ['office.bundle.v1'] }), registered: office.isEnabled() }));",
+  ].join('');
+  const child = spawnSync(process.execPath, ['-e', script], {
+    env: { ...process.env, BLUEBIRD_OFFICE_TOOLS: '', BLUEBIRD_DATA_DIR: TMP },
+    encoding: 'utf8',
+  });
+  assert.equal(child.status, 0, child.stderr);
+  const result = JSON.parse(child.stdout.trim().split('\n').pop());
+  assert.equal(result.prompt.includes('office_generate'), false);
+  assert.equal(result.schema.includes('office_generate'), false);
+  assert.equal(result.registered, false);
+  assert.equal(result.declared.ok, false);
+  assert.ok(result.declared.error.includes('未启用'));
 });

@@ -10,6 +10,11 @@ const { getManifest, isKnownBot, listManifests } = require('./agents/manifest');
 const orchestrator = require('./agents/orchestrator');
 const mainSessions = require('./sessions');
 const { textLength } = require('./text-utils');
+// 阶段 5B P1：开关关闭时不向模型推荐未启用的办公工具/交付契约。
+const officeGenerate = require('./tool-office-generate');
+const OFFICE_ENABLED = officeGenerate.isEnabled();
+const OFFICE_KIND = 'office.bundle.v1';
+const DELIVERABLES_MAX = 8;
 
 const GOAL_MAX = 2000;
 const CONTEXT_MAX = 8000;
@@ -84,6 +89,32 @@ function validate(args) {
   if (textLength(context) > CONTEXT_MAX) {
     return { ok: false, error: `context 超过 ${CONTEXT_MAX} 字上限` };
   }
+  // 交付契约是显式声明，不根据 allowedTools 推断：
+  // 工具可见 ≠ 这个任务必须交付文件（普通任务不受影响）。
+  let expectedDeliverables = null;
+  if (args.expectedDeliverables !== undefined) {
+    if (
+      !Array.isArray(args.expectedDeliverables) ||
+      !args.expectedDeliverables.length
+    ) {
+      return { ok: false, error: 'expectedDeliverables 必须是非空数组' };
+    }
+    if (args.expectedDeliverables.length > DELIVERABLES_MAX) {
+      return { ok: false, error: 'expectedDeliverables 数量超限' };
+    }
+    const kinds = [];
+    for (const kind of args.expectedDeliverables) {
+      if (typeof kind !== 'string' || !kind.trim() || kind.trim().length > 40) {
+        return { ok: false, error: 'expectedDeliverables 只能是非空产物 kind（≤40 字符）' };
+      }
+      kinds.push(kind.trim());
+    }
+    if (kinds.includes(OFFICE_KIND) && !OFFICE_ENABLED) {
+      return { ok: false, error: '办公文件工具未启用，不能声明该交付要求' };
+    }
+    expectedDeliverables = [...new Set(kinds)];
+  }
+
   let allowedTools = null;
   if (args.allowedTools !== undefined) {
     if (!Array.isArray(args.allowedTools) || !args.allowedTools.length) {
@@ -108,6 +139,7 @@ function validate(args) {
       goal,
       ...(context ? { context } : {}),
       ...(allowedTools ? { allowedTools } : {}),
+      ...(expectedDeliverables ? { expectedDeliverables } : {}),
     },
   };
 }
@@ -119,8 +151,11 @@ const definition = Object.freeze({
     `可派发的 botId 与任务类型：${TASK_TYPE_GUIDE}。` +
     '调用时必须同一次给全 botId、taskType、goal。' +
     '用户明确要求「派给子代理 / 让代理去做 / 交给别的 Agent」时，直接按任务类型选择最合适的 botId' +
-    '（联网调研、资料整理 → researcher；执行操作、写文件 → executor；' +
-    '需要交付文档或表格文件 → executor，并让它调用 office_generate）并立即调用，' +
+    '（联网调研、资料整理 → researcher；执行操作、写文件 → executor）并立即调用，' +
+    (OFFICE_ENABLED
+      ? '需要交付文档或表格文件 → executor，并同时声明 expectedDeliverables:["office.bundle.v1"]；' +
+        '声明后任务必须真的写出这些文件才算完成，模型口头声称不算。'
+      : '') +
     '不要反问用户选哪个 Agent，更不要声称自己「没有子代理工具」；' +
     '只有用户完全没提代理、你也判断不了该不该派发时，才先向用户确认。' +
     '不会在当前轮同步返回执行结果，' +
@@ -136,6 +171,15 @@ const definition = Object.freeze({
       taskType: Object.freeze({
         type: 'string',
         description: `任务类型；必须是目标 Agent 受理的类型。可选值：${TASK_TYPE_GUIDE}`,
+      }),
+      expectedDeliverables: Object.freeze({
+        type: 'array',
+        items: Object.freeze({ type: 'string' }),
+        maxItems: DELIVERABLES_MAX,
+        description: OFFICE_ENABLED
+          ? '可选：声明本任务必须交付的产物 kind，例如 ["office.bundle.v1"]。' +
+            '声明后任务完成前必须存在对应产物并复核文件字节，不能只靠模型回复声称已生成。'
+          : '可选：声明本任务必须交付的产物 kind（当前未启用办公文件交付能力）。',
       }),
       goal: Object.freeze({
         type: 'string',
@@ -153,7 +197,9 @@ const definition = Object.freeze({
         maxItems: ALLOWED_TOOLS_MAX,
         description:
           '可选：进一步收窄本任务可用的工具（须在目标 Agent 白名单内）。' +
-          '收窄后目标 Agent 只能用列出的工具：需要生成交付文件时必须包含 office_generate，否则它看不到该工具。',
+          (OFFICE_ENABLED
+            ? '收窄后目标 Agent 只能用列出的工具：需要生成交付文件时必须包含 office_generate，否则它看不到该工具。'
+            : ''),
       }),
     }),
     required: Object.freeze(['botId', 'taskType', 'goal']),
@@ -189,6 +235,7 @@ const definition = Object.freeze({
           taskType: normalized.taskType,
           goal: normalized.goal,
           context: normalized.context || '',
+          expectedDeliverables: normalized.expectedDeliverables || null,
           allowedTools: normalized.allowedTools || null,
           // 父会话同时是委派任务的记忆 scope；Bot session 只承载执行轨迹。
           parentSessionId: mainSessionId,
@@ -205,6 +252,7 @@ const definition = Object.freeze({
         taskId: task.taskId,
         botId: task.botId,
         taskType: task.taskType,
+        expectedDeliverables: task.expectedDeliverables || null,
         status: task.status,
         sessionId: task.sessionId,
         parentSessionId: mainSessionId,

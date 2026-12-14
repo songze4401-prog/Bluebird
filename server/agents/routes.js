@@ -691,6 +691,7 @@ function createAgentRouter({ requireAuth, auditAction = null } = {}) {
           goal: body.goal,
           context: body.context,
           contextRef: body.contextRef,
+          expectedDeliverables: body.expectedDeliverables,
           allowedTools: body.allowedTools,
           deadlineMs: body.deadlineMs,
           priority: body.priority,
