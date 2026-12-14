@@ -99,22 +99,43 @@ function mismatch(problems) {
 
 /**
  * 计划与一组文件的一一匹配：按规范化名称（大小写不敏感）对齐，再比格式与数量。
- * 顺序不参与匹配（用户可能换顺序），但漏项/多项/错格式都必须失败。
+ *
+ * 三条硬规则（阶段 6A 验收 P2）：
+ *   - 实际文件数量必须与计划数量一致；
+ *   - 同一个计划项只能被匹配一次：`report.md` 与 `REPORT.md` 同时出现时，
+ *     第二个不是"顺序不同"，而是重复交付；
+ *   - 顺序不参与匹配（用户可以换顺序），但漏项/多项/错格式/重复都必须失败。
  */
 function assertFilesMatchPlan(plan, files) {
   if (!Array.isArray(plan) || plan.length === 0) return true;
   const actual = Array.isArray(files) ? files : [];
   const planned = new Map();
+  const problems = { missing: [], extra: [], formatMismatch: [], duplicates: [] };
+
+  // 计划内部重名理论上已被 normalizeOutputPlan 拒绝；这里仍防御性记录，
+  // 避免调用方绕过规范化直接传入重复计划时把同一个计划项匹配两次。
   for (const item of plan) {
-    planned.set(String(item.name).toLowerCase(), item);
+    const key = String(item.name).toLowerCase();
+    if (planned.has(key)) problems.duplicates.push(String(item.name));
+    planned.set(key, item);
   }
+
+  if (actual.length !== plan.length) {
+    problems.countMismatch = { planned: plan.length, actual: actual.length };
+  }
+
   const used = new Set();
-  const problems = { missing: [], extra: [], formatMismatch: [] };
   for (const file of actual) {
-    const key = String((file && file.name) || '').toLowerCase();
+    const name = String((file && file.name) || '');
+    const key = name.toLowerCase();
     const item = planned.get(key);
     if (!item) {
-      problems.extra.push(String((file && file.name) || ''));
+      problems.extra.push(name);
+      continue;
+    }
+    if (used.has(key)) {
+      // 同一个计划项第二次出现（大小写不敏感）：拒绝，不静默忽略。
+      problems.duplicates.push(name);
       continue;
     }
     used.add(key);
@@ -129,7 +150,13 @@ function assertFilesMatchPlan(plan, files) {
   for (const item of plan) {
     if (!used.has(String(item.name).toLowerCase())) problems.missing.push(item.name);
   }
-  if (problems.missing.length || problems.extra.length || problems.formatMismatch.length) {
+  const hasProblem =
+    problems.missing.length > 0 ||
+    problems.extra.length > 0 ||
+    problems.formatMismatch.length > 0 ||
+    problems.duplicates.length > 0 ||
+    Boolean(problems.countMismatch);
+  if (hasProblem) {
     throw mismatch(problems);
   }
   return true;

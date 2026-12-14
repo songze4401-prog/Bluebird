@@ -624,6 +624,114 @@ async function main() {
     )
   );
 
+  // ---- 阶段 6A 验收 P2：重复匹配、大小写重复、数量不符、顺序变化 ----
+  const singlePlan = planModule.normalizeOutputPlan([{ name: 'report.md', format: 'md' }]);
+  const duplicateFiles = [
+    { name: 'report.md', format: 'md' },
+    { name: 'REPORT.md', format: 'md' },
+  ];
+  check(
+    '计划 1 份、实际 2 份（大小写重复）→ 拒绝',
+    await expectCode(
+      () => planModule.assertFilesMatchPlan(singlePlan, duplicateFiles),
+      'office_output_mismatch'
+    )
+  );
+  check(
+    '重复匹配记录 duplicates 与数量差',
+    (() => {
+      try {
+        planModule.assertFilesMatchPlan(singlePlan, duplicateFiles);
+        return false;
+      } catch (error) {
+        const details = error.details || {};
+        return (
+          Array.isArray(details.duplicates) &&
+          details.duplicates.length === 1 &&
+          details.duplicates[0] === 'REPORT.md' &&
+          details.countMismatch &&
+          details.countMismatch.planned === 1 &&
+          details.countMismatch.actual === 2
+        );
+      }
+    })()
+  );
+  const twoPlan = planModule.normalizeOutputPlan([
+    { name: 'a.md', format: 'md' },
+    { name: 'b.csv', format: 'csv' },
+  ]);
+  check(
+    '数量一致但同一计划项匹配两次 → 拒绝',
+    await expectCode(
+      () =>
+        planModule.assertFilesMatchPlan(twoPlan, [
+          { name: 'a.md', format: 'md' },
+          { name: 'A.MD', format: 'md' },
+        ]),
+      'office_output_mismatch'
+    )
+  );
+  check(
+    '实际数量少于计划 → 拒绝并给出 countMismatch',
+    (() => {
+      try {
+        planModule.assertFilesMatchPlan(twoPlan, [{ name: 'a.md', format: 'md' }]);
+        return false;
+      } catch (error) {
+        const details = error.details || {};
+        return (
+          details.countMismatch &&
+          details.countMismatch.planned === 2 &&
+          details.countMismatch.actual === 1 &&
+          details.missing.length === 1
+        );
+      }
+    })()
+  );
+  check(
+    '实际数量多于计划 → 拒绝并给出 countMismatch',
+    (() => {
+      try {
+        planModule.assertFilesMatchPlan(twoPlan, [
+          { name: 'a.md', format: 'md' },
+          { name: 'b.csv', format: 'csv' },
+          { name: 'c.txt', format: 'txt' },
+        ]);
+        return false;
+      } catch (error) {
+        const details = error.details || {};
+        return (
+          details.countMismatch &&
+          details.countMismatch.planned === 2 &&
+          details.countMismatch.actual === 3 &&
+          details.extra.length === 1
+        );
+      }
+    })()
+  );
+  check(
+    '顺序不同仍允许',
+    planModule.assertFilesMatchPlan(twoPlan, [
+      { name: 'b.csv', format: 'csv' },
+      { name: 'a.md', format: 'md' },
+    ]) === true
+  );
+  check(
+    '历史无计划任务（[]）保持兼容',
+    planModule.assertFilesMatchPlan([], [{ name: 'x.md', format: 'md' }]) === true
+  );
+  check(
+    '历史无计划任务（null）保持兼容',
+    planModule.assertFilesMatchPlan(null, [{ name: 'x.md', format: 'md' }]) === true
+  );
+  check(
+    '清单匹配同样拒绝大小写重复',
+    await expectCode(
+      () => planModule.assertManifestMatchesPlan(singlePlan, duplicateFiles),
+      'office_output_mismatch'
+    )
+  );
+
   // 工具层：计划不符时不得生成任何文件。
   const toolMismatch = await officeTool.definition.handler(
     { files: [{ format: 'md', name: '会议纪要.md', text: 'x\n' }] },
