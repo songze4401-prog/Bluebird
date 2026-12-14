@@ -167,6 +167,32 @@ function summarize(value) {
   return manifest.summarize(value);
 }
 
+/**
+ * 读回某任务已经准备好的文件组（阶段 5B 用）。
+ *
+ * 用途有两个，都不需要工具返回值携带内部字段：
+ *   - runtime 在任务收尾时据此把清单登记为产物候选（模型看不到 blobKey/哈希）；
+ *   - 交付服务据此把清单与磁盘字节对上（不信任任何客户端传入的清单）。
+ *
+ * 没有准备记录时返回 null；记录损坏按 office_group_corrupted 抛错（fail-closed）。
+ */
+function readBundle(taskId) {
+  const groupKey = blobStore.groupKeyFor(taskId);
+  const prepared = blobStore.readPrepared(groupKey);
+  if (!prepared) return null;
+  return {
+    groupKey,
+    prepared,
+    manifest: manifest.validateManifest(manifest.buildManifest(prepared)),
+  };
+}
+
+/** 只取清单（不存在返回 null）。 */
+function manifestForTask(taskId) {
+  const bundle = readBundle(taskId);
+  return bundle ? bundle.manifest : null;
+}
+
 /** 只读审计：无引用文件组、残留临时目录与占用空间（不删除任何已提交原件）。 */
 function audit(options = {}) {
   return blobStore.auditGroups(options);
@@ -178,6 +204,8 @@ module.exports = {
   verifyBundle,
   resolveFile,
   summarize,
+  readBundle,
+  manifestForTask,
   audit,
   measure,
 };

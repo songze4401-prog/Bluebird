@@ -195,11 +195,75 @@ CSV 细节：
 
 **首版只审计，不自动删除**：已提交的原件永不自动清理（任务书 §5.6）。删不删由人决定。
 
-## 10. 明确不做 / 已知取舍
+## 10. 阶段 5B：工具、提交与领取
+
+### 10.1 开关与可见性
+
+| 项 | 值 |
+| --- | --- |
+| 注册开关 | `BLUEBIRD_OFFICE_TOOLS=1`，**默认关闭**（5B 只交付服务端能力，用户入口留到 5C） |
+| 可见性 | 工具登记为 `callOnly: true`：只有任务策略显式列出时才出现在模型工具清单里 |
+| 主控直聊 | 策略 `allowedTools=null`，看不到该工具；即便模型知道名字，handler 也会因缺 `taskId` 拒绝 |
+| 任务侧 | `executor`（Action Bot）的 manifest 白名单包含 `office_generate`；任务 `allowedTools` 需包含它 |
+
+工具只在**已绑定任务的执行上下文**里工作：`context.taskId` 由运行层注入（`runTask → execute → runAgentTurn → handler`），模型无法伪造。工具参数只有内容、文件名、格式；不接受路径、代码或远程地址。
+
+### 10.2 提交路径（未改变既有协议）
+
+```
+office_generate → service.prepareBundle → 文件组发布
+        ↓
+runtime.collectArtifacts 读回清单（不取工具返回值，模型消息里没有内部键）
+        ↓
+提交前复核：清单点名的字节必须还在（office_bundle_unavailable 则不得 completed）
+        ↓
+artifactCommit.persistTaskArtifacts → 一份 office.bundle.v1（kind 去重）
+        ↓
+transitionTask(completed) + confirmRefs（既有五步协议，未改）
+```
+
+- 工具返回值只有 `prepared`、`fileCount`、文件名/格式/大小——**不返回下载地址**。
+- 「文件准备完成」不等于「任务完成」：任务失败/取消时清单不会进入 `result.artifacts`，文件组成为无引用组（审计可见，不自动删除）。
+- 同任务同规格复用同一组文件；同任务不同规格 → `office_request_conflict`（409，要重做请新建任务）。
+
+### 10.3 HTTP 接口（`server/routes/office-files.js`）
+
+路径沿用仓库既有前缀 `/agent-tasks`（任务书建议的 `/tasks` 与主线不一致，按主线落地）：
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `GET /agent-tasks/:taskId/office-files` | 交付状态 + 文件摘要；旧任务返回 `deliveryState: "empty"` |
+| `GET /agent-tasks/:taskId/office-files/:fileId/preview` | txt/md 纯文本、csv 结构化表格；显式 `truncated` |
+| `GET /agent-tasks/:taskId/office-files/:fileId/download` | 校验后输出原件（文件名/类型/长度正确） |
+| `POST /agent-tasks/:taskId/office-files/:fileId/save-to-workspace` | 用户显式另存，返回副本标识 |
+
+交付状态（每次请求现算，不存第二份状态）：
+
+| 状态 | 条件 | 行为 |
+| --- | --- | --- |
+| `empty` | 任务结果里没有 office 产物 | 200 + 空列表 |
+| `confirming` | 引用存在但产物尚未 `committed` | 200 + 「文件确认中」；下载 409 |
+| `unavailable` | 产物不可用 / 正文读不回来 / 字节缺失或哈希不符 | 200 + 「不可用」；下载 409 且不返回内容 |
+| `ready` | 上述都通过 | 200 + 文件摘要，可预览/下载/另存 |
+
+访问范围：所有接口 `requireAuth`；文件 ID 不授予访问权——每次请求都从**该任务已提交的清单**取归属，A 任务的 `fileId` 在 B 任务下必然 404。清单正文按 `{id,version}` 从产物库复读（contentHash 校验），不信任客户端传入的清单。
+
+另存工作区复用 `server/routes/workspace-files.js` 的写入路径：原子落盘、配额、同名 409；**同名且字节一致**视为同一次请求的重试，幂等返回同一副本；同名但内容不同 → 409 `office_save_conflict`，绝不覆盖。副本被编辑不影响原件。
+
+预览预算：64 KiB / CSV 100 行、30 列；按完整字符与单元格截断，不劈开多字节字符。
+
+### 10.4 取消、重试与恢复
+
+- **取消**：运行期取消会中止模型调用与工具（`signal`），`prepareBundle` 抛 `office_cancelled` 并丢弃 staging；任务不进入 completed，因此不交付。
+- **并发/重试**：同任务同规格的第二次调用复用已发布文件组（`requestHash`），不会出现两组文件；运行层 side-effect ledger 在崩溃重试时先复用上次结果。
+- **崩溃**：产物提交沿用既有 pending-commit → 确认流程，`scanPendingCommits` 按引用补确认；提交后字节缺失由交付接口判为 `unavailable`，保留任务历史。
+
+## 11. 明确不做 / 已知取舍
 
 - 不做 DOCX/XLSX/PDF（阶段 6）、PPTX（阶段 7）、在线编辑、外链、自动外发、
   跨任务版本树、历史上传迁移、独立文件中心。
-- 不做 5B 的工具注册与派发、不做 5C 的客户端交互。
+- 不做 5C 的客户端交互：界面无入口，`BLUEBIRD_OFFICE_TOOLS` 默认关闭；`/agent-tasks/*/office-files` 四个接口已登记为 api-only。
+- 不做在线编辑交付原件；另存得到的是独立副本。
 - 沿用**单实例写入假设**（与 `server/data/` 的既有约束一致）；没有跨进程文件锁。
 - 首版不承诺模型能单次生成上限大小的内容；限额只是闸门，不是目标。
 - CSV 的公式前缀用单引号；不同表格软件对它的呈现不完全一致。

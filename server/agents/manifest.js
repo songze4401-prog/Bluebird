@@ -135,6 +135,9 @@ const EXECUTOR_BOT_PROMPT = `
 职责：
 - 只执行主控明确委派、且符合既有确认策略的工作区文件操作。
 - 写入前核对目标路径与内容；高风险写入遵守确认策略，不伪装成功。
+- 需要交付文档或表格时，用 office_generate 一次提交整组文件（txt/md/csv）；
+  该工具只在任务里可用，返回值只代表「已准备」，任务完成后才能在任务里领取。
+  绝不用文本声称「已生成文件」代替真实调用。
 - 不处理长期记忆；用户记忆由主控 Agent 独占。
 `.trim();
 
@@ -165,6 +168,9 @@ const EXECUTOR_TOOLS = Object.freeze([
   // 写类 / 命令类工具由 workspace-tool-sets 单一登记，新增工具只需改那一处。
   ...WORKSPACE_MUTATING_TOOLS,
   'knowledge_search',
+  // 阶段 5B：办公文件生成。登记在这里 = 任务可以申请这个工具名；
+  // 是否真的注册由运行层开关决定（BLUEBIRD_OFFICE_TOOLS=1），默认关闭。
+  'office_generate',
   'memory_remember',
 ]);
 // 审校需要读取工作区产物才能核对文件类结果；只读，不含写入工具。

@@ -119,7 +119,8 @@ const definition = Object.freeze({
     `可派发的 botId 与任务类型：${TASK_TYPE_GUIDE}。` +
     '调用时必须同一次给全 botId、taskType、goal。' +
     '用户明确要求「派给子代理 / 让代理去做 / 交给别的 Agent」时，直接按任务类型选择最合适的 botId' +
-    '（联网调研、资料整理 → researcher；执行操作、写文件 → executor）并立即调用，' +
+    '（联网调研、资料整理 → researcher；执行操作、写文件 → executor；' +
+    '需要交付文档或表格文件 → executor，并让它调用 office_generate）并立即调用，' +
     '不要反问用户选哪个 Agent，更不要声称自己「没有子代理工具」；' +
     '只有用户完全没提代理、你也判断不了该不该派发时，才先向用户确认。' +
     '不会在当前轮同步返回执行结果，' +
@@ -150,7 +151,9 @@ const definition = Object.freeze({
         type: 'array',
         items: Object.freeze({ type: 'string' }),
         maxItems: ALLOWED_TOOLS_MAX,
-        description: '可选：进一步收窄本任务可用的工具（须在目标 Agent 白名单内）',
+        description:
+          '可选：进一步收窄本任务可用的工具（须在目标 Agent 白名单内）。' +
+          '收窄后目标 Agent 只能用列出的工具：需要生成交付文件时必须包含 office_generate，否则它看不到该工具。',
       }),
     }),
     required: Object.freeze(['botId', 'taskType', 'goal']),

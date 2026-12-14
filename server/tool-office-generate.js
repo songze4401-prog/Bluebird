@@ -1,0 +1,163 @@
+/* global module */
+/**
+ * 阶段 5B：受控工具 office_generate —— 把「发起制作」与「交付文件」分开的那一步。
+ *
+ * 边界（任务书 §3）：
+ *   - 只在**已绑定任务的执行上下文**内可调用：`context.taskId` 缺失直接拒绝。
+ *     主控直聊没有 taskId，所以即便模型知道这个名字也生成不了文件。
+ *   - 模型只提供内容、名称和格式。任务、会话、用户范围、调用标识、来源引用与
+ *     预期版本全部由服务端上下文注入；不接受磁盘路径、可执行代码或远程地址。
+ *   - 返回 `prepared` 与文件数量，**不返回下载地址**：文件还没提交成产物，
+ *     任务也没完成。真正的交付入口在任务结果确认之后（HTTP 查询接口）。
+ *
+ * 幂等：同一任务 + 同一份规格 → 复用已准备的文件组（requestHash 相同）；
+ * 同一任务 + 不同规格 → office_request_conflict（要重做请新建任务）。
+ * 这一层与运行层的 side-effect ledger 叠加：崩溃重试时账本先复用上次结果，
+ * 账本没命中时 prepareBundle 仍会用哈希兜底，两条路径都不会多生成一份。
+ */
+const service = require('./office/service');
+const { OfficeError } = require('./office/errors');
+const spec = require('./office/spec');
+
+const MAX_FILES = spec.LIMITS.maxFiles;
+
+/**
+ * 开关：默认关闭（阶段 5B 只交付服务端能力，用户入口留到 5C）。
+ * 关闭时不注册该工具，模型看不到、也调不到。
+ */
+function isEnabled() {
+  return String(process.env.BLUEBIRD_OFFICE_TOOLS || '').trim() === '1';
+}
+
+const parameters = Object.freeze({
+  type: 'object',
+  properties: Object.freeze({
+    files: Object.freeze({
+      type: 'array',
+      minItems: 1,
+      maxItems: MAX_FILES,
+      description: `一次要生成的文件（1–${MAX_FILES} 个）。一次调用即一组完整交付，不要分多次调用。`,
+      items: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          format: Object.freeze({
+            type: 'string',
+            enum: Object.freeze(['txt', 'md', 'csv']),
+            description: '文件格式；首版只支持 txt / md / csv。',
+          }),
+          name: Object.freeze({
+            type: 'string',
+            description: '文件名，扩展名必须与 format 一致，例如 会议纪要.md / 行动项.csv。',
+          }),
+          text: Object.freeze({
+            type: 'string',
+            description: 'txt / md 的正文。md 首版按纯文本存储与预览。',
+          }),
+          columns: Object.freeze({
+            type: 'array',
+            items: Object.freeze({ type: 'string' }),
+            description: 'csv 表头（1–100 列）。',
+          }),
+          rows: Object.freeze({
+            type: 'array',
+            description: 'csv 数据行（最多 10000 行），每行单元格数量必须与表头一致。',
+            items: Object.freeze({ type: 'array', items: Object.freeze({}) }),
+          }),
+        }),
+        required: Object.freeze(['format', 'name']),
+      }),
+    }),
+  }),
+  required: Object.freeze(['files']),
+});
+
+function validate(args) {
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    return { ok: false, error: '参数必须是对象' };
+  }
+  try {
+    // 直接复用 5A 的规格校验：白名单、文件名、行列与限额都在这里一次说清，
+    // 归一化结果同时作为去重键与账本键的输入（同一份内容 = 同一个键）。
+    const normalized = spec.normalizeSpec({ files: args.files });
+    return { ok: true, args: { files: normalized.files } };
+  } catch (error) {
+    if (error instanceof OfficeError) {
+      return { ok: false, error: error.message, code: error.code };
+    }
+    throw error;
+  }
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 字节';
+  if (bytes < 1024) return `${bytes} 字节`;
+  return `${(bytes / 1024).toFixed(1)} KB`;
+}
+
+const definition = Object.freeze({
+  name: 'office_generate',
+  description:
+    '生成办公文件（txt / md / csv）并作为本次任务的交付物。一次调用提交整组文件；' +
+    '返回「已准备」和文件数量，文件要等任务完成后才能在任务里领取。' +
+    '只能在已派发的任务里使用；模型只提供内容、文件名和格式，不提供路径。',
+  parameters,
+  // 渲染 5 MiB / 10k 行 CSV 的上限场景留足余量；运行层仍有硬超时与取消。
+  timeoutMs: 20000,
+  readOnly: false,
+  risk: 'reversible_write',
+  // 只在任务策略显式列出时才对模型可见：主控直聊 allowedTools=null，看不到它。
+  callOnly: true,
+  validate,
+  async handler(args, context = {}) {
+    const taskId = context && context.taskId ? String(context.taskId) : '';
+    if (!taskId) {
+      return {
+        ok: false,
+        code: 'office_task_context_required',
+        error: '办公文件只能在已派发的任务中生成：请先把需求派发成任务，再由任务执行',
+        summary: '未在任务上下文中调用',
+      };
+    }
+    try {
+      const bundle = service.prepareBundle({
+        taskId,
+        spec: { files: args.files },
+        signal: context.signal || null,
+      });
+      const count = bundle.manifest.files.length;
+      return {
+        ok: true,
+        prepared: true,
+        groupKey: bundle.groupKey,
+        fileCount: count,
+        // 只给模型看「有哪些文件」，不给 blobKey / 哈希 / 路径 / 下载地址。
+        files: bundle.manifest.files.map(file => ({
+          name: file.name,
+          format: file.format,
+          sizeBytes: file.sizeBytes,
+        })),
+        reused: bundle.reused === true,
+        bytes: bundle.bytes,
+        summary: bundle.reused
+          ? `已复用 ${count} 个交付文件（${formatBytes(bundle.bytes)}）`
+          : `已准备 ${count} 个交付文件（${formatBytes(bundle.bytes)}）`,
+      };
+    } catch (error) {
+      if (error instanceof OfficeError) {
+        return {
+          ok: false,
+          code: error.code,
+          error: error.message,
+          status: error.status,
+          summary: '文件生成未完成',
+        };
+      }
+      throw error;
+    }
+  },
+});
+
+module.exports = {
+  definition,
+  isEnabled,
+};
