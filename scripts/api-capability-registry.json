@@ -66,6 +66,11 @@
       "file": "server/routes/wechat.js",
       "mount": "/wechat",
       "mountExpr": "app.use('/wechat', createWechatRouter"
+    },
+    {
+      "file": "server/routes/office-files.js",
+      "mount": "",
+      "mountExpr": "app.use(createOfficeFilesRouter"
     }
   ],
   "families": [
@@ -715,6 +720,58 @@
             "lib/adapters/wechat.ts"
           ],
           "note": "停止长轮询并清空账号与 context_token；不会操作微信侧的任何数据。"
+        }
+      ]
+    },
+    {
+      "id": "office-files",
+      "title": "办公交付文件",
+      "prefix": "/agent-tasks/:taskId/office-files",
+      "capabilities": [
+        {
+          "name": "任务交付文件列表",
+          "probe": "listTaskOfficeFiles",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/office-files.ts"
+          ],
+          "note": "阶段 5C：制作入口与任务中心经该适配器查询交付状态；查询接口为权威数据源。"
+        },
+        {
+          "name": "交付文件预览",
+          "probe": "previewTaskOfficeFile",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/office-files.ts"
+          ],
+          "note": "txt/md 纯文本、csv 结构化表格；64 KiB / 100 行 / 30 列上限，显式返回 truncated。"
+        },
+        {
+          "name": "交付文件下载",
+          "probe": "downloadTaskOfficeFile",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/office-files.ts"
+          ],
+          "note": "Web 走鉴权 Blob 下载；原生写缓存后系统预览或分享。"
+        },
+        {
+          "name": "交付文件另存工作区",
+          "probe": "saveTaskOfficeFileToWorkspace",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/office-files.ts"
+          ],
+          "note": "复用工作区写入路径；同名冲突提示改名，同名同内容幂等返回同一副本。"
+        },
+        {
+          "name": "制作入口（确定性建任务）",
+          "probe": "createOfficeTaskSource",
+          "ui": true,
+          "consumers": [
+            "lib/adapters/office-files.ts"
+          ],
+          "note": "聊天附件面板「制作文件」→ POST /agent-tasks（agentId=executor、taskType=office.file.generate）；契约由服务端注入，入口显隐由 GET / 能力开关决定。"
         }
       ]
     }

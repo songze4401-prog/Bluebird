@@ -1,0 +1,523 @@
+# 阶段 5A：办公文件生成与交付底座
+
+> 范围：**只做底座**。规格校验、三种渲染器、文件存储、清单 schema、备份恢复。
+> 工具注册（`office_generate`）、聊天派发、任务提交与恢复、HTTP 查询/下载/另存
+> 接口属 **5B**；Web/原生适配与交互属 **5C**。本文只描述已经落地的部分。
+
+## 1. 这一层解决什么
+
+任务书 §1 的「完成的定义」是：用户在会话 A 说「整理成会议纪要，再给我一份行动项表」，
+系统返回一个可追踪任务；切到会话 B 后任务仍能完成；任务页能领取 `.md` 与 `.csv`；
+断线/刷新/重启后仍能找到、预览、下载、另存；**文件缺失时明确报错，绝不以模型
+声称「已生成」作为成功依据**。
+
+5A 把这条链最底下、最容易出错的一段做扎实：
+
+```
+规格（白名单/限额/文件名） → 渲染器（txt/md/csv） → 私有存储（整组原子发布） → 清单（office.bundle.v1）
+                                                                                  ↓
+                                                                    备份/恢复（清单+二进制一起校验）
+```
+
+上面那层（任务、工具、路由）在 5B 接入时只需要调用 `service.prepareBundle()`，
+把返回的清单交给既有的产物提交协议；它不需要知道文件是怎么写下去的。
+
+## 2. 模块与依赖方向
+
+| 模块 | 职责 |
+| --- | --- |
+| `server/office/spec.js` | 格式白名单、字段校验、字节预算、文件名规则、`requestHash` |
+| `server/office/renderers/text.js` | txt / md 渲染（UTF-8、LF、去 BOM、分块 + 取消） |
+| `server/office/renderers/csv.js` | CSV 渲染（BOM、CRLF、RFC 4180 转义、公式前缀、数值保真） |
+| `server/office/renderers/index.js` | 格式 → 渲染器注册表 + 计数 sink（渲染前测量） |
+| `server/office/blob-store.js` | 同盘临时写、哈希、原子发布、按内部键读取、只读审计 |
+| `server/office/manifest.js` | 清单 schema、校验、对外 DTO |
+| `server/office/service.js` | 准备整组、复用/冲突、可读性复核、按 fileId 取字节 |
+| `server/office/errors.js` | `OfficeError`（字段形状与 `AgentError` 一致） |
+
+依赖方向：`service` → `renderers` / `blob-store` / `manifest` → `spec` / `errors`。
+**`server/office/` 不 require 任何 `server/agents/` 模块**（不认任务、不认 Runtime、
+不写任务状态）。5B 由上层装配：工具与路由 → service，清单再由
+`server/agents/artifact-commit.js` 的 `persistTaskArtifacts` 提交。
+
+`OfficeError` 的字段（`code` / `message` / `status` / `details`）与 `AgentError`
+一致，因此 5B 的 HTTP 错误映射可以直接沿用 `{ error, code }` 既有契约，不需要翻译层。
+
+## 3. 数据契约
+
+### 3.1 工具请求（5B 由模型填充）
+
+```json
+{
+  "files": [
+    {"format": "md", "name": "会议纪要.md", "text": "# 会议纪要\n确认周五交付。"},
+    {"format": "csv", "name": "行动项.csv", "columns": ["事项", "负责人"], "rows": [["交付", "小王"]]}
+  ]
+}
+```
+
+模型只能给**内容、名称、格式**。任务、会话、用户范围、调用标识、来源引用与预期版本
+全部由服务端上下文注入；工具不接受磁盘路径、可执行代码或远程下载地址。
+
+### 3.2 清单（`office.bundle.v1`）
+
+```json
+{
+  "schemaVersion": 1,
+  "requestHash": "<sha256-of-normalized-spec>",
+  "rendererVersion": "1",
+  "createdAt": "2026-12-14T04:00:00.000Z",
+  "files": [
+    {
+      "fileId": "of_<24 hex>",
+      "name": "行动项.csv",
+      "format": "csv",
+      "mime": "text/csv; charset=utf-8",
+      "sizeBytes": 128,
+      "sha256": "<hex>",
+      "blobKey": "grp_<32 hex>/of_<24 hex>.bin"
+    }
+  ]
+}
+```
+
+- 清单**每次任务只有一份**，包含全部文件。产物协议按 kind 去重（同一任务同一 kind
+  只保留最后一次），逐文件提交同一 kind 会把前面的文件挤掉——所以整组一份清单。
+- 清单通过既有引用 `{kind, id, version}` 存进 `result.artifacts`（5B）。
+- 清单正文是 JSON，供交付服务读取，**不是**可检索的知识正文。
+- `blobKey` 是内部键（相对 `agents/office-files/`），读之前必须过白名单正则，
+  防止清单被篡改成路径穿越。
+
+### 3.3 对外 DTO
+
+```json
+{"schemaVersion": 1, "files": [{"fileId": "...", "name": "行动项.csv", "format": "csv",
+  "mime": "text/csv; charset=utf-8", "sizeBytes": 128, "previewable": true}]}
+```
+
+`blobKey`、`sha256`、磁盘路径、内容与长期下载令牌**一律不出现**。文件 ID 本身不授予
+访问权：5B 的路由必须先用任务的已提交清单确认归属。
+
+## 4. 限额与文件名
+
+| 项 | 首版值 |
+| --- | --- |
+| 每任务文件数 | 1–5 |
+| 单文件 | 5 MiB |
+| 整组合计 | 10 MiB |
+| CSV 行 / 列 | 10,000 行 / 100 列 |
+| 文件名长度 | 120 字符 / 255 字节 |
+
+检查点有两处，缺一不可：**渲染前**用计数 sink 精确测量（不是估算——CSV 的转义、
+引号、公式前缀都会改变字节数），**写入中**由 sink 逐块强制。只做前者会漏掉渲染期
+放大，只做后者会在写完半组之后才发现超限。
+
+文件名拒绝：路径片段（`/` `\`）、Windows 非法字符（`< > : " | ? *`）、控制字符、
+系统保留名（`CON`/`PRN`/`AUX`/`NUL`/`COM1-9`/`LPT1-9`）、点开头、点结尾、
+扩展名与格式不符、**组内重名（大小写不敏感**，因为 Windows/macOS 文件系统本身
+不区分大小写）。首尾空格会被 trim——那不算非法，规范化后的名字就是用户看到的名字。
+
+## 5. 渲染规则
+
+| 格式 | 编码 | 行尾 | 备注 |
+| --- | --- | --- | --- |
+| `txt` | UTF-8，无 BOM | LF | 去 BOM、CRLF/CR 统一成 LF |
+| `md` | 同上 | LF | 首版与纯文本同字节语义（预览按纯文本展示） |
+| `csv` | UTF-8，**带 BOM** | **CRLF** | RFC 4180 转义；数值不加引号 |
+
+CSV 细节：
+
+- 含逗号、双引号、CR/LF 的单元格整格加引号，内部 `"` 翻倍。
+- 数值（number）原样输出、不加引号，保住数值类型；布尔输出 `true`/`false`；空值输出为空。
+- **公式前缀**（`=` `+` `-` `@` 以及制表符/回车开头）前加单引号，按纯文本输出。
+  这是 OWASP 建议的 CSV 注入缓解；代价是 LibreOffice 等会保留这个单引号，
+  首版接受（阶段 6 若引入真正的 xlsx 渲染，可在那里改用单元格类型）。
+- 渲染按行分块、每行之间检查取消信号；文本按 64 KiB 分块。
+
+## 6. 存储布局与一致性
+
+```
+<DATA_DIR>/agents/office-files/
+  .staging.tmp-<pid>-<ts>-<rand>/     ← 写入中，备份显式跳过
+  <groupKey>/
+    prepared.json                     ← 准备记录（重试/恢复用，不授权下载）
+    <fileId>.bin                      ← 原始字节，一文件一个
+```
+
+`groupKey = grp_<sha256(taskId) 前 32 位>`（由服务层派生，存储层不解析任务）。
+`fileId = of_<sha256(groupKey|name|contentSha256) 前 24 位>`：同一任务重试产出同样内容时
+拿到同一个 fileId，重复准备不会产生第二份文件。
+
+发布顺序：**写 staging → 逐文件 fsync + 关闭 → 重新读盘核对长度与 SHA-256 →
+写 `prepared.json` → `rename` 整个目录**。目录 rename 在同一文件系统上原子，
+外面永远看不到半组文件。任何一步失败都先关闭句柄（Windows 上删除仍被打开的
+句柄会 EBUSY/EPERM）再删 staging，目标目录不会出现。
+
+并发发布：另一个写入器拿到 `EEXIST`/`ENOTEMPTY`/`EPERM` 时读取已有 `prepared.json`
+比较哈希——完全相同则复用（幂等重试），不同则抛 `office_request_conflict`（409），
+绝不覆盖。
+
+## 7. 幂等与冲突
+
+- 幂等键 = 任务存储标识（由 taskId 派生）+ 固定输出槽（整组一份清单）；
+  不用每次重试都会变化的 `runId`。
+- 同键 + 同 `requestHash` → 复用已准备好的文件组（不重新渲染），并**复核可读性**。
+- 同键 + 不同 `requestHash` → 409 `office_request_conflict`。要重做就建新任务，原件保留。
+
+## 8. 备份与恢复
+
+`server/backup.js` 是唯一实现，新增两件事：
+
+1. **跳过 staging**：`agents/office-files/.staging.tmp-*` 不进快照，并在
+   `skipped` 里报告。半组文件永远不构成可交付结果，恢复它没有意义；同时避免
+   一个随时消失的目录把一致性复核拖成 `source_changed_during_copy`。
+2. **交付文件组校验（fail-closed）**：`verifyOfficeBundles(baseDir)` 校验三层，任何一层对不上就让本次备份失败：
+
+   | 层 | 校验内容 |
+   | --- | --- |
+   | 产物索引 `agents/agent-artifacts.json` | 存在但**无法解析或结构无效**（`artifacts` 不是普通对象）→ 直接失败，**绝不按空索引处理**（否则一份索引损坏的备份会「验证通过」） |
+   | 清单正文 `agents/artifact-contents/<id>.json` | 与索引记录逐项对齐 **id / kind / artifactVersion / contentHash**；并用正文实际内容重算 SHA-256，与索引记录和正文自述的 `contentHash` 双向比对（哈希口径与 `server/agents/artifact-store.js` 的 `normalizeContent` 完全一致） |
+   | 二进制 `agents/office-files/<blobKey>` | 清单点名的每个文件必须存在，长度与 SHA-256 与清单一致 |
+
+   错配（把 A 的正文放到 B 的 id 下）在第二层就暴露：正文记录里的 `id` 与索引键不一致。内容被改但索引哈希没更新，在重算哈希时暴露。
+
+   校验**只读传入的目录**（备份时是快照目录，恢复复核时是恢复目标目录），不会回落到当前生产数据目录；因此也不会为了复用 `artifact-store` 而反向依赖产物库（那会把校验指向生产数据）。
+
+   任何一处不符 → 本次备份失败（`office_bundle_incomplete`，`error.reason` 给出细分码：`office_store_invalid` / `office_content_mismatch` / `office_blob_missing` 等），快照目录改名 `.incomplete`；`verifySnapshot()` / `restoreSnapshot()` 的恢复后复核走同一段逻辑，所以「恢复出来打不开」会在当场被拦住，而不是等到用户下载时才发现。
+
+`MANIFEST.json` 里新增 `officeBundles: {checked, files, bytes}`，记录这次备份核对了
+几个清单、几个文件、多少字节。旧快照没有这些字段照常可读（checked=0）。
+
+## 9. 只读审计
+
+`service.audit({ referencedBlobKeys })` 返回：文件组数/文件数/占用字节、未被任何清单
+引用的文件组、残留 staging 目录及其占用、损坏的准备记录。
+
+**首版只审计，不自动删除**：已提交的原件永不自动清理（任务书 §5.6）。删不删由人决定。
+
+## 10. 阶段 5B：工具、提交与领取
+
+### 10.1 开关与可见性
+
+| 项 | 值 |
+| --- | --- |
+| 注册开关 | `BLUEBIRD_OFFICE_TOOLS=1`，**默认关闭**（5B 只交付服务端能力，用户入口留到 5C） |
+| 可见性 | 工具登记为 `callOnly: true`：只有任务策略显式列出时才出现在模型工具清单里 |
+| 主控直聊 | 策略 `allowedTools=null`，看不到该工具；即便模型知道名字，handler 也会因缺 `taskId` 拒绝 |
+| 任务侧 | `executor`（Action Bot）的 manifest 白名单包含 `office_generate`；任务 `allowedTools` 需包含它 |
+
+工具只在**已绑定任务的执行上下文**里工作：`context.taskId` 由运行层注入（`runTask → execute → runAgentTurn → handler`），模型无法伪造。工具参数只有内容、文件名、格式；不接受路径、代码或远程地址。
+
+### 10.2 提交路径（未改变既有协议）
+
+```
+office_generate → service.prepareBundle → 文件组发布
+        ↓
+runtime.collectArtifacts 读回清单（不取工具返回值，模型消息里没有内部键）
+        ↓
+提交前复核：清单点名的字节必须还在（office_bundle_unavailable 则不得 completed）
+        ↓
+artifactCommit.persistTaskArtifacts → 一份 office.bundle.v1（kind 去重）
+        ↓
+transitionTask(completed) + confirmRefs（既有五步协议，未改）
+```
+
+- 工具返回值只有 `prepared`、`fileCount`、文件名/格式/大小——**不返回下载地址**。
+- 「文件准备完成」不等于「任务完成」：任务失败/取消时清单不会进入 `result.artifacts`，文件组成为无引用组（审计可见，不自动删除）。
+- 同任务同规格复用同一组文件；同任务不同规格 → `office_request_conflict`（409，要重做请新建任务）。
+
+### 10.3 HTTP 接口（`server/routes/office-files.js`）
+
+路径沿用仓库既有前缀 `/agent-tasks`（任务书建议的 `/tasks` 与主线不一致，按主线落地）：
+
+| 方法与路径 | 行为 |
+| --- | --- |
+| `GET /agent-tasks/:taskId/office-files` | 交付状态 + 文件摘要；旧任务返回 `deliveryState: "empty"` |
+| `GET /agent-tasks/:taskId/office-files/:fileId/preview` | txt/md 纯文本、csv 结构化表格；显式 `truncated` |
+| `GET /agent-tasks/:taskId/office-files/:fileId/download` | 校验后输出原件（文件名/类型/长度正确） |
+| `POST /agent-tasks/:taskId/office-files/:fileId/save-to-workspace` | 用户显式另存，返回副本标识 |
+
+交付状态（每次请求现算，不存第二份状态）：
+
+| 状态 | 条件 | 行为 |
+| --- | --- | --- |
+| `empty` | 任务结果里没有 office 产物 | 200 + 空列表 |
+| `confirming` | 引用存在但产物尚未 `committed` | 200 + 「文件确认中」；下载 409 |
+| `unavailable` | 产物不可用 / 正文读不回来 / 字节缺失或哈希不符 | 200 + 「不可用」；下载 409 且不返回内容 |
+| `ready` | 上述都通过 | 200 + 文件摘要，可预览/下载/另存 |
+
+访问范围：所有接口 `requireAuth`；文件 ID 不授予访问权——每次请求都从**该任务已提交的清单**取归属，A 任务的 `fileId` 在 B 任务下必然 404。清单正文按 `{id,version}` 从产物库复读（contentHash 校验），不信任客户端传入的清单。
+
+另存工作区复用 `server/routes/workspace-files.js` 的写入路径：原子落盘、配额、同名 409；**同名且字节一致**视为同一次请求的重试，幂等返回同一副本；同名但内容不同 → 409 `office_save_conflict`，绝不覆盖。副本被编辑不影响原件。
+
+预览预算：64 KiB / CSV 100 行、30 列；按完整字符与单元格截断，不劈开多字节字符。
+
+### 10.5 交付契约：防止「只说不生成」（架构验收 P1 修复）
+
+仅凭 `allowedTools` 包含 `office_generate` **不能**推断任务必须交文件——那会误伤普通任务。
+任务在**派发时显式声明**交付要求，比如：
+
+```json
+{
+  "botId": "executor",
+  "taskType": "action.execute",
+  "goal": "整理成会议纪要，再给我一份行动项表",
+  "allowedTools": ["office_generate"],
+  "expectedDeliverables": ["office.bundle.v1"]
+}
+```
+
+- `delegate_to_bot` 校验后经 Router → `tasks.createTask` 持久化到任务记录（`publicTask` 可见）；重试与启动恢复直接读同一个任务记录，契约不会丢失。
+- 完成提交前有两道闸：
+  1. `runTask` 检查 `result.artifacts` 的**产物候选**是否覆盖每个声明的 kind；缺任何一个抛 `office_delivery_missing`；办公清单还要通过 `verifyBundle`（文件存在、长度、哈希）。
+  2. `tasks.transitionTask(..., to:'completed')` 再核对最终 `result.artifacts` 引用（带 version）覆盖所有必需 kind；缺则同样拒绝。
+- 两道闸都**不读模型回复文本**：「已生成」这类措辞没有任何证明力。
+- `expectedDeliverables` 为 `null`/空数组的任务完全走原来的完成路径，普通任务不受影响。
+- 开关关闭时，`delegate_to_bot` 的提示词与参数说明不出现办公工具，并拒绝声明办公交付契约（不能创建一个注定失败的任务）。
+
+失败沿用现有失败/重试/恢复机制（`errorCode = office_delivery_missing`，`result.errorCode` 同步），不新增任务状态、不改变 Artifact Commit 协议。
+
+**二次验收（P1 第二轮）：专用任务类型 `office.file.generate`**
+
+仅靠模型自觉声明 `expectedDeliverables` 仍会漏（真实 `/chat` 复现：模型派发 `action.execute` 且不带契约，执行模型跳过工具只说「已生成」→ `completed` 且 0 个交付产物）。因此新增**专用任务类型**：
+
+- `executor` 受理 `office.file.generate`；`REQUIRED_DELIVERABLES['office.file.generate'] = ['office.bundle.v1']` 由服务端持有。
+- `tasks.createTask` 按任务类型强制注入契约：模型**遗漏** → 服务端补齐（契约依然存在，不静默降级）；模型**填了别的 kind** → `invalid_task` 显式拒绝，不悄悄改写。
+- 判定只认结构化任务类型，不做自然语言匹配，也不看 `allowedTools`。
+- `BLUEBIRD_OFFICE_TOOLS` 关闭时：派发工具与 Router 都拒绝 `office.file.generate`（否则任务注定无法完成）。
+
+**能力边界（如实说明）**：通用聊天入口依赖模型选择 `office.file.generate`；若模型派发的是 `action.execute` 且自己不声明契约，服务端不做正则/关键词推断（那是被明确禁止的做法），这类任务不会交付文件。因此 5C 的「生成文件」入口必须是**确定性**的：直接以 `taskType: 'office.file.generate'` 创建任务（`POST /agent-tasks` 已支持），不经过「让模型猜」的环节。
+
+**异步落盘修复（P2）**：`server/agents/state-cache.js` 使用了 `path.dirname` 却没有引入 `path`，导致 agent-throttle / circuit-breaker 等异步状态**从未真正落盘**（每次 save 都抛 `ReferenceError` 被吞掉，只留 `state_async_write_failed` 日志）。已修复；同时测试退出顺序改为「断开连接 → 服务关闭 → 等异步落盘落定 → 清理临时目录 → 退出」，消除 Windows 上 `UV_HANDLE_CLOSING` 崩溃。
+
+### 10.6 验证矩阵补充
+
+- **真实聊天入口**：`tests/office-chat-dispatch.test.js` 从 `POST /chat` 起，经主控模型调用 `delegate_to_bot`、executor 调用 `office_generate`、清单提交、任务完成，最后 HTTP 下载；同时断言 `parentSessionId` / `parentMessageId` 绑定到原会话与用户消息。
+- **真实进程恢复**：`tests/office-recovery.test.js` 用两个隔离子进程分别停在「文件已准备、未提交」与「结果已写入、产物未确认」的窗口后硬退出；父进程只调用现有 `runtime.initializeTaskQueue()` 恢复，验证未确认产物恢复前不可下载、恢复后可下载且哈希一致、重复恢复不产生重复产物/文件组。
+
+### 10.4 取消、重试与恢复
+
+- **取消**：运行期取消会中止模型调用与工具（`signal`），`prepareBundle` 抛 `office_cancelled` 并丢弃 staging；任务不进入 completed，因此不交付。
+- **并发/重试**：同任务同规格的第二次调用复用已发布文件组（`requestHash`），不会出现两组文件；运行层 side-effect ledger 在崩溃重试时先复用上次结果。
+- **崩溃**：产物提交沿用既有 pending-commit → 确认流程，`scanPendingCommits` 按引用补确认；提交后字节缺失由交付接口判为 `unavailable`，保留任务历史。
+
+## 10.7 阶段 5C：客户端适配
+
+| 项 | 落点 |
+| --- | --- |
+| API 层 | `lib/api/office-files.ts`（列表/预览/下载/另存/能力开关）+ `lib/api/endpoints.ts` 路径 |
+| 数据源 | `lib/adapters/office-files.ts`（六态归一、载荷构造、`createOfficeTaskSource`），经 `LiveSources` 注入页面 |
+| 制作入口 | 聊天附件面板「制作文件」→ `OfficeComposeSheet`：需求输入 + 文件行（md/csv/txt，最多 5 个）+ 幂等键；直接 `POST /agent-tasks`（`agentId=executor`、`taskType=office.file.generate`），契约由服务端注入，不传 `expectedDeliverables` |
+| 会话卡片 | `OfficeDeliveryCard`：六态、真实文件名/格式/大小、预览/下载/另存；按 `parentSessionId` 查询渲染，刷新/重启/分页后可恢复 |
+| 任务中心 | 已完成的 `office.file.generate` 任务可点开交付详情领取文件；**不显示停止任务按钮**；SSE 结果事件与查询结果按 `taskId` 合并（见 §10.8） |
+| 预览 | `OfficePreviewSheet`：txt/md 纯文本、csv 结构化表格（横向滚动），截断提示，下载完整原件 |
+| 能力开关 | `GET /` 新增 `capabilities.officeTools`（服务端最小扩展）；客户端据此显隐「制作文件」入口，不读服务端环境变量；开关关闭时已交付文件仍可查看与下载 |
+| 下载/另存 | Web 复用鉴权 Blob 下载；原生复用文件缓存 + 系统预览/分享；另存面板允许选择工作区目录与文件名（目录留空表示根目录，服务端按工作区沙箱规则创建目录）；同名同内容幂等，异内容返回 `office_save_conflict` 并把 `existingPath` 带到 UI 给出改名建议，绝不静默覆盖；副本与原件独立 |
+
+数据纪律（与 5B 一致）：查询接口是权威数据源；SSE（既有 `/agent-results/stream`）只触发刷新；任务与会话的关联来自服务端持久化的 `parentSessionId`，**不做模型回复文本匹配**；客户端不接触服务端文件路径；完整文件正文不写入聊天历史。
+
+能力边界（沿用 5B 说明）：通用聊天自然语言派发保留（`delegate_to_bot` 仍可用）；聊天入口能否触发文件制作取决于模型是否选择 `office.file.generate` 任务类型——确定性的制作走「制作文件」入口。
+
+### 10.8 架构验收修复（5C P1/P2）
+
+**P1-1 任务页乱序（查询 / SSE）**
+
+- 两路数据各有所长：查询接口是元数据权威来源（`taskType`、标题、执行者），结果 SSE 是终态与结果摘要的权威来源。两者到达顺序不确定，因此**按 `taskId` 合并**，不再「谁先到谁占坑、后来者按 ID 去重丢弃」。
+- SSE 先到：先建占位行展示结果，`listActive` / `listDone` 返回后补齐元数据；SSE 先于所有查询到达时，任务类型在查询返回后补上，「领取文件」入口不会消失。
+- 查询先到 / 重复事件：SSE 只覆盖状态与结果，同一 `taskId` 始终只有一行；重复事件幂等。
+- 状态不倒退：SSE 已写入的终态记在 `liveResults`，迟到的查询响应只补元数据，不得把状态/结果回退。
+- 规则落在 `app/v9/data/task-merge.ts`（纯函数），任务页只负责放进 state。
+
+**P1-2 聊天交付跨会话竞态**
+
+- `refreshOfficeDeliveries` 的每次请求携带三元组（会话 id、`generation` 代次、请求序号）；响应落地前逐项校验，任一项过期即丢弃。
+- 切换会话时 `beginSession` **同步清空**旧交付列表并推进代次：A→B 不会短暂显示 A 的卡片；A→B→A 时第一次 A 的迟到响应也进不来。
+- 同一会话内多次刷新（SSE 密集事件、用户点重试）由请求序号裁决：后发请求胜出，旧响应不得覆盖新响应。
+- 查询失败保持现状（卡片自带重试），后续成功刷新仍能落地；SSE 断线重连后的 snapshot 刷新走同一条路径，重复快照不会产生重复卡片。
+- 状态机落在 `app/v9/data/office-delivery-feed.ts`（`useOfficeDeliveryFeed`），聊天页只消费状态与动作。
+
+**P2-1 原消息关联（parentMessageId 不再固定为 null）**
+
+- 制作入口没有现成消息：客户端把 `clientMessageId`（幂等键）作为消息 id 的派生根，`POST /agent-tasks` 在派发前把「制作文件：…」用户消息**幂等落盘**到 `parentSessionId` 对应的会话，并把 `parentMessageId` 写进任务记录。
+- 重试复用同一个幂等键：消息 id 相同 → 不重复追加；任务 idempotencyKey 相同 → 返回同一个任务。
+- 显式传入的 `parentMessageId` 必须指向该会话里已存在的**用户**消息；否则 400（`invalid_parent_message`），且不创建任务。缺少 `parentSessionId` → 400（`parent_session_missing`）。派发失败且没有留下任务时，本次新追加的消息会被撤回，不留「只有消息没有任务」的假记录。
+- 响应体在 `{ task }` 之外新增 `parentMessage`（`{ id, content, createdAt }`）：客户端即时渲染，刷新后从历史读到同一条（id 相同）。交付卡片带 `parentMessageId`，聊天页提供「查看原消息」定位；消息不在已加载的历史页时如实提示先加载更早消息。
+
+**P2-2 历史交付的服务端筛选与分页**
+
+- `GET /agent-tasks` 新增 `taskType`（服务端精确过滤）与 `cursor`（`createdAt|taskId` 复合游标，与倒序排序严格一致，同毫秒创建也不重不漏）；响应新增 `nextCursor`，`null` 表示已到末尾。非法游标显式 400（`invalid_cursor`），不静默从头开始。
+- 客户端 `listSessionDeliveries(sessionId, { cursor, limit })` 每页 20 条（上限 50），不再「取最近 50 条再在客户端过滤」；聊天页在还有下一页时显示「加载更早的交付文件」，逐页向更早翻。
+- 既有调用方不受影响：不带 `taskType` / `cursor` 时行为与改造前一致（多出的 `nextCursor` 可忽略）。
+
+**P1（二次验收）：幂等键不能跨请求复用**
+
+- 办公制作任务增加**业务请求指纹**：任务类型、会话归属（`parentSessionId`）、制作需求（`goal`）、文件规格（`context` / `parentUserText` 里的文件名、格式、数量）一起做 SHA-256，随任务持久化为 `requestFingerprint`。
+- `POST /agent-tasks` 的判定顺序：先按幂等键查已有任务并比对指纹，**再**决定是否追加原消息——
+  - 同键同请求：返回 202 + 原任务与原消息，不新增任何记录（网络重试走这条）；
+  - 同键不同请求（改需求 / 改文件规格 / 换会话 / 换任务类型）：409 `office_idempotency_conflict`，带原任务 id，且**不产生孤立消息**；
+  - 冲突检查先于消息落盘，派发失败时仍沿用上一轮的回滚逻辑。
+- 普通 Agent 任务的幂等语义不变：`findByIdempotencyKey` 仍按 Agent + 键复用原任务，不比对指纹、不返回 409；`requestFingerprint` 对它们恒为 `null`。
+- 客户端幂等键与**业务签名**绑定（`officeComposeSignature`：需求 + 每个文件的名称/格式/数量）：原样网络重试复用原键；用户改了需求、文件名、格式或文件数量，下一次提交自动换新键，避免把修改后的请求判成同键冲突。
+- `submitOfficeCompose` 在 `await createTask()` 前固化「会话 id + `generation` 代次」，返回后逐项校验：创建期间切过会话（A→B、A→B→A）或页面卸载时，任务仍由服务端正常执行，但不写入当前会话的消息、交付列表与滚动位置。
+
+## 11. 明确不做 / 已知取舍
+
+- 不做 DOCX/XLSX/PDF（阶段 6）、PPTX（阶段 7）、在线编辑、外链、自动外发、
+  跨任务版本树、历史上传迁移、独立文件中心。
+- 5C 客户端入口随 `BLUEBIRD_OFFICE_TOOLS` 显隐，默认关闭；关闭后新建入口隐藏，但历史已交付文件仍可查看下载；`/agent-tasks/*/office-files` 四个接口已登记为 ui。
+- 不做在线编辑交付原件；另存得到的是独立副本。
+- 沿用**单实例写入假设**（与 `server/data/` 的既有约束一致）；没有跨进程文件锁。
+- 首版不承诺模型能单次生成上限大小的内容；限额只是闸门，不是目标。
+- CSV 的公式前缀用单引号；不同表格软件对它的呈现不完全一致。
+- `md` 首版与 txt 同字节语义，没有 Markdown 规范化。
+
+## 12. 阶段 6A：二进制生成底座与输出计划
+
+本轮只做底座：不新增可见格式入口，也不实现 Word/Excel/PDF 渲染器（属 6B/6C/6D）。
+旧的 txt/md/csv 入口保持可用，二进制链路用测试专用格式验证。
+
+### 12.1 格式描述表与渲染器契约
+
+`server/office/spec.js` 的 `FORMATS` 现在同时声明四件事，调用方不再各自硬编码格式清单：
+
+| 字段 | 含义 |
+| --- | --- |
+| `persistent` | 字节可回读校验（下载/备份/恢复按它判断） |
+| `generatable` | 当前能否新建；关闭的格式只保留历史下载 |
+| `preview` | `text` / `table` / `none`；`none` 一律不回落成文本预览 |
+| `binary` | 二进制容器；校验走格式实现，不做 UTF-8 解码 |
+
+`server/office/renderers/index.js` 给每个格式挂实现，统一提供 `validate`、`render`（同步）、
+`renderAsync`（异步）与 `verify`（回读校验）。`availableFormats()` = 声明可生成 ∩ 有实现，
+并排除测试格式；`GET /` 的 `capabilities.officeFormats` 与工具参数枚举都取自它。
+老服务没有该字段时，客户端只允许 5C 的三种格式（`officeFormatOptions` 做交集，不硬编码放行）。
+
+**测试格式隔离**：`testbin` 只在 `BLUEBIRD_OFFICE_TEST_FORMATS=1` 且 `NODE_ENV != production`
+时注册；`capabilityFormats()` 永远排除它，因此它不会出现在能力声明、工具枚举或用户选项里。
+
+### 12.2 异步准备、单次渲染与预算
+
+`service.prepareBundleAsync` 复用同步版的规格、已有组查找、写入器、清单构造与发布，
+只改三点：
+
+1. **单次渲染**：不再 `measure + render` 两遍，写入时按实际字节计量；单文件上限由
+   writer 的 sink 逐块检查，整组上限由 `createTotalBudgetSink` 累计检查。
+2. **异步渲染器**：块/行之间让出事件循环，取消与超时能在中途生效。
+3. **并发闸门**：每实例最多 2 个转换（`conversion-queue`），排队时间计入本次转换预算；
+   排队期间取消/超时立刻退出，不会留下「排队后突然开始写盘」的后台工作。
+
+提交前依次完成：长度核对 → SHA-256 核对 → **格式容器校验**（`verifyPart`）→ 写准备记录 →
+目录 rename。任一步失败都删掉 staging，目标目录从未出现；已发布组永不被失败路径删除。
+限额：每组 5 个文件、单文件 5 MiB、合计 10 MiB，另加输入字符数、表格总单元格、文档块数
+与每实例并发上限（`LIMITS`）。
+
+### 12.3 结构化 outputPlan
+
+制作入口可提交 `outputPlan: [{ name, format, sourceId? }]`：
+
+- 服务端按与交付完全相同的文件名规则规范化，拒绝重名、未知格式、不可生成格式与空计划
+  （`office_output_plan_invalid` / `office_format_unsupported` / `office_format_unavailable`）。
+- 计划随任务持久化（`task.outputPlan`），并在任务指令里下发给执行者；
+  执行者只拿到当前任务的计划，不能跨任务读取，也不能改目标名称/格式/数量。
+- 两道闸：工具准备前与任务提交前，都按「规范化名称 + 格式 + 数量」与提交内容一一匹配；
+  实际数量必须与计划数量一致，同一个计划项只能匹配一次（`report.md` 与 `REPORT.md`
+  同时出现视为重复交付，不是顺序不同），漏项、多项、错格式、大小写重复一律
+  `office_output_mismatch`，不生成/不提交任何文件；文件顺序不影响匹配结果。
+- 没有计划的历史任务沿用 5B 规则（模型提交什么就交付什么），行为不变。
+
+**指纹兼容**：任务级请求指纹只在 `outputPlan` 存在时把它加入哈希；没有计划的旧请求
+算出的哈希与 5C 逐字节一致，历史任务同键重试不会被误判成「不同请求」。
+客户端仍按「需求 + 文件名/格式/数量」轮换幂等键，改规格即换键。
+
+### 12.4 兼容、恢复与回滚
+
+- 旧任务没有 `outputPlan`、旧文件组仍是 `prepared.json` schema v1、旧清单仍是
+  `office.bundle.v1`，读取路径不变；备份/恢复继续用同一套清单与字节校验。
+- **渲染器版本升级**：清单继续单独记录 `rendererVersion`；同内容请求在版本升级后
+  按已发布组记录的旧版本重算一次哈希，相同则复用旧字节，不强制重生成。
+- 回滚：先关闭生成入口（`BLUEBIRD_OFFICE_TOOLS`），保留能识别新清单的读取版本；
+  不能直接降级到拒绝新格式的旧程序。
+
+### 12.5 本轮明确不做
+
+- 不实现 DOCX / XLSX / PDF 渲染器，不提供 `sources` 的结构化渲染（6B/6C/6D）。
+- 不做任意已有 Office 文件的无损修改，不做二进制格式的在线预览（`previewable=false`）。
+- 不改任务状态机、文件存储结构与产物提交协议。
+
+## 13. 阶段 6B：可编辑 Word（DOCX）
+
+本轮新增一条用户可操作的路径：选择 Word、模板和文件名，输入会议记录或报告要求，得到可编辑的 `.docx`；
+可从原会话和任务中心预览摘要、下载、另存。仅新增文档制作，不做任意 Word 原件编辑、PDF、XLSX、PPTX 或图片嵌入。
+
+### 13.1 DocumentSpec v1（与 Word 库无关）
+
+`server/office/document-spec.js` 定义 `{ version: 1, title?, blocks[] }`，块类型：
+
+| 块 | 字段 | 说明 |
+| --- | --- | --- |
+| `heading` | `level` 1–3、`text` | 原生 Word 标题样式，`keepNext` 避免标题与正文分离 |
+| `paragraph` | `runs[{text,bold,italic}]` 或 `text` | 简写 `text` 归一为单 run |
+| `bulletList` / `numberedList` | `items[{text,level?}]` | 项目符号用原生 bullet；编号列表每个列表独立重启 |
+| `table` | `columns[]`、`rows[][]` | 表头重复、行不跨页；单元格支持字符串/数字/布尔/空值 |
+| `pageBreak` | — | 显式分页 |
+
+上限：10 万字符、1000 块、表格合计 1 万单元格、单表 12 列；错误带字段路径（如 `document.blocks[2].level`）。
+校验 fail-closed，不做"尽力修补"。
+
+### 13.2 模板与排版
+
+`server/office/docx/templates.js` 提供 `minutes`（会议纪要）与 `report`（工作报告）两种模板，只决定版式，
+不编造日期、负责人或决定。模板随任务持久化（`outputPlan[].template`）、参与业务指纹、传给执行者。
+
+模板解析以**用户计划为权威来源**（按规范化文件名匹配，与模型返回顺序无关）：
+
+- 模型省略 `template` → 自动继承计划里同名文件的模板；
+- 模型显式给出与计划冲突的模板 → `office_template_mismatch`（不生成任何文件）；
+- 只有用户计划与模型都没给模板时，才用默认 `minutes`；
+- 归一化会保留「是否显式提供」标记（`templateExplicit`），避免预校验把「省略」误判成「显式 minutes」；
+- 最终生效模板参与生成请求指纹：同一内容、同一模板，无论模型省略还是显式填写，都命中同一组。
+
+排版基线：A4 纵向、页边距 25 mm；正文 11–12 pt；中文宋体/黑体、西文 Times New Roman/Arial 分别声明；
+标题 `keepNext`；表格表头 `tblHeader` 重复、行 `cantSplit`；页脚「第 X 页 / 共 Y 页」使用真实 `PAGE` 域。
+
+### 13.3 Worker 与资源约束
+
+- `server/office/docx/render.js` 是唯一 import `docx` 的文件，只在 Worker 线程加载；主线程通过
+  `worker-client.js` 拿字节，生成库不会进入客户端包。
+- Worker 只接收已校验的 DocumentSpec 与模板名，不读磁盘、不写文件；**父线程独占发布权**。
+- 取消、超时、Worker 崩溃都会 `terminate()` 并等待线程退出，再释放 6A 转换队列的槽位；
+  迟到消息一律忽略，不会触发提交。内存上限 192 MB（`resourceLimits`）。
+- 统一预算：工具超时（20 s）与任务截止时间取较小值，覆盖排队、Worker 启动、渲染与验证，
+  父线程保留 800 ms 清理余量。验证与预览都是轻量 ZIP/文本处理，不引入第二套队列。
+- 模型输出预算：DOCX 内容随 `office_generate` 参数一次性提交，部署时应把 executor 的
+  `maxTokens` 提高到 ≥8000（默认 1200 只适合短文本）；服务端上限仍是 10 万字符 / 1000 块。
+
+### 13.4 容器校验与摘要预览
+
+- 提交前：长度、SHA-256、DOCX 容器（`[Content_Types].xml`、`_rels/.rels`、`word/document.xml`、
+  wordprocessingml 主文档类型、`<w:document>`/`<w:body>`、正文非空）。只看 ZIP 头不算通过。
+- 下载/备份/恢复共用同一套校验；历史 DOCX 的读取不依赖生成开关。
+- 预览用 mammoth 从已确认原件提取限长纯文本（64 KiB 截断），返回 `note: 内容摘要，排版以下载文件为准`；
+  提取失败返回 `office_preview_unavailable`，下载与另存仍可用。未知二进制不回落文本预览。
+
+### 13.5 能力开关与兼容
+
+- `capabilities.officeFormats` 仅在 `BLUEBIRD_OFFICE_DOCX=1` 时包含 `docx`；默认关闭。
+- 老服务没有 `officeFormats` 时客户端仍只允许 txt/md/csv；关闭生成后历史 DOCX 仍可预览、下载、备份。
+- 旧任务没有 `outputPlan` 时按 6A 规则放行；改模板会改变请求指纹（同键不同模板 → 409，客户端换新键）。
+- 测试同步点 `BLUEBIRD_OFFICE_WORKER_TEST_HOOKS=1` 只用于复现取消/超时/崩溃，生产进程不会启用。
+
+### 13.6 样例与未完成项
+
+- 样例：`docs/samples/office-6b/minutes.docx`、`report.docx`（虚构数据，生产渲染器生成，可重新生成）。
+- 当前环境无 Word/LibreOffice，视觉验收（打开截图、跨页表格与页码目视检查）保留待办；
+  自动验证已覆盖容器、结构、中文/列表/表格回读与完整 HTTP 链路。
+- 不做 DOCX 原件修改、PDF/XLSX/PPTX、图片嵌入与模板导入。
+
+## 14. 阶段 6B+1：分页预览底座（原型）
+
+6B+1 只交付内部命令与测试，不开放生产入口。分页预览的技术路线、离线引擎包与字体、
+隔离与资源约束、实测数据与排版核对结论见 **`docs/office-preview-engine.md`**；
+全页截图与缩略总览见 `docs/samples/office-preview/`。
+既有 `GET /preview` 文本摘要接口与 `server/office/preview.js` 保持不变；
+6B+2 再接入服务契约、缓存、开关与鉴权。

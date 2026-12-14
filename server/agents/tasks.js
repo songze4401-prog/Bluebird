@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { writeFileAtomicSync } = require('../atomic-write');
-const { getManifest, isKnownBot } = require('./manifest');
+const { getManifest, isKnownBot, REQUIRED_DELIVERABLES } = require('./manifest');
 const { AgentError, conflictError, budgetExceededError } = require('./errors');
 const taskStore = require('./task-store');
 const stateMachine = require('./state-machine');
@@ -679,7 +679,15 @@ function publicTask(task, { includeResult = true } = {}) {
     requiredContextKeys: Array.isArray(task.requiredContextKeys)
       ? [...task.requiredContextKeys]
       : null,
+    // 阶段 5B P1：派发时声明的必需交付物（普通任务为 null）。
+    expectedDeliverables: Array.isArray(task.expectedDeliverables)
+      ? [...task.expectedDeliverables]
+      : null,
     idempotencyKey: task.idempotencyKey || null,
+    // 业务请求指纹（仅办公制作任务写入；普通任务为 null）。
+    requestFingerprint: task.requestFingerprint || null,
+    // 结构化输出计划（仅办公制作任务写入；旧任务为 null，沿用原交付规则）。
+    outputPlan: Array.isArray(task.outputPlan) ? clone(task.outputPlan) : null,
     route: task.route ? clone(task.route) : null,
     budget: task.budget ? clone(task.budget) : null,
     // B-06：Token 计量的只读视图（limit 在 budget.tokenBudget 内）。
@@ -1093,6 +1101,61 @@ function findByIdempotencyKey(agentId, idempotencyKey) {
   return match ? publicTask(match) : null;
 }
 
+/**
+ * 跨 Agent 按幂等键查找（阶段 5C P1 二次验收）。
+ * 办公制作任务的受理 Agent 由 Router 按任务类型选择，调用方不一定显式给 agentId；
+ * 冲突判定必须先于消息落盘，因此这里不依赖调用方传入的 Agent。
+ * 普通任务仍走 findByIdempotencyKey，行为不变。
+ */
+function findAnyByIdempotencyKey(idempotencyKey) {
+  const key = typeof idempotencyKey === 'string' ? idempotencyKey.trim() : '';
+  if (!key) return null;
+  const match = Object.values(loadTasks().tasks).find(
+    task => (task.idempotencyKey || null) === key
+  );
+  return match ? publicTask(match) : null;
+}
+
+/**
+ * 阶段 6A：任务上的输出计划只做形状校验。
+ * 名称/格式的规范化在办公路由（server/office/plan.js）完成；这里不依赖办公模块，
+ * 保证普通任务栈与办公模块保持单向依赖。
+ */
+function normalizeTaskOutputPlan(value) {
+  if (value === undefined || value === null) return null;
+  if (!Array.isArray(value)) {
+    throw new AgentError('invalid_task', 'outputPlan 必须是数组');
+  }
+  if (value.length === 0 || value.length > 5) {
+    throw new AgentError('invalid_task', 'outputPlan 必须包含 1–5 项');
+  }
+  return value.map(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      throw new AgentError('invalid_task', 'outputPlan 的每一项必须是对象');
+    }
+    const name = typeof item.name === 'string' ? item.name.trim() : '';
+    const format = typeof item.format === 'string' ? item.format.trim().toLowerCase() : '';
+    if (!name || !format) {
+      throw new AgentError('invalid_task', 'outputPlan 的每一项必须有 name 与 format');
+    }
+    const sourceId =
+      typeof item.sourceId === 'string' && item.sourceId.trim()
+        ? item.sourceId.trim().slice(0, 64)
+        : null;
+    // 阶段 6B：Word 模板随计划持久化（仅 docx 有意义）。
+    const template =
+      typeof item.template === 'string' && item.template.trim()
+        ? item.template.trim().slice(0, 16)
+        : null;
+    return {
+      name: name.slice(0, 200),
+      format: format.slice(0, 16),
+      sourceId,
+      ...(template ? { template } : {}),
+    };
+  });
+}
+
 function createTask({
   agentId = null,
   botId = null,
@@ -1108,7 +1171,16 @@ function createTask({
   // FM-2 交接上下文丢失（§17）：委派方声明的必需约束/决策键名。
   // 执行入口按 context（JSON 对象）与 contextRef（已验证产物）核对，缺失即阻断。
   requiredContextKeys = null,
+  // 阶段 5B P1：派发时声明的必需交付产物 kind（如 office.bundle.v1）。
+  // 与 allowedTools 完全独立：工具可见 ≠ 必须交付；普通任务为 null，完成逻辑不变。
+  expectedDeliverables = null,
   idempotencyKey = null,
+  // 阶段 5C P1（二次验收）：业务请求指纹。只在需要区分「同键同请求」与
+  // 「同键不同请求」的入口（办公制作）写入；普通任务保持 null，语义不变。
+  requestFingerprint = null,
+  // 阶段 6A：结构化输出计划（办公制作）。由路由按办公规格规范化后传入；
+  // 任务层只做形状/上限校验并原样持久化，不依赖办公模块。
+  outputPlan = null,
   route = null,
   budget = null,
   parentSessionId = null,
@@ -1159,6 +1231,38 @@ function createTask({
     : null;
   if (cleanRequiredContextKeys && cleanRequiredContextKeys.length > 12) {
     throw new AgentError('invalid_task', 'requiredContextKeys 数量超限');
+  }
+  // 必需交付物：只接受 kind 字符串（长度口径与产物存储一致），去重、上限 8。
+  // 这里不判断交付物「能不能生成」——那是执行期的责任；这里只保证声明可持久化。
+  let cleanExpectedDeliverables = Array.isArray(expectedDeliverables)
+    ? [
+        ...new Set(
+          expectedDeliverables
+            .filter(kind => typeof kind === 'string' && kind.trim())
+            .map(kind => kind.trim().slice(0, 40))
+        ),
+      ]
+    : null;
+  if (cleanExpectedDeliverables && cleanExpectedDeliverables.length > 8) {
+    throw new AgentError('invalid_task', 'expectedDeliverables 数量超限');
+  }
+  // 阶段 5B P1（二次验收）：交付类任务类型的契约由服务端按任务类型强制注入。
+  // 模型遗漏 → 服务端补齐（契约仍然存在，不静默降级）；
+  // 模型填了别的东西 → 显式拒绝，而不是悄悄改写。
+  // 这里只认任务类型，不认 allowedTools，也不做任何自然语言判断。
+  const requiredByTaskType = REQUIRED_DELIVERABLES[taskType] || null;
+  if (requiredByTaskType) {
+    const declared = cleanExpectedDeliverables || [];
+    const conflicts = declared.filter(kind => !requiredByTaskType.includes(kind));
+    if (conflicts.length) {
+      throw new AgentError(
+        'invalid_task',
+        `任务类型 ${taskType} 的交付契约由服务端固定为 ${requiredByTaskType.join('、')}，不能声明其它交付物`,
+        400,
+        { expectedDeliverables: requiredByTaskType, rejectedDeliverables: conflicts }
+      );
+    }
+    cleanExpectedDeliverables = requiredByTaskType.slice();
   }
   const cleanSession =
     typeof workerSessionId === 'string' && workerSessionId.trim()
@@ -1251,6 +1355,12 @@ function createTask({
   if (cleanIdempotencyKey && cleanIdempotencyKey.length > IDEMPOTENCY_KEY_MAX) {
     throw new AgentError('invalid_task', `idempotencyKey 不能超过 ${IDEMPOTENCY_KEY_MAX} 字`);
   }
+  // 请求指纹只做等值比较，不参与路由/执行；非法类型按缺失处理（不因它拒绝任务）。
+  const cleanRequestFingerprint =
+    typeof requestFingerprint === 'string' && requestFingerprint.trim()
+      ? requestFingerprint.trim().slice(0, 64)
+      : null;
+  const cleanOutputPlan = normalizeTaskOutputPlan(outputPlan);
   const cleanRoute = normalizeRoute(route);
   const cleanBudget = normalizeBudget(budget);
   const cleanParentTaskId =
@@ -1431,7 +1541,10 @@ function createTask({
     priority: cleanPriority,
     contextRef: cleanContextRef,
     requiredContextKeys: cleanRequiredContextKeys,
+    expectedDeliverables: cleanExpectedDeliverables,
     idempotencyKey: cleanIdempotencyKey,
+    requestFingerprint: cleanRequestFingerprint,
+    outputPlan: cleanOutputPlan,
     route: cleanRoute,
     budget: cleanBudget,
     // S8：计划版本指针（Task Contract 新增可空字段）。由 Workflow Store 在任务
@@ -1551,6 +1664,87 @@ function listTasksScoped({ botId = null, parentSessionId = null, limit = 20 } = 
     .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)))
     .slice(0, max)
     .map(task => publicTask(task));
+}
+
+// 阶段 5C P2-2：服务端按任务类型过滤 + 游标分页。
+// 历史交付物不能靠「把 limit 调大」来覆盖：任务表有上限，窗口会随新任务漂移。
+// 游标是 (createdAt, taskId) 复合键，与列表排序（createdAt 倒序）严格一致；
+// 同一毫秒创建的任务也不会重复或漏页。非法游标显式 400，不静默从头开始。
+const TASK_PAGE_DEFAULT = 20;
+const TASK_PAGE_MAX = 100;
+const TASK_TYPE_MAX = 120;
+
+function encodeTaskCursor(task) {
+  return `${task.createdAt}|${task.taskId}`;
+}
+
+function decodeTaskCursor(raw) {
+  if (raw === undefined || raw === null || raw === '') return null;
+  if (typeof raw !== 'string') {
+    throw new AgentError('invalid_cursor', '分页游标无效', 400);
+  }
+  const value = raw.trim();
+  if (!value) return null;
+  const separator = value.indexOf('|');
+  if (separator <= 0 || separator === value.length - 1) {
+    throw new AgentError('invalid_cursor', '分页游标无效', 400);
+  }
+  return {
+    createdAt: value.slice(0, separator),
+    taskId: value.slice(separator + 1),
+  };
+}
+
+function isOlderThanCursor(task, cursor) {
+  const createdAt = String(task.createdAt);
+  if (createdAt < cursor.createdAt) return true;
+  if (createdAt > cursor.createdAt) return false;
+  return String(task.taskId) < cursor.taskId;
+}
+
+function listTasksPage({
+  botId = null,
+  parentSessionId = null,
+  taskType = null,
+  limit = TASK_PAGE_DEFAULT,
+  cursor = null,
+} = {}) {
+  const max = Math.min(
+    Math.max(Number(limit) || TASK_PAGE_DEFAULT, 1),
+    TASK_PAGE_MAX
+  );
+  const agent = typeof botId === 'string' && botId.trim() ? botId.trim() : null;
+  if (agent) assertBot(agent);
+  const parent =
+    typeof parentSessionId === 'string' && parentSessionId.trim()
+      ? parentSessionId.trim()
+      : null;
+  const type =
+    typeof taskType === 'string' && taskType.trim()
+      ? taskType.trim().slice(0, TASK_TYPE_MAX)
+      : null;
+  const after = decodeTaskCursor(cursor);
+
+  let rows = Object.values(loadTasks().tasks)
+    .filter(task => !agent || (task.agentId || task.botId) === agent)
+    .filter(task => !parent || task.parentSessionId === parent)
+    .filter(task => !type || task.taskType === type)
+    // 全序排序：createdAt 倒序 + taskId 倒序。只按 createdAt 排时，同一毫秒
+    // 创建的任务顺序取决于插入顺序，与游标比较规则不一致会漏页。
+    .sort((a, b) => {
+      const byTime = String(b.createdAt).localeCompare(String(a.createdAt));
+      return byTime !== 0 ? byTime : String(b.taskId).localeCompare(String(a.taskId));
+    });
+  if (after) rows = rows.filter(task => isOlderThanCursor(task, after));
+
+  // 多取一条用于判断是否还有下一页；返回给调用方的仍只有 max 条。
+  const window = rows.slice(0, max + 1);
+  const hasMore = window.length > max;
+  const page = hasMore ? window.slice(0, max) : window;
+  return {
+    tasks: page.map(task => publicTask(task)),
+    nextCursor: hasMore && page.length ? encodeTaskCursor(page[page.length - 1]) : null,
+  };
 }
 
 // ② CAS：版本由存储层分配，调用方只读。每次真实落盘 +1，绝不信任写入方自报。
@@ -2076,11 +2270,39 @@ function transitionTask(taskId, options = {}) {
   // 校验失败直接抛 artifact_* 错误，任务保持 running，由调用方转入 retrying/recovery。
   // 空引用放行：没有产物要求的任务保持既有完成路径。
   if (options.to === 'completed') {
-    artifactStore.assertRefsCommitReady(
+    const refs =
       options.result && Array.isArray(options.result.artifacts)
         ? options.result.artifacts
-        : []
-    );
+        : [];
+    // 阶段 5B P1：任务声明了必需交付物就必须有对应产物引用才能 completed。
+    // 只看已提交的引用，不看模型说了什么、也不看任务有哪些工具——
+    // allowedTools 含 office_generate 不代表这个任务必须交文件。
+    const required = Array.isArray(task.expectedDeliverables)
+      ? task.expectedDeliverables
+      : [];
+    if (required.length) {
+      const missing = required.filter(
+        kind =>
+          !refs.some(
+            ref =>
+              ref &&
+              ref.kind === kind &&
+              typeof ref.id === 'string' &&
+              ref.id &&
+              Number.isInteger(ref.version) &&
+              ref.version >= 1
+          )
+      );
+      if (missing.length) {
+        throw new AgentError(
+          'office_delivery_missing',
+          '任务缺少必需的交付产物，不能标记为完成',
+          409,
+          { expectedDeliverables: required, missingDeliverables: missing }
+        );
+      }
+    }
+    artifactStore.assertRefsCommitReady(refs);
   }
   applyTransition(task, options.to);
   const patch = { ...options };
@@ -2921,6 +3143,7 @@ module.exports = {
   getRawTask,
   listTasks,
   listTasksScoped,
+  listTasksPage,
   listAllTasks,
   getRunUsage,
   updateTask,
@@ -2941,6 +3164,7 @@ module.exports = {
   getTaskDeadlineAt,
   convergeWaitingApprovalDeadline,
   findByIdempotencyKey,
+  findAnyByIdempotencyKey,
   priorityRank,
   acquireLease,
   renewLease,

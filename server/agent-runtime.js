@@ -300,6 +300,14 @@ if (skillsTool.isEnabled()) {
   registerTool(skillsTool.loadSkillDefinition);
 }
 
+// 阶段 5B：办公文件生成。默认不注册（BLUEBIRD_OFFICE_TOOLS=1 才注册），
+// 且登记为 callOnly：只有任务策略显式列出时才出现在模型工具清单里，
+// 主控直聊（allowedTools=null）看不到它。用户入口留到 5C。
+const officeGenerateTool = require('./tool-office-generate');
+if (officeGenerateTool.isEnabled()) {
+  registerTool(officeGenerateTool.definition);
+}
+
 // 任务书 2026-11-22：Agent Mail 工具。agently-cli 已安装才注册（isConfigured
 // 探测 CLI 可执行；登录态在执行期 fail-closed→mail_not_authorized）；仍受
 // BLUEBIRD_AGENT_TOOLS 总开关与 Agent 策略约束。mail_send/mail_reply 走
@@ -925,7 +933,14 @@ async function executeToolCall(name, rawArgs, context) {
         userId: context.userId || null,
         userText: context.userText,
         userMessageId: context.userMessageId,
+        // 任务绑定标识：工具据此确认自己在「已绑定任务」的上下文里执行。
+        taskId: context.taskId || null,
+        runId: context.runId || null,
         getTask: typeof context.getTask === 'function' ? context.getTask : null,
+        // 阶段 6A：当前任务的输出计划（工具只按它校验，不读别的任务）。
+        outputPlan: Array.isArray(context.outputPlan) ? context.outputPlan : null,
+        // 阶段 6B：任务截止时间，工具层据此压缩转换预算。
+        deadlineAt: Number.isFinite(context.deadlineAt) ? context.deadlineAt : null,
         signal: controller.signal,
         workspacePendingFlow: pendingFlow === true,
       })
@@ -1074,6 +1089,16 @@ async function runAgentTurn({
   userId = null,
   userText = '',
   userMessageId = null,
+  // 阶段 5B：任务绑定。委派任务传入 taskId/runId，工具据此在「已绑定任务的
+  // 执行上下文」内工作（office_generate 缺 taskId 直接拒绝）；主控直聊不传，
+  // 行为完全不变。
+  taskId = null,
+  runId = null,
+  // 阶段 6A：任务的输出计划（仅办公制作任务有值）。工具据此核对模型提交的
+  // 文件集合；普通任务为 null，行为完全不变。
+  outputPlan = null,
+  // 阶段 6B：任务截止时间（epoch ms），工具与 Worker 共用。
+  deadlineAt = null,
   // 只读任务状态查询由组合层注入，避免工具模块依赖任务业务层。
   getTask = null,
   // 通话专用动作（取消任务 / 审批裁决）；普通聊天不传，行为不变。
@@ -1197,7 +1222,12 @@ async function runAgentTurn({
       userId,
       userText,
       userMessageId,
+      taskId,
+      runId,
       getTask,
+      // 阶段 6A：只投影当前任务的计划；模型不能从别处拿到其他任务的计划。
+      outputPlan: Array.isArray(outputPlan) ? outputPlan : null,
+      deadlineAt: Number.isFinite(deadlineAt) ? deadlineAt : null,
       callTools,
       cache,
       abortSignal,

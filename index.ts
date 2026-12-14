@@ -27,12 +27,14 @@ function renderPage(id: V9MainPageId, sources: LiveSources) {
       chatSource: sources.chatSource,
       voiceSource: sources.voiceSource,
       callSource: sources.callSource,
+      officeSource: sources.officeSource,
     });
   }
   if (id === 'tasks') {
     return React.createElement(TasksScreen, {
       taskSource: sources.taskSource,
       approvalSource: sources.approvalSource,
+      officeSource: sources.officeSource,
     });
   }
   if (id === 'files') {

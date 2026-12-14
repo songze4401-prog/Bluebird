@@ -1,0 +1,51 @@
+{
+  "version": "noto-cjk-2.004",
+  "fonts": [
+    {
+      "family": "Noto Serif CJK SC",
+      "role": "中文正文与西文正文（宋体/SimSun、Times New Roman 替代）",
+      "files": [
+        "NotoSerifCJKsc-Regular.otf",
+        "NotoSerifCJKsc-Bold.otf"
+      ],
+      "license": "SIL OFL 1.1",
+      "source": "https://github.com/notofonts/noto-cjk"
+    },
+    {
+      "family": "Noto Sans CJK SC",
+      "role": "中文标题与西文标题（黑体/SimHei、Arial 替代）",
+      "files": [
+        "NotoSansCJKsc-Regular.otf",
+        "NotoSansCJKsc-Bold.otf"
+      ],
+      "license": "SIL OFL 1.1",
+      "source": "https://github.com/notofonts/noto-cjk"
+    }
+  ],
+  "substitutions": [
+    {
+      "replace": "宋体",
+      "substitute": "Noto Serif CJK SC"
+    },
+    {
+      "replace": "SimSun",
+      "substitute": "Noto Serif CJK SC"
+    },
+    {
+      "replace": "Times New Roman",
+      "substitute": "Noto Serif CJK SC"
+    },
+    {
+      "replace": "黑体",
+      "substitute": "Noto Sans CJK SC"
+    },
+    {
+      "replace": "SimHei",
+      "substitute": "Noto Sans CJK SC"
+    },
+    {
+      "replace": "Arial",
+      "substitute": "Noto Sans CJK SC"
+    }
+  ]
+}

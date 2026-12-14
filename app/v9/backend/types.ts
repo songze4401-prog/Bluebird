@@ -369,6 +369,145 @@ export interface V9TaskView {
   status: string;
   /** 子 Agent 完成后的结果摘要；由结果 SSE 推送填入。 */
   result?: string;
+  /** 任务类型（可选）：办公交付任务据此在任务中心领取文件。 */
+  taskType?: string;
+}
+
+/** 办公交付文件条目（只含 fileId 与元信息，绝不含服务端路径）。 */
+export interface V9OfficeFileView {
+  fileId: string;
+  name: string;
+  format: string;
+  mime: string;
+  sizeBytes: number;
+  sizeLabel: string;
+  previewable: boolean;
+}
+
+/**
+ * 办公交付卡片视图（阶段 5C）。
+ * 六态：making / confirming / ready / failed / cancelled / unavailable。
+ */
+export interface V9OfficeDeliveryView {
+  taskId: string;
+  taskType: string;
+  state: 'making' | 'confirming' | 'ready' | 'failed' | 'cancelled' | 'unavailable';
+  stateLabel: string;
+  message: string;
+  fileCount: number;
+  files: V9OfficeFileView[];
+  /**
+   * 制作入口落盘的原消息 id（阶段 5C P2-1）。
+   * 任务与消息的关联来自服务端持久化字段，刷新/分页后仍可定位；旧任务为 null。
+   */
+  parentMessageId?: string | null;
+  /** 交付状态查询失败：卡片显示重试，不伪装成其它状态。 */
+  refreshFailed?: boolean;
+}
+
+/** 办公交付分页结果（服务端按任务类型过滤 + 游标分页）。 */
+export interface V9OfficeDeliveryPage {
+  deliveries: V9OfficeDeliveryView[];
+  /** 下一页游标；null 表示已到末尾。 */
+  nextCursor: string | null;
+}
+
+/** 办公文件预览视图：txt/md 纯文本，csv 结构化表格。 */
+/** 制作格式：docx 由服务端能力声明决定是否出现，老服务只有前三种。 */
+export type V9OfficeFileFormat = 'md' | 'csv' | 'txt' | 'docx';
+export type V9OfficeTemplate = 'minutes' | 'report';
+
+export interface V9OfficePreviewView {
+  fileId: string;
+  name: string;
+  format: string;
+  mime: string;
+  sizeBytes: number;
+  sizeLabel: string;
+  kind: 'text' | 'table';
+  text?: string;
+  columns: string[];
+  rows: string[][];
+  truncated: boolean;
+  rowCount: number;
+  columnCount: number;
+  /** DOCX 摘要提示：内容摘要，排版以下载文件为准。 */
+  note?: string;
+}
+
+/**
+ * 办公交付数据源（阶段 5C）。未实现（mock / 未配置 API 地址）时：
+ * 制作入口隐藏，聊天页与任务中心不渲染办公卡片，行为与旧版本一致。
+ */
+export interface V9OfficeSource {
+  /** 服务端能力开关（GET / 的 capabilities.officeTools）。 */
+  isEnabled(): Promise<boolean>;
+  /**
+   * 服务端可生成的格式（capabilities.officeFormats）。
+   * 老服务没有该字段时返回 5C 的三种格式；入口按「服务端 ∩ 客户端支持」取交集。
+   */
+  formats?(): Promise<string[]>;
+  /**
+   * 按会话列出办公交付卡片（服务端 parentSessionId 持久关联）。
+   * 服务端按任务类型过滤并游标分页：不把 limit 调大，用 nextCursor 持续访问历史。
+   */
+  listSessionDeliveries(
+    sessionId: string,
+    options?: { cursor?: string | null; limit?: number }
+  ): Promise<V9OfficeDeliveryPage>;
+  /** 按任务 ID 读取交付视图；非办公任务返回 null。 */
+  listForTask(taskId: string): Promise<V9OfficeDeliveryView | null>;
+  preview(taskId: string, fileId: string): Promise<V9OfficePreviewView>;
+  /** Web 下载到本地；原生写缓存后系统预览或分享。 */
+  download(taskId: string, fileId: string, name: string, mime: string): Promise<void>;
+  /** 另存工作区；同名冲突抛 ApiError（code=office_save_conflict）。 */
+  saveToWorkspace(
+    taskId: string,
+    fileId: string,
+    options?: { directory?: string; name?: string }
+  ): Promise<{ path: string; idempotent: boolean }>;
+  /**
+   * 订阅结果流（复用 /agent-results/stream 的既有通知与重连去重）。
+   * SSE 只用于触发交付状态刷新，查询接口才是权威数据源。
+   */
+  subscribeTaskEvents(
+    sessionId: string,
+    onEvent: (events: V9AgentResultEvent[]) => void,
+    signal: AbortSignal
+  ): Promise<void>;
+  /**
+   * 确定性制作入口：直接创建 office.file.generate 任务。
+   * 交付契约由服务端按任务类型注入；clientMessageId 是幂等键，
+   * 重试必须复用同一个值。服务端同时把「制作文件」用户消息幂等落盘，
+   * 并把 parentMessageId 写进任务，刷新/分页后仍能定位原消息。
+   */
+  createTask(input: {
+    sessionId: string;
+    parentMessageId: string | null;
+    goal: string;
+    files: {
+      name: string;
+      format: V9OfficeFileFormat;
+      /** 仅 docx：用户选择的模板，模型不能覆盖。 */
+      template?: V9OfficeTemplate;
+    }[];
+    clientMessageId: string;
+  }): Promise<V9OfficeTaskCreated>;
+}
+
+/** 制作任务创建结果：任务 + 服务端落盘的原消息。 */
+export interface V9OfficeTaskCreated {
+  taskId: string;
+  /** 任务记录上的 parentMessageId（服务端权威值）。 */
+  parentMessageId: string | null;
+  /** 本次请求落盘/复用的用户消息；旧服务端不返回时为 null。 */
+  parentMessage: V9OfficeParentMessage | null;
+}
+
+export interface V9OfficeParentMessage {
+  id: string;
+  content: string;
+  createdAt: string;
 }
 
 /** 子 Agent 结果推送事件（来自 /agent-results/stream）。 */

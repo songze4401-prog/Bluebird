@@ -101,6 +101,8 @@ export function toTaskView(task: LiveTask, names: Record<string, string>): V9Tas
     agent,
     badge: agentBadge(agent),
     status: TASK_STATUS_LABEL[task.status ?? ''] ?? (task.status ?? ''),
+    // 办公交付任务据此在任务中心领取文件；普通任务为 undefined，行为不变。
+    taskType: task.taskType || undefined,
   };
 }
 

@@ -9,6 +9,8 @@ const { version: SERVER_VERSION } = require('../package.json');
 const retrieval = require('./retrieval');
 const { createRetrievalRouter } = require('./retrieval/routes');
 const { createAgentRouter } = require('./agents/routes');
+// 阶段 5C：能力开关信息（GET / 的 capabilities.officeTools）。
+const officeGenerateTool = require('./tool-office-generate');
 const agentRuntime = require('./agents/runtime');
 const orchestrationChat = require('./orchestration-chat');
 const agentApprovals = require('./agents/approvals');
@@ -421,6 +423,7 @@ const { createModelProvidersRouter } = require('./routes/model-providers');
 const { createMemoryRouter } = require('./routes/memory');
 const { createDevicesRouter } = require('./routes/devices');
 const { createWorkspaceFilesRouter } = require('./routes/workspace-files');
+const { createOfficeFilesRouter } = require('./routes/office-files');
 const { createVoiceRouter } = require('./routes/voice');
 const { createWechatRouter } = require('./routes/wechat');
 const wechatChannelConfig = require('./wechat-config');
@@ -726,6 +729,9 @@ app.use(createMemoryRouter({
 app.use(createDevicesRouter({ requireAuth, resolveUserId, auditAction }));
 // 文件管理 UI 与 Agent 工具共用同一 Bluebird 工作区根目录及路径沙箱。
 app.use('/workspace', createWorkspaceFilesRouter({ requireAuth }));
+// 阶段 5B：办公交付文件（列表 / 预览 / 下载 / 另存）。统一 requireAuth，
+// 文件 ID 不授予访问权：每次请求都按该任务已提交的清单核对归属。
+app.use(createOfficeFilesRouter({ requireAuth }));
 app.use(createVoiceRouter({ requireAuth }));
 
 // 通话：ASR（multipart 裸流）+ 前台回合。回合走独立 path='call'，
@@ -773,6 +779,14 @@ app.get('/', (req, res) => {
     name: 'Bluebird API',
     status: 'online',
     version: SERVER_VERSION,
+    // 服务端能力开关（阶段 5C）：客户端据此决定是否显示「制作文件」入口，
+    // 绝不读取服务端环境变量。开关关闭时已交付文件仍可查看与下载。
+    capabilities: {
+      officeTools: officeGenerateTool.isEnabled(),
+      // 阶段 6A：可生成的格式清单。老服务没有该字段时，客户端只允许 5C 的三种；
+      // 关闭生成入口时清单为空（历史下载不依赖它）。
+      officeFormats: officeGenerateTool.isEnabled() ? officeGenerateTool.formats() : [],
+    },
   });
 });
 

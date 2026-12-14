@@ -7,6 +7,7 @@
  * 同一路径的多次 save 合并成最后一次快照；写失败降级为只内存并留受控日志。
  */
 const fs = require('fs');
+const path = require('path');
 const { writeFileAtomicSync } = require('../atomic-write');
 
 const caches = new Map();
