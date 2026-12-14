@@ -42,6 +42,7 @@ const MANIFEST_JSON = 'MANIFEST.json';
 const MANIFEST_TXT = 'MANIFEST.txt';
 
 const { DATA_DIR: DEFAULT_DATA_DIR } = require('./data-dir');
+const officeManifest = require('./office/manifest');
 
 // ---------------------------------------------------------------- 基础工具
 
@@ -62,6 +63,24 @@ function resolveOutRoot(explicit) {
 /** 运行期产物：单实例锁、写入中的临时文件。混进备份会在恢复时误报「已有实例在运行」。 */
 function isRuntimeArtifact(name) {
   return name === '.bluebird.lock' || /\.tmp[.-]/.test(name);
+}
+
+/**
+ * 办公文件组（阶段 5A）的写入暂存目录：`agents/office-files/.staging.tmp-*`。
+ *
+ * 这些目录里只有「还没发布」的半组文件——发布是一次目录 rename，所以
+ * staging 里的内容永远不构成一份可交付结果。备份必须显式跳过它们：
+ * 一是避免把半组文件当成交付物恢复，二是 `source_changed_during_copy`
+ * 的一致性复核不该被一个随时消失的目录拖成失败。
+ *
+ * 命名虽然也能被 `isRuntimeArtifact` 的 `*.tmp-` 规则兜住，但这里仍然写一条
+ * 显式规则：那是巧合匹配，改个前缀就会静默失效。
+ */
+const OFFICE_STAGING_RE = /(^|\/)agents\/office-files\/(\.staging\.tmp-)/;
+
+function isOfficeStagingPath(relPath) {
+  const normalized = String(relPath).replace(/\\/g, '/');
+  return OFFICE_STAGING_RE.test(normalized);
 }
 
 /**
@@ -245,7 +264,7 @@ function collectEntries(dataDir, opts = {}) {
         ? `${relBase}/${entry.name}`
         : entry.name;
 
-      if (isRuntimeArtifact(entry.name)) {
+      if (isRuntimeArtifact(entry.name) || isOfficeStagingPath(relPath)) {
         skipped.push(relPath);
         continue;
       }
@@ -342,6 +361,126 @@ function validateDataFile(relPath, buf) {
   }
 
   return { ok: true, structure: rule };
+}
+
+// ---------------------------------------------------------------- 办公文件组校验
+/**
+ * 交付文件组（阶段 5A）的一致性校验：**清单、产物索引与二进制文件必须一起存在**。
+ *
+ * 为什么备份要管这件事：`agents/agent-artifacts.json` 里只有一份清单正文
+ * （`agents/artifact-contents/<id>.json`），真正的文件字节在
+ * `agents/office-files/<groupKey>/<fileId>.bin`。两者分开落盘、分开复制，
+ * 一旦只恢复了一半，任务会「成功」而用户下载到的是缺失文件——这比备份直接
+ * 失败更糟。所以这里 fail-closed：清单点名的每个文件都必须存在且哈希一致。
+ *
+ * 只读、不修改任何内容；旧数据目录里没有办公文件组时返回 checked=0。
+ * 已 invalidated 的产物跳过（那是显式作废的记录，不再构成交付承诺）。
+ *
+ * @returns {{checked:number, files:number, bytes:number, problems:object[]}}
+ */
+function verifyOfficeBundles(baseDir) {
+  const result = { checked: 0, files: 0, bytes: 0, problems: [] };
+  const storeFile = path.join(baseDir, 'agents', 'agent-artifacts.json');
+
+  if (!fs.existsSync(storeFile)) return result;
+
+  let store;
+  try {
+    store = JSON.parse(fs.readFileSync(storeFile, 'utf8'));
+  } catch (_) {
+    result.problems.push({
+      code: 'office_store_unreadable',
+      message: '产物索引无法解析，无法核对交付文件组',
+    });
+    return result;
+  }
+
+  const artifacts = store && isPlainObject(store.artifacts) ? store.artifacts : {};
+
+  for (const artifact of Object.values(artifacts)) {
+    if (!artifact || artifact.kind !== officeManifest.KIND) continue;
+    if (artifact.status === 'invalidated') continue;
+
+    result.checked += 1;
+    const id = String(artifact.id || '');
+    const contentFile = path.join(baseDir, 'agents', 'artifact-contents', `${id}.json`);
+
+    if (!id || !fs.existsSync(contentFile)) {
+      result.problems.push({
+        code: 'office_manifest_missing',
+        artifactId: id || null,
+        message: `交付清单正文缺失: ${id || '(无 id)'}`,
+      });
+      continue;
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(fs.readFileSync(contentFile, 'utf8'));
+    } catch (_) {
+      result.problems.push({
+        code: 'office_manifest_unreadable',
+        artifactId: id,
+        message: `交付清单无法解析: ${id}`,
+      });
+      continue;
+    }
+
+    let manifest;
+    try {
+      manifest = officeManifest.validateManifest(parsed && parsed.content);
+    } catch (error) {
+      result.problems.push({
+        code: 'office_manifest_invalid',
+        artifactId: id,
+        reason: (error && error.code) || 'invalid',
+        message: `交付清单结构无效: ${id}`,
+      });
+      continue;
+    }
+
+    for (const file of manifest.files) {
+      // blobKey 已经过白名单正则（manifest.validateManifest），不会越出目录。
+      const abs = path.join(baseDir, 'agents', 'office-files', file.blobKey);
+
+      if (!fs.existsSync(abs)) {
+        result.problems.push({
+          code: 'office_blob_missing',
+          artifactId: id,
+          fileId: file.fileId,
+          message: `交付文件缺失: ${file.name}`,
+        });
+        continue;
+      }
+
+      const buf = fs.readFileSync(abs);
+
+      if (buf.length !== file.sizeBytes) {
+        result.problems.push({
+          code: 'office_blob_size_mismatch',
+          artifactId: id,
+          fileId: file.fileId,
+          message: `交付文件大小与清单不一致: ${file.name}`,
+        });
+        continue;
+      }
+
+      if (sha256Text(buf).toLowerCase() !== file.sha256) {
+        result.problems.push({
+          code: 'office_blob_checksum_mismatch',
+          artifactId: id,
+          fileId: file.fileId,
+          message: `交付文件哈希与清单不一致: ${file.name}`,
+        });
+        continue;
+      }
+
+      result.files += 1;
+      result.bytes += buf.length;
+    }
+  }
+
+  return result;
 }
 
 // ---------------------------------------------------------------- 故障域
@@ -528,6 +667,7 @@ function createBackup(options = {}) {
     skippedSecrets: [],
     error: null,
     retention: null,
+    officeBundles: null,
   };
 
   const knownStatus = readJsonIfExists(statusPath(outRoot)) || {};
@@ -778,6 +918,21 @@ function createBackup(options = {}) {
     result.sameVolumeAsSource = isSameVolume(outRoot, dataDir);
     result.differentLogicalDrive = !result.sameVolumeAsSource;
 
+    // ---- 交付文件组：清单、产物索引与二进制必须一起进快照（阶段 5A）
+    const officeCheck = verifyOfficeBundles(snapshotDir);
+    result.officeBundles = {
+      checked: officeCheck.checked,
+      files: officeCheck.files,
+      bytes: officeCheck.bytes,
+    };
+    if (officeCheck.problems.length) {
+      // 不完整的交付物比没有备份更危险：恢复后任务显示成功、文件却打不开。
+      return fail(
+        'office_bundle_incomplete',
+        `交付文件组不完整（${officeCheck.problems.length} 处）: ${officeCheck.problems[0].message}`
+      );
+    }
+
     const manifest = {
       formatVersion: BACKUP_FORMAT_VERSION,
       kind: BACKUP_KIND,
@@ -793,6 +948,7 @@ function createBackup(options = {}) {
       skippedRuntime: skipped,
       skippedSecrets,
       differentLogicalDrive: result.differentLogicalDrive,
+      officeBundles: result.officeBundles,
       files: entries,
     };
 
@@ -1117,6 +1273,14 @@ function verifyAgainstManifest(baseDir, manifest) {
     bytes += buf.length;
   }
 
+  // 交付文件组：清单点名的每个二进制都必须在这个目录里且哈希一致。
+  // 恢复后的复核也走这里（baseDir = 恢复目标），所以「恢复出来打不开」会被当场拦住。
+  const office = verifyOfficeBundles(baseDir);
+
+  for (const problem of office.problems) {
+    problems.push({ code: problem.code, message: problem.message });
+  }
+
   return {
     ok: problems.length === 0,
     problems,
@@ -1125,6 +1289,7 @@ function verifyAgainstManifest(baseDir, manifest) {
     missing,
     mismatched,
     invalid,
+    office,
     manifest,
   };
 }
@@ -1306,6 +1471,8 @@ module.exports = {
   STATE_DIR_NAME,
   isRuntimeArtifact,
   isSecretFile,
+  isOfficeStagingPath,
+  verifyOfficeBundles,
   deriveKey,
   encryptBuffer,
   decryptBuffer,
