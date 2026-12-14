@@ -8,20 +8,40 @@ import { useV9 } from '../../V9Provider';
 
 const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
 
-const FORMATS = ['md', 'csv', 'txt'] as const;
-type OfficeFormat = (typeof FORMATS)[number];
+// 客户端支持的格式（顺序即 UI 顺序）；docx 只在服务端声明时才出现。
+const CLIENT_FORMATS = ['docx', 'md', 'csv', 'txt'] as const;
+// 老服务没有 officeFormats 时只允许 5C 的三种。
+const LEGACY_FORMATS = ['md', 'csv', 'txt'] as const;
+type OfficeFormat = (typeof CLIENT_FORMATS)[number];
+type OfficeTemplate = 'minutes' | 'report';
 
 const FORMAT_LABEL: Record<OfficeFormat, string> = {
+  docx: 'Word',
   md: 'Markdown',
   csv: 'CSV',
   txt: 'TXT',
 };
 
 const DEFAULT_NAMES: Record<OfficeFormat, string> = {
+  docx: '文档.docx',
   md: '文档.md',
   csv: '表格.csv',
   txt: '文本.txt',
 };
+
+const TEMPLATE_OPTIONS: { key: OfficeTemplate; label: string }[] = [
+  { key: 'minutes', label: '会议纪要' },
+  { key: 'report', label: '工作报告' },
+];
+const DEFAULT_TEMPLATE: OfficeTemplate = 'minutes';
+
+interface FileRow {
+  key: number;
+  name: string;
+  format: OfficeFormat;
+  /** 仅 docx：用户选择的模板，随计划持久化。 */
+  template?: OfficeTemplate;
+}
 
 const MAX_FILES = 5;
 
@@ -31,31 +51,31 @@ const MAX_FILES = 5;
  * 服务端当前没有可生成的格式（入口应隐藏，而不是硬编码放行）。
  */
 export function officeFormatOptions(serverFormats?: string[] | null): OfficeFormat[] {
-  if (!Array.isArray(serverFormats)) return [...FORMATS];
+  if (!Array.isArray(serverFormats)) return [...LEGACY_FORMATS];
   const allowed = new Set(
     serverFormats
       .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
       .map((item) => item.trim().toLowerCase())
   );
-  return FORMATS.filter((format) => allowed.has(format));
+  return CLIENT_FORMATS.filter((format) => allowed.has(format));
 }
 
-/** 默认文件行：优先 md + csv；只有一种格式时只给一行，避免同名重复。 */
-function defaultFiles(options: OfficeFormat[]): {
-  key: number;
-  name: string;
-  format: OfficeFormat;
-}[] {
+/** 默认文件行：Word 可用时默认 Word + 次选格式；否则 md + csv。 */
+function defaultFiles(options: OfficeFormat[]): FileRow[] {
   if (options.length === 0) return [];
-  const first = options.includes('md') ? 'md' : options[0];
+  const first: OfficeFormat = options.includes('docx')
+    ? 'docx'
+    : options.includes('md')
+      ? 'md'
+      : options[0];
   const second = options.find((format) => format !== first);
-  if (!second) {
-    return [{ key: 1, name: DEFAULT_NAMES[first], format: first }];
-  }
-  return [
-    { key: 1, name: DEFAULT_NAMES[first], format: first },
-    { key: 2, name: DEFAULT_NAMES[second], format: second },
-  ];
+  const row = (key: number, format: OfficeFormat): FileRow => ({
+    key,
+    name: DEFAULT_NAMES[format],
+    format,
+    ...(format === 'docx' ? { template: DEFAULT_TEMPLATE } : {}),
+  });
+  return second ? [row(1, first), row(2, second)] : [row(1, first)];
 }
 
 /**
@@ -65,11 +85,13 @@ function defaultFiles(options: OfficeFormat[]): {
  */
 export function officeComposeSignature(
   goal: string,
-  files: { name: string; format: string }[]
+  files: { name: string; format: string; template?: string }[]
 ): string {
   return JSON.stringify({
     goal: goal.trim(),
-    files: files.map((file) => `${file.name.trim()}|${file.format}`),
+    files: files.map(
+      (file) => `${file.name.trim()}|${file.format}|${file.template ?? ''}`
+    ),
   });
 }
 
@@ -82,7 +104,7 @@ export function OfficeComposeSheet({
   /** 提交由数据源执行：返回 true 表示任务已创建（幂等键由调用方持有）。 */
   onSubmit: (input: {
     goal: string;
-    files: { name: string; format: OfficeFormat }[];
+    files: { name: string; format: OfficeFormat; template?: OfficeTemplate }[];
     clientMessageId: string;
   }) => Promise<boolean>;
   /** 服务端可生成的格式；缺省按 5C 的三种处理。 */
@@ -92,7 +114,7 @@ export function OfficeComposeSheet({
   const glass = V9_GLASS[resolvedTheme];
   const options = officeFormatOptions(formats);
   const [goal, setGoal] = useState('');
-  const [files, setFiles] = useState(() => defaultFiles(options));
+  const [files, setFiles] = useState<FileRow[]>(() => defaultFiles(options));
   const [submitting, setSubmitting] = useState(false);
   // 幂等键与请求签名绑定：签名不变（原样网络重试）复用同一个键；
   // 用户改了需求/文件名/格式/数量后签名变化，下一次提交换新键。
@@ -106,7 +128,12 @@ export function OfficeComposeSheet({
       options[(nextKeyRef.current - 3) % options.length] ?? options[0];
     setFiles((previous) => [
       ...previous,
-      { key: nextKeyRef.current, name: DEFAULT_NAMES[fallback], format: fallback },
+      {
+        key: nextKeyRef.current,
+        name: DEFAULT_NAMES[fallback],
+        format: fallback,
+        ...(fallback === 'docx' ? { template: DEFAULT_TEMPLATE } : {}),
+      },
     ]);
     nextKeyRef.current += 1;
   }
@@ -125,6 +152,7 @@ export function OfficeComposeSheet({
               format,
               // 切格式时把扩展名对齐，避免出现「表格.md」这类错配。
               name: withExtension(file.name.replace(/\.[a-zA-Z0-9]+$/, ''), format),
+              template: format === 'docx' ? file.template || DEFAULT_TEMPLATE : undefined,
             }
           : file
       )
@@ -133,6 +161,12 @@ export function OfficeComposeSheet({
 
   function setName(key: number, name: string) {
     setFiles((previous) => previous.map((file) => (file.key === key ? { ...file, name } : file)));
+  }
+
+  function setTemplate(key: number, template: OfficeTemplate) {
+    setFiles((previous) =>
+      previous.map((file) => (file.key === key ? { ...file, template } : file))
+    );
   }
 
   async function submit() {
@@ -171,7 +205,13 @@ export function OfficeComposeSheet({
     try {
       const ok = await onSubmit({
         goal: trimmedGoal,
-        files: cleaned.map((file) => ({ name: file.name, format: file.format })),
+        files: cleaned.map((file) => ({
+          name: file.name,
+          format: file.format,
+          ...(file.format === 'docx'
+            ? { template: file.template || DEFAULT_TEMPLATE }
+            : {}),
+        })),
         clientMessageId: (submissionRef.current as { clientMessageId: string }).clientMessageId,
       });
       if (ok) {
@@ -282,6 +322,37 @@ export function OfficeComposeSheet({
                   </Pressable>
                 ) : null}
               </View>
+              {file.format === 'docx' ? (
+                <View style={styles.templateRow}>
+                  <Text style={[styles.templateLabel, { color: colors.mut }]}>模板</Text>
+                  {TEMPLATE_OPTIONS.map((option) => {
+                    const active = (file.template || DEFAULT_TEMPLATE) === option.key;
+                    return (
+                      <Pressable
+                        key={option.key}
+                        testID={`office:template:${file.key}:${option.key}`}
+                        accessibilityRole="button"
+                        accessibilityLabel={`文档模板 ${option.label}`}
+                        accessibilityState={{ selected: active }}
+                        onPress={() => setTemplate(file.key, option.key)}
+                        style={[
+                          styles.templateChip,
+                          active && { backgroundColor: colors.ink },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.templateText,
+                            { color: active ? colors.on : colors.sec },
+                          ]}
+                        >
+                          {option.label}
+                        </Text>
+                      </Pressable>
+                    );
+                  })}
+                </View>
+              ) : null}
             </View>
           ))}
           <Text style={[styles.note, { color: colors.mut }]}>
@@ -437,6 +508,29 @@ const styles = StyleSheet.create({
   },
   formatText: {
     fontSize: 11,
+    fontWeight: '600',
+  },
+  templateRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    marginTop: 8,
+  },
+  templateLabel: {
+    fontSize: 10.5,
+    fontWeight: '500',
+  },
+  templateChip: {
+    minHeight: 26,
+    paddingHorizontal: 10,
+    borderRadius: V9_RADII.pill,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 1,
+    borderColor: 'rgba(16,40,68,.12)',
+  },
+  templateText: {
+    fontSize: 10.5,
     fontWeight: '600',
   },
   removeButton: {

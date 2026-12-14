@@ -174,6 +174,8 @@ async function prepareBundleAsync({
   signal = null,
   now = Date.now(),
   timeoutMs = spec.LIMITS.conversionTimeoutMs,
+  // 任务截止时间（epoch ms）：与 timeoutMs 取较小值，排队/启动/生成/验证共用。
+  deadlineAt = null,
 } = {}) {
   const normalized = spec.normalizeSpec(input);
   const groupKey = blobStore.groupKeyFor(taskId);
@@ -200,8 +202,12 @@ async function prepareBundleAsync({
   }
 
   const startedAt = Date.now();
+  const deadlineBudget = Number.isFinite(deadlineAt)
+    ? Math.max(0, deadlineAt - startedAt)
+    : Number.POSITIVE_INFINITY;
+  const budgetMs = Math.max(1, Math.min(timeoutMs, deadlineBudget));
   // 排队时间计入转换预算；排队期间取消/超时都会立刻退出。
-  const release = await queue.acquire({ signal, timeoutMs });
+  const release = await queue.acquire({ signal, timeoutMs: budgetMs });
   const controller = new AbortController();
   let timedOutFlag = false;
   const onAbort = () => controller.abort();
@@ -214,7 +220,7 @@ async function prepareBundleAsync({
     }
     signal.addEventListener('abort', onAbort, { once: true });
   }
-  const remaining = Math.max(0, timeoutMs - (Date.now() - startedAt));
+  const remaining = Math.max(0, budgetMs - (Date.now() - startedAt));
   timer = setTimeout(() => {
     timedOutFlag = true;
     controller.abort();
@@ -246,6 +252,8 @@ async function prepareBundleAsync({
       // 只渲染一次：实际写入多少字节就计多少，不再先 measure 一遍。
       const rendered = await renderers.renderAsync(file, bounded, {
         signal: controller.signal,
+        // 剩余预算：Worker 必须在它之内完成，父线程留出清理余量。
+        remainingMs: Math.max(0, budgetMs - (Date.now() - startedAt)),
       });
       const written = sink.close();
       if (rendered.bytes !== written.bytes) {

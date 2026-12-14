@@ -24,7 +24,8 @@ function buildTaskInstruction(task) {
     lines.push('必须交付的文件（名称、格式、数量固定，不得增删或改格式）：');
     task.outputPlan.forEach((item, index) => {
       const source = item.sourceId ? `，sourceId=${item.sourceId}` : '';
-      lines.push(`${index + 1}. ${item.name}（${item.format}${source}）`);
+      const template = item.template ? `，模板=${item.template}` : '';
+      lines.push(`${index + 1}. ${item.name}（${item.format}${template}${source}）`);
     });
   }
   lines.push(

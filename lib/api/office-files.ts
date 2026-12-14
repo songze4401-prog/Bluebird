@@ -49,6 +49,8 @@ export interface OfficePreviewDto {
   rowCount?: number;
   columnCount?: number;
   bytes?: number;
+  /** DOCX 摘要提示（内容摘要，排版以下载文件为准）。 */
+  note?: string;
 }
 
 export interface OfficeSaveDto {

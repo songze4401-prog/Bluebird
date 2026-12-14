@@ -413,6 +413,10 @@ export interface V9OfficeDeliveryPage {
 }
 
 /** 办公文件预览视图：txt/md 纯文本，csv 结构化表格。 */
+/** 制作格式：docx 由服务端能力声明决定是否出现，老服务只有前三种。 */
+export type V9OfficeFileFormat = 'md' | 'csv' | 'txt' | 'docx';
+export type V9OfficeTemplate = 'minutes' | 'report';
+
 export interface V9OfficePreviewView {
   fileId: string;
   name: string;
@@ -427,6 +431,8 @@ export interface V9OfficePreviewView {
   truncated: boolean;
   rowCount: number;
   columnCount: number;
+  /** DOCX 摘要提示：内容摘要，排版以下载文件为准。 */
+  note?: string;
 }
 
 /**
@@ -479,7 +485,12 @@ export interface V9OfficeSource {
     sessionId: string;
     parentMessageId: string | null;
     goal: string;
-    files: { name: string; format: 'md' | 'csv' | 'txt' }[];
+    files: {
+      name: string;
+      format: V9OfficeFileFormat;
+      /** 仅 docx：用户选择的模板，模型不能覆盖。 */
+      template?: V9OfficeTemplate;
+    }[];
     clientMessageId: string;
   }): Promise<V9OfficeTaskCreated>;
 }

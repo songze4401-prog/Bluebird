@@ -1142,7 +1142,17 @@ function normalizeTaskOutputPlan(value) {
       typeof item.sourceId === 'string' && item.sourceId.trim()
         ? item.sourceId.trim().slice(0, 64)
         : null;
-    return { name: name.slice(0, 200), format: format.slice(0, 16), sourceId };
+    // 阶段 6B：Word 模板随计划持久化（仅 docx 有意义）。
+    const template =
+      typeof item.template === 'string' && item.template.trim()
+        ? item.template.trim().slice(0, 16)
+        : null;
+    return {
+      name: name.slice(0, 200),
+      format: format.slice(0, 16),
+      sourceId,
+      ...(template ? { template } : {}),
+    };
   });
 }
 

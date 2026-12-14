@@ -16,12 +16,15 @@ const spec = require('../spec');
 const { OfficeError } = require('../errors');
 const textRenderer = require('./text');
 const csvRenderer = require('./csv');
+const docxRenderer = require('./docx');
 
 // 测试格式只在显式开关下注册；生产进程拿不到 testbin 实现，也就生成不了。
 const IMPLEMENTATIONS = Object.freeze({
   txt: textRenderer,
   md: textRenderer,
   csv: csvRenderer,
+  // DOCX 始终注册：历史文件的回读校验/下载/备份不依赖生成开关。
+  docx: docxRenderer,
   ...(spec.testFormatsEnabled() ? { testbin: require('./test-binary') } : {}),
 });
 

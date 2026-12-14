@@ -13,6 +13,8 @@
  * CSV 解析只覆盖我们自己写出的方言（RFC 4180 + BOM + CRLF），不引入第三方库：
  * 首版不做类型推断，全部按字符串返回，数值的「类型」由下载原件保留。
  */
+const { OfficeError } = require('./errors');
+
 const PREVIEW_MAX_BYTES = 64 * 1024;
 const PREVIEW_MAX_ROWS = 100;
 const PREVIEW_MAX_COLUMNS = 30;
@@ -157,6 +159,40 @@ function previewOf(buffer, format) {
   return { kind: 'text', text, truncated, bytes: bytes.length };
 }
 
+/**
+ * DOCX 摘要（阶段 6B）：从已确认原件提取限长纯文本。
+ * 这是"内容摘要"，不是排版预览：排版以下载的原件为准。
+ * 提取失败抛 office_preview_unavailable，下载仍然可用。
+ */
+async function docxSummaryOf(buffer) {
+  const bytes = Buffer.isBuffer(buffer) ? buffer : Buffer.from(buffer || '');
+  let raw;
+  try {
+    // 延迟加载：只有真正预览 DOCX 时才付出 mammoth 的加载成本。
+    const mammoth = require('mammoth');
+    const result = await mammoth.extractRawText({ buffer: bytes });
+    raw = String((result && result.value) || '');
+  } catch (_) {
+    throw new OfficeError(
+      'office_preview_unavailable',
+      '无法生成文档摘要，请直接下载原件',
+      409
+    );
+  }
+  const normalized = raw.replace(/\r\n?/g, '\n').trim();
+  if (!normalized) {
+    throw new OfficeError('office_preview_unavailable', '文档没有可摘要的正文，请直接下载原件', 409);
+  }
+  const { text, truncated } = truncateText(normalized, PREVIEW_MAX_BYTES);
+  return {
+    kind: 'text',
+    text,
+    truncated,
+    bytes: bytes.length,
+    note: '内容摘要，排版以下载文件为准',
+  };
+}
+
 module.exports = {
   PREVIEW_MAX_BYTES,
   PREVIEW_MAX_ROWS,
@@ -164,4 +200,5 @@ module.exports = {
   truncateText,
   parseCsv,
   previewOf,
+  docxSummaryOf,
 };

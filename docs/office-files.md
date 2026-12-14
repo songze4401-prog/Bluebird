@@ -443,3 +443,73 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 - 不实现 DOCX / XLSX / PDF 渲染器，不提供 `sources` 的结构化渲染（6B/6C/6D）。
 - 不做任意已有 Office 文件的无损修改，不做二进制格式的在线预览（`previewable=false`）。
 - 不改任务状态机、文件存储结构与产物提交协议。
+
+## 13. 阶段 6B：可编辑 Word（DOCX）
+
+本轮新增一条用户可操作的路径：选择 Word、模板和文件名，输入会议记录或报告要求，得到可编辑的 `.docx`；
+可从原会话和任务中心预览摘要、下载、另存。仅新增文档制作，不做任意 Word 原件编辑、PDF、XLSX、PPTX 或图片嵌入。
+
+### 13.1 DocumentSpec v1（与 Word 库无关）
+
+`server/office/document-spec.js` 定义 `{ version: 1, title?, blocks[] }`，块类型：
+
+| 块 | 字段 | 说明 |
+| --- | --- | --- |
+| `heading` | `level` 1–3、`text` | 原生 Word 标题样式，`keepNext` 避免标题与正文分离 |
+| `paragraph` | `runs[{text,bold,italic}]` 或 `text` | 简写 `text` 归一为单 run |
+| `bulletList` / `numberedList` | `items[{text,level?}]` | 项目符号用原生 bullet；编号列表每个列表独立重启 |
+| `table` | `columns[]`、`rows[][]` | 表头重复、行不跨页；单元格支持字符串/数字/布尔/空值 |
+| `pageBreak` | — | 显式分页 |
+
+上限：10 万字符、1000 块、表格合计 1 万单元格、单表 12 列；错误带字段路径（如 `document.blocks[2].level`）。
+校验 fail-closed，不做"尽力修补"。
+
+### 13.2 模板与排版
+
+`server/office/docx/templates.js` 提供 `minutes`（会议纪要）与 `report`（工作报告）两种模板，只决定版式，
+不编造日期、负责人或决定。模板随任务持久化（`outputPlan[].template`）、参与业务指纹、传给执行者。
+
+模板解析以**用户计划为权威来源**（按规范化文件名匹配，与模型返回顺序无关）：
+
+- 模型省略 `template` → 自动继承计划里同名文件的模板；
+- 模型显式给出与计划冲突的模板 → `office_template_mismatch`（不生成任何文件）；
+- 只有用户计划与模型都没给模板时，才用默认 `minutes`；
+- 归一化会保留「是否显式提供」标记（`templateExplicit`），避免预校验把「省略」误判成「显式 minutes」；
+- 最终生效模板参与生成请求指纹：同一内容、同一模板，无论模型省略还是显式填写，都命中同一组。
+
+排版基线：A4 纵向、页边距 25 mm；正文 11–12 pt；中文宋体/黑体、西文 Times New Roman/Arial 分别声明；
+标题 `keepNext`；表格表头 `tblHeader` 重复、行 `cantSplit`；页脚「第 X 页 / 共 Y 页」使用真实 `PAGE` 域。
+
+### 13.3 Worker 与资源约束
+
+- `server/office/docx/render.js` 是唯一 import `docx` 的文件，只在 Worker 线程加载；主线程通过
+  `worker-client.js` 拿字节，生成库不会进入客户端包。
+- Worker 只接收已校验的 DocumentSpec 与模板名，不读磁盘、不写文件；**父线程独占发布权**。
+- 取消、超时、Worker 崩溃都会 `terminate()` 并等待线程退出，再释放 6A 转换队列的槽位；
+  迟到消息一律忽略，不会触发提交。内存上限 192 MB（`resourceLimits`）。
+- 统一预算：工具超时（20 s）与任务截止时间取较小值，覆盖排队、Worker 启动、渲染与验证，
+  父线程保留 800 ms 清理余量。验证与预览都是轻量 ZIP/文本处理，不引入第二套队列。
+- 模型输出预算：DOCX 内容随 `office_generate` 参数一次性提交，部署时应把 executor 的
+  `maxTokens` 提高到 ≥8000（默认 1200 只适合短文本）；服务端上限仍是 10 万字符 / 1000 块。
+
+### 13.4 容器校验与摘要预览
+
+- 提交前：长度、SHA-256、DOCX 容器（`[Content_Types].xml`、`_rels/.rels`、`word/document.xml`、
+  wordprocessingml 主文档类型、`<w:document>`/`<w:body>`、正文非空）。只看 ZIP 头不算通过。
+- 下载/备份/恢复共用同一套校验；历史 DOCX 的读取不依赖生成开关。
+- 预览用 mammoth 从已确认原件提取限长纯文本（64 KiB 截断），返回 `note: 内容摘要，排版以下载文件为准`；
+  提取失败返回 `office_preview_unavailable`，下载与另存仍可用。未知二进制不回落文本预览。
+
+### 13.5 能力开关与兼容
+
+- `capabilities.officeFormats` 仅在 `BLUEBIRD_OFFICE_DOCX=1` 时包含 `docx`；默认关闭。
+- 老服务没有 `officeFormats` 时客户端仍只允许 txt/md/csv；关闭生成后历史 DOCX 仍可预览、下载、备份。
+- 旧任务没有 `outputPlan` 时按 6A 规则放行；改模板会改变请求指纹（同键不同模板 → 409，客户端换新键）。
+- 测试同步点 `BLUEBIRD_OFFICE_WORKER_TEST_HOOKS=1` 只用于复现取消/超时/崩溃，生产进程不会启用。
+
+### 13.6 样例与未完成项
+
+- 样例：`docs/samples/office-6b/minutes.docx`、`report.docx`（虚构数据，生产渲染器生成，可重新生成）。
+- 当前环境无 Word/LibreOffice，视觉验收（打开截图、跨页表格与页码目视检查）保留待办；
+  自动验证已覆盖容器、结构、中文/列表/表格回读与完整 HTTP 链路。
+- 不做 DOCX 原件修改、PDF/XLSX/PPTX、图片嵌入与模板导入。

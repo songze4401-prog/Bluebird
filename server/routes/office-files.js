@@ -199,8 +199,8 @@ function createOfficeFilesRouter({ requireAuth, workspaceFiles = null } = {}) {
     }
   });
 
-  // 预览：txt/md 纯文本，csv 结构化表格；超限显式 truncated。
-  router.get('/agent-tasks/:taskId/office-files/:fileId/preview', requireAuth, (req, res) => {
+  // 预览：txt/md 纯文本，csv 结构化表格，docx 限长摘要；超限显式 truncated。
+  router.get('/agent-tasks/:taskId/office-files/:fileId/preview', requireAuth, async (req, res) => {
     try {
       const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
       if (!officeManifest.PREVIEWABLE_FORMATS.includes(file.format)) {
@@ -209,7 +209,11 @@ function createOfficeFilesRouter({ requireAuth, workspaceFiles = null } = {}) {
           code: 'office_preview_unsupported',
         });
       }
-      const result = preview.previewOf(file.bytes, file.format);
+      // DOCX 摘要要解压 + 解析，异步执行；失败只影响预览，不影响下载。
+      const result =
+        file.format === 'docx'
+          ? await preview.docxSummaryOf(file.bytes)
+          : preview.previewOf(file.bytes, file.format);
       return res.json({
         fileId: file.fileId,
         name: file.name,

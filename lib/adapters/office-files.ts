@@ -17,10 +17,12 @@ import { Platform } from 'react-native';
 
 import type {
   V9OfficeDeliveryView,
+  V9OfficeFileFormat,
   V9OfficeFileView,
   V9OfficePreviewView,
   V9OfficeSource,
   V9OfficeTaskCreated,
+  V9OfficeTemplate,
 } from '../../app/v9/backend/types';
 import {
   downloadTaskOfficeFile,
@@ -172,6 +174,7 @@ export function toOfficePreviewView(dto: OfficePreviewDto): V9OfficePreviewView 
     truncated: dto.truncated === true,
     rowCount: dto.rowCount ?? 0,
     columnCount: dto.columnCount ?? 0,
+    note: typeof dto.note === 'string' ? dto.note : undefined,
   };
 }
 
@@ -190,7 +193,7 @@ export interface OfficeComposeInput {
   parentMessageId: string | null;
   goal: string;
   /** 每个期望文件一行：名称与格式写进任务上下文，一次可生成多个文件。 */
-  files: { name: string; format: 'md' | 'csv' | 'txt' }[];
+  files: { name: string; format: V9OfficeFileFormat; template?: V9OfficeTemplate }[];
   clientMessageId: string;
 }
 
@@ -217,9 +220,12 @@ export function buildOfficeTaskPayload(input: OfficeComposeInput): {
   parentMessageId: string | null;
   parentUserText: string;
   idempotencyKey: string;
-  outputPlan: { name: string; format: string }[];
+  outputPlan: { name: string; format: string; template?: string }[];
 } {
-  const list = input.files.map((file, index) => `${index + 1}. ${file.name}（${file.format}）`);
+  const list = input.files.map((file, index) => {
+    const template = file.template ? `，模板 ${file.template}` : '';
+    return `${index + 1}. ${file.name}（${file.format}${template}）`;
+  });
   return {
     agentId: 'executor',
     taskType: OFFICE_TASK_TYPE,
@@ -233,8 +239,13 @@ export function buildOfficeTaskPayload(input: OfficeComposeInput): {
     parentUserText: officeParentMessageText(input),
     idempotencyKey: input.clientMessageId,
     // 阶段 6A：用户制作计划。服务端据此约束执行者只能交这些文件；
+    // 阶段 6B：DOCX 的模板随计划持久化并参与业务指纹。
     // 旧服务忽略该字段，goal/context 仍按 5C 契约保留。
-    outputPlan: input.files.map((file) => ({ name: file.name, format: file.format })),
+    outputPlan: input.files.map((file) => ({
+      name: file.name,
+      format: file.format,
+      ...(file.template ? { template: file.template } : {}),
+    })),
   };
 }
 
