@@ -5,11 +5,13 @@ import { V9Icon } from '../../assets/icons';
 import type {
   V9OfficeDeliveryView,
   V9OfficeFileView,
+  V9OfficePagePreviewCapabilities,
   V9OfficePreviewView,
   V9OfficeSource,
 } from '../../backend/types';
 import { V9_GLASS, V9_RADII } from '../../theme';
 import { V9GlassSurface } from '../primitives/GlassSurface';
+import { isOfficePagePreviewUsable } from '../office/page-preview-utils';
 import { useV9 } from '../../V9Provider';
 
 const STATE_ICON: Record<string, 'file' | 'check' | 'alert' | 'refresh' | 'close'> = {
@@ -50,10 +52,13 @@ export function OfficeDeliveryCard({
   /** 定位到制作入口的原消息（P2-1）；任务中心没有聊天上下文时不传。 */
   onLocateMessage?: (messageId: string) => void;
 }) {
-  const { colors, resolvedTheme } = useV9();
+  const { colors, resolvedTheme, openOfficeReader } = useV9();
   const glass = V9_GLASS[resolvedTheme];
-  // 预览弹层由卡片自持：聊天页与任务中心共用同一套交互。
+  // 轻量摘要弹层由卡片自持；分页阅读器统一挂在 V9Provider，卡片只传文件身份与动作。
   const [preview, setPreview] = useState<V9OfficePreviewView | null>(null);
+  const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+  const [pageCapability, setPageCapability] = useState<V9OfficePagePreviewCapabilities | null>(null);
+  const previewSeqRef = useRef(0);
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
   // 另存面板：用户可选择工作区目录和文件名；同名冲突时保留面板并给出改名建议，
   // 绝不静默覆盖。目录留空表示工作区根目录。
@@ -73,15 +78,57 @@ export function OfficeDeliveryCard({
   const isReady = delivery.state === 'ready';
 
   async function openPreview(file: V9OfficeFileView) {
-    if (!file.previewable || busyFileId) return;
-    setBusyFileId(file.fileId);
+    if (!file.previewable) return;
+    // 每次打开分配新序号：A→B→A 或关闭后，旧摘要晚到不得覆盖当前视图。
+    const seq = previewSeqRef.current + 1;
+    previewSeqRef.current = seq;
+    setPreviewLoadingId(file.fileId);
     try {
-      setPreview(await officeSource.preview(delivery.taskId, file.fileId));
+      const view = await officeSource.preview(delivery.taskId, file.fileId);
+      if (!mountedRef.current || seq !== previewSeqRef.current) return;
+      setPreview(view);
+      setPageCapability(null);
+      if (view.format === 'docx' && officeSource.pagePreviewCapabilities) {
+        try {
+          const capability = await officeSource.pagePreviewCapabilities();
+          if (mountedRef.current && seq === previewSeqRef.current) setPageCapability(capability);
+        } catch {
+          if (mountedRef.current && seq === previewSeqRef.current) setPageCapability(null);
+        }
+      }
     } catch {
-      onToast('预览读取失败，请重试');
+      if (mountedRef.current && seq === previewSeqRef.current) {
+        onToast('预览读取失败，请重试');
+      }
     } finally {
-      if (mountedRef.current) setBusyFileId(null);
+      if (mountedRef.current && seq === previewSeqRef.current) setPreviewLoadingId(null);
     }
+  }
+
+  function closePreview() {
+    previewSeqRef.current += 1;
+    setPreview(null);
+    setPageCapability(null);
+    setPreviewLoadingId(null);
+  }
+
+  function openPageReader() {
+    if (!preview) return;
+    const file = delivery.files.find((item) => item.fileId === preview.fileId);
+    if (!file) return;
+    openOfficeReader({
+      source: officeSource,
+      taskId: delivery.taskId,
+      fileId: file.fileId,
+      file,
+      summary: preview,
+      capability: pageCapability,
+      onDownload: () => runDownload(file),
+      onRequestSave: () => {
+        closePreview();
+        setSaveTarget({ file, directory: '', name: file.name });
+      },
+    });
   }
 
   async function runDownload(file: V9OfficeFileView) {
@@ -145,7 +192,7 @@ export function OfficeDeliveryCard({
   }
 
   return (
-    <View testID={`office:card:${delivery.taskId}`} style={styles.card}>
+    <View testID={`office:card:${delivery.taskId}`} style={[styles.card, preview?.format === 'docx' && styles.expandedSummary]}>
       <V9GlassSurface mode={resolvedTheme} radius={16} style={StyleSheet.absoluteFill} />
       <View style={styles.head}>
         <View style={[styles.stateChip, { backgroundColor: glass.wash }]}>
@@ -206,10 +253,12 @@ export function OfficeDeliveryCard({
                   testID={`office:preview:${file.fileId}`}
                   accessibilityRole="button"
                   accessibilityLabel={`预览 ${file.name}`}
-                  onPress={() => openPreview(file)}
+                  onPress={() => void openPreview(file)}
                   style={[styles.fileAction, { backgroundColor: glass.wash }]}
                 >
-                  <Text style={[styles.fileActionText, { color: colors.ink }]}>预览</Text>
+                  <Text style={[styles.fileActionText, { color: colors.ink }]}>
+                    {previewLoadingId === file.fileId ? '…' : '预览'}
+                  </Text>
                 </Pressable>
               ) : null}
               <Pressable
@@ -286,12 +335,16 @@ export function OfficeDeliveryCard({
       {preview ? (
         <OfficePreviewBody
           preview={preview}
-          onClose={() => setPreview(null)}
+          onClose={closePreview}
           onDownload={() => {
             const file = delivery.files.find((item) => item.fileId === preview.fileId);
-            setPreview(null);
+            closePreview();
             if (file) void runDownload(file);
           }}
+          pageReaderAvailable={
+            preview.format === 'docx' && isOfficePagePreviewUsable(pageCapability)
+          }
+          onOpenPageReader={openPageReader}
         />
       ) : null}
     </View>
@@ -310,10 +363,14 @@ function OfficePreviewBody({
   preview,
   onClose,
   onDownload,
+  pageReaderAvailable,
+  onOpenPageReader,
 }: {
   preview: V9OfficePreviewView;
   onClose: () => void;
   onDownload: () => void;
+  pageReaderAvailable?: boolean;
+  onOpenPageReader?: () => void;
 }) {
   const { colors, resolvedTheme } = useV9();
   const glass = V9_GLASS[resolvedTheme];
@@ -343,6 +400,17 @@ function OfficePreviewBody({
               {FORMAT_LABEL[preview.format] ?? preview.format} · {preview.sizeLabel}
             </Text>
           </View>
+          {pageReaderAvailable && onOpenPageReader ? (
+            <Pressable
+              testID="office:page-reader-open"
+              accessibilityRole="button"
+              accessibilityLabel="分页阅读"
+              onPress={onOpenPageReader}
+              style={[styles.previewDownload, { backgroundColor: colors.ink }]}
+            >
+              <Text style={[styles.fileActionText, { color: colors.on }]}>分页阅读</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="下载完整原件"
@@ -534,6 +602,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
+  expandedSummary: { minHeight: 340 },
   previewScrim: {
     ...FILL,
     zIndex: 40,

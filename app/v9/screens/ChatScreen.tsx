@@ -73,7 +73,7 @@ async function attachmentBase64(asset: { uri: string; file?: File }) {
 }
 
 export function ChatScreen({ historySource, chatSource, voiceSource, callSource, officeSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource; officeSource?: V9OfficeSource }) {
-  const { colors, resolvedTheme, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId } = useV9();
+  const { colors, resolvedTheme, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId, closeOfficeReader } = useV9();
   const glass = V9_GLASS[resolvedTheme];
   // 每次切换都分配新代次，A → B → A 也不能接受第一个 A 的回调。
   const generation = useRef(0);
@@ -88,6 +88,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
   useEffect(() => {
     loadedSessionIdRef.current = loadedSessionId;
   }, [loadedSessionId]);
+  // 切会话或离开聊天页：关闭统一阅读器，停止轮询并释放页图资源。
+  useEffect(() => () => { closeOfficeReader(); }, [loadedSessionId, closeOfficeReader]);
   const setMessages = setChatMessages;
   const [input, setInput] = useState('');
   const [attachments, setAttachments] = useState<V9ChatAttachment[]>([]);

@@ -104,6 +104,28 @@ export const API_PATHS = {
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/download`,
   agentTaskOfficeFileSave: (taskId: string, fileId: string) =>
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/save-to-workspace`,
+  // 分页预览服务（阶段 6B+2）：POST 准备 / GET 状态 / 按页 PNG / 搜索。
+  agentTaskOfficeFilePagePreview: (taskId: string, fileId: string) =>
+    `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/page-preview`,
+  agentTaskOfficeFilePagePreviewPage: (
+    taskId: string,
+    fileId: string,
+    page: number,
+    width: number,
+    version: string
+  ) =>
+    `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/page-preview/pages/${encodeURIComponent(String(page))}` +
+    `?width=${encodeURIComponent(String(width))}&version=${encodeURIComponent(version)}`,
+  agentTaskOfficeFilePagePreviewSearch: (
+    taskId: string,
+    fileId: string,
+    query: string,
+    version: string,
+    cursor?: string | null
+  ) =>
+    `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/page-preview/search` +
+    `?q=${encodeURIComponent(query)}&version=${encodeURIComponent(version)}` +
+    (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''),
 
   // 记忆
   memory: '/memory',

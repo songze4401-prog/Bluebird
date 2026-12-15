@@ -435,6 +435,101 @@ export interface V9OfficePreviewView {
   note?: string;
 }
 
+/** 分页预览能力（阶段 6B+3）：服务端声明与客户端支持取交集后的结果。 */
+export interface V9OfficePagePreviewCapabilities {
+  enabled: boolean;
+  available: boolean;
+  formats: string[];
+  widths: number[];
+  search: boolean;
+  leaseTtlMs: number | null;
+  retryAfterMs: number | null;
+  reason: string | null;
+  usable: boolean;
+}
+
+export interface V9OfficePagePreviewPageMeta {
+  page: number;
+  widthPt: number;
+  heightPt: number;
+  aspectRatio: number;
+}
+
+/** 分页预览状态视图：preparing / ready / failed / unsupported。 */
+export interface V9OfficePagePreviewStatusView {
+  status: 'preparing' | 'ready' | 'failed' | 'unsupported';
+  version: string | null;
+  pageCount: number;
+  pages: V9OfficePagePreviewPageMeta[];
+  pageRatios: number[];
+  searchable: boolean;
+  widths: number[];
+  retryAfterMs: number | null;
+  leaseTtlMs: number | null;
+  reason: string | null;
+  code: string | null;
+  retryable: boolean;
+  message: string | null;
+  degraded: string | null;
+  format: string | null;
+}
+
+export interface V9OfficePagePreviewBox {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface V9OfficePagePreviewSnippet {
+  text: string;
+  boxes: V9OfficePagePreviewBox[];
+}
+
+export interface V9OfficePagePreviewSearchResult {
+  page: number;
+  snippets: V9OfficePagePreviewSnippet[];
+}
+
+export interface V9OfficePagePreviewSearchView {
+  version: string;
+  results: V9OfficePagePreviewSearchResult[];
+  nextCursor: string | null;
+  truncated: boolean;
+  searchable: boolean;
+}
+
+/** 页图资源：Web 为 Blob URL，原生为私有临时文件；release 必须幂等。 */
+export interface V9OfficePagePreviewImageResource {
+  uri: string;
+  etag: string | null;
+  width: number | null;
+  height: number | null;
+  release: () => void;
+}
+
+export type V9OfficePagePreviewImageResult =
+  | { kind: 'image'; resource: V9OfficePagePreviewImageResource }
+  | { kind: 'not_modified'; etag: string | null };
+
+/** 打开统一阅读器的输入（卡片只传文件身份与动作，不自行挂载阅读器）。 */
+export interface V9OfficeReaderOpenOptions {
+  source: V9OfficeSource;
+  taskId: string;
+  fileId: string;
+  file: V9OfficeFileView;
+  summary: V9OfficePreviewView | null;
+  capability: V9OfficePagePreviewCapabilities | null;
+  /** 低内存模式（测试/设置覆盖）；缺省按设备能力探测。 */
+  lowMemory?: boolean;
+  onDownload?: () => void | Promise<void>;
+  onRequestSave?: () => void;
+}
+
+export interface V9OfficeReaderRequest extends V9OfficeReaderOpenOptions {
+  openId: number;
+}
+
 /**
  * 办公交付数据源（阶段 5C）。未实现（mock / 未配置 API 地址）时：
  * 制作入口隐藏，聊天页与任务中心不渲染办公卡片，行为与旧版本一致。
@@ -493,6 +588,43 @@ export interface V9OfficeSource {
     }[];
     clientMessageId: string;
   }): Promise<V9OfficeTaskCreated>;
+  /**
+   * 阶段 6B+3：分页预览能力与四个接口。旧服务/旧测试替身可不实现：
+   * 缺失时阅读器入口不出现，摘要/下载/另存保持原行为。
+   */
+  pagePreviewCapabilities?(): Promise<V9OfficePagePreviewCapabilities | null>;
+  preparePagePreview?(
+    taskId: string,
+    fileId: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<V9OfficePagePreviewStatusView>;
+  getPagePreviewStatus?(
+    taskId: string,
+    fileId: string,
+    options?: { signal?: AbortSignal }
+  ): Promise<V9OfficePagePreviewStatusView>;
+  fetchPagePreviewImage?(
+    taskId: string,
+    fileId: string,
+    params: {
+      page: number;
+      width: number;
+      version: string;
+      etag?: string | null;
+      lowMemory?: boolean;
+      signal?: AbortSignal;
+    }
+  ): Promise<V9OfficePagePreviewImageResult>;
+  searchPagePreview?(
+    taskId: string,
+    fileId: string,
+    params: {
+      query: string;
+      version: string;
+      cursor?: string | null;
+      signal?: AbortSignal;
+    }
+  ): Promise<V9OfficePagePreviewSearchView>;
 }
 
 /** 制作任务创建结果：任务 + 服务端落盘的原消息。 */

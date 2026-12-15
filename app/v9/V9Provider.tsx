@@ -13,6 +13,8 @@ import { Animated, Easing, Keyboard, Platform, useColorScheme } from 'react-nati
 
 import { V9_MAIN_PAGE_IDS, type V9MainPageId } from './navigation';
 import { V9_INITIAL_MESSAGES, type V9ChatMessage } from './data/chat-mock';
+import { OfficePageReader } from './components/office/OfficePageReader';
+import type { V9OfficeReaderOpenOptions, V9OfficeReaderRequest } from './backend/types';
 import {
   V9_DURATIONS,
   V9_FONT_SCALES,
@@ -74,6 +76,10 @@ export interface V9UiStore extends V9UiSnapshot {
   /** 已加载过的会话 ID，避免页面切换回聊天时重复拉取空历史。 */
   loadedSessionId: string | null;
   setLoadedSessionId: Dispatch<SetStateAction<string | null>>;
+  /** 阶段 6B+3：全应用唯一的文档分页阅读器（卡片只传身份与动作，不各自挂载）。 */
+  officeReader: V9OfficeReaderRequest | null;
+  openOfficeReader: (options: V9OfficeReaderOpenOptions) => void;
+  closeOfficeReader: () => void;
 }
 
 const INITIAL_STATE: V9UiSnapshot = {
@@ -125,6 +131,9 @@ export function V9Provider({
   );
   const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
   const historyDrawerAnimation = useRef<Animated.CompositeAnimation | null>(null);
+  const [officeReader, setOfficeReader] = useState<V9OfficeReaderRequest | null>(null);
+  const officeReaderOpenId = useRef(0);
+  const officeReaderReturnFocus = useRef<{ focus?: () => void; isConnected?: boolean } | null>(null);
 
   const hideToast = useCallback(() => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -160,7 +169,40 @@ export function V9Provider({
     return () => { show.remove(); hide.remove(); };
   }, []);
 
+  const openOfficeReader = useCallback((options: V9OfficeReaderOpenOptions) => {
+    if (typeof document !== 'undefined') {
+      const active = document.activeElement as unknown as {
+        focus?: () => void;
+        isConnected?: boolean;
+        tagName?: string;
+      } | null;
+      if (active && active.tagName !== 'BODY' && active.tagName !== 'HTML' && typeof active.focus === 'function') {
+        officeReaderReturnFocus.current = active;
+      } else {
+        officeReaderReturnFocus.current = null;
+      }
+    } else {
+      officeReaderReturnFocus.current = null;
+    }
+    officeReaderOpenId.current += 1;
+    setOfficeReader({ ...options, openId: officeReaderOpenId.current });
+  }, []);
+
+  const closeOfficeReader = useCallback(() => {
+    const target = officeReaderReturnFocus.current;
+    officeReaderReturnFocus.current = null;
+    setOfficeReader(null);
+    if (target && typeof target.focus === 'function' && target.isConnected !== false) {
+      try {
+        target.focus();
+      } catch {
+        /* ignore */
+      }
+    }
+  }, []);
+
   const setView = useCallback((view: V9MainPageId) => {
+    closeOfficeReader();
     setState((previous) => {
       if (previous.view === view) return previous;
       if (previous.historyDrawerOpen) {
@@ -184,7 +226,7 @@ export function V9Provider({
           : null,
       };
     });
-  }, [historyDrawerProgress]);
+  }, [closeOfficeReader, historyDrawerProgress]);
 
   const finishTransition = useCallback(() => {
     setState((previous) => ({
@@ -284,12 +326,18 @@ export function V9Provider({
       setChatMessages,
       loadedSessionId,
       setLoadedSessionId,
+      officeReader,
+      openOfficeReader,
+      closeOfficeReader,
     };
   }, [
     chatMessages,
     colorScheme,
     loadedSessionId,
     finishTransition,
+    officeReader,
+    openOfficeReader,
+    closeOfficeReader,
     hideToast,
     historyDrawerProgress,
     setAccent,
@@ -307,5 +355,19 @@ export function V9Provider({
     state,
   ]);
 
-  return <V9UiContext.Provider value={store}>{children}</V9UiContext.Provider>;
+  return (
+    <V9UiContext.Provider value={store}>
+      {children}
+      {officeReader ? (
+        <OfficePageReader
+          key={officeReader.openId}
+          request={officeReader}
+          colors={store.colors}
+          resolvedTheme={store.resolvedTheme}
+          onClose={closeOfficeReader}
+          onToast={showToast}
+        />
+      ) : null}
+    </V9UiContext.Provider>
+  );
 }
