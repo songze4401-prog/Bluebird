@@ -19,10 +19,14 @@ const crypto = require('crypto');
 const { OfficeError } = require('./errors');
 const documentSpec = require('./document-spec');
 const docxTemplates = require('./docx/templates');
+const workbookSpec = require('./workbook-spec');
 
 // 渲染器版本随渲染语义变化而升；清单里记录它，便于日后判定「同一份规格
 // 在不同渲染器版本下产出不同字节」。
 const RENDERER_VERSION = '1';
+// XLSX 独立引擎版本：只进入 xlsx 文件指纹，不改旧格式的 requestHash / rendererVersion。
+const XLSX_RENDERER_VERSION = '1';
+const XLSX_FILE_KEYS = new Set(['format', 'name', 'workbook']);
 
 /**
  * 格式描述表（阶段 6A）。
@@ -69,6 +73,17 @@ const BASE_FORMATS = Object.freeze({
     generatable: true,
     persistent: true,
     flag: 'docx',
+  }),
+  // 阶段 6C2：可编辑 Excel（WorkbookSpec v1）。独立开关默认关闭；
+  // 关闭后仍保留历史/已交付文件的读取、校验、下载、另存、备份与恢复。
+  xlsx: Object.freeze({
+    ext: '.xlsx',
+    mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    binary: true,
+    preview: 'workbook',
+    generatable: true,
+    persistent: true,
+    flag: 'xlsx',
   }),
 });
 
@@ -130,6 +145,7 @@ const FORMAT_KEYS = Object.freeze(Object.keys(FORMATS));
 /** 生成开关：DOCX 由独立环境变量控制，默认关闭（历史读取不受影响）。 */
 function generationFlagEnabled(flag) {
   if (flag === 'docx') return String(process.env.BLUEBIRD_OFFICE_DOCX || '').trim() === '1';
+  if (flag === 'xlsx') return String(process.env.BLUEBIRD_OFFICE_XLSX || '').trim() === '1';
   return true;
 }
 
@@ -340,6 +356,29 @@ function normalizeFile(raw, index, { limits, seenNames }) {
   seenNames.add(key);
 
   const meta = FORMATS[format];
+  // 阶段 6C2：XLSX 只接受 {format, name, workbook} 白名单字段。正文伪装、DOCX 模板、
+  // workerTest/预算/路径/开关等内部字段一律在入口拒绝，不透传给渲染 Worker。
+  if (format === 'xlsx') {
+    if (!isGeneratable(format)) {
+      throw new OfficeError('office_format_unavailable', '该格式当前不可生成', 409, {
+        index,
+        format,
+      });
+    }
+    for (const key of Object.keys(raw)) {
+      if (!XLSX_FILE_KEYS.has(key)) {
+        throw invalid('xlsx 文件只接受 format/name/workbook 字段', {
+          index,
+          field: key,
+          path: `files[${index}].${key}`,
+        });
+      }
+    }
+    const workbook = workbookSpec.normalizeWorkbookSpec(raw.workbook);
+    // 归一化结果本身也必须可再次作为输入（工具 validate → handler 会二次规范化），
+    // 因此只保留白名单字段 format/name/workbook，不增加 binary 等内部键。
+    return { format, name, workbook };
+  }
   // 阶段 6B：DOCX 的输入是结构化文档，不是原始字节；渲染在 Worker 里完成。
   if (format === 'docx') {
     if (!isGeneratable(format)) {
@@ -461,6 +500,15 @@ function stableStringify(value) {
  * 二进制格式只放长度与哈希——绝不把几 MB 的 Buffer 展开成 JSON。
  */
 function fileForRequestHash(file) {
+  // XLSX：规范化 WorkbookSpec + 独立引擎版本参与哈希；旧格式哈希输入形状不变。
+  if (file && file.workbook) {
+    return {
+      format: file.format,
+      name: file.name,
+      workbook: file.workbook,
+      xlsxRendererVersion: XLSX_RENDERER_VERSION,
+    };
+  }
   // DOCX：内容模型 + 模板就是业务输入，直接参与哈希（不含生成库版本）。
   if (file && file.document) {
     return {
@@ -528,6 +576,7 @@ function normalizeSpec(input, { limits = LIMITS } = {}) {
 
 module.exports = {
   RENDERER_VERSION,
+  XLSX_RENDERER_VERSION,
   FORMATS,
   FORMAT_KEYS,
   BASE_FORMATS,

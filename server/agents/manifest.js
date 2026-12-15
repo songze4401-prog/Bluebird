@@ -11,6 +11,9 @@ const MEMORY_BOT_ID = 'memory';
 const RESEARCHER_BOT_ID = 'researcher';
 const EXECUTOR_BOT_ID = 'executor';
 const { WORKSPACE_MUTATING_TOOLS } = require('./workspace-tool-sets');
+const officeSpec = require('../office/spec');
+const XLSX_OFFICE_ENABLED =
+  String(process.env.BLUEBIRD_OFFICE_TOOLS || '').trim() === '1' && officeSpec.isGeneratable('xlsx');
 const REVIEWER_BOT_ID = 'reviewer';
 
 const MEMORY_BOT_PROMPT = `
@@ -136,7 +139,7 @@ const EXECUTOR_BOT_PROMPT = `
 - 只执行主控明确委派、且符合既有确认策略的工作区文件操作。
 - 写入前核对目标路径与内容；高风险写入遵守确认策略，不伪装成功。
 - office.file.generate 任务必须真实调用办公工具产出文件，不得只用文本声称已生成。
-- 不处理长期记忆；用户记忆由主控 Agent 独占。
+${XLSX_OFFICE_ENABLED ? '- 生成 xlsx 时必须通过 office_generate 的结构化 workbook（WorkbookSpec v1）提交表格，禁止用纯文本、模板字段或内部参数伪装工作簿。\n' : ''}- 不处理长期记忆；用户记忆由主控 Agent 独占。
 `.trim();
 
 const REVIEWER_BOT_PROMPT = `

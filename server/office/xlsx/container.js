@@ -60,6 +60,7 @@ const MAX_COLUMNS = 64;
 const MAX_DATA_ROWS = 10000;
 const MAX_ROW_NUMBER = MAX_DATA_ROWS + 2; // 表头 + 数据 + 合计行
 const MAX_CELLS = 100000;
+const EXTRACT_VERSION = 1;
 
 const FORMULA_RE = /^(SUM|AVERAGE|COUNT)\(([A-Z]{1,2})(\d+):([A-Z]{1,2})(\d+)\)$/;
 const CELL_REF_RE = /^([A-Z]{1,2})(\d+)$/;
@@ -296,17 +297,49 @@ function parseSharedStrings(xml, part) {
   return { items, count, uniqueCount };
 }
 
+// 6C1 固定写入的三种数字格式；用于把 XML 样式还原成可确认的列/单元格类型。
+const XLSX_DATE_FORMAT = 'yyyy-mm-dd';
+const XLSX_MONEY_FORMAT = '"¥"#,##0.00;[Red]-"¥"#,##0.00';
+const XLSX_PERCENT_FORMAT = '0.0#%';
+
+function classifyNumberFormat(numFmtId, formatCode) {
+  if (numFmtId === 0 || formatCode === 'General' || formatCode === undefined || formatCode === null) {
+    return 'number';
+  }
+  const code = String(formatCode);
+  if (code.toLowerCase() === XLSX_DATE_FORMAT) return 'date';
+  if (code === XLSX_MONEY_FORMAT) return 'money';
+  if (code === XLSX_PERCENT_FORMAT) return 'percent';
+  return 'unknown';
+}
+
 function parseStyles(xml, part) {
   if (!/<styleSheet\b/.test(xml)) throw mismatch('styles.xml 缺少 styleSheet', { part });
+  const customFormats = new Map();
+  for (const tag of tagsOf(xml, 'numFmt')) {
+    const attrs = parseAttrs(tag, part);
+    const id = Number(attrs.numFmtId);
+    if (Number.isInteger(id) && id >= 0 && typeof attrs.formatCode === 'string') {
+      customFormats.set(id, attrs.formatCode);
+    }
+  }
   const block = /<cellXfs\b([^>]*)>([\s\S]*?)<\/cellXfs>/.exec(xml);
   if (!block) throw mismatch('styles.xml 缺少 cellXfs', { part });
   const attrs = parseAttrs(`<cellXfs ${block[1].trim()} >`, part);
   const count = Number(attrs.count);
-  const xfs = block[2].match(/<xf\b/g) || [];
-  if (!Number.isInteger(count) || count < 1 || count !== xfs.length) {
-    throw mismatch('cellXfs 数量不一致', { part, count, actual: xfs.length });
+  const xfTags = tagsOf(block[2], 'xf');
+  if (!Number.isInteger(count) || count < 1 || count !== xfTags.length) {
+    throw mismatch('cellXfs 数量不一致', { part, count, actual: xfTags.length });
   }
-  return { cellXfsCount: count };
+  const cellFormats = xfTags.map(tag => {
+    const xf = parseAttrs(tag, part);
+    const numFmtId = xf.numFmtId === undefined ? 0 : Number(xf.numFmtId);
+    if (!Number.isInteger(numFmtId) || numFmtId < 0) {
+      throw mismatch('cellXfs numFmtId 不合法', { part });
+    }
+    return classifyNumberFormat(numFmtId, customFormats.get(numFmtId));
+  });
+  return { cellXfsCount: count, cellFormats };
 }
 
 function normalizeZero(value) {
@@ -327,7 +360,9 @@ function parseFiniteNumber(text, part, ref) {
   return value;
 }
 
-function parseWorksheet(xml, part, sharedStrings, cellXfsCount) {
+function parseWorksheet(xml, part, sharedStrings, cellXfsCount, options = {}) {
+  const cellFormats = Array.isArray(options.cellFormats) ? options.cellFormats : [];
+  const collect = options.collect === true;
   if (!/^[\s\S]*<worksheet\b/.test(xml) || !/<\/worksheet>\s*$/.test(xml)) {
     throw mismatch('工作表根元素不符', { part });
   }
@@ -372,6 +407,7 @@ function parseWorksheet(xml, part, sharedStrings, cellXfsCount) {
   const cellsByRow = new Map();
   const cellsByColumn = new Map();
   const formulaCells = [];
+  const collectedRows = collect ? new Map() : null;
   let rowCount = 0;
   let cellCount = 0;
   let lastRowNumber = 0;
@@ -392,6 +428,7 @@ function parseWorksheet(xml, part, sharedStrings, cellXfsCount) {
     rowCount += 1;
 
     const rowCells = new Map();
+    let collectedRow = null;
     const cellRe = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
     let cellMatch = cellRe.exec(rowMatch[2]);
     let lastCol = -1;
@@ -502,6 +539,22 @@ function parseWorksheet(xml, part, sharedStrings, cellXfsCount) {
         parsed.value = parseFiniteNumber(valueText, part, ref);
       }
 
+      if (collect && formula === null) {
+        let compact = null;
+        if (parsed.kind === 'string') compact = ['text', parsed.value];
+        else if (parsed.kind === 'boolean') compact = ['boolean', parsed.value];
+        else if (parsed.kind === 'number') {
+          const formatKind = cellFormats[styleIndex] || 'unknown';
+          compact = [formatKind, parsed.value];
+        }
+        if (compact) {
+          if (!collectedRow) {
+            collectedRow = new Array(dimensionEndCol + 1).fill(null);
+            collectedRows.set(rowNumber, collectedRow);
+          }
+          collectedRow[colIndex] = compact;
+        }
+      }
       rowCells.set(colIndex, parsed);
       if (!cellsByColumn.has(colIndex)) cellsByColumn.set(colIndex, new Map());
       cellsByColumn.get(colIndex).set(rowNumber, parsed);
@@ -604,6 +657,71 @@ function parseWorksheet(xml, part, sharedStrings, cellXfsCount) {
     autoFilter: autoFilter ? autoFilter.ref : null,
     sharedRefs,
     formulaCells,
+    collectedRows: collect ? collectedRows : null,
+  };
+}
+
+/** 从已校验的解析结果构造只读工作簿结构（供预览/分页缓存，不包含公式重算）。 */
+function buildExtractedSheet(sheet, parsed, cellFormats) {
+  const columnCount = parsed.lastColumn + 1;
+  const hasTotals = parsed.formulaCells.length > 0;
+  const dataEndRow = hasTotals ? parsed.lastRow - 1 : parsed.lastRow;
+  const rowCount = Math.max(0, dataEndRow - 1);
+  const headerRow = parsed.collectedRows.get(1) || [];
+  const titles = new Array(columnCount);
+  for (let col = 0; col < columnCount; col += 1) {
+    const cell = headerRow[col];
+    titles[col] = cell && cell[0] === 'text' ? cell[1] : '';
+  }
+  const rows = new Array(rowCount);
+  for (let index = 0; index < rowCount; index += 1) {
+    const source = parsed.collectedRows.get(index + 2);
+    const row = new Array(columnCount);
+    for (let col = 0; col < columnCount; col += 1) {
+      row[col] = source && source[col] ? source[col] : null;
+    }
+    rows[index] = row;
+  }
+  const columnTypes = new Array(columnCount);
+  for (let col = 0; col < columnCount; col += 1) {
+    let kind = null;
+    let mixed = false;
+    for (let index = 0; index < rowCount; index += 1) {
+      const cell = rows[index][col];
+      if (!cell) continue;
+      if (kind === null) kind = cell[0];
+      else if (kind !== cell[0]) {
+        mixed = true;
+        break;
+      }
+    }
+    columnTypes[col] = kind === null || mixed ? 'unknown' : kind;
+  }
+  const totals = new Array(columnCount).fill(null);
+  for (const cell of parsed.formulaCells) {
+    const kind =
+      cell.cachedError !== undefined
+        ? 'error'
+        : cellFormats[cell.style] && cellFormats[cell.style] !== 'unknown'
+          ? cellFormats[cell.style]
+          : 'number';
+    totals[cell.col] = {
+      op: cell.op,
+      kind,
+      value: cell.cachedError !== undefined ? cell.cachedError : cell.value,
+    };
+  }
+  return {
+    name: sheet.name,
+    freezeHeader: Boolean(parsed.freeze),
+    autoFilter: Boolean(parsed.autoFilter),
+    columnCount,
+    rowCount,
+    hasTotals,
+    titles,
+    columnTypes,
+    rows,
+    totals,
   };
 }
 
@@ -611,7 +729,7 @@ function parseWorksheet(xml, part, sharedStrings, cellXfsCount) {
  * 解析并核验 XLSX。返回结构化摘要；任何不符抛 office_format_mismatch。
  * 该函数不依赖 xlsx/render 生成库，可用作提交前 verify 与独立回读。
  */
-function inspectXlsx(buffer, options = {}) {
+function parseXlsx(buffer, options = {}, collect = false) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw mismatch('XLSX 内容为空');
   const entries = unzip(buffer, { maxEntries: 64, maxTotalBytes: 64 * 1024 * 1024 });
 
@@ -811,12 +929,17 @@ function inspectXlsx(buffer, options = {}) {
   let totalSharedRefs = 0;
   let totalFormulaCells = 0;
   const sheets = [];
+  const extractedSheets = collect ? [] : null;
   for (const sheet of resolvedSheets) {
     const part = sheet.part;
-    const parsed = parseWorksheet(xmlParts.get(part), part, shared.items, styles.cellXfsCount);
+    const parsed = parseWorksheet(xmlParts.get(part), part, shared.items, styles.cellXfsCount, {
+      collect,
+      cellFormats: styles.cellFormats,
+    });
     totalCells += parsed.cellCount;
     totalSharedRefs += parsed.sharedRefs;
     totalFormulaCells += parsed.formulaCells.length;
+    if (collect) extractedSheets.push(buildExtractedSheet(sheet, parsed, styles.cellFormats));
     sheets.push({
       name: sheet.name,
       sheetId: sheet.sheetId,
@@ -846,7 +969,7 @@ function inspectXlsx(buffer, options = {}) {
   // 仅供独立核验/测试读取解码后的共享字符串（默认不返回，避免大表摘要膨胀）。
   if (options && options.includeStrings === true) strings.items = shared.items.slice();
 
-  return {
+  const summary = {
     sheetCount: sheets.length,
     sheets,
     strings,
@@ -858,10 +981,22 @@ function inspectXlsx(buffer, options = {}) {
     },
     entries: Array.from(entries.keys()),
   };
+  if (collect) return { summary, extracted: extractedSheets };
+  return summary;
+}
+
+function inspectXlsx(buffer, options = {}) {
+  return parseXlsx(buffer, options, false);
+}
+
+/** 完整校验 + 提取受限工作簿结构（只在 Worker 中调用；不含原始 XML / ZIP 字节）。 */
+function extractWorkbook(buffer) {
+  const parsed = parseXlsx(buffer, {}, true);
+  return { extractVersion: EXTRACT_VERSION, sheets: parsed.extracted };
 }
 
 function verifyXlsx(buffer) {
-  inspectXlsx(buffer);
+  parseXlsx(buffer, {}, false);
   return true;
 }
 
@@ -876,9 +1011,14 @@ module.exports = {
   MAX_COLUMNS,
   MAX_DATA_ROWS,
   MAX_CELLS,
+  EXTRACT_VERSION,
+  XLSX_DATE_FORMAT,
+  XLSX_MONEY_FORMAT,
+  XLSX_PERCENT_FORMAT,
   assertWellFormedXml,
   decodeEntities,
   decodeXstring,
   inspectXlsx,
+  extractWorkbook,
   verifyXlsx,
 };

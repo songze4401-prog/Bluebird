@@ -152,14 +152,25 @@ describe('规格：白名单、文件名与限额', () => {
     assert.deepEqual(Object.keys(injected.files[0]).sort(), ['format', 'name', 'text']);
   });
 
-  test('格式白名单：docx 已知但默认关闭；xlsx / pdf / pptx 仍不支持', () => {
-    // 阶段 6B：docx 已登记，但 BLUEBIRD_OFFICE_DOCX 未开启时不能新建。
+  test('格式白名单：docx/xlsx 已知但默认关闭；pdf / pptx 仍不支持', () => {
+    // 阶段 6B/6C2：docx 与 xlsx 已登记，但各自开关未开启时不能新建。
     assert.throws(
       () => spec.normalizeSpec({ files: [{ format: 'docx', name: '报告.docx', document: { version: 1, blocks: [] } }] }),
       error => error.code === 'office_format_unavailable',
       'docx 默认关闭时必须被拒绝'
     );
-    for (const format of ['xlsx', 'pdf', 'pptx']) {
+    assert.throws(
+      () => spec.normalizeSpec({
+        files: [{
+          format: 'xlsx',
+          name: '台账.xlsx',
+          workbook: { version: 1, sheets: [{ name: '表1', columns: [{ key: 'c', title: '值', type: 'number' }], rows: [[1]] }] },
+        }],
+      }),
+      error => error.code === 'office_format_unavailable',
+      'xlsx 默认关闭时必须被拒绝'
+    );
+    for (const format of ['pdf', 'pptx']) {
       assert.throws(
         () => spec.normalizeSpec({ files: [{ format, name: `报告.${format}`, text: 'x' }] }),
         error => error.code === 'office_format_unsupported',

@@ -1,0 +1,7 @@
+{
+  "error": "工作簿版本已过期，请重新获取摘要",
+  "code": "office_workbook_version_stale",
+  "currentVersion": "wb1_5cecb62d9de498369ab56bcfa2ff9939d47e1fc488518d2c4bdffc58a77b5ff6",
+  "version": "wb1_5cecb62d9de498369ab56bcfa2ff9939d47e1fc488518d2c4bdffc58a77b5ff6",
+  "suppliedVersion": "wb1_old_version"
+}

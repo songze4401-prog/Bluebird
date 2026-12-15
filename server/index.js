@@ -13,6 +13,7 @@ const { createAgentRouter } = require('./agents/routes');
 const officeGenerateTool = require('./tool-office-generate');
 // 阶段 6B+2：分页预览能力声明（独立开关；GET / 不启动 LibreOffice）。
 const pagePreviewService = require('./office/preview/page-service');
+const workbookPreviewService = require('./office/xlsx/workbook-service');
 const agentRuntime = require('./agents/runtime');
 const orchestrationChat = require('./orchestration-chat');
 const agentApprovals = require('./agents/approvals');
@@ -791,6 +792,15 @@ app.get('/', (req, res) => {
       // 阶段 6B+2：分页预览能力。与生成开关独立；老客户端忽略该字段，
       // 6B+3 据此决定是否显示分页阅读入口（不读服务端环境变量）。
       pagePreview: pagePreviewService.getSharedPagePreviewService().capabilities(),
+      // 阶段 6C2：只读工作簿摘要/窗口能力。与 BLUEBIRD_OFFICE_XLSX 生成开关独立：
+      // 关闭生成后历史/已交付 XLSX 仍可摘要和按窗口读取；老服务缺字段时客户端可退回下载。
+      workbookPreview: {
+        available: workbookPreviewService.status === 'ready',
+        formats: ['xlsx'],
+        maxRows: workbookPreviewService.MAX_ROW_LIMIT,
+        maxColumns: workbookPreviewService.MAX_COL_LIMIT,
+        maxCells: workbookPreviewService.MAX_WINDOW_CELLS,
+      },
     },
   });
 });
