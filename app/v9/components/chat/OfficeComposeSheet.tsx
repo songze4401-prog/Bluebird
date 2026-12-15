@@ -8,15 +8,17 @@ import { useV9 } from '../../V9Provider';
 
 const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as const;
 
-// 客户端支持的格式（顺序即 UI 顺序）；docx 只在服务端声明时才出现。
-const CLIENT_FORMATS = ['docx', 'md', 'csv', 'txt'] as const;
+// 客户端支持的格式（顺序即 UI 顺序）；docx/xlsx 只在服务端声明时才出现。
+// 旧格式顺序保持 docx、md、csv、txt；Excel 仅在 officeTools 开启且交集含 xlsx 时展示。
+const CLIENT_FORMATS = ['docx', 'xlsx', 'md', 'csv', 'txt'] as const;
 // 老服务没有 officeFormats 时只允许 5C 的三种。
 const LEGACY_FORMATS = ['md', 'csv', 'txt'] as const;
-type OfficeFormat = (typeof CLIENT_FORMATS)[number];
+export type OfficeFormat = (typeof CLIENT_FORMATS)[number];
 type OfficeTemplate = 'minutes' | 'report';
 
 const FORMAT_LABEL: Record<OfficeFormat, string> = {
   docx: 'Word',
+  xlsx: 'Excel',
   md: 'Markdown',
   csv: 'CSV',
   txt: 'TXT',
@@ -24,10 +26,25 @@ const FORMAT_LABEL: Record<OfficeFormat, string> = {
 
 const DEFAULT_NAMES: Record<OfficeFormat, string> = {
   docx: '文档.docx',
+  xlsx: '工作簿.xlsx',
   md: '文档.md',
   csv: '表格.csv',
   txt: '文本.txt',
 };
+
+/** 各格式 MIME（交付/阅读器展示与测试共用；生成仍只由服务端决定）。 */
+export const OFFICE_FORMAT_MIME: Record<OfficeFormat, string> = {
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  md: 'text/markdown; charset=utf-8',
+  csv: 'text/csv; charset=utf-8',
+  txt: 'text/plain; charset=utf-8',
+};
+
+export function officeDefaultFileName(format: string): string {
+  const value = String(format || '').trim().toLowerCase();
+  return DEFAULT_NAMES[value as OfficeFormat] ?? `文件.${value || 'txt'}`;
+}
 
 const TEMPLATE_OPTIONS: { key: OfficeTemplate; label: string }[] = [
   { key: 'minutes', label: '会议纪要' },
@@ -50,25 +67,36 @@ const MAX_FILES = 5;
  * 老服务没有该字段（null/undefined）时回落到 5C 的三种；显式空数组表示
  * 服务端当前没有可生成的格式（入口应隐藏，而不是硬编码放行）。
  */
-export function officeFormatOptions(serverFormats?: string[] | null): OfficeFormat[] {
+export function officeFormatOptions(
+  serverFormats?: string[] | null,
+  options: { officeTools?: boolean } = {}
+): OfficeFormat[] {
   if (!Array.isArray(serverFormats)) return [...LEGACY_FORMATS];
   const allowed = new Set(
     serverFormats
       .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
       .map((item) => item.trim().toLowerCase())
   );
-  return CLIENT_FORMATS.filter((format) => allowed.has(format));
+  const toolsOn = options.officeTools !== false;
+  return CLIENT_FORMATS.filter((format) => {
+    if (format === 'xlsx' && !toolsOn) return false;
+    return allowed.has(format);
+  });
 }
 
-/** 默认文件行：Word 可用时默认 Word + 次选格式；否则 md + csv。 */
+/**
+ * 默认文件行：不改变旧格式默认选择。
+ * Word 可用时仍默认 Word + 次选（优先 md，其次 csv/txt）；没有 Word 时仍从 md 起步。
+ * Excel 只有用户主动选择或仅有它可选时才作为默认项出现。
+ */
 function defaultFiles(options: OfficeFormat[]): FileRow[] {
   if (options.length === 0) return [];
-  const first: OfficeFormat = options.includes('docx')
-    ? 'docx'
-    : options.includes('md')
-      ? 'md'
-      : options[0];
-  const second = options.find((format) => format !== first);
+  const legacyOrder: OfficeFormat[] = ['docx', 'md', 'csv', 'txt'];
+  const first: OfficeFormat =
+    legacyOrder.find((format) => options.includes(format)) ?? options[0];
+  const second =
+    legacyOrder.find((format) => format !== first && options.includes(format)) ??
+    options.find((format) => format !== first);
   const row = (key: number, format: OfficeFormat): FileRow => ({
     key,
     name: DEFAULT_NAMES[format],
@@ -99,6 +127,7 @@ export function OfficeComposeSheet({
   onClose,
   onSubmit,
   formats,
+  officeTools = false,
 }: {
   onClose: () => void;
   /** 提交由数据源执行：返回 true 表示任务已创建（幂等键由调用方持有）。 */
@@ -109,10 +138,12 @@ export function OfficeComposeSheet({
   }) => Promise<boolean>;
   /** 服务端可生成的格式；缺省按 5C 的三种处理。 */
   formats?: string[];
+  /** 服务端 officeTools 开关：只有开启时才展示 Excel（默认保守关闭）。 */
+  officeTools?: boolean;
 }) {
   const { colors, resolvedTheme, showToast } = useV9();
   const glass = V9_GLASS[resolvedTheme];
-  const options = officeFormatOptions(formats);
+  const options = officeFormatOptions(formats, { officeTools });
   const [goal, setGoal] = useState('');
   const [files, setFiles] = useState<FileRow[]>(() => defaultFiles(options));
   const [submitting, setSubmitting] = useState(false);
@@ -124,8 +155,12 @@ export function OfficeComposeSheet({
   function addFile() {
     if (files.length >= MAX_FILES || submitting) return;
     if (options.length === 0) return;
+    // 新增行沿用旧格式循环偏好（docx → md → csv → txt），最后才落到 xlsx。
+    const rotation = (['docx', 'md', 'csv', 'txt', 'xlsx'] as OfficeFormat[]).filter((format) =>
+      options.includes(format)
+    );
     const fallback: OfficeFormat =
-      options[(nextKeyRef.current - 3) % options.length] ?? options[0];
+      rotation[(nextKeyRef.current - 3) % rotation.length] ?? options[0];
     setFiles((previous) => [
       ...previous,
       {
@@ -145,17 +180,19 @@ export function OfficeComposeSheet({
 
   function setFormat(key: number, format: OfficeFormat) {
     setFiles((previous) =>
-      previous.map((file) =>
-        file.key === key
-          ? {
-              ...file,
-              format,
-              // 切格式时把扩展名对齐，避免出现「表格.md」这类错配。
-              name: withExtension(file.name.replace(/\.[a-zA-Z0-9]+$/, ''), format),
-              template: format === 'docx' ? file.template || DEFAULT_TEMPLATE : undefined,
-            }
-          : file
-      )
+      previous.map((file) => {
+        if (file.key !== key) return file;
+        const next: FileRow = {
+          ...file,
+          format,
+          // 切格式时把扩展名对齐，避免出现「表格.md」这类错配。
+          name: withExtension(file.name.replace(/\.[a-zA-Z0-9]+$/, ''), format),
+        };
+        // Word → Excel：清除 Word 模板及残留字段，绝不把模板带进 xlsx 请求。
+        if (format === 'docx') next.template = file.template || DEFAULT_TEMPLATE;
+        else delete next.template;
+        return next;
+      })
     );
   }
 
@@ -177,7 +214,14 @@ export function OfficeComposeSheet({
       return;
     }
     const cleaned = files
-      .map((file) => ({ ...file, name: sanitizeFileName(file.name, file.format) }))
+      .map((file) => {
+        const name = sanitizeFileName(file.name, file.format);
+        // 提交前的归一结果：非 docx 不带 template 字段；xlsx 只提交名称与格式。
+        if (file.format === 'docx') {
+          return { key: file.key, name, format: file.format, template: file.template || DEFAULT_TEMPLATE };
+        }
+        return { key: file.key, name, format: file.format };
+      })
       .filter((file) => file.name.length > 0);
     if (cleaned.length === 0) {
       showToast('至少保留一个文件');

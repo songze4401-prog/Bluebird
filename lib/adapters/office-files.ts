@@ -33,12 +33,17 @@ import type {
   V9OfficeSource,
   V9OfficeTaskCreated,
   V9OfficeTemplate,
+  V9OfficeWorkbookCapabilities,
+  V9OfficeWorkbookColumn,
+  V9OfficeWorkbookSheet,
+  V9OfficeWorkbookWindowView,
 } from '../../app/v9/backend/types';
 import {
   CLIENT_OFFICE_PAGE_WIDTHS,
   downloadTaskOfficeFile,
   downloadTaskOfficeFileToCache,
   fetchServerCapabilities,
+  fetchTaskOfficeFileSheetWindow,
   fetchTaskOfficePagePreviewPage,
   getTaskOfficePagePreview,
   listTaskOfficeFiles,
@@ -52,6 +57,7 @@ import {
   type OfficePagePreviewStatusDto,
   type OfficePreviewDto,
   type OfficeTaskDto,
+  type OfficeWorkbookPreviewCapabilities,
   type ServerCapabilities,
 } from '../api/office-files';
 import { API_PATHS } from '../api/endpoints';
@@ -176,16 +182,67 @@ export function toOfficeDeliveryView(
   };
 }
 
+function normalizeWorkbookColumns(raw: unknown): V9OfficeWorkbookColumn[] {
+  if (!Array.isArray(raw)) return [];
+  const columns: V9OfficeWorkbookColumn[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    const title = typeof item.title === 'string' ? item.title : '';
+    const type = typeof item.type === 'string' && item.type ? item.type : 'unknown';
+    const column: V9OfficeWorkbookColumn = { title, type };
+    if (item.titleTruncated === true) column.titleTruncated = true;
+    columns.push(column);
+  }
+  return columns;
+}
+
+/** XLSX 轻量摘要里的工作表列表：只保留结构合法的项（不含任何行数据）。 */
+export function normalizeWorkbookSheets(raw: unknown): V9OfficeWorkbookSheet[] {
+  if (!Array.isArray(raw)) return [];
+  const sheets: V9OfficeWorkbookSheet[] = [];
+  for (let index = 0; index < raw.length; index += 1) {
+    const entry = raw[index];
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const item = entry as Record<string, unknown>;
+    const sheetIndex =
+      typeof item.sheetIndex === 'number' && Number.isInteger(item.sheetIndex) && item.sheetIndex >= 0
+        ? item.sheetIndex
+        : index;
+    const rowCount =
+      typeof item.rowCount === 'number' && Number.isInteger(item.rowCount) && item.rowCount >= 0
+        ? item.rowCount
+        : 0;
+    const columnCount =
+      typeof item.columnCount === 'number' && Number.isInteger(item.columnCount) && item.columnCount >= 0
+        ? item.columnCount
+        : 0;
+    sheets.push({
+      sheetIndex,
+      name: typeof item.name === 'string' ? item.name : '',
+      rowCount,
+      columnCount,
+      columns: normalizeWorkbookColumns(item.columns),
+      freezeHeader: item.freezeHeader === true,
+      autoFilter: item.autoFilter === true,
+      hasTotals: item.hasTotals === true,
+    });
+  }
+  return sheets;
+}
+
 /** 预览 DTO → 视图；CSV 行列截断信息透传，由界面渲染截断提示。 */
 export function toOfficePreviewView(dto: OfficePreviewDto): V9OfficePreviewView {
-  return {
+  const kind: V9OfficePreviewView['kind'] =
+    dto.kind === 'workbook' ? 'workbook' : dto.kind === 'table' ? 'table' : 'text';
+  const base: V9OfficePreviewView = {
     fileId: dto.fileId,
     name: dto.name,
     format: dto.format,
     mime: dto.mime,
     sizeBytes: dto.sizeBytes,
     sizeLabel: formatFileSize(dto.sizeBytes),
-    kind: dto.kind === 'table' ? 'table' : 'text',
+    kind,
     text: dto.text,
     columns: Array.isArray(dto.columns) ? dto.columns : [],
     rows: Array.isArray(dto.rows) ? dto.rows : [],
@@ -194,6 +251,15 @@ export function toOfficePreviewView(dto: OfficePreviewDto): V9OfficePreviewView 
     columnCount: dto.columnCount ?? 0,
     note: typeof dto.note === 'string' ? dto.note : undefined,
   };
+  if (kind === 'workbook') {
+    // 不把 xlsx 当作 text/table：只暴露不透明版本与工作表摘要。
+    base.text = undefined;
+    base.columns = [];
+    base.rows = [];
+    base.version = typeof dto.version === 'string' && dto.version ? dto.version : undefined;
+    base.sheets = normalizeWorkbookSheets(dto.sheets);
+  }
+  return base;
 }
 
 /** 预览截断提示文案：下载始终是完整原件。 */
@@ -342,6 +408,20 @@ const DELIVERY_PAGE_SIZE = 20;
 const DELIVERY_PAGE_MAX = 50;
 
 // ---- 阶段 6B+3：分页预览响应归一与页图资源 ----
+
+function normalizeWorkbookCapabilities(
+  raw: OfficeWorkbookPreviewCapabilities | null
+): V9OfficeWorkbookCapabilities | null {
+  if (!raw) return null;
+  return {
+    available: raw.available === true,
+    usable: raw.usable === true,
+    formats: Array.isArray(raw.formats) ? raw.formats.slice() : [],
+    maxRows: raw.maxRows,
+    maxColumns: raw.maxColumns,
+    maxCells: raw.maxCells,
+  };
+}
 
 function normalizePagePreviewCapabilities(
   raw: OfficePagePreviewCapabilities | null
@@ -564,6 +644,7 @@ export function createOfficeTaskSource(): V9OfficeSource | undefined {
         officeTools: false,
         officeFormats: null,
         pagePreview: null,
+        workbookPreview: null,
       }));
     }
     return capabilitiesPromise;
@@ -663,6 +744,34 @@ export function createOfficeTaskSource(): V9OfficeSource | undefined {
         // 能力读取失败：保守退回摘要，不影响下载/另存。
         return null;
       }
+    },
+    async workbookPreviewCapabilities() {
+      try {
+        return normalizeWorkbookCapabilities((await fetchServerCapabilities()).workbookPreview);
+      } catch {
+        // 能力读取失败：保守退回摘要/下载，不发送窗口请求。
+        return null;
+      }
+    },
+    async fetchSheetWindow(taskId, fileId, params) {
+      const dto = await fetchTaskOfficeFileSheetWindow(taskId, fileId, params);
+      // 结构语义校验在控制器中统一执行；这里只做视图形状映射。
+      const view: V9OfficeWorkbookWindowView = {
+        version: typeof dto.version === 'string' ? dto.version : '',
+        sheetIndex: dto.sheetIndex,
+        rowOffset: dto.rowOffset,
+        colOffset: dto.colOffset,
+        windowRows: dto.windowRows,
+        windowColumns: dto.windowColumns,
+        rowCount: dto.rowCount,
+        columnCount: dto.columnCount,
+        columns: normalizeWorkbookColumns(dto.columns),
+        rows: Array.isArray(dto.rows) ? dto.rows : [],
+        totals: Array.isArray(dto.totals) ? dto.totals : null,
+        nextRowOffset: dto.nextRowOffset ?? null,
+        nextColOffset: dto.nextColOffset ?? null,
+      };
+      return view;
     },
     async preparePagePreview(taskId, fileId, options = {}) {
       const result = await prepareTaskOfficePagePreview(taskId, fileId, options);

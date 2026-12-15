@@ -536,7 +536,7 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 
 6C1 交付服务端独立引擎、内部渲染适配、离线样例与专项测试；当时未改 UI、HTTP、
 任务接口或旧 `unknown-format` 行为。**6C2（§17）已在此引擎之上注册生产格式、接入
-任务交付与只读窗口接口**；6C3 才接入 V9 只读网格。旧 `requestHash`、`outputPlan`
+任务交付与只读窗口接口**；6C3 已在 V9 接入内置只读网格（见 `docs/office-workbook-reader.md`）。旧 `requestHash`、`outputPlan`
 与文本/CSV/DOCX 链路保持原样。
 
 ### 16.1 选型与依赖结论
@@ -765,7 +765,7 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
 **未验证项 / 已知限制**：本轮修复环境未再次由本代理打开桌面 Excel 或 LibreOffice，**未重复做
 视觉截图、字体渲染、列宽/换行目视检查与手动重算**；三个 P1 的 LibreOffice 复现由架构复核提供，
 本代理用 SheetJS、独立容器/XML 核验与确定性 Worker 屏障回读验证。6C2 的任务接入、
-预算/计划/交付与 HTTP 分页接口见 §17；6C3 的 V9 制作面板与虚拟化只读网格未实施。
+预算/计划/交付与 HTTP 分页接口见 §17；6C3 的 V9 制作面板与虚拟化只读网格见 `docs/office-workbook-reader.md`。
 
 
 ## 17. 阶段 6C2：Excel 任务生成、交付与只读数据接口
@@ -773,7 +773,7 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
 6C2 在 6C1 引擎之上只动服务端：注册 `xlsx` 格式、接入既有任务/工具/交付/备份链路，
 并新增 XLSX 摘要与工作表窗口 HTTP 接口。**未改 `desktop-win/`、V9 前端、Word 分页
 引擎、PDF、旧客户端或旧格式协议**；不新增依赖，不安装 Office/LibreOffice，不解析
-任意上传文件（只处理交付路由已确认的任务产物），不提前实施 6C3 网格。
+任意上传文件（只处理交付路由已确认的任务产物）；6C3 只读网格见 `docs/office-workbook-reader.md`。
 
 ### 17.1 注册、能力、开关与工具输入
 
@@ -789,7 +789,7 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
   "workbookPreview": {"available": true, "formats": ["xlsx"], "maxRows": 100, "maxColumns": 32, "maxCells": 2000}
   ```
 
-  老服务缺该字段时，6C3 可退回下载（本轮无前端变更）。
+  老服务缺该字段时，6C3 客户端退回下载/另存，不发送窗口请求。
 - 工具 `office_generate` 的 schema/描述按加载时能力动态生成：仅当 xlsx 可生成时暴露
   `workbook` 字段并提示 WorkbookSpec v1；`EXECUTOR_BOT_PROMPT` 同样按开关追加 workbook
   约束。`server/office/spec.js` 对 `format:"xlsx"` 只接受 `{format,name,workbook}` 三个
@@ -866,8 +866,9 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
   响应预算 512 KiB UTF-8：单元格文本最多 4096 字节完整码点截断并标 `truncated:true`，
   必要时二分减少实际行数且至少返回 1 行，游标 `nextRowOffset` 精确推进；`nextColOffset`
   指向下一列块；原件永不截断。空表返回 `rows:[]`、`rowCount:0`、游标 `null`。
-- `scripts/api-capability-registry.json` 的 `office-files` 族新增 `sheet-window` 为 api-only
-  （6C3 前端尚未接入），`verify-api-capabilities` 通过；AGENTS 登记块由脚本刷新。
+- `scripts/api-capability-registry.json` 的 `office-files` 族 `sheet-window` 已于 6C3
+  转为 `ui:true`（消费者：`lib/api/office-files.ts`、`lib/adapters/office-files.ts`），
+  `verify-api-capabilities` 通过；AGENTS 登记块由脚本刷新。
 
 ### 17.4 验收、样例、性能与限制
 
@@ -892,6 +893,6 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
   延迟 `24.84 ms`（均值 `14.44 ms`）；结束后 `active=0/inFlight=0/queued=0`。
 - **未验证项 / 限制**：本轮环境未由本代理再次打开桌面 Excel 或 LibreOffice，未做视觉
   排版/手工重算验证（6C1 复核已用 LibreOffice 验证生成与公式；本轮窗口/摘要是服务端
-  只读派生，结果通过容器核验与 HTTP 断言）；6C3 V9 网格/UI 未接入；缓存是单进程内存，
+  只读派生，结果通过容器核验与 HTTP 断言）；6C3 V9 网格/UI 见 `docs/office-workbook-reader.md`；缓存是单进程内存，
   不跨多实例共享，进程重启后首次解析重新计费；任务提交/备份仍各执行既有同步 xlsx 容器
   校验（不在窗口路径重复）；超过 8 MiB 的大条目绕过缓存、每次按窗口解析。

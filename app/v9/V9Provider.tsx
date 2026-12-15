@@ -14,6 +14,7 @@ import { Animated, Easing, Keyboard, Platform, useColorScheme } from 'react-nati
 import { V9_MAIN_PAGE_IDS, type V9MainPageId } from './navigation';
 import { V9_INITIAL_MESSAGES, type V9ChatMessage } from './data/chat-mock';
 import { OfficePageReader } from './components/office/OfficePageReader';
+import { OfficeWorkbookReader } from './components/office/OfficeWorkbookReader';
 import type { V9OfficeReaderOpenOptions, V9OfficeReaderRequest } from './backend/types';
 import {
   V9_DURATIONS,
@@ -134,6 +135,7 @@ export function V9Provider({
   const [officeReader, setOfficeReader] = useState<V9OfficeReaderRequest | null>(null);
   const officeReaderOpenId = useRef(0);
   const officeReaderReturnFocus = useRef<{ focus?: () => void; isConnected?: boolean } | null>(null);
+  const officeReaderReturnScroll = useRef<{ x: number; y: number } | null>(null);
 
   const hideToast = useCallback(() => {
     if (toastTimer.current) clearTimeout(toastTimer.current);
@@ -184,17 +186,37 @@ export function V9Provider({
     } else {
       officeReaderReturnFocus.current = null;
     }
+    // 离开阅读器时恢复原页面滚动位置（底层页面未卸载，记录后幂等恢复）。
+    if (typeof window !== 'undefined') {
+      const win = window as unknown as { scrollX?: number; scrollY?: number };
+      officeReaderReturnScroll.current = {
+        x: typeof win.scrollX === 'number' ? win.scrollX : 0,
+        y: typeof win.scrollY === 'number' ? win.scrollY : 0,
+      };
+    } else {
+      officeReaderReturnScroll.current = null;
+    }
     officeReaderOpenId.current += 1;
     setOfficeReader({ ...options, openId: officeReaderOpenId.current });
   }, []);
 
   const closeOfficeReader = useCallback(() => {
     const target = officeReaderReturnFocus.current;
+    const scroll = officeReaderReturnScroll.current;
     officeReaderReturnFocus.current = null;
+    officeReaderReturnScroll.current = null;
     setOfficeReader(null);
     if (target && typeof target.focus === 'function' && target.isConnected !== false) {
       try {
         target.focus();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (scroll && typeof window !== 'undefined') {
+      try {
+        const win = window as unknown as { scrollTo?: (x: number, y: number) => void };
+        if (typeof win.scrollTo === 'function') win.scrollTo(scroll.x, scroll.y);
       } catch {
         /* ignore */
       }
@@ -359,14 +381,28 @@ export function V9Provider({
     <V9UiContext.Provider value={store}>
       {children}
       {officeReader ? (
-        <OfficePageReader
-          key={officeReader.openId}
-          request={officeReader}
-          colors={store.colors}
-          resolvedTheme={store.resolvedTheme}
-          onClose={closeOfficeReader}
-          onToast={showToast}
-        />
+        (officeReader.readerKind ??
+          (officeReader.summary?.kind === 'workbook' || officeReader.file.format === 'xlsx'
+            ? 'workbook'
+            : 'page')) === 'workbook' ? (
+          <OfficeWorkbookReader
+            key={officeReader.openId}
+            request={officeReader}
+            colors={store.colors}
+            resolvedTheme={store.resolvedTheme}
+            onClose={closeOfficeReader}
+            onToast={showToast}
+          />
+        ) : (
+          <OfficePageReader
+            key={officeReader.openId}
+            request={officeReader}
+            colors={store.colors}
+            resolvedTheme={store.resolvedTheme}
+            onClose={closeOfficeReader}
+            onToast={showToast}
+          />
+        )
       ) : null}
     </V9UiContext.Provider>
   );

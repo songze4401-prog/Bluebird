@@ -35,13 +35,60 @@ export interface OfficeDeliveryDto {
   refreshFailed?: boolean;
 }
 
+export interface OfficeWorkbookColumnDto {
+  title: string;
+  type: string;
+  titleTruncated?: boolean;
+}
+
+export interface OfficeWorkbookSheetDto {
+  sheetIndex: number;
+  name: string;
+  rowCount: number;
+  columnCount: number;
+  columns: OfficeWorkbookColumnDto[];
+  freezeHeader: boolean;
+  autoFilter: boolean;
+  hasTotals: boolean;
+}
+
+export interface OfficeWorkbookCellDto {
+  type: string;
+  value: string | number | boolean;
+  text: string;
+  truncated?: boolean;
+}
+
+export interface OfficeWorkbookTotalDto {
+  op: string;
+  type: string;
+  value: string | number;
+  text: string;
+}
+
+export interface OfficeSheetWindowDto {
+  version: string;
+  sheetIndex: number;
+  rowOffset: number;
+  colOffset: number;
+  windowRows: number;
+  windowColumns: number;
+  rowCount: number;
+  columnCount: number;
+  columns: OfficeWorkbookColumnDto[];
+  rows: (OfficeWorkbookCellDto | null)[][];
+  totals?: (OfficeWorkbookTotalDto | null)[] | null;
+  nextRowOffset: number | null;
+  nextColOffset: number | null;
+}
+
 export interface OfficePreviewDto {
   fileId: string;
   name: string;
   format: string;
   mime: string;
   sizeBytes: number;
-  kind: 'text' | 'table';
+  kind: 'text' | 'table' | 'workbook';
   text?: string;
   columns?: string[];
   rows?: string[][];
@@ -51,6 +98,9 @@ export interface OfficePreviewDto {
   bytes?: number;
   /** DOCX 摘要提示（内容摘要，排版以下载文件为准）。 */
   note?: string;
+  /** XLSX 轻量摘要：不透明版本与工作表摘要（不含行数据）。 */
+  version?: string;
+  sheets?: OfficeWorkbookSheetDto[];
 }
 
 export interface OfficeSaveDto {
@@ -182,6 +232,102 @@ export interface ServerCapabilities {
   officeTools: boolean;
   officeFormats: string[] | null;
   pagePreview: OfficePagePreviewCapabilities | null;
+  /** 阶段 6C3：XLSX 只读能力（与 officeTools/生成开关独立）；老服务缺字段为 null。 */
+  workbookPreview: OfficeWorkbookPreviewCapabilities | null;
+}
+
+/** 阶段 6C3：客户端支持的工作簿格式与本地上限（能力与本地上限取较小值）。 */
+export const CLIENT_OFFICE_WORKBOOK_FORMATS = ['xlsx'] as const;
+export const CLIENT_OFFICE_WORKBOOK_LIMITS = Object.freeze({
+  maxRows: 100,
+  maxColumns: 32,
+  maxCells: 2000,
+  defaultRowOffset: 0,
+  defaultRowLimit: 50,
+  defaultColOffset: 0,
+  defaultColLimit: 12,
+});
+
+export interface OfficeWorkbookPreviewCapabilities {
+  available: boolean;
+  usable: boolean;
+  formats: string[];
+  maxRows: number;
+  maxColumns: number;
+  maxCells: number;
+}
+
+function positiveInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : null;
+}
+
+/**
+ * 归一 capabilities.workbookPreview：字段缺失/非对象返回 null（旧服务不发窗口请求）。
+ * 格式与客户端支持取交集（仅 xlsx）；各项上限与服务端声明取较小值。
+ */
+export function parseWorkbookPreviewCapabilities(
+  raw: unknown
+): OfficeWorkbookPreviewCapabilities | null {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const source = raw as Record<string, unknown>;
+  if (typeof source.available !== 'boolean' || !Array.isArray(source.formats)) return null;
+  const allowed = new Set<string>(CLIENT_OFFICE_WORKBOOK_FORMATS);
+  const formats = Array.from(
+    new Set(
+      (source.formats as unknown[])
+        .filter((item): item is string => typeof item === 'string')
+        .map((item) => item.trim().toLowerCase())
+        .filter((item) => allowed.has(item))
+    )
+  );
+  const maxRows = Math.min(
+    CLIENT_OFFICE_WORKBOOK_LIMITS.maxRows,
+    positiveInteger(source.maxRows) ?? CLIENT_OFFICE_WORKBOOK_LIMITS.maxRows
+  );
+  const maxColumns = Math.min(
+    CLIENT_OFFICE_WORKBOOK_LIMITS.maxColumns,
+    positiveInteger(source.maxColumns) ?? CLIENT_OFFICE_WORKBOOK_LIMITS.maxColumns
+  );
+  const maxCells = Math.min(
+    CLIENT_OFFICE_WORKBOOK_LIMITS.maxCells,
+    positiveInteger(source.maxCells) ?? CLIENT_OFFICE_WORKBOOK_LIMITS.maxCells
+  );
+  const available = source.available === true;
+  return {
+    available,
+    formats,
+    maxRows,
+    maxColumns,
+    maxCells,
+    usable: available && formats.length > 0 && maxRows > 0 && maxColumns > 0 && maxCells > 0,
+  };
+}
+
+export async function fetchTaskOfficeFileSheetWindow(
+  taskId: string,
+  fileId: string,
+  params: {
+    version: string;
+    sheetIndex: number;
+    rowOffset: number;
+    rowLimit: number;
+    colOffset: number;
+    colLimit: number;
+    signal?: AbortSignal;
+  }
+): Promise<OfficeSheetWindowDto> {
+  const response = await apiFetch(
+    API_PATHS.agentTaskOfficeFileSheetWindow(taskId, fileId, {
+      version: params.version,
+      sheetIndex: params.sheetIndex,
+      rowOffset: params.rowOffset,
+      rowLimit: params.rowLimit,
+      colOffset: params.colOffset,
+      colLimit: params.colLimit,
+    }),
+    { signal: params.signal }
+  );
+  return jsonRequest<OfficeSheetWindowDto>(response, '读取工作表数据失败');
 }
 
 /** 客户端支持的页图宽度（与服务端 ALLOWED_WIDTHS 对齐）。 */
@@ -246,7 +392,12 @@ export function parsePagePreviewCapabilities(raw: unknown): OfficePagePreviewCap
 export async function fetchServerCapabilities(): Promise<ServerCapabilities> {
   const response = await apiFetch('/');
   const payload = (await jsonRequest<Record<string, unknown>>(response, '读取服务信息失败')) as {
-    capabilities?: { officeTools?: unknown; officeFormats?: unknown; pagePreview?: unknown };
+    capabilities?: {
+      officeTools?: unknown;
+      officeFormats?: unknown;
+      pagePreview?: unknown;
+      workbookPreview?: unknown;
+    };
   };
   const rawFormats = payload?.capabilities?.officeFormats;
   const officeFormats = Array.isArray(rawFormats)
@@ -258,6 +409,7 @@ export async function fetchServerCapabilities(): Promise<ServerCapabilities> {
     officeTools: payload?.capabilities?.officeTools === true,
     officeFormats,
     pagePreview: parsePagePreviewCapabilities(payload?.capabilities?.pagePreview),
+    workbookPreview: parseWorkbookPreviewCapabilities(payload?.capabilities?.workbookPreview),
   };
 }
 
