@@ -685,7 +685,7 @@ function createPagePreviewService(options = {}) {
     if (typeof job.leaseTimer.unref === 'function') job.leaseTimer.unref();
   }
 
-  async function runJob(job, file, sourceSha) {
+  async function runJob(job, file, sourceSha, resumeMeta) {
     let session = null;
     let pinned = false;
     const { key, generation } = job;
@@ -721,37 +721,47 @@ function createPagePreviewService(options = {}) {
       if (job.controller.signal.aborted) {
         throw previewError('office_preview_cancelled', '预览已取消');
       }
-      stats.layoutStarts += 1;
-      session = await runner.open(file.bytes, {
-        signal: job.controller.signal,
-        timeoutMs: layoutTimeoutMs,
-      });
-      const meta = {
-        ...session.meta,
-        sourceSha256: sourceSha,
-        sourceBytes: file.bytes.length,
-      };
-      let pdfCopy = session.exportPdf();
-      if (!isCurrentJob()) throw previewError('office_preview_cancelled', '预览已取消');
-      // 先把独立 PDF 副本发布到缓存（fsync + rename），再释放排版句柄/临时目录。
-      const published = await cache.publishEntry({
-        key,
-        meta,
-        pdfBuffer: pdfCopy,
-        isCurrent: isCurrentJob,
-      });
-      // 发布后不再在内存保留整份 PDF；后续索引在重型槽内从缓存读取。
-      pdfCopy = null;
-      if (!published || published.ok !== true) {
-        throw previewError('office_preview_cancelled', '预览已取消');
+      // A cancelled index may leave a usable PDF. Validate inside the shared
+      // limiter and recheck ownership after awaiting before pinning the entry.
+      let publishedMeta = null;
+      if (resumeMeta && entryStillCurrent(resumeMeta)) {
+        const validation = await validateCachedEntry(key, resumeMeta);
+        if (!isCurrentJob()) throw previewError('office_preview_cancelled', '预览已取消');
+        if (validation.ok && entryStillCurrent(resumeMeta)) publishedMeta = resumeMeta;
       }
-      job.meta = published.meta;
+      if (!publishedMeta) {
+        stats.layoutStarts += 1;
+        session = await runner.open(file.bytes, {
+          signal: job.controller.signal,
+          timeoutMs: layoutTimeoutMs,
+        });
+        const meta = {
+          ...session.meta,
+          sourceSha256: sourceSha,
+          sourceBytes: file.bytes.length,
+        };
+        let pdfCopy = session.exportPdf();
+        if (!isCurrentJob()) throw previewError('office_preview_cancelled', '预览已取消');
+        // 先把独立 PDF 副本发布到缓存（fsync + rename），再释放排版句柄/临时目录。
+        const published = await cache.publishEntry({
+          key,
+          meta,
+          pdfBuffer: pdfCopy,
+          isCurrent: isCurrentJob,
+        });
+        // 发布后不再在内存保留整份 PDF；后续索引在重型槽内从缓存读取。
+        pdfCopy = null;
+        if (!published || published.ok !== true) {
+          throw previewError('office_preview_cancelled', '预览已取消');
+        }
+        publishedMeta = published.meta;
+      }
+      job.meta = publishedMeta;
       job.published = true;
-      const publishedMeta = published.meta;
       // 索引完成前固定缓存项（回收跳过），并释放原排版句柄。
       cache.pin(key);
       pinned = true;
-      await session.dispose();
+      if (session) await session.dispose();
       session = null;
 
       // 从已发布的私有 PDF 重新打开并提取文本索引；解析与提取同样受重型槽限制。
@@ -944,10 +954,14 @@ function createPagePreviewService(options = {}) {
       createdAt: clock(),
       finishedAt: null,
     };
+    const previous = jobs.get(key);
+    const resumeMeta = previous && previous.status === 'failed' && previous.published
+      ? previous.meta
+      : null;
     jobs.set(key, job);
     renewLease(job);
     stats.cacheMisses += 1;
-    job.promise = runJob(job, file, sourceSha).catch(() => {});
+    job.promise = runJob(job, file, sourceSha, resumeMeta).catch(() => {});
     return { httpStatus: 202, body: preparingBody(job) };
   }
 

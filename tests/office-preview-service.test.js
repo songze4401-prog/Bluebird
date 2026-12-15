@@ -1832,11 +1832,11 @@ async function main() {
     const retry = await service.prepare({ file: fileA });
     const retryReady = await waitServiceState(service, fileA, body => body.status === 'ready', 'lease index retry ready');
     check(
-      'P1-1 索引取消后重试成功：复用已发布 PDF（layout=2、条目仍 1 个）',
+      'P1-1 索引取消后重试成功：复用已发布 PDF（layout=1、条目仍 1 个）',
       retry.httpStatus === 202 &&
         retryReady.status === 'ready' &&
         retryReady.searchable === true &&
-        engine.state.layouts === 2 &&
+        engine.state.layouts === 1 &&
         service.cache.listKeys().length === 1
     );
     const metaBeforeOld = service.cache.readMeta(key);
