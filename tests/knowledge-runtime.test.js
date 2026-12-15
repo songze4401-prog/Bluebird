@@ -310,7 +310,7 @@ test('knowledge_search 描述与 schema 同源：1-10 默认 5，结果截断与
 for (const withNarration of [false, true]) {
   test(`第 3 轮正文封装两次 knowledge_search limit=20（${withNarration ? '有' : '无'}旁白）：消息序列合法、补轮一次、limit 截到 10`, async () => {
     resetProvider();
-    providerResponder = (body, options, { callIndex }) => {
+    const respond = (body, options, { callIndex }) => {
       if (callIndex === 1) {
         return nativeToolCompletion([
           { id: 'call_r1', name: 'knowledge_search', args: { query: '第一轮', limit: 1 } },
@@ -338,7 +338,12 @@ for (const withNarration of [false, true]) {
       return textCompletion('结论：两轮检索与末轮两次检索均已完成，条数已按上限截断。');
     };
 
+    providerResponder = (...args) => ({
+      ...respond(...args),
+      usage: { prompt_tokens: 7, completion_tokens: 3, total_tokens: 10 },
+    });
     const outcome = await runTurn();
+    assert.deepEqual(outcome.usage, { prompt_tokens: 28, completion_tokens: 12, total_tokens: 40 });
 
     assertNoSequenceErrors();
     assert.equal(modelCalls, 4, '模型调用数 = 3 轮 + 1 次纯文本补轮');

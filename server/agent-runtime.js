@@ -1756,6 +1756,7 @@ async function runAgentTurn({
           credentialKey,
           signal: abortSignal,
         });
+        addUsage(forced && forced.usage);
         const forcedMessage =
           forced && forced.choices && forced.choices[0] && forced.choices[0].message;
         const forcedText = stripToolProtocolText(
