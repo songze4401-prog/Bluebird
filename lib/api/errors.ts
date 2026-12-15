@@ -47,6 +47,8 @@ export type ApiErrorInit = {
   code?: ApiErrorCode | null;
   detail?: string | null;
   requireConfirm?: boolean;
+  /** 服务端错误体原始对象（如 6B+2 的 currentVersion/retryAfterMs/leaseTtlMs）。 */
+  body?: Record<string, unknown> | null;
 };
 
 export class ApiError extends Error {
@@ -54,6 +56,7 @@ export class ApiError extends Error {
   readonly code: ApiErrorCode | null;
   readonly detail: string | null;
   readonly requireConfirm: boolean;
+  readonly body: Record<string, unknown> | null;
 
   constructor(message: string, init: ApiErrorInit = {}) {
     super(message);
@@ -63,6 +66,7 @@ export class ApiError extends Error {
     this.code = init.code ?? null;
     this.detail = init.detail ?? null;
     this.requireConfirm = init.requireConfirm === true;
+    this.body = init.body ?? null;
   }
 
   // 给了明确下一步的 code 才有提示，避免为了"展示 code"硬凑文案
@@ -112,11 +116,16 @@ export function apiErrorFromPayload(
   const message =
     typeof body.error === 'string' && body.error ? body.error : fallback;
 
+  const raw =
+    payload && typeof payload === 'object' && !Array.isArray(payload)
+      ? (payload as Record<string, unknown>)
+      : null;
   return new ApiError(message, {
     status,
     code: typeof body.code === 'string' ? body.code : null,
     detail: typeof body.detail === 'string' ? body.detail : null,
     requireConfirm: body.requireConfirm === true,
+    body: raw,
   });
 }
 

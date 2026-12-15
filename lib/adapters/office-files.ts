@@ -12,6 +12,7 @@
  *   - 客户端只拿 fileId 与交付状态，不接触服务端文件路径；
  *   - 制作入口显隐完全由服务端能力信息决定，客户端不读环境变量。
  */
+import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
 
@@ -19,19 +20,36 @@ import type {
   V9OfficeDeliveryView,
   V9OfficeFileFormat,
   V9OfficeFileView,
+  V9OfficePagePreviewBox,
+  V9OfficePagePreviewCapabilities,
+  V9OfficePagePreviewImageResource,
+  V9OfficePagePreviewImageResult,
+  V9OfficePagePreviewPageMeta,
+  V9OfficePagePreviewSearchResult,
+  V9OfficePagePreviewSearchView,
+  V9OfficePagePreviewSnippet,
+  V9OfficePagePreviewStatusView,
   V9OfficePreviewView,
   V9OfficeSource,
   V9OfficeTaskCreated,
   V9OfficeTemplate,
 } from '../../app/v9/backend/types';
 import {
+  CLIENT_OFFICE_PAGE_WIDTHS,
   downloadTaskOfficeFile,
   downloadTaskOfficeFileToCache,
   fetchServerCapabilities,
+  fetchTaskOfficePagePreviewPage,
+  getTaskOfficePagePreview,
   listTaskOfficeFiles,
+  prepareTaskOfficePagePreview,
   previewTaskOfficeFile,
   saveTaskOfficeFileToWorkspace,
+  searchTaskOfficePagePreview,
   type OfficeDeliveryDto,
+  type OfficePagePreviewCapabilities,
+  type OfficePagePreviewSearchDto,
+  type OfficePagePreviewStatusDto,
   type OfficePreviewDto,
   type OfficeTaskDto,
   type ServerCapabilities,
@@ -323,6 +341,219 @@ async function deliveryViewOfTask(task: OfficeTaskDto): Promise<V9OfficeDelivery
 const DELIVERY_PAGE_SIZE = 20;
 const DELIVERY_PAGE_MAX = 50;
 
+// ---- 阶段 6B+3：分页预览响应归一与页图资源 ----
+
+function normalizePagePreviewCapabilities(
+  raw: OfficePagePreviewCapabilities | null
+): V9OfficePagePreviewCapabilities | null {
+  if (!raw) return null;
+  return {
+    enabled: raw.enabled === true,
+    available: raw.available === true,
+    formats: Array.isArray(raw.formats) ? raw.formats.slice() : [],
+    widths: Array.isArray(raw.widths) ? raw.widths.slice() : [],
+    search: raw.search === true,
+    leaseTtlMs: raw.leaseTtlMs ?? null,
+    retryAfterMs: raw.retryAfterMs ?? null,
+    reason: raw.reason ?? null,
+    usable: raw.usable === true,
+  };
+}
+
+function positiveNumber(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : null;
+}
+
+function normalizePageMeta(raw: unknown, index: number): V9OfficePagePreviewPageMeta | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Record<string, unknown>;
+  const page = Number(item.page);
+  if (!Number.isInteger(page) || page < 1) return null;
+  const widthPt = positiveNumber(item.widthPt);
+  const heightPt = positiveNumber(item.heightPt);
+  const aspectRaw = positiveNumber(item.aspectRatio);
+  const aspectRatio = aspectRaw ?? (widthPt && heightPt ? widthPt / heightPt : 0.7071);
+  return {
+    page: page || index + 1,
+    widthPt: widthPt ?? 595.3,
+    heightPt: heightPt ?? 841.9,
+    aspectRatio,
+  };
+}
+
+export function normalizeOfficePagePreviewStatus(
+  dto: OfficePagePreviewStatusDto | null | undefined
+): V9OfficePagePreviewStatusView {
+  const source = dto && typeof dto === 'object' ? dto : {};
+  const statusRaw = typeof source.status === 'string' ? source.status : '';
+  const status: V9OfficePagePreviewStatusView['status'] =
+    statusRaw === 'preparing' || statusRaw === 'ready' || statusRaw === 'failed' || statusRaw === 'unsupported'
+      ? statusRaw
+      : 'failed';
+  const pages: V9OfficePagePreviewPageMeta[] = [];
+  if (Array.isArray(source.pages)) {
+    source.pages.forEach((entry, index) => {
+      const meta = normalizePageMeta(entry, index);
+      if (meta) pages.push(meta);
+    });
+  }
+  pages.sort((a, b) => a.page - b.page);
+  const rawCount = Number(source.pageCount);
+  const pageCount =
+    Number.isInteger(rawCount) && rawCount >= 0 ? rawCount : pages.length;
+  let pageRatios: number[] = [];
+  if (Array.isArray(source.pageRatios)) {
+    pageRatios = source.pageRatios
+      .map((value) => positiveNumber(value))
+      .filter((value): value is number => value !== null);
+  }
+  if (pageRatios.length !== pageCount) {
+    pageRatios = Array.from({ length: pageCount }, (_, index) => {
+      const meta = pages.find((item) => item.page === index + 1);
+      return meta ? meta.aspectRatio : 0.7071;
+    });
+  }
+  const widthsRaw = Array.isArray(source.widths) ? source.widths : [];
+  const widths = widthsRaw.filter(
+    (item): item is number =>
+      typeof item === 'number' &&
+      Number.isInteger(item) &&
+      (CLIENT_OFFICE_PAGE_WIDTHS as readonly number[]).includes(item)
+  );
+  return {
+    status,
+    version: typeof source.version === 'string' && source.version ? source.version : null,
+    pageCount,
+    pages,
+    pageRatios,
+    searchable: source.searchable === true,
+    widths: Array.from(new Set(widths)),
+    retryAfterMs: positiveNumber(source.retryAfterMs),
+    leaseTtlMs: positiveNumber(source.leaseTtlMs),
+    reason: typeof source.reason === 'string' && source.reason ? source.reason : null,
+    code: typeof source.code === 'string' && source.code ? source.code : null,
+    retryable: source.retryable !== false,
+    message: typeof source.message === 'string' && source.message ? source.message : null,
+    degraded: typeof source.degraded === 'string' && source.degraded ? source.degraded : null,
+    format: typeof source.format === 'string' && source.format ? source.format : null,
+  };
+}
+
+function normalizeBox(raw: unknown): V9OfficePagePreviewBox | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const item = raw as Record<string, unknown>;
+  const x = Number(item.x);
+  const y = Number(item.y);
+  const width = Number(item.width);
+  const height = Number(item.height);
+  if (![x, y, width, height].every((value) => Number.isFinite(value))) return null;
+  return { x, y, width, height };
+}
+
+function normalizeSearchResults(raw: unknown): V9OfficePagePreviewSearchResult[] {
+  if (!Array.isArray(raw)) return [];
+  const results: V9OfficePagePreviewSearchResult[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object') continue;
+    const item = entry as Record<string, unknown>;
+    const page = Number(item.page);
+    if (!Number.isInteger(page) || page < 1) continue;
+    const snippets: V9OfficePagePreviewSnippet[] = [];
+    if (Array.isArray(item.snippets)) {
+      for (const snippet of item.snippets) {
+        if (!snippet || typeof snippet !== 'object') continue;
+        const record = snippet as Record<string, unknown>;
+        if (typeof record.text !== 'string') continue;
+        const boxes = Array.isArray(record.boxes)
+          ? record.boxes
+              .map((box) => normalizeBox(box))
+              .filter((box): box is V9OfficePagePreviewBox => box !== null)
+          : [];
+        snippets.push({ text: record.text, boxes });
+      }
+    }
+    if (snippets.length) results.push({ page, snippets });
+  }
+  return results;
+}
+
+export function normalizeOfficePagePreviewSearch(
+  dto: OfficePagePreviewSearchDto | null | undefined,
+  fallbackVersion: string
+): V9OfficePagePreviewSearchView {
+  const source = dto && typeof dto === 'object' ? dto : {};
+  return {
+    version: typeof source.version === 'string' && source.version ? source.version : fallbackVersion,
+    results: normalizeSearchResults(source.results),
+    nextCursor:
+      typeof source.nextCursor === 'string' && source.nextCursor ? source.nextCursor : null,
+    truncated: source.truncated === true,
+    searchable: source.searchable !== false,
+  };
+}
+
+let nativePreviewImageSeq = 0;
+
+/**
+ * 页图字节 → 可显示资源。Web 用 Blob URL（release 时 revoke）；
+ * 原生写入私有缓存临时文件（URI 不含 token，release 时删除）。
+ */
+async function createPageImageResource(
+  bytes: ArrayBuffer,
+  meta: { etag: string | null; width: number | null; height: number | null }
+): Promise<V9OfficePagePreviewImageResource> {
+  if (Platform.OS === 'web') {
+    const blob = new Blob([bytes], { type: 'image/png' });
+    const uri = URL.createObjectURL(blob);
+    let released = false;
+    return {
+      uri,
+      etag: meta.etag,
+      width: meta.width,
+      height: meta.height,
+      release() {
+        if (released) return;
+        released = true;
+        try {
+          URL.revokeObjectURL(uri);
+        } catch {
+          /* 已回收 */
+        }
+      },
+    };
+  }
+  nativePreviewImageSeq += 1;
+  const filename = `office-preview-${Date.now()}-${nativePreviewImageSeq}.png`;
+  const file = new File(Paths.cache, filename);
+  try {
+    file.create({ overwrite: true });
+    await file.write(new Uint8Array(bytes));
+  } catch (error) {
+    try {
+      if (file.exists) file.delete();
+    } catch {
+      /* ignore */
+    }
+    throw error;
+  }
+  let released = false;
+  return {
+    uri: file.uri,
+    etag: meta.etag,
+    width: meta.width,
+    height: meta.height,
+    release() {
+      if (released) return;
+      released = true;
+      try {
+        if (file.exists) file.delete();
+      } catch {
+        /* ignore */
+      }
+    },
+  };
+}
+
 export function createOfficeTaskSource(): V9OfficeSource | undefined {
   if (!isLive()) return undefined;
   // 能力信息一次请求内复用：isEnabled 与 formats 共享同一次 GET /。
@@ -332,6 +563,7 @@ export function createOfficeTaskSource(): V9OfficeSource | undefined {
       capabilitiesPromise = fetchServerCapabilities().catch(() => ({
         officeTools: false,
         officeFormats: null,
+        pagePreview: null,
       }));
     }
     return capabilitiesPromise;
@@ -423,6 +655,39 @@ export function createOfficeTaskSource(): V9OfficeSource | undefined {
     async saveToWorkspace(taskId, fileId, options) {
       const result = await saveTaskOfficeFileToWorkspace(taskId, fileId, options);
       return { path: result.path, idempotent: result.idempotent === true };
+    },
+    async pagePreviewCapabilities() {
+      try {
+        return normalizePagePreviewCapabilities((await fetchServerCapabilities()).pagePreview);
+      } catch {
+        // 能力读取失败：保守退回摘要，不影响下载/另存。
+        return null;
+      }
+    },
+    async preparePagePreview(taskId, fileId, options = {}) {
+      const result = await prepareTaskOfficePagePreview(taskId, fileId, options);
+      return normalizeOfficePagePreviewStatus(result.dto);
+    },
+    async getPagePreviewStatus(taskId, fileId, options = {}) {
+      return normalizeOfficePagePreviewStatus(
+        await getTaskOfficePagePreview(taskId, fileId, options)
+      );
+    },
+    async fetchPagePreviewImage(taskId, fileId, params): Promise<V9OfficePagePreviewImageResult> {
+      const result = await fetchTaskOfficePagePreviewPage(taskId, fileId, params);
+      if (result.kind === 'not_modified') {
+        return { kind: 'not_modified', etag: result.etag };
+      }
+      const resource = await createPageImageResource(result.bytes, {
+        etag: result.etag,
+        width: result.width,
+        height: result.height,
+      });
+      return { kind: 'image', resource };
+    },
+    async searchPagePreview(taskId, fileId, params) {
+      const dto = await searchTaskOfficePagePreview(taskId, fileId, params);
+      return normalizeOfficePagePreviewSearch(dto, params.version);
     },
     async createTask(input): Promise<V9OfficeTaskCreated> {
       const payload = buildOfficeTaskPayload(input);
