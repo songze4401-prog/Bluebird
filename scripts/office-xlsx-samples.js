@@ -135,6 +135,7 @@ function projectTrackerSpec() {
   };
 }
 
+const AVERAGE_RATIO = (0.25 + -0.01 + 0.136 + 0.48 + 0.064 + 0 + 0.02 + -0.024) / 8;
 const AVERAGE_PROGRESS = (0.75 + 0.4 + 1 + 0 + 0.125 + 0.6667) / 6;
 
 const SAMPLES = Object.freeze([
@@ -149,7 +150,7 @@ const SAMPLES = Object.freeze([
         autoFilter: 'A1:F9',
         formulas: [
           { ref: 'D10', formula: 'SUM(D2:D9)', cached: 4580.24, numFmt: 'money' },
-          { ref: 'E10', formula: 'AVERAGE(E2:E9)', cached: 0.1145, numFmt: 'percent' },
+          { ref: 'E10', formula: 'AVERAGE(E2:E9)', cached: AVERAGE_RATIO, numFmt: 'percent' },
         ],
         cells: [
           ['A2', { type: 'date', value: '2026-12-01' }],
@@ -162,7 +163,7 @@ const SAMPLES = Object.freeze([
           ['E2', { type: 'percent', value: 0.25 }],
           ['F4', { type: 'text', value: EXPENSE_NOTE }],
           ['D10', { type: 'formula', formula: 'SUM(D2:D9)', cached: 4580.24, numFmt: 'money' }],
-          ['E10', { type: 'formula', formula: 'AVERAGE(E2:E9)', cached: 0.1145, numFmt: 'percent' }],
+          ['E10', { type: 'formula', formula: 'AVERAGE(E2:E9)', cached: AVERAGE_RATIO, numFmt: 'percent' }],
         ],
       },
       {
@@ -262,11 +263,6 @@ function renderSampleToBuffer(sample) {
     });
 }
 
-function almostEqual(left, right) {
-  if (left === right) return true;
-  return Math.abs(left - right) <= 1e-12 * Math.max(1, Math.abs(left), Math.abs(right));
-}
-
 function cellOf(workbook, sheetName, ref) {
   const sheet = workbook.Sheets[sheetName];
   if (!sheet) throw new Error(`缺少工作表：${sheetName}`);
@@ -329,7 +325,7 @@ function checkCell(workbook, sheetName, ref, expected) {
       if (cell.t !== 'e' || cell.v !== expected.error) {
         throw new Error(`${where} 错误缓存不符：${JSON.stringify(cell)}`);
       }
-    } else if (cell.t !== 'n' || !almostEqual(cell.v, expected.cached)) {
+    } else if (cell.t !== 'n' || cell.v !== expected.cached) {
       throw new Error(`${where} 缓存值不符：期望 ${expected.cached}，实际 ${cell.v}`);
     }
     if (expected.numFmt === 'money' && !(typeof cell.z === 'string' && cell.z.includes('0.00'))) {
@@ -380,7 +376,7 @@ function verifySample(buffer, sample) {
         throw new Error(`${expectedSheet.name} 公式 ${expected.ref} 不符：${JSON.stringify(actual)}`);
       }
       const want = expected.error || expected.cached;
-      if (typeof want === 'number' ? !almostEqual(actual.cached, want) : actual.cached !== want) {
+      if (actual.cached !== want) {
         throw new Error(`${expectedSheet.name} 公式 ${expected.ref} 缓存不符：${actual.cached}`);
       }
     });
@@ -435,6 +431,7 @@ if (require.main === module) {
 
 module.exports = {
   EXPENSE_NOTE,
+  AVERAGE_RATIO,
   AVERAGE_PROGRESS,
   SAMPLES,
   renderSampleToBuffer,

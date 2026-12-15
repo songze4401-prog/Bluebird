@@ -9,7 +9,10 @@
  *   - workbook 的 sheet 数量/顺序与 workbook.xml.rels、工作表部件一一对应；
  *   - 样式表、共享字符串计数、单元格引用/类型/样式索引；
  *   - 公式仅允许同列 SUM/AVERAGE/COUNT，范围从第 2 行到合计上一行，
- *     且缓存值（含全空列 AVERAGE 的 #DIV/0!、金额两位舍入）经独立重算核对。
+ *     且缓存值（含全空列 AVERAGE 的 #DIV/0!）经独立重算严格相等核对（不设容差、
+ *     不做金额舍入，显示的小数位只由 numFmt 控制）。
+ *   - SpreadsheetML ST_Xstring（共享字符串与 sheet/@name）按规范单次解码 _xHHHH_，
+ *     字面量保护序列 _x005F_ 只消费一次，不重复解码。
  */
 const { OfficeError } = require('../errors');
 const { unzip } = require('../docx/zip');
@@ -90,6 +93,33 @@ function decodeEntities(text) {
     }
     return String.fromCodePoint(codePoint);
   });
+}
+
+/**
+ * ST_Xstring 单次解码：左到右扫描 _xHHHH_/_XHHHH_，消费后永不回头重扫。
+ * 例如 "_x005F_x0041_" 解码为 "_x0041_"（而不是再解成 "A"）。
+ */
+function decodeXstring(text) {
+  const source = String(text);
+  let out = '';
+  let index = 0;
+  while (index < source.length) {
+    if (
+      source[index] === '_' &&
+      (source[index + 1] === 'x' || source[index + 1] === 'X') &&
+      source[index + 6] === '_'
+    ) {
+      const hex = source.slice(index + 2, index + 6);
+      if (/^[0-9a-fA-F]{4}$/.test(hex)) {
+        out += String.fromCharCode(parseInt(hex, 16));
+        index += 7;
+        continue;
+      }
+    }
+    out += source[index];
+    index += 1;
+  }
+  return out;
 }
 
 function parseAttrs(tag, part) {
@@ -247,7 +277,7 @@ function parseSharedStrings(xml, part) {
     if (/<r\b/.test(inner)) throw mismatch('不支持富文本共享字符串', { part });
     const t = /^<t\b[^>]*>([\s\S]*?)<\/t>$/.exec(inner);
     if (!t) throw mismatch('共享字符串项结构不合法', { part });
-    items.push(decodeEntities(t[1]));
+    items.push(decodeXstring(decodeEntities(t[1])));
     match = siRe.exec(xml);
   }
   if (items.length !== uniqueCount) {
@@ -279,18 +309,13 @@ function parseStyles(xml, part) {
   return { cellXfsCount: count };
 }
 
-function roundCents(value) {
-  const sign = value < 0 ? -1 : 1;
-  const scaled = Math.abs(value) * 100;
-  const tolerance = Math.min(0.1, Math.max(1e-9, Number.EPSILON * scaled * 8));
-  const result = (sign * Math.round(scaled + tolerance)) / 100;
-  return result === 0 ? 0 : result;
+function normalizeZero(value) {
+  return Object.is(value, -0) ? 0 : value;
 }
 
-function nearlyEqual(left, right) {
-  if (left === right) return true;
-  const scale = Math.max(1, Math.abs(left), Math.abs(right));
-  return Math.abs(left - right) <= 1e-9 * scale;
+/** 公式缓存必须与重算结果严格相等；绝不使用容差或舍入掩盖差异。 */
+function exactNumberEqual(cached, expected) {
+  return normalizeZero(cached) === normalizeZero(expected);
 }
 
 function parseFiniteNumber(text, part, ref) {
@@ -542,8 +567,9 @@ function parseWorksheet(xml, part, sharedStrings, cellXfsCount) {
     let sum = 0;
     for (const value of values) sum += value;
     const expected = cell.op === 'SUM' ? sum : sum / values.length;
-    // 接受 IEEE 原值或金额两位舍入值（容器层不嗅探列类型，两种都视为一致）。
-    if (!nearlyEqual(cell.value, expected) && !nearlyEqual(cell.value, roundCents(expected))) {
+    // 与同一公式的未舍入 IEEE-754 结果严格比较；金额显示两位由 numFmt 负责，
+    // 缓存不得单独舍入，也不接受容差近似。
+    if (!exactNumberEqual(cell.value, expected)) {
       throw mismatch('公式缓存值重算不一致', {
         part,
         ref: cell.ref,
@@ -585,7 +611,7 @@ function parseWorksheet(xml, part, sharedStrings, cellXfsCount) {
  * 解析并核验 XLSX。返回结构化摘要；任何不符抛 office_format_mismatch。
  * 该函数不依赖 xlsx/render 生成库，可用作提交前 verify 与独立回读。
  */
-function inspectXlsx(buffer) {
+function inspectXlsx(buffer, options = {}) {
   if (!Buffer.isBuffer(buffer) || buffer.length === 0) throw mismatch('XLSX 内容为空');
   const entries = unzip(buffer, { maxEntries: 64, maxTotalBytes: 64 * 1024 * 1024 });
 
@@ -721,12 +747,14 @@ function inspectXlsx(buffer) {
   for (const tag of sheetTags) {
     const attrs = parseAttrs(tag, 'xl/workbook.xml');
     if (!attrs.name || !attrs.sheetId || !attrs['r:id']) throw mismatch('sheet 定义不完整');
-    const folded = attrs.name.toLowerCase();
-    if (seenSheetNames.has(folded)) throw mismatch('工作表名称重复', { name: attrs.name });
+    const sheetName = decodeXstring(attrs.name);
+    if (!sheetName) throw mismatch('sheet 名称为空');
+    const folded = sheetName.toLowerCase();
+    if (seenSheetNames.has(folded)) throw mismatch('工作表名称重复', { name: sheetName });
     seenSheetNames.add(folded);
     if (seenSheetIds.has(attrs.sheetId)) throw mismatch('sheetId 重复');
     seenSheetIds.add(attrs.sheetId);
-    sheetDefs.push({ name: attrs.name, sheetId: attrs.sheetId, relId: attrs['r:id'] });
+    sheetDefs.push({ name: sheetName, sheetId: attrs.sheetId, relId: attrs['r:id'] });
   }
 
   // workbook 关系：工作表与 sheet 一一对应，styles/sharedStrings 各一。
@@ -814,10 +842,14 @@ function inspectXlsx(buffer) {
     });
   }
 
+  const strings = { count: shared.count, uniqueCount: shared.uniqueCount };
+  // 仅供独立核验/测试读取解码后的共享字符串（默认不返回，避免大表摘要膨胀）。
+  if (options && options.includeStrings === true) strings.items = shared.items.slice();
+
   return {
     sheetCount: sheets.length,
     sheets,
-    strings: { count: shared.count, uniqueCount: shared.uniqueCount },
+    strings,
     styles: { cellXfsCount: styles.cellXfsCount },
     totals: {
       cells: totalCells,
@@ -846,6 +878,7 @@ module.exports = {
   MAX_CELLS,
   assertWellFormedXml,
   decodeEntities,
+  decodeXstring,
   inspectXlsx,
   verifyXlsx,
 };

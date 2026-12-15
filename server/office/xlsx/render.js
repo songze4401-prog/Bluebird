@@ -11,7 +11,11 @@
  *   - 文本一律写 sharedStrings（t="s"），数值/日期写数字序列，布尔写 t="b"；
  *     公式样字符串仍是普通文本，不加前缀、不写 <f>。
  *   - 合计只由服务端按 totals 生成同列 SUM/AVERAGE/COUNT，同时写 <f> 与 <v>；
- *     全空列 AVERAGE 缓存 #DIV/0!；打开时由 fullCalcOnLoad=1 触发重算。
+ *     缓存写同一公式的未舍入数值（金额显示两位由 numFmt 控制），全空列 AVERAGE
+ *     缓存 #DIV/0!；打开时由 fullCalcOnLoad=1 触发重算。
+ *   - SpreadsheetML 字符串（共享字符串 <t> 与 workbook 的 sheet/@name）按
+ *     ST_Xstring 语义写入：字面量 _xHHHH_ 的前导下划线先保护为 _x005F_（只处理
+ *     原始输入一次），再做 XML 转义；公式 <f> 与 docProps 不套用该转义。
  *   - 样式只用固定 12 个 cellXfs，不为每个单元格创建样式对象；边框/对齐/换行
  *     全部通过样式索引引用。
  *   - ZIP 条目顺序与时间戳固定，相同规范化规格得到逐字节相同的输出。
@@ -56,6 +60,32 @@ function escapeXml(value) {
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&apos;')
     .replace(/\r/g, '&#13;');
+}
+
+// ST_Xstring 的转义序列是 _xHHHH_（H 为十六进制数字，x 大小写均按转义语义处理）。
+// 字面量出现这种形状时，只把它的前导下划线保护成 _x005F_。必须按位置扫描而不是
+// 用非重叠全局正则：相邻序列可能共享结尾/开头的那一个下划线（如 _x0041_x0042_），
+// 共享下划线也必须被保护；扫描游标停在结尾下划线上继续判断，但绝不回头重解已
+// 生成的 _x005F_，也不改动公式或普通 XML 文本。
+const XSTRING_HEAD_RE = /^_[xX][0-9a-fA-F]{4}_$/;
+
+function encodeXstring(value) {
+  const source = String(value);
+  let out = '';
+  let index = 0;
+  while (index < source.length) {
+    const candidate = source.slice(index, index + 7);
+    if (XSTRING_HEAD_RE.test(candidate)) {
+      // 保护前导下划线，原样保留 xHHHH（不含结尾下划线）；游标落在结尾下划线上，
+      // 以便它作为下一段共享转义序列的前导下划线时也得到保护。
+      out += `_x005F_${candidate.slice(1, 6)}`;
+      index += 6;
+      continue;
+    }
+    out += source[index];
+    index += 1;
+  }
+  return out;
 }
 
 /** 0 → A, 25 → Z, 26 → AA, 63 → BL。 */
@@ -124,20 +154,6 @@ function displayPreview(value, type) {
   }
 }
 
-/**
- * 金额（分）舍入：half away from zero 到 2 位小数，带浮点尾差保护。
- * 仅用于 money 列的合计缓存值；非金额列保留 IEEE-754 结果（-0 归一为 0）。
- */
-function roundMoney(value) {
-  if (!Number.isFinite(value) || value === 0) return 0;
-  const sign = value < 0 ? -1 : 1;
-  const scaled = Math.abs(value) * 100;
-  // 保护量为 0.1 分以内：修正 0.1+0.2 或 1.005*100 这类二进制尾差，不改变真正远离半分的值。
-  const tolerance = Math.min(0.1, Math.max(1e-9, Number.EPSILON * scaled * 8));
-  const rounded = sign * (Math.round(scaled + tolerance) / 100);
-  return rounded === 0 ? 0 : rounded;
-}
-
 function numberText(value) {
   const normalized = value === 0 ? 0 : value;
   return String(normalized);
@@ -163,7 +179,7 @@ function computeTotal(sheet, columnIndex, op) {
   let sum = 0;
   for (const value of values) sum += value;
   let result = op === 'SUM' ? sum : sum / values.length;
-  if (sheet.columns[columnIndex].type === 'money') result = roundMoney(result);
+  // 缓存写同一公式的未舍入数值（金额也只由 numFmt 控制显示两位）；-0 归一为 0。
   if (Object.is(result, -0)) result = 0;
   return { formula, value: result, error: null };
 }
@@ -236,7 +252,7 @@ function createSharedStrings() {
     },
     toXml() {
       const body = items
-        .map(text => `<si><t xml:space="preserve">${escapeXml(text)}</t></si>`)
+        .map(text => `<si><t xml:space="preserve">${escapeXml(encodeXstring(text))}</t></si>`)
         .join('');
       return (
         '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -427,10 +443,13 @@ function stylesXml() {
 }
 
 function workbookXml(sheets) {
+  // worksheet 的 sheet/@name 是 SpreadsheetML ST_Xstring，字面量 _xHHHH_ 必须先保护。
   const sheetTags = sheets
     .map(
       (sheet, index) =>
-        `<sheet name="${escapeXml(sheet.name)}" sheetId="${index + 1}" r:id="rId${index + 1}"/>`
+        `<sheet name="${escapeXml(encodeXstring(sheet.name))}" sheetId="${index + 1}" r:id="rId${
+          index + 1
+        }"/>`
     )
     .join('');
   return (
@@ -511,6 +530,8 @@ function corePropsXml() {
 }
 
 function appPropsXml(sheets) {
+  // docProps/app.xml 的 TitlesOfParts 是 extended-properties 的 vt:lpstr，不是
+  // SpreadsheetML ST_Xstring：只做 XML 转义，不套用 _x005F_ 保护，也不承载内容回读。
   const names = sheets.map(sheet => `<vt:lpstr>${escapeXml(sheet.name)}</vt:lpstr>`).join('');
   return (
     '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' +
@@ -575,6 +596,6 @@ module.exports = {
   columnLetters,
   displayWidth,
   computeTotal,
-  roundMoney,
+  encodeXstring,
   renderXlsxBuffer,
 };

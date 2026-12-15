@@ -560,7 +560,7 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 | `server/office/xlsx/worker.js`、`worker-client.js` | 可终止 Worker 与父线程客户端：取消/超时/崩溃先 `terminate()` 并等退出，再 reject；迟到消息忽略 |
 | `server/office/renderers/xlsx.js` | 内部适配 `validate` / `renderAsync` / `verify`，形状对齐 DOCX 渲染器；**未注册**进 `renderers/index.js` |
 | `scripts/office-xlsx-samples.js` | 用正式渲染器离线生成并用两套独立实现回读两份样例；`--check` 只读核验 |
-| `tests/office-xlsx-6c1.test.js` | 193 项专项验收：规格/反例/边界/Worker/容器攻击/样例/旧兼容/性能 |
+| `tests/office-xlsx-6c1.test.js` | 227 项专项验收：规格/反例/边界/ST_Xstring/公式缓存/时间预算/Worker/容器攻击/样例/旧兼容/性能 |
 
 **并发槽边界**：`renderAsync` 不申请 `conversion-queue`。调用方（6C2 的
 `prepareBundleAsync` 或测试）在整次转换外层 `queue.acquire()` 一次，与 DOCX 的调用方式
@@ -639,17 +639,38 @@ Worker 测试同步点仅在 `BLUEBIRD_OFFICE_WORKER_TEST_HOOKS=1` 生效：
 `9999-12-31=2958465`；`1900-02-29`/`2100-02-29` 等被拒绝。1900-01-01 至 1900-02-28 用
 1899-12-31 起算，之后用 1899-12-30 起算；跨时区子进程实测序列一致。
 
+**SpreadsheetML `ST_Xstring` 语义（架构复核 P1）**：SpreadsheetML 字符串里 `_xHHHH_` 是特殊转义
+序列（解码为 UTF-16 码元 HHHH），因此字面量出现该形状时，必须把它的前导下划线保护成
+`_x005F_`，且只处理**原始输入**一次：
+
+| 位置 | 类型 / 处理 |
+| --- | --- |
+| 共享字符串 `<t>`（单元格文本、列标题/表头） | `ST_Xstring`：先 `encodeXstring`（`_x0041_ → _x005F_x0041_`、`ID_x000A_99 → ID_x005F_x000A_99`、`_x005F_ → _x005F_x005F_`），再做 XML 实体转义；回车写 `&#13;`，换行/制表原样 + `xml:space="preserve"` |
+| `xl/workbook.xml` 的 `<sheet name>` | `ST_Xstring`：同样先保护 `_xHHHH_` 字面量再做 XML 属性转义 |
+| `docProps/app.xml` 的 `TitlesOfParts`（`vt:lpstr`） | 扩展属性普通字符串，**不是** SpreadsheetML `ST_Xstring`：只做 XML 转义，不写 `_x005F_`；不承载内容回读 |
+| 公式 `<f>`、数字格式/样式常量 | 公式语法 / 样式常量，不是 `ST_Xstring`：只做 XML 转义；6C1 公式仅服务端生成的 `SUM/AVERAGE/COUNT`，不写用户文本 |
+
+编码器按字符位置扫描（正则 `^_[xX][0-9a-fA-F]{4}_$`），游标落在结尾下划线上继续判断，因此
+相邻/共享下划线的字面量（如 `_x0041_x0042_`）两个前导下划线都会被保护，而生成的 `_x005F_`
+不会被再次处理；原始规格值与规范化结果始终是用户原文。独立核验器在 XML 实体解码后按同一
+语义**单次**解码 `_x[0-9A-Fa-f]{4}_`（左到右消费 7 个字符、不回头重扫）：`_x005F_x0041_`
+解为 `_x0041_` 而不是 `A`，`_x005F_x005F_` 解为 `_x005F_`；`SheetJS` 与独立容器核验均回读
+`_x0041_`、`ID_x000A_99`、`_x005F_`、相邻/共享下划线、大小写十六进制、`_X0041_`、中文、
+真实 CR/LF、空格与公式样文本的原文。
+
 **totals**：只允许 `{column, op}`，`op ∈ SUM|AVERAGE|COUNT`；`column` 必须引用当前表列且类型为
 `number|money|percent`；同一列不能重复；不允许空数据表定义合计；不跨表、不跳过数据行。
 合计只占表格最后一行，公式形如 `SUM(C2:C5)`（XML `<f>` 不带 `=`），同时写缓存 `<v>`。
 
-- `null` 不参与 SUM/AVERAGE/COUNT；`0` 参与 COUNT 与 SUM/AVERAGE。
-- 全空列：`SUM` 缓存 `0`；`COUNT` 缓存 `0`；`AVERAGE` 写 `t="e"` 且缓存 `#DIV/0!`。
-- `money`：SUM/AVERAGE 的缓存值按分（2 位小数）half away from zero 舍入
-  （`0.1+0.2 → 0.3`、`1.005 → 1.01`、`-1.005 → -1.01`）；输入金额若超过 2 位小数，Excel
-  重算时内部保留原始双精度值但按同样 2 位小数格式显示。
-- 非 `money` 数值/百分比：缓存保留 IEEE-754 结果（`0.1+0.2 → 0.30000000000000004`），
-  `-0` 归一为 `0`。
+- `null` 不参与 SUM/AVERAGE/COUNT；`0` 参与 COUNT 与 SUM/AVERAGE；`COUNT` 始终写整数。
+- 全空列：`SUM` 缓存 `0`；`COUNT` 缓存 `0`（整数）；`AVERAGE` 写 `t="e"` 且缓存 `#DIV/0!`。
+- **缓存写同一公式的未舍入数值（架构复核 P1）**：所有数值列（含 `money`）的 SUM/AVERAGE 缓存
+  与 `<f>` 在 IEEE-754 双精度下重算的结果一致，`-0` 归一为 `0`；金额的两位小数只由 `numFmt`
+  `"¥"#,##0.00;[Red]-"¥"#,##0.00` 控制，**不对缓存单独舍入、不把公式改成 `ROUND`**。
+  例：`money` 列 `1.005` 与 `0` 的合计缓存写 `1.005`（Excel/Calc 重算后内部值也是 `1.005`，
+  显示为 `1.01`）；`-1.005` 缓存 `-1.005`；`0.1+0.2` 缓存 `0.30000000000000004`；平均值
+  `(1.005+0)/2` 缓存 `0.5025`。容器核验按同一行序用 `===` 严格比较（仅归一 `-0`），
+  **无容差、无舍入**；`1.01` 或 `0.3` 篡改缓存都会被拒绝。
 
 **版式**：表头深蓝底（`1F4E78`）白字加粗、居中换行、行高 28；数据区细边框；文本左对齐
 并开启 `wrapText`，日期/数值/金额/百分比右对齐，布尔居中；合计行浅蓝底（`DDEBF7`）加粗、
@@ -666,20 +687,33 @@ Worker 测试同步点仅在 `BLUEBIRD_OFFICE_WORKER_TEST_HOOKS=1` 生效：
   版本 deflate 流可能有差异，但工作簿语义与指纹不变。
 - 父线程 `validate` 做有界的纯规格校验（输入 ≤4 MiB、≤100k 单元格）；规范化会再次在 Worker
   内执行后才组装，防止绕过。**重生成与压缩全部在 Worker**：资源上限 `maxOldGenerationSizeMb=192`、
-  `maxYoungGenerationSizeMb=32`；客户端保留 800 ms 清理余量，超时 `office_timeout`(504)，
-  取消 `office_cancelled`(409)，崩溃 `office_worker_failed`(500，退出码在 details)，
-  Worker OOM `office_worker_oom`(413)。
+  `maxYoungGenerationSizeMb=32`；超时 `office_timeout`(504)，取消 `office_cancelled`(409)，
+  崩溃 `office_worker_failed`(500，退出码在 details)，Worker OOM `office_worker_oom`(413)。
+- **绝对截止时间预算（架构复核 P1）**：`renderAsync` 只在 `ctx.remainingMs` 省略（`undefined`）
+  时使用 `20000ms` 默认值；显式 `0`、负数、`NaN`、`Infinity`、`null`、字符串、非数字等非法/
+  非正值在启动 Worker 前直接 `office_timeout`(504)。入口把相对预算换算成
+  `performance.now()` 时基的绝对 `deadlineAt` 并传给 Worker：启动、等待结果、`terminate()`
+  清理与 sink 写入共用它，**不再把 1ms 等短预算放大到 500ms 下限**。客户端固定保留
+  `CLEANUP_MARGIN_MS=800` 清理余量：剩余预算 ≤800ms 时启动前提前失败；工作窗口截止为
+  `deadlineAt - 800ms`，结果必须在此之前到达，`terminate()` 等线程退出后若已超过绝对截止时间
+  仍按超时拒绝；取消/崩溃错误语义保持不变。Worker 已在 deadline-800ms 之前返回后，渲染器在
+  写任何字节前复核绝对截止时间，随后按 64 KiB 分块**同步**写入 sink（不 `await` 让出，分块前
+  与全部写完后都检查同一 deadline 与 `AbortSignal`），预算不足不会写出成功结果；失败路径
+  由 service 中止 staging，不发布半成品。整组 10 MiB / 5 文件预算仍由 6C2 的 service 层控制
+  （本轮不放宽、也不新增）。
 - 缓冲阶段内存边界：Worker 内同时存在规范化规格、共享字符串/XML 部件字符串、deflate 临时
   缓冲与最终 Buffer；规格 4 MiB / 单元格 100k 的硬上限把它们限制在 Worker 堆内；Worker 内
   先检查最终字节 ≤ 现有单文件 5 MiB（`spec.LIMITS.maxFileBytes`），超限抛
   `office_limit_exceeded`(413)，不返回半成品。父线程拿到的是单个 ≤5 MiB 的转移 ArrayBuffer，
-  再核对一次长度后按 64 KiB 分块写 sink、块间让出事件循环并检查 `AbortSignal`，返回值按实际
-  写入字节数计。整组 10 MiB / 5 文件预算仍由 6C2 的 service 层控制（本轮不放宽、也不新增）。
+  再核对一次长度后写 sink，返回值按实际写入字节数计。
 - `finish()` 先 `worker.terminate()` 并等待线程退出，之后才 reject/resolve；调用方在
   finally 释放队列槽，因此取消/超时/崩溃不会带着半成品或 detach 的 Worker 回到队列。
-  测试覆盖：父线程持 `max=1` 槽渲染不重复占槽；确定性屏障取消、超时、`process.exit(7)` 崩溃
-  均无字节写出，队列归零，随后正常渲染成功；关闭 `BLUEBIRD_OFFICE_WORKER_TEST_HOOKS` 后
-  crash/delay 钩子被忽略。
+  测试覆盖：父线程持 `max=1` 槽渲染不重复占槽；确定性屏障取消、超时（Worker 已启动后延迟
+  回调越过工作窗口）、`process.exit(7)` 崩溃均无字节写出，队列归零，随后正常渲染成功；
+  显式预算 `0` 连续两次、负数、`1ms`、`800ms`、`NaN`、`Infinity`、字符串、`null` 及
+  worker-client 直接 `timeoutMs=0/-1/NaN/Infinity/字符串/1/800`、过期 `deadlineAt` 都在启动
+  Worker 前失败（readyBarrier 保持 0、sink 0 字节）；省略预算/显式 `undefined` 走默认预算并
+  成功；关闭 `BLUEBIRD_OFFICE_WORKER_TEST_HOOKS` 后 crash/delay 钩子被忽略。
 
 ### 16.6 独立容器核验（`verify` / `inspectXlsx`）
 
@@ -692,20 +726,25 @@ Worker 测试同步点仅在 `BLUEBIRD_OFFICE_WORKER_TEST_HOOKS=1` 生效：
    `vnd.ms-excel` 等内容类型；包级关系只允许 officeDocument + core/app 属性且目标固定；
    workbook 关系只允许 worksheets/styles/sharedStrings，全部为包内相对目标。
 3. `workbook.xml`：`workbookPr` 非 1904（只支持 1900 日期系统）、`calcPr.fullCalcOnLoad="1"`；
-   工作表名称不重复、数量与关系和工作表部件一一对应（拒绝未被引用的 worksheet 关系/缺部件）。
+   工作表 `name` 属性按 `ST_Xstring` 单次解码（`_x005F_...` 只消费一次）后再查重/回传；名称不重复、
+   数量与关系和工作表部件一一对应（拒绝未被引用的 worksheet 关系/缺部件）。
 4. `styles.xml` 的 `cellXfs count` 与实际 `<xf>` 数一致，单元格 `s` 索引不越界；
-   `sharedStrings.xml` 的 `uniqueCount`、`count` 与实际条目及跨表引用数一致。
+   `sharedStrings.xml` 的每项先 XML 实体解码再 `ST_Xstring` 单次解码，`uniqueCount`、`count`
+   与实际条目及跨表引用数一致；`inspectXlsx(buf, {includeStrings:true})` 仅供测试核对解码值。
 5. 每个工作表：`dimension` 与实际最大行列一致；行号严格递增、单元格列严格递增且不重复；
    `t` 只允许缺省/`s`/`b`/`e`；字符串索引、布尔 0/1、有限数值、公式错误值 `#DIV/0!` 合法。
 6. 公式只允许 `SUM`/`AVERAGE`/`COUNT` 加同列范围（正则 `^(SUM|AVERAGE|COUNT)\(([A-Z]{1,2})(\d+):([A-Z]{1,2})(\d+)\)$`，
    且起止列字母必须相同、支持 Z/AA/BL，最多 BL 列），必须同时有缓存值；公式只能在最后一行，范围从第 2 行到合计上一行，跳过表头
-   与合计行、不跨表；独立重算 SUM/COUNT/AVERAGE，核对 `#DIV/0!`、IEEE 原值与金额两位舍入值。
+   与合计行、不跨表；独立重算 SUM/COUNT/AVERAGE，按同一行序严格比较缓存（仅归一 `-0`），
+   核对 `#DIV/0!`、COUNT 整数与未舍入 IEEE 原值；**无容差、无金额舍入**。
 7. `autoFilter` 必须从 A1 起、覆盖全部列且范围恰好到数据末行（有合计时不含合计行）；
    `<pane>` 只允许首行冻结 `ySplit=1/topLeftCell=A2/state=frozen`。
 
 反例测试覆盖：随机/截断字节、追加 `vbaProject.bin`/未知部件、`TargetMode=External`/绝对
 URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区公式/缺缓存、全空 AVERAGE 错误缓存
-被改 0、删除工作表或其关系、XML 截断/DOCTYPE/非法实体、共享字符串计数篡改。
+被改 0、金额半分缓存 `1.005/-1.005` 被改为显示值 `1.01/-1.01`、浮点缓存
+`0.30000000000000004` 被改为 `0.3`（验证无容差）、删除工作表或其关系、XML 截断/DOCTYPE/
+非法实体、共享字符串计数篡改。
 
 ### 16.7 样例、测试与性能实测
 
@@ -713,17 +752,17 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
   `project-tracker.xlsx`（项目跟踪，前导零/真假值/空白/公式样文本），预期单元格/公式/值见
   `docs/samples/office-xlsx/README.md`。重建：`node scripts/office-xlsx-samples.js`；
   只读核验：`node scripts/office-xlsx-samples.js --check`。
-- 专项：`node tests/office-xlsx-6c1.test.js`（193 项，自定义 runner，已登记
+- 专项：`node tests/office-xlsx-6c1.test.js`（227 项，自定义 runner，已登记
   `scripts/test-coverage-baseline.json`）。回归：`office-binary-6a`、`office-docx-6b`、
   `office-docx-e2e`、`office-files`，以及文档同步/依赖/类型检查；远端 CI 全量。
 - 性能（Windows 本机、Node v22.23.4、串行一次 1000 行 × 10 列 = 10020 单元格 / 5 公式）：
-  专项日志输出 `[xlsx-perf]`，最终一次实测 `renderMs=188.4`、`verifyMs=92.7`、
-  `sheetJsReadMs=131.8`、输出 `51596` 字节、进程 RSS 基线 `110.9 MB` / 峰值 `130.6 MB`
-  （增量 `19.7 MB`）、事件循环最大延迟 `19.2 ms`；渲染后队列 `active=0, queued=0`、
+  专项日志输出 `[xlsx-perf]`，一次实测 `renderMs=279.8`、`verifyMs=120.8`、
+  `sheetJsReadMs=131.8`、输出 `51596` 字节、进程 RSS 基线 `112.2 MB` / 峰值 `132.1 MB`
+  （增量 `19.8 MB`）、事件循环最大延迟 `16.58 ms`；渲染后队列 `active=0, queued=0`、
   Worker 已退出、临时目录已清理。时间/RSS 与机器负载相关，测试只设宽松回归阈值，不设硬性
   SLO。
 
-**未验证项 / 已知限制**：当前环境未安装桌面 Excel 或 LibreOffice，**未做 Excel 打开后的
-视觉截图、字体渲染、列宽/换行目视检查与手动重算验证**；已由 SheetJS 与独立 XML 核验回读
-类型、公式、缓存、冻结/筛选与样式定义。6C2 的 `office.file.generate` 接入、预算/计划/交付
+**未验证项 / 已知限制**：本轮修复环境未再次由本代理打开桌面 Excel 或 LibreOffice，**未重复做
+视觉截图、字体渲染、列宽/换行目视检查与手动重算**；三个 P1 的 LibreOffice 复现由架构复核提供，
+本代理用 SheetJS、独立容器/XML 核验与确定性 Worker 屏障回读验证。6C2 的 `office.file.generate` 接入、预算/计划/交付
 与 HTTP 分页接口，6C3 的 V9 制作面板与虚拟化只读网格均未在本轮实施。

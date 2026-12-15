@@ -8,14 +8,24 @@
  *   - 迟到消息在 settled 后一律忽略；
  *   - 本模块不申请 conversion-queue 槽位：调用方（prepareBundleAsync 或测试）
  *     已在整次转换外层占槽，渲染器内部再占槽会让同一任务重复计数。
+ *
+ * 时间预算（架构复核 P1）：
+ *   - 只有一个绝对单调截止时间（performance.now() 时基）：worker 启动、等待结果、
+ *     terminate 清理都按它计算，不对短预算做「至少 500ms」之类放大；
+ *   - 仅当 timeoutMs 与 deadlineAt 都省略时才使用 20000ms 默认值；显式 0/负数/
+ *     NaN/Infinity/非数字立即以 office_timeout 失败，不启动 Worker；
+ *   - 至少保留 CLEANUP_MARGIN_MS 清理余量：剩余预算 <= 800ms 时启动前直接超时；
+ *     结果必须在 deadline - 800ms 之前到达，随后 terminate 等待退出且总耗时不得超过
+ *     绝对截止时间，否则按超时拒绝（取消错误语义优先保留）。
  */
 const path = require('path');
+const { performance } = require('perf_hooks');
 const { Worker } = require('worker_threads');
 const { OfficeError } = require('../errors');
 
 const WORKER_PATH = path.join(__dirname, 'worker.js');
 const CLEANUP_MARGIN_MS = 800;
-const MIN_TIMEOUT_MS = 500;
+const DEFAULT_TIMEOUT_MS = 20000;
 const MEMORY_LIMIT_MB = 192;
 const TEST_HOOKS = String(process.env.BLUEBIRD_OFFICE_WORKER_TEST_HOOKS || '').trim() === '1';
 
@@ -40,15 +50,40 @@ function statusFor(code, reported) {
   return 500;
 }
 
+function resolveDeadline(deadlineAt, timeoutMs) {
+  if (deadlineAt !== undefined) {
+    if (typeof deadlineAt !== 'number' || !Number.isFinite(deadlineAt)) throw timedOut();
+    return deadlineAt;
+  }
+  if (timeoutMs === undefined) return performance.now() + DEFAULT_TIMEOUT_MS;
+  if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw timedOut();
+  }
+  return performance.now() + timeoutMs;
+}
+
 /**
  * 在可终止的 Worker 里渲染 XLSX。
  *
- * @param {{workbook: object, timeoutMs?: number, signal?: AbortSignal|null, test?: object|null}} options
+ * @param {{workbook: object, timeoutMs?: number, deadlineAt?: number,
+ *          signal?: AbortSignal|null, test?: object|null}} options
+ *   timeoutMs 为相对毫秒预算；deadlineAt 为 performance.now() 时基的绝对截止时间
+ *   （两者同时给出时以 deadlineAt 为准）。任意显式非正/非法预算在启动前失败。
  * @returns {Promise<Buffer>}
  */
-function renderXlsxInWorker({ workbook, timeoutMs = 20000, signal = null, test = null } = {}) {
+function renderXlsxInWorker({ workbook, timeoutMs, deadlineAt, signal = null, test = null } = {}) {
   if (signal && signal.aborted) return Promise.reject(cancelled());
-  const budget = Math.max(MIN_TIMEOUT_MS, Number(timeoutMs) || 0);
+  let deadline;
+  try {
+    deadline = resolveDeadline(deadlineAt, timeoutMs);
+  } catch (error) {
+    return Promise.reject(error);
+  }
+  const startedAt = performance.now();
+  const workDeadline = deadline - CLEANUP_MARGIN_MS;
+  // 清理余量不够（含显式 0/负数/1ms/正好 800ms）直接失败，绝不启动 Worker。
+  if (!(workDeadline > startedAt)) return Promise.reject(timedOut());
+
   return new Promise((resolve, reject) => {
     let settled = false;
     let timer = null;
@@ -74,6 +109,8 @@ function renderXlsxInWorker({ workbook, timeoutMs = 20000, signal = null, test =
           /* 已经退出或无法终止时继续收口 */
         }
       }
+      // 成功路径也受同一个绝对截止时间约束（清理耗时计入总预算）。
+      if (!error && performance.now() > deadline) error = timedOut();
       if (error) reject(error);
       else resolve(value);
     };
@@ -96,6 +133,15 @@ function renderXlsxInWorker({ workbook, timeoutMs = 20000, signal = null, test =
 
     worker.once('message', message => {
       if (settled) return;
+      // 结果接收也必须落在工作窗口内（留足清理余量后的绝对截止时间）。
+      if (performance.now() >= workDeadline) {
+        finish(timedOut());
+        return;
+      }
+      if (signal && signal.aborted) {
+        finish(cancelled());
+        return;
+      }
       if (message && message.ok === true && message.bytes) {
         finish(null, Buffer.from(message.bytes));
         return;
@@ -121,9 +167,11 @@ function renderXlsxInWorker({ workbook, timeoutMs = 20000, signal = null, test =
     });
 
     if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    // 不做任何下限放大：计算到「绝对截止时间 - 清理余量」的精确剩余时间。
+    const workDelay = Math.max(0, workDeadline - performance.now());
     timer = setTimeout(() => {
       finish(timedOut());
-    }, Math.max(MIN_TIMEOUT_MS, budget - CLEANUP_MARGIN_MS));
+    }, workDelay);
     if (typeof timer.unref === 'function') timer.unref();
 
     try {
@@ -140,8 +188,9 @@ function renderXlsxInWorker({ workbook, timeoutMs = 20000, signal = null, test =
 module.exports = {
   WORKER_PATH,
   CLEANUP_MARGIN_MS,
-  MIN_TIMEOUT_MS,
+  DEFAULT_TIMEOUT_MS,
   MEMORY_LIMIT_MB,
   TEST_HOOKS,
+  timedOut,
   renderXlsxInWorker,
 };

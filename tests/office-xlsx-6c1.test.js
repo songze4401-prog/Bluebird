@@ -4,8 +4,8 @@
  *
  * 覆盖任务书全部条款：
  *   - WorkbookSpec v1 白名单、字段路径报错、限额（先计数再展开）、二次规范化与稳定指纹；
- *   - 原生类型（日期/金额/百分比/布尔/空白/文本）、公式与缓存、全空列、金额舍入、筛选/冻结/样式；
- *   - 确定性 ZIP、Worker 取消/超时/崩溃与队列槽回收、无半成品；
+ *   - 原生类型（日期/金额/百分比/布尔/空白/文本）、ST_Xstring 字面量保护、公式与未舍入缓存、全空列、筛选/冻结/样式；
+ *   - 确定性 ZIP、绝对截止时间预算（零/负/1ms/非法值启动前失败）、Worker 取消/超时/崩溃与队列槽回收、无半成品；
  *   - 独立容器/XML 核验与 SheetJS 回读、损坏/宏/外部关系反例、两份真实样例；
  *   - 未注册生产格式、旧限额/旧 CSV 渲染路径不变；
  *   - 串行一次 1000 行 × 10 列性能实测（时间、RSS、体积、事件循环延迟、清理）。
@@ -150,10 +150,11 @@ function totalsEdgeSpec() {
           { key: 'sumPercent', title: '比例求和', type: 'percent' },
           { key: 'countAllNull', title: '全空计数', type: 'number' },
           { key: 'avgZero', title: '零平均', type: 'number' },
+          { key: 'avgHalf', title: '半分平均', type: 'money' },
         ],
         rows: [
-          [null, null, 0, 0.1, 0.1, 1.005, -1.005, -50, 0.1, null, null],
-          [null, null, null, 0.2, 0.2, null, null, 1250.5, 0.2, null, 0],
+          [null, null, 0, 0.1, 0.1, 1.005, -1.005, -50, 0.1, null, null, 1.005],
+          [null, null, null, 0.2, 0.2, 0, null, 1250.5, 0.2, null, 0, 0],
         ],
         totals: [
           { column: 'sumNulls', op: 'SUM' },
@@ -167,6 +168,7 @@ function totalsEdgeSpec() {
           { column: 'sumPercent', op: 'SUM' },
           { column: 'countAllNull', op: 'COUNT' },
           { column: 'avgZero', op: 'AVERAGE' },
+          { column: 'avgHalf', op: 'AVERAGE' },
         ],
       },
     ],
@@ -229,10 +231,9 @@ async function renderBuffer(raw, options = {}) {
       chunks.push(Buffer.from(chunk));
     },
   };
-  const result = await xlsxRenderer.renderAsync(file, sink, {
-    signal: options.signal || null,
-    remainingMs: options.remainingMs === undefined ? 20000 : options.remainingMs,
-  });
+  const ctx = { signal: options.signal || null };
+  if ('remainingMs' in options) ctx.remainingMs = options.remainingMs;
+  const result = await xlsxRenderer.renderAsync(file, sink, ctx);
   if (options.sink) return { buffer: null, bytes: result.bytes, normalized, written: total };
   const buffer = Buffer.concat(chunks);
   return { buffer, bytes: result.bytes, normalized, written: total };
@@ -645,26 +646,74 @@ async function main() {
   const escapeWb = XLSX.read(escapeRender.buffer, { type: 'buffer' });
   check('表名/标题/文本的 & < > 引号实体正确转义与回读', xlsxRenderer.verify(escapeRender.buffer) && escapeWb.SheetNames[0] === 'A&B <1> "x"' && escapeWb.Sheets['A&B <1> "x"'].A1.v === '金额 & "备注" <元>' && escapeWb.Sheets['A&B <1> "x"'].A2.v === 'a & b < c > "d" \'e\'');
 
-  // 合计边界：null、全空列、COUNT、金额舍入
+  // ST_Xstring 字面量保护（架构复核 P1）：_xHHHH_ 形状的原始文本必须原样保真
+  const XSTRING_VALUES = [
+    '_x0041_',
+    'ID_x000A_99',
+    '_x005F_',
+    '_x0020_',
+    '_x0041__x0042_',
+    '_x0041_x0042_',
+    '__x0041_',
+    '_x005F_x0041_',
+    '_x00e9_/_x00E9_',
+    '_X0041_',
+    '_x000d_',
+    '中文 _x4E2D_ 文本',
+    ' 前后空格 _x0041_ ',
+    '真实\t制表\n换行\r回车',
+    '普通中文 😀',
+    '=SUM(_x0041_)',
+    '&amp; _x0041_ <tag>',
+  ];
+  const xstringRender = await renderBuffer({
+    version: 1,
+    sheets: [{
+      name: '表_x0041_',
+      columns: [{ key: 't', title: '列_x0041_', type: 'text' }],
+      rows: XSTRING_VALUES.map(value => [value]),
+    }],
+  });
+  const xstringBuf = xstringRender.buffer;
+  const xstringWb = XLSX.read(xstringBuf, { type: 'buffer' });
+  const xstringSheetName = '表_x0041_';
+  const xstringSheet = xstringWb.Sheets[xstringSheetName];
+  const xstringXml = partText(xstringBuf, 'xl/sharedStrings.xml');
+  const xstringWorkbookXml = partText(xstringBuf, 'xl/workbook.xml');
+  const xstringAppXml = partText(xstringBuf, 'docProps/app.xml');
+  check('ST_Xstring 两例原始复现：_x0041_ 与 ID_x000A_99 按字面回读', xlsxRenderer.verify(xstringBuf) && xstringWb.SheetNames.join('|') === '表_x0041_' && xstringSheet && xstringSheet.A2.t === 's' && xstringSheet.A2.v === '_x0041_' && xstringSheet.A3.t === 's' && xstringSheet.A3.v === 'ID_x000A_99');
+  check('ST_Xstring 共享字符串全量逐字保真（_x005F_/相邻共享下划线/大小写十六进制/中文/CRLF/空格/公式样文本）', XSTRING_VALUES.every((value, index) => {
+    const cell = xstringSheet && xstringSheet[`A${index + 2}`];
+    return cell && cell.t === 's' && cell.v === value && cell.f === undefined;
+  }));
+  check('ST_Xstring 原始 XML 只保护字面量前导下划线一次（含共享下划线双保护）', xstringXml.includes('>_x005F_x0041_<') && xstringXml.includes('>ID_x005F_x000A_99<') && xstringXml.includes('>_x005F_x005F_<') && xstringXml.includes('>_x005F_x0041_x005F_x0042_<') && xstringXml.includes('>_x005F_x0041__x005F_x0042_<') && xstringXml.includes('>_x005F_X0041_<') && !xstringXml.includes('>_x0041_<') && !xstringXml.includes('>ID_x000A_99<'));
+  check('标题与表头按 ST_Xstring 写入共享字符串并回读原值', xstringSheet.A1.t === 's' && xstringSheet.A1.v === '列_x0041_' && xstringXml.includes('>列_x005F_x0041_<'));
+  check('表名按 workbook sheet/@name 的 ST_Xstring 语义写入并回读原名', xstringWorkbookXml.includes('<sheet name="表_x005F_x0041_"') && xstringAppXml.includes('<vt:lpstr>表_x0041_</vt:lpstr>') && !xstringAppXml.includes('_x005F_'));
+  const xstringInspect = xlsxContainer.inspectXlsx(xstringBuf, { includeStrings: true });
+  check('独立核验器单次解码到原值且不二次解码（共享字符串/表名）', xstringInspect.sheets[0].name === '表_x0041_' && XSTRING_VALUES.every(value => xstringInspect.strings.items.includes(value)) && xstringInspect.strings.items.includes('列_x0041_') && !xstringInspect.strings.items.includes('A') && !xstringInspect.strings.items.includes('_x0041B'));
+  check('独立核验器 decodeXstring 单次消费 _x005F_ 且不回头重扫', xlsxContainer.decodeXstring('_x005F_x0041_') === '_x0041_' && xlsxContainer.decodeXstring('_x005F_x005F_') === '_x005F_' && xlsxContainer.decodeXstring('_x005F_x0041__x005F_x0042_') === '_x0041__x0042_' && xlsxContainer.decodeXstring('_x005F_x0041_x005F_x0042_') === '_x0041_x0042_');
+
+  // 合计边界：null、全空列、COUNT、金额缓存与显示分离（缓存写同一公式未舍入值）
   const edgeRender = await renderBuffer(totalsEdgeSpec());
   const edgeBuf = edgeRender.buffer;
   const edgeSummary = xlsxContainer.inspectXlsx(edgeBuf);
   const edgeFormulas = edgeSummary.sheets[0].formulas;
   const edgeByRef = new Map(edgeFormulas.map(item => [item.ref, item]));
-  check('合计边界公式数量 11 且全部为同列范围', edgeFormulas.length === 11 && edgeFormulas.every(item => /^(SUM|AVERAGE|COUNT)\([A-Z]+2:[A-Z]+3\)$/.test(item.formula)));
+  check('合计边界公式数量 12 且全部为同列范围', edgeFormulas.length === 12 && edgeFormulas.every(item => /^(SUM|AVERAGE|COUNT)\([A-Z]+2:[A-Z]+3\)$/.test(item.formula)));
   check('全空列 SUM 缓存 0', edgeByRef.get('A4').cached === 0 && edgeByRef.get('A4').formula === 'SUM(A2:A3)');
   check('全空列 AVERAGE 缓存 #DIV/0! 且为 t="e"', edgeByRef.get('B4').cached && edgeByRef.get('B4').cached.value === '#DIV/0!' && /<c r="B4"[^>]*t="e"><f>AVERAGE\(B2:B3\)<\/f><v>#DIV\/0!<\/v><\/c>/.test(partText(edgeBuf, 'xl/worksheets/sheet1.xml')));
-  check('全空列 COUNT 缓存 0（不产生错误）', edgeByRef.get('J4').cached === 0);
-  check('COUNT 计入 0、忽略 null', edgeByRef.get('C4').cached === 1 && edgeByRef.get('C4').formula === 'COUNT(C2:C3)');
+  check('全空列 COUNT 缓存 0（不产生错误且保持整数）', edgeByRef.get('J4').cached === 0);
+  check('COUNT 计入 0、忽略 null 且保持整数', edgeByRef.get('C4').cached === 1 && edgeByRef.get('C4').formula === 'COUNT(C2:C3)');
   check('普通数字 0.1+0.2 保留 IEEE 结果', edgeByRef.get('D4').cached === 0.1 + 0.2);
-  check('金额 0.1+0.2 缓存按分舍入为 0.3', edgeByRef.get('E4').cached === 0.3);
-  check('金额 1.005 half away from zero → 1.01', edgeByRef.get('F4').cached === 1.01);
-  check('金额 -1.005 half away from zero → -1.01', edgeByRef.get('G4').cached === -1.01);
+  check('金额 0.1+0.2 缓存同为未舍入 0.30000000000000004', edgeByRef.get('E4').cached === 0.1 + 0.2);
+  check('金额 SUM(1.005, 0) 缓存为未舍入 1.005（显示两位由 numFmt 控制）', edgeByRef.get('F4').cached === 1.005 && /<c r="F4"[^>]*><f>SUM\(F2:F3\)<\/f><v>1\.005<\/v><\/c>/.test(partText(edgeBuf, 'xl/worksheets/sheet1.xml')));
+  check('金额 -1.005 缓存为未舍入 -1.005', edgeByRef.get('G4').cached === -1.005 && /<c r="G4"[^>]*><f>SUM\(G2:G3\)<\/f><v>-1\.005<\/v><\/c>/.test(partText(edgeBuf, 'xl/worksheets/sheet1.xml')));
   check('金额 AVERAGE(-50,1250.5) 缓存 600.25', edgeByRef.get('H4').cached === 600.25);
+  check('金额 AVERAGE(1.005,0) 缓存未舍入 0.5025', edgeByRef.get('L4').cached === (1.005 + 0) / 2 && edgeByRef.get('L4').formula === 'AVERAGE(L2:L3)');
   check('百分比 0.1+0.2 保留 IEEE 结果', edgeByRef.get('I4').cached === 0.1 + 0.2);
   check('AVERAGE 忽略 null、零平均为 0', edgeByRef.get('K4').cached === 0 && edgeByRef.get('K4').formula === 'AVERAGE(K2:K3)');
-  const edgeWb = XLSX.read(edgeBuf, { type: 'buffer' });
-  check('独立读取库也能读到公式与数值缓存', edgeWb.Sheets['汇总测试'].A4.f === 'SUM(A2:A3)' && edgeWb.Sheets['汇总测试'].E4.v === 0.3 && edgeWb.Sheets['汇总测试'].F4.v === 1.01);
+  const edgeWb = XLSX.read(edgeBuf, { type: 'buffer', cellNF: true });
+  check('独立读取库读到未舍入缓存与金额两位格式（缓存值 1.005/0.5025）', edgeWb.Sheets['汇总测试'].A4.f === 'SUM(A2:A3)' && edgeWb.Sheets['汇总测试'].E4.v === 0.1 + 0.2 && edgeWb.Sheets['汇总测试'].F4.v === 1.005 && edgeWb.Sheets['汇总测试'].F4.f === 'SUM(F2:F3)' && edgeWb.Sheets['汇总测试'].F4.z.includes('0.00') && edgeWb.Sheets['汇总测试'].G4.v === -1.005 && edgeWb.Sheets['汇总测试'].L4.f === 'AVERAGE(L2:L3)' && edgeWb.Sheets['汇总测试'].L4.v === (1.005 + 0) / 2);
 
   // freeze/autoFilter 关闭
   const noChrome = demoSpec();
@@ -740,6 +789,17 @@ async function main() {
     const name = 'xl/worksheets/sheet1.xml';
     parts.set(name, Buffer.from(parts.get(name).toString('utf8').replace('<c r="B4" s="9" t="e"><f>AVERAGE(B2:B3)</f><v>#DIV/0!</v></c>', '<c r="B4" s="9"><f>AVERAGE(B2:B3)</f><v>0</v></c>')));
   })));
+  check('金额半分缓存 1.005 被篡改为显示值 1.01 被拒绝（不做缓存舍入）', expectMismatch(repack(edgeBuf, parts => {
+    const name = 'xl/worksheets/sheet1.xml';
+    parts.set(name, Buffer.from(parts.get(name).toString('utf8').replace('<c r="F4" s="10"><f>SUM(F2:F3)</f><v>1.005</v></c>', '<c r="F4" s="10"><f>SUM(F2:F3)</f><v>1.01</v></c>')));
+  })) && expectMismatch(repack(edgeBuf, parts => {
+    const name = 'xl/worksheets/sheet1.xml';
+    parts.set(name, Buffer.from(parts.get(name).toString('utf8').replace('<c r="G4" s="10"><f>SUM(G2:G3)</f><v>-1.005</v></c>', '<c r="G4" s="10"><f>SUM(G2:G3)</f><v>-1.01</v></c>')));
+  })));
+  check('浮点缓存 0.30000000000000004 改为 0.3 被拒绝（严格相等，无容差）', expectMismatch(repack(edgeBuf, parts => {
+    const name = 'xl/worksheets/sheet1.xml';
+    parts.set(name, Buffer.from(parts.get(name).toString('utf8').replace('<c r="D4" s="9"><f>SUM(D2:D3)</f><v>0.30000000000000004</v></c>', '<c r="D4" s="9"><f>SUM(D2:D3)</f><v>0.3</v></c>')));
+  })));
   check('删除工作表部件被拒绝', expectMismatch(repack(demoBuffer, parts => parts.delete('xl/worksheets/sheet2.xml'))));
   check('删除工作表关系被拒绝', expectMismatch(repack(demoBuffer, parts => {
     const name = 'xl/_rels/workbook.xml.rels';
@@ -771,6 +831,72 @@ async function main() {
   const badWorkerResult = await capture(workerClient.renderXlsxInWorker({ workbook: { version: 1, sheets: [] }, timeoutMs: 5000 }));
   check('Worker 内二次校验失败返回字段错误（非崩溃）', !badWorkerResult.ok && badWorkerResult.error.code === 'office_workbook_invalid' && badWorkerResult.error.status === 400 && badWorkerResult.error.details.path === 'sheets');
 
+  // 时间预算（架构复核 P1）：仅省略预算才用默认；显式 0/负/1ms/非法值在启动前失败。
+  check('默认预算/清理余量常量未漂移', xlsxRenderer.DEFAULT_BUDGET_MS === 20000 && xlsxRenderer.CLEANUP_MARGIN_MS === 800 && workerClient.DEFAULT_TIMEOUT_MS === 20000 && workerClient.CLEANUP_MARGIN_MS === 800);
+  const invalidBudgets = [
+    ['0（第一次）', 0],
+    ['0（第二次）', 0],
+    ['负数', -10],
+    ['NaN', NaN],
+    ['Infinity', Infinity],
+    ['字符串', '1000'],
+    ['null', null],
+    ['1ms', 1],
+    ['正好 800ms 清理余量', 800],
+  ];
+  for (const [label, budget] of invalidBudgets) {
+    const { sab, view } = makeBarrier();
+    let written = 0;
+    const outcome = await capture(
+      xlsxRenderer.renderAsync(
+        { format: 'xlsx', name: 'budget.xlsx', workbook: demoNorm, workerTest: { delayMs: 5000, readyBarrier: sab } },
+        { write(chunk) { written += chunk.length; } },
+        { remainingMs: budget }
+      )
+    );
+    check(
+      `显式预算 ${label} 启动前失败：office_timeout、零字节、不启动 Worker`,
+      !outcome.ok && outcome.error.code === 'office_timeout' && outcome.error.status === 504 && written === 0 && Atomics.load(view, 0) === 0
+    );
+  }
+  const workerBudgetCases = [
+    ['timeoutMs=0', { timeoutMs: 0 }],
+    ['timeoutMs=-1', { timeoutMs: -1 }],
+    ['timeoutMs=NaN', { timeoutMs: NaN }],
+    ['timeoutMs=Infinity', { timeoutMs: Infinity }],
+    ['timeoutMs 字符串', { timeoutMs: '5000' }],
+    ['timeoutMs=1', { timeoutMs: 1 }],
+    ['timeoutMs=800', { timeoutMs: 800 }],
+    ['deadlineAt 已过期', { deadlineAt: performance.now() - 1 }],
+    ['deadlineAt=NaN', { deadlineAt: NaN }],
+  ];
+  for (const [label, options] of workerBudgetCases) {
+    const { sab, view } = makeBarrier();
+    const outcome = await capture(
+      workerClient.renderXlsxInWorker({ workbook: demoNorm, ...options, test: { delayMs: 5000, readyBarrier: sab } })
+    );
+    check(
+      `worker-client ${label} 启动前失败且不启动 Worker`,
+      !outcome.ok && outcome.error.code === 'office_timeout' && outcome.error.status === 504 && Atomics.load(view, 0) === 0
+    );
+  }
+  const defaultWorkerBarrier = makeBarrier();
+  const defaultWorker = await capture(
+    workerClient.renderXlsxInWorker({ workbook: demoNorm, test: { readyBarrier: defaultWorkerBarrier.sab } })
+  );
+  check('worker-client 省略预算使用默认值并启动 Worker 一次', defaultWorker.ok && Buffer.isBuffer(defaultWorker.value) && defaultWorker.value.length === demoBuffer.length && Atomics.load(defaultWorkerBarrier.view, 0) === 1 && xlsxRenderer.verify(defaultWorker.value));
+  const explicitUndefined = await capture(
+    renderBuffer(demoSpec(), { remainingMs: undefined })
+  );
+  check('renderer 显式 undefined 预算按省略处理（默认预算成功）', explicitUndefined.ok && explicitUndefined.value.buffer.length === demoBuffer.length && xlsxRenderer.verify(explicitUndefined.value.buffer));
+  const validBarrier = makeBarrier();
+  const validBudget = await capture(
+    renderBuffer(demoSpec(), { remainingMs: 5000, workerTest: { readyBarrier: validBarrier.sab } })
+  );
+  check('合法预算 5000ms 正常启动 Worker 一次并写出完整字节', validBudget.ok && validBudget.value.buffer.length === demoBuffer.length && Atomics.load(validBarrier.view, 0) === 1 && xlsxRenderer.verify(validBudget.value.buffer));
+  const afterInvalidBudget = await renderBuffer(demoSpec());
+  check('非法预算连续失败后正常预算渲染成功', afterInvalidBudget.buffer.length === demoBuffer.length && xlsxRenderer.verify(afterInvalidBudget.buffer));
+
   // 调用方持槽时渲染成功，证明渲染器内部不重复 acquire 队列
   const queue = createConversionQueue({ max: 1 });
   const slot = await queue.acquire({ signal: null, timeoutMs: 5000 });
@@ -801,19 +927,24 @@ async function main() {
   const afterCancel = await renderBuffer(demoSpec());
   check('取消后下一次渲染恢复正常', afterCancel.buffer.length === demoBuffer.length && xlsxRenderer.verify(afterCancel.buffer));
 
-  // 超时
+  // 超时：Worker 已启动但延迟回调晚于「绝对截止时间 - 清理余量」，终止后等退出
   const timeoutSlot = await queue.acquire({ signal: null, timeoutMs: 10000 });
   let timeoutWritten = 0;
-  const timeoutOutcome = await capture(
+  const timeoutBarrier = makeBarrier();
+  const timeoutCapture = capture(
     xlsxRenderer.renderAsync(
-      { format: 'xlsx', name: 'timeout.xlsx', workbook: demoNorm, workerTest: { delayMs: 5000 } },
+      { format: 'xlsx', name: 'timeout.xlsx', workbook: demoNorm, workerTest: { delayMs: 5000, readyBarrier: timeoutBarrier.sab } },
       { write(chunk) { timeoutWritten += chunk.length; } },
-      { remainingMs: 700 }
+      { remainingMs: 2000 }
     )
   );
+  const timeoutReady = await waitForBarrier(timeoutBarrier.view);
+  const timeoutOutcome = await timeoutCapture;
   timeoutSlot();
-  check('Worker 超时 → office_timeout(504)', !timeoutOutcome.ok && timeoutOutcome.error.code === 'office_timeout' && timeoutOutcome.error.status === 504);
-  check('超时不写半成品且队列槽回收', timeoutWritten === 0 && queue.stats().active === 0 && queue.stats().queued === 0, JSON.stringify(queue.stats()));
+  check('Worker 已开始但延迟结果晚于绝对截止时间 → office_timeout(504)', timeoutReady && !timeoutOutcome.ok && timeoutOutcome.error.code === 'office_timeout' && timeoutOutcome.error.status === 504);
+  check('超时不写半成品且队列槽在 terminate 后回收', timeoutWritten === 0 && queue.stats().active === 0 && queue.stats().queued === 0, JSON.stringify(queue.stats()));
+  await new Promise(resolve => setTimeout(resolve, 80));
+  check('超时后等待期间没有迟到回调写出字节', timeoutWritten === 0);
   const afterTimeout = await renderBuffer(demoSpec());
   check('超时后下一次渲染恢复正常', afterTimeout.buffer.length === demoBuffer.length && xlsxRenderer.verify(afterTimeout.buffer));
 
@@ -881,7 +1012,7 @@ async function main() {
   check('旧规格入口仍按未知格式拒绝 xlsx（不改 unknown-format 行为）', Boolean(oldSpecErr && oldSpecErr.code === 'office_format_unsupported'));
   check('旧能力表保持 txt/md/csv（DOCX 关闭时）', spec.capabilityFormats().join(',') === 'txt,md,csv' && renderers.availableFormats().join(',') === 'txt,md,csv');
   check('旧限额未放宽（5 文件 / 5 MiB / 10 MiB / 200000 单元格）', spec.LIMITS.maxFiles === 5 && spec.LIMITS.maxFileBytes === 5 * 1024 * 1024 && spec.LIMITS.maxTotalBytes === 10 * 1024 * 1024 && spec.LIMITS.maxCells === 200000);
-  check('XLSX 适配器复用现有分块/预算/内存常量', xlsxRenderer.CHUNK_BYTES === 64 * 1024 && xlsxRenderer.DEFAULT_BUDGET_MS === 20000 && workerClient.MEMORY_LIMIT_MB === 192);
+  check('XLSX 适配器复用现有分块/预算/内存常量', xlsxRenderer.CHUNK_BYTES === 64 * 1024 && xlsxRenderer.DEFAULT_BUDGET_MS === 20000 && workerClient.MEMORY_LIMIT_MB === 192 && workerClient.DEFAULT_TIMEOUT_MS === 20000 && workerClient.CLEANUP_MARGIN_MS === 800);
   const csvChunks = [];
   const csvResult = await renderers.renderAsync(
     { format: 'csv', name: '旧格式.csv', columns: ['名称', '数量'], rows: [['苹果', 4]] },
