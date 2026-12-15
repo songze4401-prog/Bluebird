@@ -323,8 +323,9 @@ function createTotalBudgetSink(sink, { name, used, maxTotalBytes }) {
  * 失败抛 office_blob_missing / office_blob_corrupted，由 5B 决定是「确认中断
  * 重试」还是「交付不可用」。
  */
-function verifyBundle(value) {
+function verifyBundle(value, { skipFormats = [] } = {}) {
   const validated = manifest.validateManifest(value);
+  const skip = new Set(Array.isArray(skipFormats) ? skipFormats : []);
   let bytes = 0;
   for (const file of validated.files) {
     const buffer = blobStore.readBlob(file.blobKey, {
@@ -333,10 +334,47 @@ function verifyBundle(value) {
     });
     // 阶段 6A：长度/哈希只证明「读回的是同一串字节」，格式校验证明
     // 「这串字节确实是该格式的容器」。未知格式不回落成文本校验。
-    renderers.verify(file.format, buffer);
+    // 6C2：路由读取可跳过已在 Worker/缓存验证的 xlsx 容器解析，但始终保留
+    // 清单、归属与逐文件长度/SHA-256 校验。
+    if (!skip.has(file.format)) renderers.verify(file.format, buffer);
     bytes += file.sizeBytes;
   }
   return { groupKey: validated.groupKey, files: validated.files.length, bytes };
+}
+
+/**
+ * 阶段 6C2：一次读回并校验整组字节（长度 + SHA-256），按需跳过指定格式的
+ * 同步容器解析，返回目标 fileId 的完整元数据与字节；其余文件的哈希仍全部核对。
+ * 文件不属于清单时抛 office_file_not_found(404)。
+ */
+function resolveVerifiedFile(value, fileId, { skipFormats = [] } = {}) {
+  const validated = manifest.validateManifest(value);
+  const skip = new Set(Array.isArray(skipFormats) ? skipFormats : []);
+  const key = String(fileId || '');
+  let target = null;
+  let bytes = 0;
+  for (const file of validated.files) {
+    const buffer = blobStore.readBlob(file.blobKey, {
+      sha256: file.sha256,
+      sizeBytes: file.sizeBytes,
+    });
+    if (!skip.has(file.format)) renderers.verify(file.format, buffer);
+    bytes += file.sizeBytes;
+    if (file.fileId === key) {
+      target = {
+        fileId: file.fileId,
+        name: file.name,
+        format: file.format,
+        mime: file.mime,
+        sizeBytes: file.sizeBytes,
+        bytes: buffer,
+      };
+    }
+  }
+  if (!target) {
+    throw new OfficeError('office_file_not_found', '任务里没有这个交付文件', 404, { fileId: key });
+  }
+  return { file: target, bytes };
 }
 
 /**
@@ -404,6 +442,7 @@ module.exports = {
   prepareBundle,
   prepareBundleAsync,
   verifyBundle,
+  resolveVerifiedFile,
   resolveFile,
   summarize,
   readBundle,

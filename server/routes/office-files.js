@@ -24,6 +24,7 @@ const artifactStore = require('../agents/artifact-store');
 const office = require('../office/service');
 const officeManifest = require('../office/manifest');
 const preview = require('../office/preview');
+const workbookPreviewModule = require('../office/xlsx/workbook-service');
 const pagePreviewServiceModule = require('../office/preview/page-service');
 const {
   createWorkspaceFileService,
@@ -112,8 +113,37 @@ function loadDelivery(taskId, { verify = false } = {}) {
   return { task, state: 'ready', manifest, message: null };
 }
 
-function requireReadyFile(taskId, fileId) {
-  const delivery = loadDelivery(taskId, { verify: true });
+function unavailableDelivery(delivery) {
+  return {
+    ...delivery,
+    state: 'unavailable',
+    manifest: null,
+    message: STATE_MESSAGES.unavailable,
+  };
+}
+
+async function ensureWorkbookParsed(workbookService, file) {
+  if (!workbookService || !file || file.format !== 'xlsx') return null;
+  try {
+    return await workbookService.ensureParsed(file);
+  } catch (error) {
+    if (error && (error.code === 'office_timeout' || error.code === 'office_cancelled')) {
+      throw error;
+    }
+    throw new DeliveryError(409, 'office_files_unavailable', STATE_MESSAGES.unavailable);
+  }
+}
+
+/**
+ * 阶段 6C2：逐次复核交付资格 + 整组字节长度/SHA-256（绝不跳过清单、归属或哈希）。
+ * xlsx 的同步容器解析改由可终止 Worker/哈希缓存负责；其余格式仍走原同步容器校验。
+ */
+async function requireReadyFile(
+  taskId,
+  fileId,
+  { ensureWorkbook = true, workbookService = null } = {}
+) {
+  const delivery = loadDelivery(taskId, { verify: false });
   if (delivery.state !== 'ready') {
     throw new DeliveryError(
       409,
@@ -121,14 +151,37 @@ function requireReadyFile(taskId, fileId) {
       delivery.message || STATE_MESSAGES[delivery.state]
     );
   }
-  let file;
+  let resolved;
   try {
-    file = office.resolveFile(delivery.manifest, fileId);
-  } catch (_) {
-    // fileId 不属于该任务的清单 → 404（不区分「不存在」与「不属于你」）。
-    throw new DeliveryError(404, 'office_file_not_found', '任务里没有这个交付文件');
+    resolved = office.resolveVerifiedFile(delivery.manifest, fileId, {
+      skipFormats: ['xlsx'],
+    });
+  } catch (error) {
+    if (error && error.code === 'office_file_not_found') {
+      // fileId 不属于该任务的清单 → 404（不区分「不存在」与「不属于你」）。
+      throw new DeliveryError(404, 'office_file_not_found', '任务里没有这个交付文件');
+    }
+    throw new DeliveryError(409, 'office_files_unavailable', STATE_MESSAGES.unavailable);
   }
-  return { delivery, file };
+  if (ensureWorkbook) await ensureWorkbookParsed(workbookService, resolved.file);
+  return { delivery, file: resolved.file };
+}
+
+/** 列表也要复核字节/容器；xlsx 由 Worker 校验后进入缓存，失败则列表显示不可用。 */
+async function loadDeliveryForList(taskId, workbookService) {
+  const delivery = loadDelivery(taskId, { verify: false });
+  if (delivery.state !== 'ready') return delivery;
+  try {
+    office.verifyBundle(delivery.manifest, { skipFormats: ['xlsx'] });
+    for (const listed of delivery.manifest.files) {
+      if (listed.format !== 'xlsx') continue;
+      const resolved = office.resolveFile(delivery.manifest, listed.fileId);
+      await ensureWorkbookParsed(workbookService, resolved);
+    }
+    return delivery;
+  } catch (_) {
+    return unavailableDelivery(delivery);
+  }
 }
 
 function publicFile(taskId, file) {
@@ -168,7 +221,11 @@ function sendError(res, error) {
   if (error && typeof error.code === 'string' && error.code.startsWith('office_')) {
     const body = { error: error.message, code: error.code };
     // 阶段 6B+2：分页预览错误只透传白名单字段（不暴露路径、查询词、内部句柄）。
-    if (error.code.startsWith('office_preview_') && error.details && typeof error.details === 'object') {
+    if (
+      (error.code.startsWith('office_preview_') || error.code.startsWith('office_workbook_')) &&
+      error.details &&
+      typeof error.details === 'object'
+    ) {
       for (const key of [
         'status',
         'reason',
@@ -180,6 +237,15 @@ function sendError(res, error) {
         'width',
         'allowed',
         'currentVersion',
+        'version',
+        'suppliedVersion',
+        'field',
+        'sheetIndex',
+        'sheetCount',
+        'sheetIndex',
+        'maxCells',
+        'rowLimit',
+        'colLimit',
         'maxBytes',
         'maxPixels',
       ]) {
@@ -196,6 +262,7 @@ function createOfficeFilesRouter({
   requireAuth,
   workspaceFiles = null,
   pagePreviewService = null,
+  workbookPreviewService = null,
 } = {}) {
   if (typeof requireAuth !== 'function') {
     throw new TypeError('createOfficeFilesRouter 需要 requireAuth');
@@ -204,6 +271,8 @@ function createOfficeFilesRouter({
   const workspace = workspaceFiles || createWorkspaceFileService();
   const resolvePagePreview = () =>
     pagePreviewService || pagePreviewServiceModule.getSharedPagePreviewService();
+  const resolveWorkbookPreview = () =>
+    workbookPreviewService || workbookPreviewModule.getSharedWorkbookService();
   const previewLoggingEnabled = () =>
     String(process.env.BLUEBIRD_OFFICE_PREVIEW_ACCESS_LOG || '').trim() === '1';
   const logPreviewAccess = req => {
@@ -227,11 +296,14 @@ function createOfficeFilesRouter({
   };
 
   // 交付状态 + 文件摘要。旧任务（没有 office 产物）返回空列表而不是 404。
-  router.get('/agent-tasks/:taskId/office-files', requireAuth, (req, res) => {
+  router.get('/agent-tasks/:taskId/office-files', requireAuth, async (req, res) => {
     try {
       // 列表也要复核字节：文件被外部删掉/改坏时必须显示「不可用」，
       // 不能只因为清单还在就报 ready。
-      const delivery = loadDelivery(req.params.taskId, { verify: true });
+      const delivery = await loadDeliveryForList(
+        req.params.taskId,
+        resolveWorkbookPreview()
+      );
       const files =
         delivery.state === 'ready' ? delivery.manifest.files.map(file => publicFile(req.params.taskId, file)) : [];
       return res.json({
@@ -258,7 +330,9 @@ function createOfficeFilesRouter({
     async (req, res) => {
       try {
         logPreviewAccess(req);
-        const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+        const { file } = await requireReadyFile(req.params.taskId, req.params.fileId, {
+          workbookService: resolveWorkbookPreview(),
+        });
         const result = await resolvePagePreview().prepare({ file });
         if (result.httpStatus === 202 && result.body && result.body.retryAfterMs) {
           res.setHeader(
@@ -279,7 +353,9 @@ function createOfficeFilesRouter({
   router.get('/agent-tasks/:taskId/office-files/:fileId/page-preview', requireAuth, async (req, res) => {
     try {
       logPreviewAccess(req);
-      const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+      const { file } = await requireReadyFile(req.params.taskId, req.params.fileId, {
+          workbookService: resolveWorkbookPreview(),
+        });
       const result = await resolvePagePreview().status({ file });
       res.setHeader('Cache-Control', 'private, no-store');
       return res.status(result.httpStatus || 200).json(result.body);
@@ -296,7 +372,9 @@ function createOfficeFilesRouter({
     async (req, res) => {
       try {
         logPreviewAccess(req);
-        const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+        const { file } = await requireReadyFile(req.params.taskId, req.params.fileId, {
+          workbookService: resolveWorkbookPreview(),
+        });
         const width = req.query.width === undefined ? 960 : Number(req.query.width);
         const version = typeof req.query.version === 'string' ? req.query.version : '';
         const result = await resolvePagePreview().page({
@@ -325,7 +403,9 @@ function createOfficeFilesRouter({
     async (req, res) => {
       try {
         logPreviewAccess(req);
-        const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+        const { file } = await requireReadyFile(req.params.taskId, req.params.fileId, {
+          workbookService: resolveWorkbookPreview(),
+        });
         const q = typeof req.query.q === 'string' ? req.query.q : '';
         const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
         const version = typeof req.query.version === 'string' ? req.query.version : '';
@@ -339,21 +419,80 @@ function createOfficeFilesRouter({
     }
   );
 
-  // 预览：txt/md 纯文本，csv 结构化表格，docx 限长摘要；超限显式 truncated。
+  // 阶段 6C2：XLSX 只读工作表窗口（表头与合计行不计入数据行偏移）。
+  router.get(
+    '/agent-tasks/:taskId/office-files/:fileId/sheet-window',
+    requireAuth,
+    async (req, res) => {
+      const controller = new AbortController();
+      const onClose = () => {
+        if (!res.writableEnded) controller.abort();
+      };
+      res.on('close', onClose);
+      try {
+        const workbookService = resolveWorkbookPreview();
+        const { file } = await requireReadyFile(req.params.taskId, req.params.fileId, {
+          ensureWorkbook: false,
+          workbookService,
+        });
+        if (file.format !== 'xlsx') {
+          return res.status(415).json({
+            error: '仅 XLSX 工作簿支持工作表窗口读取',
+            code: 'office_workbook_unsupported',
+          });
+        }
+        // 查询严格校验/上限检查发生在启动工作簿解析之前。
+        const query = workbookService.parseWindowQuery(req.query);
+        const currentVersion = workbookService.versionOf(file.bytes);
+        if (query.version !== currentVersion) {
+          throw workbookPreviewModule.staleVersion(currentVersion, query.version);
+        }
+        let entry;
+        try {
+          entry = await workbookService.ensureParsed(file, { signal: controller.signal });
+        } catch (error) {
+          if (error && (error.code === 'office_timeout' || error.code === 'office_cancelled')) {
+            throw error;
+          }
+          throw new DeliveryError(409, 'office_files_unavailable', STATE_MESSAGES.unavailable);
+        }
+        const body = workbookService.windowFromEntry(entry, query, currentVersion);
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.json(body);
+      } catch (error) {
+        if (error && error.code === 'office_cancelled' && res.destroyed) return;
+        return sendError(res, error);
+      } finally {
+        res.off('close', onClose);
+      }
+    }
+  );
+
+  // 预览：txt/md 纯文本，csv 结构化表格，docx 限长摘要，xlsx 轻量摘要；超限显式 truncated。
   router.get('/agent-tasks/:taskId/office-files/:fileId/preview', requireAuth, async (req, res) => {
     try {
-      const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+      const workbookService = resolveWorkbookPreview();
+      const { file } = await requireReadyFile(req.params.taskId, req.params.fileId, {
+        workbookService,
+      });
       if (!officeManifest.PREVIEWABLE_FORMATS.includes(file.format)) {
         return res.status(409).json({
           error: '该格式暂不支持预览，请直接下载',
           code: 'office_preview_unsupported',
         });
       }
-      // DOCX 摘要要解压 + 解析，异步执行；失败只影响预览，不影响下载。
-      const result =
-        file.format === 'docx'
-          ? await preview.docxSummaryOf(file.bytes)
-          : preview.previewOf(file.bytes, file.format);
+      let result;
+      if (file.format === 'xlsx') {
+        // 轻量摘要：不返回任何行数据/公式明细/整本正文。
+        const entry = await workbookService.ensureParsed(file);
+        result = workbookService.previewFromEntry(entry, entry.version);
+      } else if (file.format === 'docx') {
+        // DOCX 摘要要解压 + 解析，异步执行；失败只影响预览，不影响下载。
+        result = await preview.docxSummaryOf(file.bytes);
+      } else {
+        result = preview.previewOf(file.bytes, file.format);
+      }
+      res.setHeader('Cache-Control', 'private, no-store');
       return res.json({
         fileId: file.fileId,
         name: file.name,
@@ -368,9 +507,11 @@ function createOfficeFilesRouter({
   });
 
   // 下载：校验后按清单的 MIME/长度输出原件。
-  router.get('/agent-tasks/:taskId/office-files/:fileId/download', requireAuth, (req, res) => {
+  router.get('/agent-tasks/:taskId/office-files/:fileId/download', requireAuth, async (req, res) => {
     try {
-      const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+      const { file } = await requireReadyFile(req.params.taskId, req.params.fileId, {
+        workbookService: resolveWorkbookPreview(),
+      });
       res.setHeader('Content-Type', file.mime);
       res.setHeader('Content-Length', String(file.sizeBytes));
       res.setHeader('Content-Disposition', contentDisposition(file.name));
@@ -389,7 +530,9 @@ function createOfficeFilesRouter({
     requireAuth,
     async (req, res) => {
       try {
-        const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+        const { file } = await requireReadyFile(req.params.taskId, req.params.fileId, {
+          workbookService: resolveWorkbookPreview(),
+        });
         const body = req.body || {};
         const directory =
           typeof body.directory === 'string' && body.directory.trim()

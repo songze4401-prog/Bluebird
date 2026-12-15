@@ -43,6 +43,7 @@ const MANIFEST_TXT = 'MANIFEST.txt';
 
 const { DATA_DIR: DEFAULT_DATA_DIR } = require('./data-dir');
 const officeManifest = require('./office/manifest');
+const officeRenderers = require('./office/renderers');
 
 // ---------------------------------------------------------------- 基础工具
 
@@ -592,6 +593,23 @@ function verifyOfficeArtifact(baseDir, indexKey, artifact, result) {
         message: `交付文件哈希与清单不一致: ${file.name}`,
       });
       continue;
+    }
+
+    // 阶段 6C2：XLSX 备份/恢复复核在长度+哈希之后再确认受限 OOXML 容器可读，
+    // 防止「哈希自洽但容器损坏」的快照被当成可恢复交付。只读 baseDir 的字节。
+    if (file.format === 'xlsx') {
+      try {
+        officeRenderers.verify('xlsx', buf);
+      } catch (error) {
+        result.problems.push({
+          code: 'office_blob_container_invalid',
+          artifactId: id,
+          fileId: file.fileId,
+          reason: (error && error.code) || 'invalid',
+          message: `交付文件容器校验失败: ${file.name}`,
+        });
+        continue;
+      }
     }
 
     result.files += 1;

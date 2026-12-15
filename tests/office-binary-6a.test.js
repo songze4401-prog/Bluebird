@@ -567,8 +567,15 @@ async function main() {
   check(
     '计划里的未知格式被拒绝',
     await expectCode(
-      () => planModule.normalizeOutputPlan([{ name: 'A.xlsx', format: 'xlsx' }]),
+      () => planModule.normalizeOutputPlan([{ name: 'A.pdf', format: 'pdf' }]),
       'office_format_unsupported'
+    )
+  );
+  check(
+    'xlsx 已知但开关关闭时计划不可生成',
+    await expectCode(
+      () => planModule.normalizeOutputPlan([{ name: 'A.xlsx', format: 'xlsx' }]),
+      'office_format_unavailable'
     )
   );
   check(

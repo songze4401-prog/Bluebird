@@ -24,6 +24,7 @@ const SERVER = path.join(ROOT, 'server');
 
 process.env.BLUEBIRD_OFFICE_WORKER_TEST_HOOKS = '1';
 process.env.BLUEBIRD_OFFICE_DOCX = '0';
+process.env.BLUEBIRD_OFFICE_XLSX = '0';
 process.env.BLUEBIRD_OFFICE_TOOLS = '0';
 process.env.BLUEBIRD_DATA_DIR = TMP;
 process.env.BLUEBIRD_WORKSPACE_DIR = path.join(TMP, 'workspace');
@@ -1002,15 +1003,15 @@ async function main() {
 
   // ================= F. 旧架构兼容 / 未开放 6C2 =================
   console.log('\nF. 旧架构兼容与阶段边界');
-  check('xlsx 未注册进 FORMATS / 能力表 / renderers', spec.FORMATS.xlsx === undefined && spec.formatMeta('xlsx') === null && !spec.capabilityFormats().includes('xlsx') && !renderers.availableFormats().includes('xlsx') && renderers.IMPLEMENTATIONS.xlsx === undefined);
+  check('6C2 注册后 xlsx 在 FORMATS/renderers 中但默认关闭', Boolean(spec.FORMATS.xlsx) && spec.formatMeta('xlsx') !== null && spec.formatMeta('xlsx').mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' && spec.formatMeta('xlsx').preview === 'workbook' && !spec.capabilityFormats().includes('xlsx') && !renderers.availableFormats().includes('xlsx') && Boolean(renderers.IMPLEMENTATIONS.xlsx));
   let oldSpecErr = null;
   try {
     spec.normalizeSpec({ files: [{ format: 'xlsx', name: 'a.xlsx', workbook: demoSpec() }] });
   } catch (error) {
     oldSpecErr = error;
   }
-  check('旧规格入口仍按未知格式拒绝 xlsx（不改 unknown-format 行为）', Boolean(oldSpecErr && oldSpecErr.code === 'office_format_unsupported'));
-  check('旧能力表保持 txt/md/csv（DOCX 关闭时）', spec.capabilityFormats().join(',') === 'txt,md,csv' && renderers.availableFormats().join(',') === 'txt,md,csv');
+  check('xlsx 开关关闭时规格入口按不可生成拒绝', Boolean(oldSpecErr && oldSpecErr.code === 'office_format_unavailable'));
+  check('默认关闭时能力表保持 txt/md/csv', spec.capabilityFormats().join(',') === 'txt,md,csv' && renderers.availableFormats().join(',') === 'txt,md,csv');
   check('旧限额未放宽（5 文件 / 5 MiB / 10 MiB / 200000 单元格）', spec.LIMITS.maxFiles === 5 && spec.LIMITS.maxFileBytes === 5 * 1024 * 1024 && spec.LIMITS.maxTotalBytes === 10 * 1024 * 1024 && spec.LIMITS.maxCells === 200000);
   check('XLSX 适配器复用现有分块/预算/内存常量', xlsxRenderer.CHUNK_BYTES === 64 * 1024 && xlsxRenderer.DEFAULT_BUDGET_MS === 20000 && workerClient.MEMORY_LIMIT_MB === 192 && workerClient.DEFAULT_TIMEOUT_MS === 20000 && workerClient.CLEANUP_MARGIN_MS === 800);
   const csvChunks = [];
@@ -1021,7 +1022,7 @@ async function main() {
   );
   const csvBuffer = Buffer.concat(csvChunks);
   check('旧 CSV renderAsync / verify 路径未受影响', csvResult.bytes === csvBuffer.length && renderers.verify('csv', csvBuffer) === true && csvBuffer.toString('utf8').includes('苹果,4'));
-  check('renderers.rendererFor 不暴露 xlsx 实现', hasError(() => renderers.rendererFor('xlsx'), 'office_format_unsupported'));
+  check('renderers.rendererFor 持 xlsx 实现（历史读取/校验不依赖生成开关）', Boolean(renderers.rendererFor('xlsx')) && typeof renderers.rendererFor('xlsx').verify === 'function');
 
   // ================= G. 性能实测（串行一次 1000 × 10） =================
   console.log('\nG. 性能实测（串行一次 1000 行 × 10 列）');

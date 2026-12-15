@@ -23,6 +23,7 @@ const plan = require('./office/plan');
 const MAX_FILES = spec.LIMITS.maxFiles;
 // 当前可生成的格式（排除测试格式）：工具参数枚举与服务端能力声明共用同一份。
 const GENERATABLE_FORMATS = Object.freeze(spec.capabilityFormats());
+const XLSX_ENABLED = GENERATABLE_FORMATS.includes('xlsx');
 
 /**
  * 开关：默认关闭（阶段 5B 只交付服务端能力，用户入口留到 5C）。
@@ -84,6 +85,22 @@ const parameters = Object.freeze({
             description: 'csv 数据行（最多 10000 行），每行单元格数量必须与表头一致。',
             items: Object.freeze({ type: 'array', items: Object.freeze({}) }),
           }),
+          ...(XLSX_ENABLED
+            ? {
+                workbook: Object.freeze({
+                  type: 'object',
+                  description:
+                    'format=xlsx 时的结构化工作簿内容（WorkbookSpec v1，不是正文伪装）：' +
+                    '{version:1,sheets:[{name,freezeHeader?,autoFilter?,columns:[{key,title,type}],' +
+                    'rows:[[...]],totals?:[{column,op}]}]}。type 允许 text/number/money/percent/date/boolean；' +
+                    '日期 YYYY-MM-DD，null 为空白，字符串原样保真；totals 仅支持同列 SUM/AVERAGE/COUNT。' +
+                    'xlsx 文件只接受 format/name/workbook，不传 text/document/template 或任何内部字段。' +
+                    '示例：{"version":1,"sheets":[{"name":"费用明细","columns":[{"key":"date","title":"日期","type":"date"},' +
+                    '{"key":"amount","title":"金额","type":"money"}],"rows":[["2026-12-01",1250.5]],' +
+                    '"totals":[{"column":"amount","op":"SUM"}]}]}',
+                }),
+              }
+            : {}),
         }),
         required: Object.freeze(['format', 'name']),
       }),
@@ -95,6 +112,12 @@ const parameters = Object.freeze({
 function validate(args) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
     return { ok: false, error: '参数必须是对象' };
+  }
+  // 工具参数只接受 files；模型不能把预算/开关/路径/测试钩子等顶层字段透传。
+  for (const key of Object.keys(args)) {
+    if (key !== 'files') {
+      return { ok: false, error: '不支持的参数字段', code: 'office_spec_invalid' };
+    }
   }
   try {
     // 直接复用 5A 的规格校验：白名单、文件名、行列与限额都在这里一次说清，
@@ -118,9 +141,12 @@ function formatBytes(bytes) {
 const definition = Object.freeze({
   name: 'office_generate',
   description:
-    '生成办公文件（txt / md / csv / docx）并作为本次任务的交付物。一次调用提交整组文件；' +
+    `生成办公文件（${GENERATABLE_FORMATS.join(' / ')}）并作为本次任务的交付物。一次调用提交整组文件；` +
     '返回「已准备」和文件数量，文件要等任务完成后才能在任务里领取。' +
-    '只能在已派发的任务里使用；模型只提供内容、文件名和格式，不提供路径。',
+    '只能在已派发的任务里使用；模型只提供内容、文件名和格式，不提供路径。' +
+    (XLSX_ENABLED
+      ? 'format=xlsx 时提供结构化 workbook（WorkbookSpec v1：{version:1,sheets:[...]}），不得用纯文本/模板字段伪装表格或透传内部参数。'
+      : ''),
   parameters,
   // 渲染 5 MiB / 10k 行 CSV 的上限场景留足余量；运行层仍有硬超时与取消。
   timeoutMs: 20000,
