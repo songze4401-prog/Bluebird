@@ -100,6 +100,26 @@ export const API_PATHS = {
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files`,
   agentTaskOfficeFilePreview: (taskId: string, fileId: string) =>
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/preview`,
+  // 阶段 6C3：XLSX 只读工作表窗口。参数逐个编码，版本保持不透明。
+  agentTaskOfficeFileSheetWindow: (
+    taskId: string,
+    fileId: string,
+    query: {
+      version: string;
+      sheetIndex: number;
+      rowOffset: number;
+      rowLimit: number;
+      colOffset: number;
+      colLimit: number;
+    }
+  ) =>
+    `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/sheet-window` +
+    `?version=${encodeURIComponent(query.version)}` +
+    `&sheetIndex=${encodeURIComponent(String(query.sheetIndex))}` +
+    `&rowOffset=${encodeURIComponent(String(query.rowOffset))}` +
+    `&rowLimit=${encodeURIComponent(String(query.rowLimit))}` +
+    `&colOffset=${encodeURIComponent(String(query.colOffset))}` +
+    `&colLimit=${encodeURIComponent(String(query.colLimit))}`,
   agentTaskOfficeFileDownload: (taskId: string, fileId: string) =>
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/download`,
   agentTaskOfficeFileSave: (taskId: string, fileId: string) =>

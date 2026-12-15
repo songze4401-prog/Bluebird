@@ -8,10 +8,12 @@ import type {
   V9OfficePagePreviewCapabilities,
   V9OfficePreviewView,
   V9OfficeSource,
+  V9OfficeWorkbookCapabilities,
 } from '../../backend/types';
 import { V9_GLASS, V9_RADII } from '../../theme';
 import { V9GlassSurface } from '../primitives/GlassSurface';
 import { isOfficePagePreviewUsable } from '../office/page-preview-utils';
+import { isOfficeWorkbookPreviewUsable } from '../office/workbook-preview-utils';
 import { useV9 } from '../../V9Provider';
 
 const STATE_ICON: Record<string, 'file' | 'check' | 'alert' | 'refresh' | 'close'> = {
@@ -25,6 +27,7 @@ const STATE_ICON: Record<string, 'file' | 'check' | 'alert' | 'refresh' | 'close
 
 const FORMAT_LABEL: Record<string, string> = {
   docx: 'Word',
+  xlsx: 'Excel',
   md: 'Markdown',
   csv: 'CSV',
   txt: 'TXT',
@@ -58,6 +61,9 @@ export function OfficeDeliveryCard({
   const [preview, setPreview] = useState<V9OfficePreviewView | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
   const [pageCapability, setPageCapability] = useState<V9OfficePagePreviewCapabilities | null>(null);
+  const [workbookCapability, setWorkbookCapability] = useState<V9OfficeWorkbookCapabilities | null>(
+    null
+  );
   const previewSeqRef = useRef(0);
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
   // 另存面板：用户可选择工作区目录和文件名；同名冲突时保留面板并给出改名建议，
@@ -88,7 +94,21 @@ export function OfficeDeliveryCard({
       if (!mountedRef.current || seq !== previewSeqRef.current) return;
       setPreview(view);
       setPageCapability(null);
-      if (view.format === 'docx' && officeSource.pagePreviewCapabilities) {
+      setWorkbookCapability(null);
+      if (view.format === 'xlsx' || view.kind === 'workbook') {
+        // XLSX 单独看 capabilities.workbookPreview；与 Word 分页能力/生成开关无关。
+        // 不把 xlsx 送进文档分页能力探测，也不在旧服务缺能力时发任何窗口请求。
+        if (officeSource.workbookPreviewCapabilities) {
+          try {
+            const capability = await officeSource.workbookPreviewCapabilities();
+            if (mountedRef.current && seq === previewSeqRef.current) {
+              setWorkbookCapability(capability);
+            }
+          } catch {
+            if (mountedRef.current && seq === previewSeqRef.current) setWorkbookCapability(null);
+          }
+        }
+      } else if (view.format === 'docx' && officeSource.pagePreviewCapabilities) {
         try {
           const capability = await officeSource.pagePreviewCapabilities();
           if (mountedRef.current && seq === previewSeqRef.current) setPageCapability(capability);
@@ -109,6 +129,7 @@ export function OfficeDeliveryCard({
     previewSeqRef.current += 1;
     setPreview(null);
     setPageCapability(null);
+    setWorkbookCapability(null);
     setPreviewLoadingId(null);
   }
 
@@ -123,6 +144,29 @@ export function OfficeDeliveryCard({
       file,
       summary: preview,
       capability: pageCapability,
+      readerKind: 'page',
+      onDownload: () => runDownload(file),
+      onRequestSave: () => {
+        closePreview();
+        setSaveTarget({ file, directory: '', name: file.name });
+      },
+    });
+  }
+
+  function openWorkbookReader() {
+    if (!preview) return;
+    if (!isOfficeWorkbookPreviewUsable(workbookCapability)) return;
+    const file = delivery.files.find((item) => item.fileId === preview.fileId);
+    if (!file) return;
+    openOfficeReader({
+      source: officeSource,
+      taskId: delivery.taskId,
+      fileId: file.fileId,
+      file,
+      summary: preview,
+      capability: null,
+      workbookCapability,
+      readerKind: 'workbook',
       onDownload: () => runDownload(file),
       onRequestSave: () => {
         closePreview();
@@ -345,6 +389,11 @@ export function OfficeDeliveryCard({
             preview.format === 'docx' && isOfficePagePreviewUsable(pageCapability)
           }
           onOpenPageReader={openPageReader}
+          workbookReaderAvailable={
+            (preview.format === 'xlsx' || preview.kind === 'workbook') &&
+            isOfficeWorkbookPreviewUsable(workbookCapability)
+          }
+          onOpenWorkbookReader={openWorkbookReader}
         />
       ) : null}
     </View>
@@ -365,16 +414,21 @@ function OfficePreviewBody({
   onDownload,
   pageReaderAvailable,
   onOpenPageReader,
+  workbookReaderAvailable,
+  onOpenWorkbookReader,
 }: {
   preview: V9OfficePreviewView;
   onClose: () => void;
   onDownload: () => void;
   pageReaderAvailable?: boolean;
   onOpenPageReader?: () => void;
+  workbookReaderAvailable?: boolean;
+  onOpenWorkbookReader?: () => void;
 }) {
   const { colors, resolvedTheme } = useV9();
   const glass = V9_GLASS[resolvedTheme];
-  const truncateNote = preview.truncated
+  const isWorkbook = preview.format === 'xlsx' || preview.kind === 'workbook';
+  const truncateNote = preview.truncated && !isWorkbook
     ? preview.kind === 'table'
       ? `预览仅显示前 100 行 / 30 列（共 ${preview.rowCount} 行），下载可获取完整原件。`
       : '预览仅显示前 64 KB，下载可获取完整原件。'
@@ -411,6 +465,17 @@ function OfficePreviewBody({
               <Text style={[styles.fileActionText, { color: colors.on }]}>分页阅读</Text>
             </Pressable>
           ) : null}
+          {workbookReaderAvailable && onOpenWorkbookReader ? (
+            <Pressable
+              testID="office:workbook-reader-open"
+              accessibilityRole="button"
+              accessibilityLabel="打开表格阅读器"
+              onPress={onOpenWorkbookReader}
+              style={[styles.previewDownload, { backgroundColor: colors.ink }]}
+            >
+              <Text style={[styles.fileActionText, { color: colors.on }]}>阅读表格</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             accessibilityRole="button"
             accessibilityLabel="下载完整原件"
@@ -438,7 +503,42 @@ function OfficePreviewBody({
             {truncateNote}
           </Text>
         ) : null}
-        {preview.kind === 'table' ? (
+        {isWorkbook ? (
+          <ScrollView testID="office:preview-workbook" style={styles.previewBody}>
+            {workbookReaderAvailable ? (
+              <Text style={[styles.previewText, { color: colors.mut }]}>
+                点击「阅读表格」进入只读网格；原件下载与另存使用完整 XLSX 文件。
+              </Text>
+            ) : (
+              <Text
+                testID="office:workbook-unsupported"
+                style={[styles.previewText, { color: colors.mut }]}
+              >
+                当前服务暂不支持内置表格阅读，可下载原件或另存到工作区。
+              </Text>
+            )}
+            {(preview.sheets ?? []).map((sheet) => (
+              <View
+                key={`${sheet.sheetIndex}-${sheet.name}`}
+                testID={`office:preview-workbook-sheet:${sheet.sheetIndex}`}
+                style={[styles.workbookSheetRow, { borderBottomColor: colors.line }]}
+              >
+                <Text style={[styles.workbookSheetName, { color: colors.ink }]} numberOfLines={1}>
+                  {sheet.name}
+                </Text>
+                <Text style={[styles.workbookSheetMeta, { color: colors.mut }]}>
+                  {sheet.rowCount} 行 · {sheet.columnCount} 列
+                  {sheet.hasTotals ? ' · 含合计' : ''}
+                  {sheet.freezeHeader ? ' · 冻结表头' : ''}
+                  {sheet.autoFilter ? ' · 原件含筛选' : ''}
+                </Text>
+              </View>
+            ))}
+            {(preview.sheets ?? []).length === 0 ? (
+              <Text style={[styles.previewText, { color: colors.mut }]}>工作簿暂无工作表摘要。</Text>
+            ) : null}
+          </ScrollView>
+        ) : preview.kind === 'table' ? (
           <ScrollView
             testID="office:preview-table"
             horizontal
@@ -681,5 +781,17 @@ const styles = StyleSheet.create({
   },
   tableHead: {
     fontWeight: '600',
+  },
+  workbookSheetRow: {
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+    gap: 2,
+  },
+  workbookSheetName: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  workbookSheetMeta: {
+    fontSize: 11,
   },
 });

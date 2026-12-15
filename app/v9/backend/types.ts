@@ -412,10 +412,67 @@ export interface V9OfficeDeliveryPage {
   nextCursor: string | null;
 }
 
-/** 办公文件预览视图：txt/md 纯文本，csv 结构化表格。 */
-/** 制作格式：docx 由服务端能力声明决定是否出现，老服务只有前三种。 */
-export type V9OfficeFileFormat = 'md' | 'csv' | 'txt' | 'docx';
+/** 办公文件预览视图：txt/md 纯文本，csv 结构化表格，xlsx 轻量工作簿摘要。 */
+/** 制作格式：docx/xlsx 由服务端能力声明决定是否出现，老服务只有前三种。 */
+export type V9OfficeFileFormat = 'md' | 'csv' | 'txt' | 'docx' | 'xlsx';
 export type V9OfficeTemplate = 'minutes' | 'report';
+
+export interface V9OfficeWorkbookColumn {
+  title: string;
+  type: string;
+  titleTruncated?: boolean;
+}
+
+export interface V9OfficeWorkbookSheet {
+  sheetIndex: number;
+  name: string;
+  rowCount: number;
+  columnCount: number;
+  columns: V9OfficeWorkbookColumn[];
+  freezeHeader: boolean;
+  autoFilter: boolean;
+  hasTotals: boolean;
+}
+
+/** 阶段 6C3：XLSX 只读窗口能力（与生成开关独立，历史文件仍可读）。 */
+export interface V9OfficeWorkbookCapabilities {
+  available: boolean;
+  usable: boolean;
+  formats: string[];
+  maxRows: number;
+  maxColumns: number;
+  maxCells: number;
+}
+
+export interface V9OfficeWorkbookCell {
+  type: string;
+  value: string | number | boolean;
+  text: string;
+  truncated?: boolean;
+}
+
+export interface V9OfficeWorkbookTotal {
+  op: string;
+  type: string;
+  value: string | number;
+  text: string;
+}
+
+export interface V9OfficeWorkbookWindowView {
+  version: string;
+  sheetIndex: number;
+  rowOffset: number;
+  colOffset: number;
+  windowRows: number;
+  windowColumns: number;
+  rowCount: number;
+  columnCount: number;
+  columns: V9OfficeWorkbookColumn[];
+  rows: (V9OfficeWorkbookCell | null)[][];
+  totals?: (V9OfficeWorkbookTotal | null)[] | null;
+  nextRowOffset: number | null;
+  nextColOffset: number | null;
+}
 
 export interface V9OfficePreviewView {
   fileId: string;
@@ -424,7 +481,7 @@ export interface V9OfficePreviewView {
   mime: string;
   sizeBytes: number;
   sizeLabel: string;
-  kind: 'text' | 'table';
+  kind: 'text' | 'table' | 'workbook';
   text?: string;
   columns: string[];
   rows: string[][];
@@ -433,6 +490,9 @@ export interface V9OfficePreviewView {
   columnCount: number;
   /** DOCX 摘要提示：内容摘要，排版以下载文件为准。 */
   note?: string;
+  /** XLSX 轻量摘要：不透明版本与工作表摘要（不含行数据）。 */
+  version?: string;
+  sheets?: V9OfficeWorkbookSheet[];
 }
 
 /** 分页预览能力（阶段 6B+3）：服务端声明与客户端支持取交集后的结果。 */
@@ -522,6 +582,10 @@ export interface V9OfficeReaderOpenOptions {
   capability: V9OfficePagePreviewCapabilities | null;
   /** 低内存模式（测试/设置覆盖）；缺省按设备能力探测。 */
   lowMemory?: boolean;
+  /** 阶段 6C3：工作簿只读能力（xlsx 使用；null/缺失时不发窗口请求）。 */
+  workbookCapability?: V9OfficeWorkbookCapabilities | null;
+  /** 统一宿主按该字段选择阅读器；缺省按 summary.kind / file.format 推导。 */
+  readerKind?: 'page' | 'workbook';
   onDownload?: () => void | Promise<void>;
   onRequestSave?: () => void;
 }
@@ -625,6 +689,24 @@ export interface V9OfficeSource {
       signal?: AbortSignal;
     }
   ): Promise<V9OfficePagePreviewSearchView>;
+  /**
+   * 阶段 6C3：XLSX 只读工作簿能力与窗口接口。旧服务/旧测试替身可不实现：
+   * 缺失或不可用时只保留摘要/下载/另存，不发送任何窗口请求。
+   */
+  workbookPreviewCapabilities?(): Promise<V9OfficeWorkbookCapabilities | null>;
+  fetchSheetWindow?(
+    taskId: string,
+    fileId: string,
+    params: {
+      version: string;
+      sheetIndex: number;
+      rowOffset: number;
+      rowLimit: number;
+      colOffset: number;
+      colLimit: number;
+      signal?: AbortSignal;
+    }
+  ): Promise<V9OfficeWorkbookWindowView>;
 }
 
 /** 制作任务创建结果：任务 + 服务端落盘的原消息。 */

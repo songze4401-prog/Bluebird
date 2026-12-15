@@ -260,7 +260,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
     goal: string;
     files: {
       name: string;
-      format: 'md' | 'csv' | 'txt' | 'docx';
+      format: 'md' | 'csv' | 'txt' | 'docx' | 'xlsx';
       template?: 'minutes' | 'report';
     }[];
     clientMessageId: string;
@@ -1689,6 +1689,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
           onClose={() => setOfficeComposeOpen(false)}
           onSubmit={submitOfficeCompose}
           formats={officeFormats}
+          officeTools={officeEnabled}
         />
       ) : null}
       {historyDrawerOpen && (
