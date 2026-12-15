@@ -521,3 +521,13 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 全页截图与缩略总览见 `docs/samples/office-preview/`。
 既有 `GET /preview` 文本摘要接口与 `server/office/preview.js` 保持不变；
 6B+2 再接入服务契约、缓存、开关与鉴权。
+
+## 15. 阶段 6B+2：文档分页预览服务
+
+6B+2 在 6B+1 底座之上开放服务端接口（开关 `BLUEBIRD_OFFICE_PAGE_PREVIEW=1`，默认关闭）：
+`POST/GET /page-preview`、`GET /page-preview/pages/:page`、`GET /page-preview/search`，
+逐次复用 `requireReadyFile` 鉴权，私有磁盘缓存（256 MiB / 24h / LRU / 原子发布 / 损坏单条失效）、
+同键并发合并与同页去重、短期阅读租约、按页并发与像素预算、重启隔离标记、搜索限制与日志脱敏。
+契约、客户端续租约定、降级表、实测与未验证项见 **`docs/office-preview-service.md`**；
+6B+3 可直接使用的请求/响应样例见 `docs/samples/office-preview/service/`。
+旧 `GET /preview` 摘要与下载/另存保持不变；私有 PDF 不暴露为下载接口，缓存目录不进入备份。

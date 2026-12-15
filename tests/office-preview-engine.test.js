@@ -82,7 +82,7 @@ function fakeMeta(pageCount = 3) {
 }
 
 function createFakeEngine({ layoutDelayMs = 0, pageCount = 3, metaOverride = null } = {}) {
-  const state = { layouts: 0, renders: 0, texts: 0, disposed: 0, activeLayouts: 0, peakLayouts: 0 };
+  const state = { layouts: 0, renders: 0, texts: 0, disposed: 0, reopened: 0, activeLayouts: 0, peakLayouts: 0 };
   const engine = {
     state,
     async probe() {
@@ -134,6 +134,18 @@ function createFakeEngine({ layoutDelayMs = 0, pageCount = 3, metaOverride = nul
     async extractPageText(handle, page) {
       state.texts += 1;
       return { page, text: `第 ${page} 页文本`, items: [] };
+    },
+    async reopenPdf(pdfBuffer, { meta } = {}) {
+      state.reopened += 1;
+      if (!Buffer.isBuffer(pdfBuffer) || !meta) {
+        throw engineModule.previewError('office_preview_layout_failed', '无法重开');
+      }
+      return {
+        meta: { ...meta, embeddedFonts: meta.embeddedFonts || ['FakeFont'] },
+        pdfBuffer: Buffer.from(pdfBuffer),
+        pdfDoc: null,
+        disposed: false,
+      };
     },
     async dispose(handle) {
       state.disposed += 1;
@@ -397,7 +409,10 @@ async function main() {
     '字体替换表包含替换对且 XML 转义',
     xcu.includes('FontPairs') && xcu.includes('宋体') && xcu.includes('Noto Serif CJK SC') && xcu.startsWith('<?xml')
   );
-  check('契约包含 probe 等五个方法', engineModule.CONTRACT_METHODS.join(',') === 'probe,layout,renderPage,extractPageText,dispose');
+  check(
+    '契约包含 probe/layout/renderPage/extractPageText/dispose/reopenPdf',
+    engineModule.CONTRACT_METHODS.join(',') === 'probe,layout,renderPage,extractPageText,dispose,reopenPdf'
+  );
 
   // 残留 job 清理：旧的删、新的留。
   const sweepRoot = path.join(TMP, 'sweep');
@@ -615,8 +630,9 @@ async function main() {
   ]);
   check('终止失败返回明确错误', outcomes[0]);
   check('排队转换被拒绝', outcomes[1] && launches === 1);
-  const saved = fs.readdirSync(isolated);
+  const saved = fs.readdirSync(isolated).filter(name => name.startsWith('job-'));
   check('保留未退出进程目录', saved.length === 1);
+  check('根目录写入持久化隔离标记', fs.existsSync(path.join(isolated, '.unconfirmed-exit')));
   const replacement = createGuarded();
   check('重建引擎无法绕过隔离', await expectCode(() => replacement.open(bytes), unhealthy));
   check('过期扫描不删除隔离目录', fs.existsSync(path.join(isolated, saved[0])));
@@ -624,6 +640,222 @@ async function main() {
   live = false;
   check('确认退出后重新允许转换', (await expectCode(() => replacement.open(bytes), 'office_preview_layout_failed')) && launches === 2);
   check('退出后清理保留目录', fs.readdirSync(isolated).length === 0);
+  // ================= H. 重启隔离标记与私有 PDF 重开（6B+2） =================
+  console.log('\nH. 重启隔离与私有 PDF 重开');
+  const restartRoot = fs.mkdtempSync(path.join(TMP, 'restart-'));
+  const oldJobDir = path.join(restartRoot, 'job-old');
+  const unrelated = path.join(restartRoot, 'job-unrelated');
+  fs.mkdirSync(oldJobDir, { recursive: true });
+  fs.mkdirSync(unrelated, { recursive: true });
+  fs.writeFileSync(path.join(oldJobDir, '.unconfirmed-exit'), '[123]');
+  const markerPath = libreoffice.rootQuarantinePath(restartRoot);
+  libreoffice.writeRootQuarantine(restartRoot, { dir: oldJobDir, pids: [process.pid] });
+  check('根目录标记存在', fs.existsSync(markerPath));
+  check(
+    '存活 PID → 不可判定为已退出',
+    libreoffice.inspectRootQuarantine(restartRoot, { isAlive: () => true }).healthy === false
+  );
+  const sweepBlocked = libreoffice.sweepStaleJobs(restartRoot, { olderThanMs: 0 });
+  check(
+    '根标记存在时残留扫描跳过 job 目录',
+    sweepBlocked.skippedQuarantine === true &&
+      sweepBlocked.removed.length === 0 &&
+      fs.existsSync(oldJobDir)
+  );
+  const blockedSpawns = [];
+  const blockedEngine = libreoffice.createLibreOfficeEngine({
+    workRoot: restartRoot,
+    sofficePath: process.execPath,
+    version: '9.9.9',
+    isAlive: () => true,
+    spawnProcess: async (...args) => {
+      blockedSpawns.push(args);
+      return { code: 0, stdout: 'LibreOffice 9.9.9', stderr: '' };
+    },
+  });
+  check(
+    '重启后存活残留 → probe 被禁止且不启动进程',
+    (await expectCode(() => blockedEngine.probe(), 'office_preview_engine_unhealthy')) &&
+      blockedSpawns.length === 0
+  );
+  check(
+    '重启后存活残留 → layout 被禁止且不启动进程',
+    (await expectCode(
+      () => blockedEngine.layout(bytes, { deadlineAt: Date.now() + 1000 }),
+      'office_preview_engine_unhealthy'
+    )) && blockedSpawns.length === 0
+  );
+  check(
+    '禁止按旧 PID 杀进程/不误删目录',
+    fs.existsSync(oldJobDir) && fs.existsSync(unrelated) && fs.existsSync(markerPath)
+  );
+
+  const deadDir = path.join(restartRoot, 'job-dead');
+  const liveDir = path.join(restartRoot, 'job-live');
+  fs.mkdirSync(deadDir);
+  fs.mkdirSync(liveDir);
+  libreoffice.writeRootQuarantine(restartRoot, { dir: deadDir, pids: [999999] });
+  libreoffice.writeRootQuarantine(restartRoot, { dir: liveDir, pids: [process.pid] });
+  const partial = libreoffice.inspectRootQuarantine(restartRoot, {
+    isAlive: pid => pid === process.pid,
+  });
+  check(
+    '部分退出：有存活 PID 仍不健康',
+    partial.healthy === false && partial.remainingPids.includes(process.pid)
+  );
+  const partialRecover = libreoffice.recoverWorkRoot(restartRoot, {
+    isAlive: pid => pid === process.pid,
+  });
+  check(
+    '部分退出：不删除任何目录',
+    partialRecover.healthy === false &&
+      fs.existsSync(deadDir) &&
+      fs.existsSync(liveDir) &&
+      fs.existsSync(markerPath)
+  );
+  check(
+    '存活检查抛错 → 无法确认退出',
+    libreoffice.inspectRootQuarantine(restartRoot, {
+      isAlive: () => {
+        throw new Error('denied');
+      },
+    }).healthy === false
+  );
+
+  const corruptRoot = fs.mkdtempSync(path.join(TMP, 'restart-corrupt-'));
+  fs.writeFileSync(libreoffice.rootQuarantinePath(corruptRoot), '{bad');
+  const corruptInfo = libreoffice.inspectRootQuarantine(corruptRoot);
+  check('标记损坏 → 不健康', corruptInfo.healthy === false && corruptInfo.corrupt === true);
+  const corruptRecover = libreoffice.recoverWorkRoot(corruptRoot, { isAlive: () => false });
+  check(
+    '标记损坏 → 不删除标记',
+    corruptRecover.healthy === false && fs.existsSync(libreoffice.rootQuarantinePath(corruptRoot))
+  );
+
+  const emptyRoot = fs.mkdtempSync(path.join(TMP, 'restart-empty-'));
+  fs.writeFileSync(
+    libreoffice.rootQuarantinePath(emptyRoot),
+    JSON.stringify({ version: 1, entries: [{ dir: null, pids: [] }] })
+  );
+  check(
+    '无可核验 PID → 保持停用',
+    libreoffice.inspectRootQuarantine(emptyRoot, { isAlive: () => false }).healthy === false
+  );
+
+  const allRoot = fs.mkdtempSync(path.join(TMP, 'restart-all-'));
+  const allJob = path.join(allRoot, 'job-done');
+  const allOther = path.join(allRoot, 'job-other');
+  fs.mkdirSync(allJob);
+  fs.mkdirSync(allOther);
+  libreoffice.writeRootQuarantine(allRoot, { dir: allJob, pids: [999998] });
+  const allRecover = libreoffice.recoverWorkRoot(allRoot, { isAlive: () => false });
+  check(
+    '全部退出：恢复健康并清理记录目录与标记',
+    allRecover.healthy === true &&
+      !fs.existsSync(allJob) &&
+      !fs.existsSync(libreoffice.rootQuarantinePath(allRoot))
+  );
+  check('全部退出：未记录目录不被误删', fs.existsSync(allOther));
+  let allowedSpawns = 0;
+  const allowedEngine = libreoffice.createLibreOfficeEngine({
+    workRoot: allRoot,
+    sofficePath: process.execPath,
+    version: '9.9.9',
+    isAlive: () => false,
+    spawnProcess: async () => {
+      allowedSpawns += 1;
+      return { code: 0, stdout: 'LibreOffice 9.9.9', stderr: '' };
+    },
+  });
+  check(
+    '全部退出后 probe 可运行',
+    (await allowedEngine.probe()).available === true && allowedSpawns === 1
+  );
+
+  const liveChild = require('child_process').spawn(process.execPath, [
+    '-e',
+    'setTimeout(() => {}, 30000)',
+  ]);
+  await new Promise(resolve => setTimeout(resolve, 120));
+  const liveRoot = fs.mkdtempSync(path.join(TMP, 'restart-live-'));
+  const liveJob = path.join(liveRoot, 'job-live');
+  fs.mkdirSync(liveJob);
+  libreoffice.writeRootQuarantine(liveRoot, { dir: liveJob, pids: [liveChild.pid] });
+  const liveEngine = libreoffice.createLibreOfficeEngine({
+    workRoot: liveRoot,
+    sofficePath: process.execPath,
+    version: '9.9.9',
+  });
+  const liveBlocked = await expectCode(() => liveEngine.probe(), 'office_preview_engine_unhealthy');
+  let childStillAlive = false;
+  try {
+    process.kill(liveChild.pid, 0);
+    childStillAlive = true;
+  } catch (_) {
+    childStillAlive = false;
+  }
+  check(
+    '真实存活子进程：探测被拒绝且未杀旧 PID',
+    liveBlocked && childStillAlive && fs.existsSync(liveJob)
+  );
+  try {
+    liveChild.kill('SIGKILL');
+  } catch (_) {
+    /* ignore */
+  }
+  await new Promise(resolve => setTimeout(resolve, 250));
+  const liveRecover = libreoffice.recoverWorkRoot(liveRoot, {
+    isAlive: pid => {
+      try {
+        process.kill(pid, 0);
+        return true;
+      } catch (_) {
+        return false;
+      }
+    },
+  });
+  check('真实子进程退出后可恢复', liveRecover.healthy === true && !fs.existsSync(liveJob));
+
+  const reopenEngine = libreoffice.createLibreOfficeEngine({
+    sofficePath: path.join(TMP, 'no-such'),
+    workRoot: allRoot,
+  });
+  check(
+    'reopenPdf 拒绝非 PDF 字节',
+    await expectCode(
+      () => reopenEngine.reopenPdf(Buffer.from('not pdf'), { meta: fakeMeta(1) }),
+      'office_preview_layout_failed'
+    )
+  );
+  check(
+    'reopenPdf 缺少元数据被拒绝',
+    await expectCode(
+      () => reopenEngine.reopenPdf(Buffer.from('%PDF-1.4'), {}),
+      'office_preview_layout_failed'
+    )
+  );
+
+  const exportFake = createFakeEngine();
+  const exportRunner = runnerModule.createPreviewRunner({ engine: exportFake });
+  const exportSession = await exportRunner.open(bytes);
+  const pdfCopy = exportSession.exportPdf();
+  pdfCopy[0] = 0x00;
+  check('exportPdf 返回独立副本', exportSession.exportPdf()[0] === 0x25);
+  const reopened = await exportRunner.openFromPdf(exportSession.exportPdf(), exportSession.meta);
+  const reopenedPage = await reopened.renderPage(1, 960);
+  check(
+    '从私有 PDF 重新打开可渲染（不调用 layout）',
+    reopenedPage.width === 960 &&
+      exportFake.state.layouts === 1 &&
+      exportFake.state.reopened === 1
+  );
+  await reopened.dispose();
+  await exportSession.dispose();
+  check(
+    '重开会话释放不触发 layout',
+    exportFake.state.layouts === 1 && exportFake.state.disposed === 2
+  );
+
   // ---- 收尾 ----
   try {
     fs.rmSync(TMP, { recursive: true, force: true });

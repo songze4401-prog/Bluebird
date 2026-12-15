@@ -11,6 +11,8 @@ const { createRetrievalRouter } = require('./retrieval/routes');
 const { createAgentRouter } = require('./agents/routes');
 // 阶段 5C：能力开关信息（GET / 的 capabilities.officeTools）。
 const officeGenerateTool = require('./tool-office-generate');
+// 阶段 6B+2：分页预览能力声明（独立开关；GET / 不启动 LibreOffice）。
+const pagePreviewService = require('./office/preview/page-service');
 const agentRuntime = require('./agents/runtime');
 const orchestrationChat = require('./orchestration-chat');
 const agentApprovals = require('./agents/approvals');
@@ -786,6 +788,9 @@ app.get('/', (req, res) => {
       // 阶段 6A：可生成的格式清单。老服务没有该字段时，客户端只允许 5C 的三种；
       // 关闭生成入口时清单为空（历史下载不依赖它）。
       officeFormats: officeGenerateTool.isEnabled() ? officeGenerateTool.formats() : [],
+      // 阶段 6B+2：分页预览能力。与生成开关独立；老客户端忽略该字段，
+      // 6B+3 据此决定是否显示分页阅读入口（不读服务端环境变量）。
+      pagePreview: pagePreviewService.getSharedPagePreviewService().capabilities(),
     },
   });
 });
@@ -3076,6 +3081,8 @@ installShutdownHooks(server, {
     wechatMonitor.stop();
     // 运行中的视频任务回退为 queued，下次启动重跑；不在这里判取消
     videoJobs.shutdown();
+    // 阶段 6B+2：取消未完成的分页预览准备并清掉租约定时器。
+    pagePreviewService.getSharedPagePreviewService().shutdown();
     monitoring.shutdownMonitoring();
   },
 });

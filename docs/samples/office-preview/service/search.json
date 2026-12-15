@@ -1,0 +1,19 @@
+{
+  "version": "pv1_4f3c2d1e0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d",
+  "results": [
+    {
+      "page": 1,
+      "snippets": [
+        {
+          "text": "…项目周会纪要 会议决定 行动项 联调…",
+          "boxes": [
+            { "x": 120.5, "y": 301.2, "width": 48, "height": 14 }
+          ]
+        }
+      ]
+    }
+  ],
+  "nextCursor": "eyJ2IjoxLCJ2ZXJzaW9uIjoicHYxXzRmM2MyZDFlMGE5YjhjN2Q2ZTVmNGEzYjJjMWQwZTlmOGE3YjZjNWQ0ZTNmMmExYjBjOWQ4ZTdmNmE1YjRjM2QiLCJxaCI6IjEyMzQiLCJuZXh0UGFnZSI6OH0",
+  "truncated": true,
+  "searchable": true
+}

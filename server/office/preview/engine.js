@@ -30,6 +30,15 @@ const STATUS = Object.freeze({
   office_preview_fonts_missing: 503,
   office_preview_kill_failed: 500,
   office_preview_engine_unhealthy: 503,
+  // 阶段 6B+2：服务契约（分页预览服务）。
+  office_preview_disabled: 409,
+  office_preview_not_ready: 409,
+  office_preview_version_invalid: 400,
+  office_preview_version_stale: 409,
+  office_preview_search_invalid: 400,
+  office_preview_search_cursor_invalid: 400,
+  office_preview_search_unavailable: 409,
+  office_preview_cache_full: 507,
 });
 
 function previewError(code, message, details = null) {
@@ -42,6 +51,8 @@ const CONTRACT_METHODS = Object.freeze([
   'renderPage',
   'extractPageText',
   'dispose',
+  // 阶段 6B+2：从私有 PDF 重新打开（不启动排版进程、不读写临时目录）。
+  'reopenPdf',
 ]);
 
 /**
