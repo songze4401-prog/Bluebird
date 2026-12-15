@@ -64,6 +64,58 @@ function requiresMemoryWrite(userText) {
   return detectExplicitMemoryIntent(userText) || detectMemoryCorrectionIntent(userText);
 }
 
+// PR #304 二次复核：交付判定只信工具/任务层的可信元数据，绝不从模型参数里
+// 推断 taskId/taskType/交付契约。这里对成功工具回执做白名单投影，避免把
+// 工具内部的 files/content/blobKey 等大模型正文带入 receipts。
+const DELIVERY_RECEIPT_STRING_FIELDS = [
+  'taskId',
+  'botId',
+  'taskType',
+  'status',
+  'sessionId',
+  'parentSessionId',
+  'routeId',
+  'groupKey',
+  'kind',
+];
+const DELIVERY_RECEIPT_BOOLEAN_FIELDS = [
+  'resultPending',
+  'approvalRequired',
+  'prepared',
+  'submitted',
+  'verified',
+];
+const DELIVERY_RECEIPT_NUMBER_FIELDS = ['fileCount', 'version'];
+
+function projectDeliveryReceipt(result) {
+  const projected = {};
+  if (!result || typeof result !== 'object') return projected;
+  for (const field of DELIVERY_RECEIPT_STRING_FIELDS) {
+    if (typeof result[field] === 'string' && result[field]) projected[field] = result[field];
+  }
+  for (const field of DELIVERY_RECEIPT_BOOLEAN_FIELDS) {
+    if (typeof result[field] === 'boolean') projected[field] = result[field];
+  }
+  for (const field of DELIVERY_RECEIPT_NUMBER_FIELDS) {
+    if (Number.isInteger(result[field]) && result[field] > 0) projected[field] = result[field];
+  }
+  if (Array.isArray(result.expectedDeliverables)) {
+    projected.expectedDeliverables = result.expectedDeliverables.filter(
+      item => typeof item === 'string' && item
+    );
+  }
+  return projected;
+}
+
+function readTrustedTask(getTask, taskId) {
+  if (typeof getTask !== 'function' || typeof taskId !== 'string' || !taskId) return null;
+  try {
+    return getTask(taskId) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
 // ---- 可调参数（环境变量，加载时读取；开关除外——开关每请求重读） ----
 // 逐个显式读取（不用动态 process.env[name]：既让 lint 的
 // expo/no-dynamic-env-var 满意，也让每个开关在代码里可 grep）。
@@ -1354,8 +1406,79 @@ async function runAgentTurn({
       return { exists: false, isFile: false, size: 0, error: (error && error.code) || 'inspect_failed' };
     }
   };
-  const verifyCurrentDelivery = () =>
-    deliveryGuard.verifyDelivery({ intent, receipts, inspectFile: inspectWorkspaceFile });
+  // PR #304 二次复核：任务完成后的办公产物由产物存储 + 办公清单复核，
+  // 不把工具回执里的 prepared 或模型正文当作 submitted 证据。
+  const inspectOfficeArtifact = (ref, ownerTaskId) => {
+    if (!ref || !ref.id || typeof ref.id !== 'string') {
+      return { verified: false, reason: 'artifact_ref_missing' };
+    }
+    try {
+      const artifactStore = require('./agents/artifact-store');
+      const officeService = require('./office/service');
+      const stored = artifactStore.get(ref.id);
+      if (!stored || stored.kind !== deliveryGuard.OFFICE_KIND) {
+        return { verified: false, reason: 'artifact_kind_mismatch' };
+      }
+      if (stored.status !== 'active' || stored.commit !== 'committed') {
+        return { verified: false, reason: 'artifact_not_committed' };
+      }
+      if (stored.taskId !== ownerTaskId) {
+        return { verified: false, reason: 'artifact_owner_mismatch' };
+      }
+      if (Number.isInteger(ref.version) && stored.version !== ref.version) {
+        return { verified: false, reason: 'artifact_version_mismatch' };
+      }
+      const record = artifactStore.readContent(ref.id, { version: stored.version });
+      if (!record || !record.content || !Array.isArray(record.content.files)) {
+        return { verified: false, reason: 'office_manifest_missing' };
+      }
+      officeService.verifyBundle(record.content);
+      return {
+        verified: true,
+        taskId: stored.taskId,
+        version: stored.version,
+        fileCount: record.content.files.length,
+      };
+    } catch (error) {
+      return {
+        verified: false,
+        reason: (error && error.code) || 'office_artifact_unreadable',
+      };
+    }
+  };
+
+  // PR #304 二次复核：交付守卫需要看到可信任务与产物，不能只看模型回执文本。
+  // 当前执行器优先用入参 taskId；主控则按本轮成功派发回执里的 taskId 回查任务。
+  const readTask = id => readTrustedTask(getTask, id);
+  const trustedTaskForDelivery = () => {
+    const current = readTask(taskId);
+    if (current) return current;
+    for (let index = receipts.length - 1; index >= 0; index -= 1) {
+      const receipt = receipts[index];
+      if (!receipt || receipt.ok !== true || !receipt.taskId) continue;
+      const candidate = readTask(receipt.taskId);
+      if (candidate) return candidate;
+    }
+    return null;
+  };
+  const verifyCurrentDelivery = () => {
+    const resolved = trustedTaskForDelivery();
+    const artifacts =
+      resolved && resolved.result && Array.isArray(resolved.result.artifacts)
+        ? resolved.result.artifacts
+        : resolved && Array.isArray(resolved.artifacts)
+          ? resolved.artifacts
+          : [];
+    return deliveryGuard.verifyDelivery({
+      intent,
+      receipts,
+      inspectFile: inspectWorkspaceFile,
+      getTask: readTask,
+      task: resolved,
+      artifacts,
+      inspectOfficeArtifact,
+    });
+  };
 
   const buildCallMessages = (round, isFinalRound) => {
     if (tier !== 'fileDelivery' || !deliveryRequired) return conversation;
@@ -1407,6 +1530,7 @@ async function runAgentTurn({
 
     console.log(`[agent-dispatch] round=${round} name=${toolName} dispatched=true`);
 
+    const boundTask = readTask(taskId);
     const toolContext = {
       agentId,
       sessionId,
@@ -1417,6 +1541,12 @@ async function runAgentTurn({
       taskId,
       runId,
       getTask,
+      // 生成工具的任务身份来自运行时绑定/任务存储，模型参数不能覆盖。
+      taskType: taskType || (boundTask && boundTask.taskType) || null,
+      expectedDeliverables:
+        Array.isArray(boundTask && boundTask.expectedDeliverables)
+          ? boundTask.expectedDeliverables.slice()
+          : null,
       // 阶段 6A：只投影当前任务的计划；模型不能从别处拿到其他任务的计划。
       outputPlan: Array.isArray(outputPlan) ? outputPlan : null,
       // 统一绝对截止时间：模型、工具、重试与结论共享同一 deadline。
@@ -1630,6 +1760,7 @@ async function runAgentTurn({
       readOnly: toolDef ? toolDef.readOnly === true : undefined,
       round,
       deduped: result.deduped === true,
+      ...projectDeliveryReceipt(result),
     });
 
     return { result, toolMessage };

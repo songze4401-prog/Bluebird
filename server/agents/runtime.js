@@ -784,6 +784,9 @@ async function execute({
       userText,
       taskId,
       runId,
+      // PR #304 二次复核：运行时按成功派发回执回查任务身份与提交产物；
+      // 只读查询由任务层提供，模型不能直接构造 getTask 结果。
+      getTask: id => tasks.getTask(id),
       // 阶段 6A：只把当前任务的输出计划投影给工具，模型不能跨任务读取。
       outputPlan: Array.isArray(outputPlan) ? outputPlan : null,
       deadlineAt: Number.isFinite(deadlineAt) ? deadlineAt : null,

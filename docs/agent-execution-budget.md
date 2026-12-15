@@ -128,7 +128,7 @@
 
 ### 8.4 修复前后对照（同组输入，模拟服务商 + 隔离工作区）
 
-新增专项：`node tests/agent-pr304-review.test.js`。修复前 **8 通过 / 15 失败**（另有一次测试夹具缺 provider 的初始化异常）；修复后 **23 通过 / 0 失败**。
+新增专项：`node tests/agent-pr304-review.test.js`。首次复核修复前 **8 通过 / 15 失败**（另有一次测试夹具缺 provider 的初始化异常）；首次复核后 **23 通过 / 0 失败**；二次复核补充失败派发与产物归属反例后为 **26 通过 / 0 失败**。
 
 | 用例 | 修复前 | 修复后 |
 | --- | --- | --- |
@@ -145,4 +145,13 @@
 
 真实写入验证：隔离工作区中 `wrong.md` 8 字节、`other/docs/report.md` 18 字节、`result.md` 18 字节均为真实落盘；`source.md` 写入前后 SHA-256 一致；`result.md` 的字节数与 SHA-256 与回执一致。办公状态由注入的任务/产物检查器判定，没有等待 executor 自身完成。
 
-回归：`agent-execution-budget` 50/50（含 #299），`agent-pr304-review` 23/23；受影响回归 `agent-policy` 1、`agent-dispatch` 12、`agent-runtime-guards` 23、`agent-publish-gate` 4、`agent-workspace-tools` 24、`agent-write-approval` 12、`agent-budget-atomic` 7、`agent-cost-tracking` 3、`agent-run-limits` 4、`agent-orchestrator` 12 全绿。全量交 GitHub Actions。
+## 9. PR #304 二次复核修复（真实派发链）
+
+二次复核发现：`/chat` 真实派发已创建并完成 `office.file.generate` 任务，HTTP 下载的清单与 CSV 字节也正确，但 `chat.json.delivery` 却是 `officeAttachment / dispatched_unrelated`，`office=null`。根因是运行时 `receipts.push` 只保留通用字段，丢掉工具结果里的 `taskId` / `taskType` / `expectedDeliverables`；`agent-delivery-guard.js` 的 `isOfficeDelegate` 只有弱判据；`verifyCurrentDelivery` 没把可信任务与提交产物传给守卫。直接构造 guard 入参的单测覆盖不到这条断点。
+
+- `agent-runtime.js` 对工具结果做交付元数据白名单投影，只保留 `taskId`、`taskType`、交付契约、准备/提交状态、产物版本等服务端字段；路径仍取工具结果优先，不把模型参数当作任务身份。`office_generate` 的任务 ID / 类型来自运行时绑定，模型不能指定或覆盖；失败派发不会被记录成成功等待。
+- `agents/runtime.js` 向 `runAgentTurn()` 注入只读 `getTask`，`verifyCurrentDelivery()` 按当前任务 ID 或成功派发回执里的任务 ID 回查任务与 `result.artifacts`。`isOfficeDelegate` 改为逐条派发回执判定：成功回执的办公任务类型/交付契约，或按该回执 `taskId` 回查到的办公任务才算派发；`research.analyze` 仍是 `dispatched_unrelated`，失败派发是 `failed`。
+- `prepared:true` 仍只算 `prepared`，不在 executor 本轮等待自身完成。任务提交后，办公交付必须同时满足任务 `completed`、引用版本存在、产物存储归属等于当前任务、commit 状态为 `committed`、产物内容能被办公清单与字节哈希复核；任一不满足都不判 `delivered`。
+- 真实 `office-chat-dispatch` 回归把用户消息改为「请生成办公文件附件：会议纪要.md 和 行动项.csv」，断言 `chat.json.delivery` 与真实创建的任务 ID 一致，同时保留任务归属、清单版本、下载哈希与 BOM 验证；另加真实 `/chat` 无关派发与失败派发反例。
+
+回归：`office-chat-dispatch` 27/27（修复前 24 通过 + 新增 1 项失败：`dispatched_unrelated / office=null`），`agent-pr304-review` 26/26，`agent-execution-budget` 50/50（含 #299）。受影响回归与全量 CI 交 GitHub Actions。

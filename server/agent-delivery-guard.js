@@ -280,6 +280,10 @@ function normalizeReceipt(raw) {
     readOnly: raw.readOnly === true,
     taskId: typeof raw.taskId === 'string' && raw.taskId ? raw.taskId : null,
     runId: typeof raw.runId === 'string' && raw.runId ? raw.runId : null,
+    botId: typeof raw.botId === 'string' ? raw.botId : null,
+    status: typeof raw.status === 'string' ? raw.status : null,
+    resultPending: raw.resultPending === true,
+    approvalRequired: raw.approvalRequired === true,
     taskType: typeof raw.taskType === 'string' ? raw.taskType : null,
     expectedDeliverables: Array.isArray(raw.expectedDeliverables)
       ? raw.expectedDeliverables.filter(item => typeof item === 'string')
@@ -321,6 +325,7 @@ function normalizeOfficeArtifact(ref) {
   const source = ref.content && typeof ref.content === 'object' ? ref.content : ref;
   return {
     kind: typeof source.kind === 'string' ? source.kind : null,
+    id: typeof source.id === 'string' ? source.id : typeof ref.id === 'string' ? ref.id : null,
     taskId:
       typeof source.taskId === 'string'
         ? source.taskId
@@ -334,13 +339,38 @@ function normalizeOfficeArtifact(ref) {
   };
 }
 
-function isOfficeDelegate(receipt, task) {
-  const kinds = receipt.expectedDeliverables || [];
-  return (
+function readTaskById(getTask, taskId) {
+  if (typeof getTask !== 'function' || !taskId) return null;
+  try {
+    return getTask(taskId) || null;
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
+ * 判断一条派发回执是否是办公生成任务。判据只来自成功工具回执的可信元数据
+ * 或按该回执 taskId 回查到的任务；不能用当前任务的 task 代替别的派发回执，
+ * 否则 research.analyze 等无关派发会被误判成办公附件。
+ */
+function isOfficeDelegate(receipt, task, getTask = null) {
+  if (!receipt || receipt.ok !== true || receipt.pending === true) return false;
+  const receiptKinds = Array.isArray(receipt.expectedDeliverables)
+    ? receipt.expectedDeliverables
+    : [];
+  const boundTask =
+    task && task.taskId === receipt.taskId
+      ? task
+      : readTaskById(getTask, receipt.taskId);
+  const taskKinds =
+    boundTask && Array.isArray(boundTask.expectedDeliverables)
+      ? boundTask.expectedDeliverables
+      : [];
+  const typeIsOffice =
     receipt.taskType === 'office.file.generate' ||
-    kinds.includes(OFFICE_KIND) ||
-    Boolean(task && task.taskType === 'office.file.generate')
-  );
+    (boundTask && boundTask.taskType === 'office.file.generate');
+  const contractIsOffice = receiptKinds.includes(OFFICE_KIND) || taskKinds.includes(OFFICE_KIND);
+  return typeIsOffice || contractIsOffice;
 }
 
 /**
@@ -350,7 +380,7 @@ function isOfficeDelegate(receipt, task) {
  * - 只有当前任务已 completed，且结果里有 office.bundle.v1 版本引用并通过校验才算交付；
  * - 任何准备后失败/其它任务派发/历史同名产物都不得冒充本轮成果。
  */
-function verifyOfficeDelivery(result, { list, getTask, task, artifacts }) {
+function verifyOfficeDelivery(result, { list, getTask, task, artifacts, inspectOfficeArtifact = null }) {
   const officeReceipts = list.filter(item => item.name === 'office_generate');
   const delegateReceipts = list.filter(item => item.name === 'delegate_to_bot');
   const preparedReceipts = officeReceipts.filter(item => item.ok && item.prepared === true);
@@ -358,19 +388,14 @@ function verifyOfficeDelivery(result, { list, getTask, task, artifacts }) {
     item => item.ok && item.prepared !== true
   );
   const failedReceipts = officeReceipts.filter(item => !item.ok);
+  const failedDelegates = delegateReceipts.filter(item => !item.ok);
+  const successfulDelegates = delegateReceipts.filter(item => item.ok && item.pending !== true);
   const primary = preparedReceipts[0] || preparingReceipts[0] || null;
-  const taskId = (primary && primary.taskId) || null;
+  const primaryTaskId = (primary && primary.taskId) || (task && task.taskId) || null;
   const resolvedTask =
-    task ||
-    (taskId && typeof getTask === 'function'
-      ? (() => {
-          try {
-            return getTask(taskId);
-          } catch (_) {
-            return null;
-          }
-        })()
-      : null);
+    task && (!primaryTaskId || task.taskId === primaryTaskId)
+      ? task
+      : readTaskById(getTask, primaryTaskId);
   const artifactList = Array.isArray(artifacts)
     ? artifacts
     : resolvedTask && resolvedTask.result && Array.isArray(resolvedTask.result.artifacts)
@@ -379,64 +404,81 @@ function verifyOfficeDelivery(result, { list, getTask, task, artifacts }) {
         ? resolvedTask.artifacts
         : [];
   const refs = artifactList.map(normalizeOfficeArtifact).filter(Boolean);
-  const submitted = refs.find(ref =>
-    ref.kind === OFFICE_KIND &&
-    ref.taskId === taskId &&
-    ref.version > 0 &&
-    ref.verified === true &&
-    ref.status !== 'failed'
-  );
+  const submitted = refs.find(ref => {
+    if (ref.kind !== OFFICE_KIND || !(ref.version > 0) || ref.status === 'failed') return false;
+    const ownerTaskId = primaryTaskId || (resolvedTask && resolvedTask.taskId) || null;
+    if (!ownerTaskId || (ref.taskId && ref.taskId !== ownerTaskId)) return false;
+    if (typeof inspectOfficeArtifact !== 'function') return ref.verified === true;
+    try {
+      // 提交后的产物由产物存储与办公清单复核：引用版本、任务归属、
+      // 清单字节哈希必须同时一致；模型回执与任务正文都不能替代这一层。
+      const inspected = inspectOfficeArtifact(ref, ownerTaskId);
+      if (!inspected || inspected.verified !== true) return false;
+      if (inspected.taskId && inspected.taskId !== ownerTaskId) return false;
+      if (Number.isInteger(inspected.version) && inspected.version !== ref.version) return false;
+      return true;
+    } catch (_) {
+      return false;
+    }
+  });
   const taskCompleted =
     Boolean(resolvedTask) &&
     (resolvedTask.status === 'completed' ||
       (resolvedTask.result && resolvedTask.result.status === 'completed'));
-  if (submitted && taskCompleted && taskId) {
+  if (submitted && taskCompleted && primaryTaskId) {
     result.state = 'delivered';
     result.delivered = true;
-    result.office = { stage: 'submitted', taskId, version: submitted.version };
+    result.office = { stage: 'submitted', taskId: primaryTaskId, version: submitted.version };
     return result;
   }
 
-  const officeDelegate = delegateReceipts.find(item =>
-    isOfficeDelegate(item, resolvedTask)
+  const officeDelegate = successfulDelegates.find(item =>
+    isOfficeDelegate(item, task, getTask)
   );
   const taskFailed = Boolean(
     resolvedTask && ['failed', 'timed_out', 'recovery', 'cancelled'].includes(resolvedTask.status)
   );
-  result.failedCodes = failedReceipts
-    .map(item => item.code || 'office_generate_failed')
+  result.failedCodes = [...failedReceipts, ...failedDelegates]
+    .map(item => item.code || (item.name === 'delegate_to_bot' ? 'delegate_failed' : 'office_generate_failed'))
     .filter((code, index, arr) => arr.indexOf(code) === index)
     .slice(0, 6);
 
   if (preparedReceipts.length && (failedReceipts.length || taskFailed)) {
     result.state = 'prepared_failed';
     result.reason = 'office_prepared_but_failed';
-    result.office = { stage: 'failed', taskId: primary.taskId || null };
+    result.office = { stage: 'failed', taskId: primaryTaskId || null };
     return result;
   }
   if (preparedReceipts.length) {
     result.state = 'prepared';
     result.office = {
       stage: 'prepared',
-      taskId: primary.taskId || null,
-      taskAssociated: Boolean(taskId && resolvedTask && taskId === resolvedTask.taskId),
+      taskId: primaryTaskId || null,
+      taskAssociated: Boolean(primaryTaskId && resolvedTask && primaryTaskId === resolvedTask.taskId),
       groupKey: primary.groupKey || null,
     };
     return result;
   }
   if (preparingReceipts.length) {
     result.state = 'preparing';
-    result.office = { stage: 'preparing', taskId: primary.taskId || null };
+    result.office = { stage: 'preparing', taskId: primaryTaskId || null };
     return result;
   }
   if (officeDelegate) {
+    const delegateTask = readTaskById(getTask, officeDelegate.taskId);
     result.state = 'dispatched_pending';
-    result.office = { stage: 'dispatched', taskId: officeDelegate.taskId || null };
+    result.office = {
+      stage: 'dispatched',
+      taskId: officeDelegate.taskId || null,
+      taskType: officeDelegate.taskType || (delegateTask && delegateTask.taskType) || null,
+      taskAssociated: Boolean(delegateTask && delegateTask.taskId === officeDelegate.taskId),
+      resultPending: officeDelegate.resultPending === true,
+    };
     return result;
   }
   if (delegateReceipts.length) {
-    result.state = 'dispatched_unrelated';
-    result.reason = 'delegate_not_office_task';
+    result.state = failedDelegates.length ? 'failed' : 'dispatched_unrelated';
+    result.reason = failedDelegates.length ? 'delegate_failed' : 'delegate_not_office_task';
     return result;
   }
   if (failedReceipts.length) {
@@ -467,6 +509,7 @@ function verifyDelivery({
   getTask = null,
   task = null,
   artifacts = [],
+  inspectOfficeArtifact = null,
 } = {}) {
   const result = emptyDelivery(intent);
   if (!intent || !intent.required) return result;
@@ -476,7 +519,7 @@ function verifyDelivery({
     : [];
 
   if (intent.kind === 'officeAttachment') {
-    return verifyOfficeDelivery(result, { list, getTask, task, artifacts });
+    return verifyOfficeDelivery(result, { list, getTask, task, artifacts, inspectOfficeArtifact });
   }
 
   if (intent.needsConfirmation === true) {
@@ -777,7 +820,9 @@ function applyDeliveryToReply(reply, { intent, delivery } = {}) {
       prepared_failed:
         '文件准备后未能成功提交，当前不能确认已交付；请查看任务失败原因后重新发起。',
       failed:
-        '未能确认办公附件已生成：office_generate 本轮失败，当前没有可领取的产物。',
+        delivery.reason === 'delegate_failed'
+          ? '生成任务派发失败，当前没有可领取的办公附件。'
+          : '未能确认办公附件已生成：office_generate 本轮失败，当前没有可领取的产物。',
     };
     const stateReply = stateReplies[delivery.state];
     if (stateReply) {

@@ -33,6 +33,8 @@ process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL = '1';
 process.env.BLUEBIRD_TURN_RECEIPTS = '0';
 
 const stubCalls = [];
+// 主场景为 office；反例场景由测试主体切换，验证真实 /chat 的 delivery 不冒认。
+let stubMode = 'office';
 
 function completion(content, toolCalls = null) {
   return {
@@ -102,6 +104,38 @@ require.cache[openaiTarget] = {
             if (toolNames.includes('delegate_to_bot')) {
               // 主控轮次：必须先派发，不能自己生成文件
               if (!hasToolResult) {
+                if (stubMode === 'unrelated_delegate') {
+                  return completion(null, [
+                    {
+                      id: 'call_chat_delegate_unrelated',
+                      type: 'function',
+                      function: {
+                        name: 'delegate_to_bot',
+                        arguments: JSON.stringify({
+                          botId: 'researcher',
+                          taskType: 'research.analyze',
+                          goal: '只做资料总结，不生成附件',
+                        }),
+                      },
+                    },
+                  ]);
+                }
+                if (stubMode === 'failed_delegate') {
+                  return completion(null, [
+                    {
+                      id: 'call_chat_delegate_invalid',
+                      type: 'function',
+                      function: {
+                        name: 'delegate_to_bot',
+                        arguments: JSON.stringify({
+                          botId: 'executor',
+                          taskType: 'not.a.supported.task',
+                          goal: '派发一个会被服务端拒绝的任务',
+                        }),
+                      },
+                    },
+                  ]);
+                }
                 return completion(null, [
                   {
                     id: 'call_chat_delegate',
@@ -169,6 +203,23 @@ const credential = credentials.putCredential({
   apiKey: 'chat-stub-key',
 });
 agentConfig.setCredentialId('executor', credential.credentialId);
+// 无关派发反例用真实 researcher 任务，避免“因为 stub 未配置而失败”误判成无关派发。
+agentConfig.updateConfig('researcher', {
+  enabled: true,
+  modelProfile: {
+    providerId: added.provider.id,
+    modelId: 'office-chat-model',
+    temperature: 0.2,
+    maxTokens: 256,
+    timeoutMs: 20000,
+  },
+});
+const researcherCredential = credentials.putCredential({
+  botId: 'researcher',
+  providerId: added.provider.id,
+  apiKey: 'chat-stub-key',
+});
+agentConfig.setCredentialId('researcher', researcherCredential.credentialId);
 
 let server;
 let base;
@@ -263,10 +314,11 @@ async function main() {
 
   const chat = await post('/chat', {
     sessionId,
-    message: '整理成会议纪要，再给我一份行动项表',
+    message: '请生成办公文件附件：会议纪要.md 和 行动项.csv',
   });
   check('/chat 返回 200', chat.status === 200, chat.text.slice(0, 300));
   check('回复为字符串', !!chat.json && typeof chat.json.reply === 'string');
+  const chatDelivery = chat.json && chat.json.delivery ? chat.json.delivery : null;
 
   const delegateCalls = stubCalls.filter(call =>
     (call.tools || []).some(tool => tool.function && tool.function.name === 'delegate_to_bot')
@@ -288,6 +340,23 @@ async function main() {
     !!createdTask && createdTask.taskType === 'office.file.generate'
   );
   check('任务 parentSessionId = 原会话', !!createdTask && createdTask.parentSessionId === sessionId);
+  console.log(`[office-chat-delivery] ${JSON.stringify({
+    kind: chatDelivery && chatDelivery.kind,
+    state: chatDelivery && chatDelivery.state,
+    delivered: chatDelivery && chatDelivery.delivered,
+    office: chatDelivery && chatDelivery.office,
+    actualTaskId: taskId,
+  })}`);
+  check(
+    '/chat delivery 与实际派发一致（已派发但未交付）',
+    !!chatDelivery &&
+      chatDelivery.kind === 'officeAttachment' &&
+      chatDelivery.state === 'dispatched_pending' &&
+      chatDelivery.delivered === false &&
+      !!chatDelivery.office &&
+      chatDelivery.office.taskId === taskId,
+    JSON.stringify(chatDelivery)
+  );
   check(
     '交付契约由服务端按任务类型注入并持久化（模型未声明）',
     !!createdTask &&
@@ -347,6 +416,50 @@ async function main() {
     finalHistory.some(
       message => message.role === 'assistant' && String(message.content).includes(String(taskId))
     )
+  );
+
+  // ---- 5. 真实 /chat 反例：无关派发与失败派发都不能冒认办公交付 ----
+  async function runDeliveryScenario(label, mode) {
+    stubMode = mode;
+    const scenarioSession = await post('/sessions', { title: `office-chat-${label}` });
+    const scenarioSessionId =
+      scenarioSession.json && scenarioSession.json.session ? scenarioSession.json.session.id : null;
+    const scenarioChat = await post('/chat', {
+      sessionId: scenarioSessionId,
+      message: '请生成办公文件附件：会议纪要.md 和 行动项.csv',
+    });
+    const scopedTasks = tasks.listTasksScoped({ parentSessionId: scenarioSessionId });
+    if (scopedTasks.length) await waitForTerminal(scopedTasks[0].taskId);
+    stubMode = 'office';
+    return {
+      delivery: scenarioChat.json && scenarioChat.json.delivery ? scenarioChat.json.delivery : null,
+      scopedTasks,
+    };
+  }
+
+  const unrelatedScenario = await runDeliveryScenario('unrelated', 'unrelated_delegate');
+  check(
+    '真实 /chat 无关派发仍判无关',
+    !!unrelatedScenario.delivery &&
+      unrelatedScenario.delivery.state === 'dispatched_unrelated' &&
+      unrelatedScenario.delivery.delivered === false &&
+      !unrelatedScenario.delivery.office &&
+      unrelatedScenario.scopedTasks.length === 1 &&
+      unrelatedScenario.scopedTasks[0].taskType === 'research.analyze',
+    JSON.stringify(unrelatedScenario.delivery)
+  );
+
+  const failedScenario = await runDeliveryScenario('failed', 'failed_delegate');
+  check(
+    '真实 /chat 失败派发不算等待交付',
+    !!failedScenario.delivery &&
+      failedScenario.delivery.state === 'failed' &&
+      failedScenario.delivery.delivered === false &&
+      !failedScenario.delivery.office &&
+      failedScenario.scopedTasks.length === 0 &&
+      Array.isArray(failedScenario.delivery.failedCodes) &&
+      failedScenario.delivery.failedCodes.includes('invalid_params'),
+    JSON.stringify(failedScenario.delivery)
   );
 
   // P2：退出顺序必须是「断开连接 → 服务关闭 → 等异步状态写盘落定 → 清理临时

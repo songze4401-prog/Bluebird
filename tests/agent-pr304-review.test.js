@@ -188,6 +188,37 @@ async function main() {
   });
   check('派发其它任务不作为办公交付证明', unrelated.delivered === false && unrelated.state !== 'dispatched_pending', unrelated.state);
 
+  const failedDelegate = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'delegate_to_bot', ok: false, code: 'delegate_failed' }],
+    getTask: () => null,
+  });
+  check('失败派发不算已派发等待', failedDelegate.state === 'failed' && failedDelegate.delivered === false && failedDelegate.failedCodes.includes('delegate_failed'), JSON.stringify(failedDelegate));
+  evidence.push({ case: '失败派发', before: 'dispatched_pending', after: failedDelegate.state });
+
+  const inspected = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'office_generate', ok: true, prepared: true, taskId: 'task-office-1', groupKey: 'g3' }],
+    getTask: () => ({ ...officeTask, status: 'completed' }),
+    artifacts: [{ kind: guard.OFFICE_KIND, id: 'artifact-office-1', version: 4 }],
+    inspectOfficeArtifact: (ref, ownerTaskId) => ({
+      verified: true,
+      taskId: ownerTaskId,
+      version: ref.version,
+      fileCount: 2,
+    }),
+  });
+  check('提交产物按引用版本与任务归属核验通过', inspected.state === 'delivered' && inspected.office.version === 4, JSON.stringify(inspected.office));
+
+  const inspectedOwnerMismatch = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'office_generate', ok: true, prepared: true, taskId: 'task-office-1', groupKey: 'g4' }],
+    getTask: () => ({ ...officeTask, status: 'completed' }),
+    artifacts: [{ kind: guard.OFFICE_KIND, id: 'artifact-office-2', version: 4 }],
+    inspectOfficeArtifact: () => ({ verified: true, taskId: 'task-office-2', version: 4 }),
+  });
+  check('产物存储归属与任务不一致不得交付', inspectedOwnerMismatch.delivered === false, inspectedOwnerMismatch.state);
+
   const prepared = guard.verifyDelivery({
     intent: officeIntent,
     receipts: [{ name: 'office_generate', ok: true, prepared: true, taskId: 'task-office-1', groupKey: 'g1' }],

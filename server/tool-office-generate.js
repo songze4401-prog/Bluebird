@@ -189,6 +189,13 @@ const definition = Object.freeze({
       const count = bundle.manifest.files.length;
       return {
         ok: true,
+        // PR #304 二次复核：任务身份只取运行时绑定，模型不能指定或覆盖。
+        taskId,
+        taskType: typeof context.taskType === 'string' ? context.taskType : null,
+        expectedDeliverables: Array.isArray(context.expectedDeliverables)
+          ? context.expectedDeliverables.slice()
+          : [],
+        submitted: false,
         prepared: true,
         groupKey: bundle.groupKey,
         fileCount: count,
@@ -211,6 +218,8 @@ const definition = Object.freeze({
           code: error.code,
           error: error.message,
           status: error.status,
+          taskId,
+          taskType: typeof context.taskType === 'string' ? context.taskType : null,
           ...(error.details ? { details: error.details } : {}),
           summary: error.code === 'office_output_mismatch' ? '交付文件与制作计划不一致' : '文件生成未完成',
         };
