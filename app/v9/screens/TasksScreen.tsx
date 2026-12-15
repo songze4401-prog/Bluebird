@@ -31,7 +31,7 @@ export function TasksScreen({
   approvalSource?: V9ApprovalSource;
   officeSource?: V9OfficeSource;
 }) {
-  const { colors, fontScale, resolvedTheme, showToast, setOverlayOpen } = useV9();
+  const { colors, fontScale, resolvedTheme, showToast, setOverlayOpen, closeOfficeReader } = useV9();
   // 卡片材质：和导航胶囊同一块玻璃（内部铺壁纸虚化 + 洗色），
   // 不再铺实心白、不画描边、不加 Android elevation。
   const glass = V9_GLASS[resolvedTheme];
@@ -152,10 +152,14 @@ export function TasksScreen({
   }
 
   function closeOfficeDetail() {
+    closeOfficeReader();
     setOfficeDetailId(null);
     setOfficeDetail(null);
     setOverlayOpen(false);
   }
+
+  // 关闭交付详情或离开任务页：关闭统一阅读器，释放页图与定时器。
+  useEffect(() => () => { closeOfficeReader(); }, [officeDetailId, closeOfficeReader]);
 
   useEffect(() => {
     setOverlayOpen(detailOpen || officeDetailId !== null);
