@@ -1,0 +1,8 @@
+{
+  "error": "单次最多请求 2000 个数据单元格",
+  "code": "office_workbook_query_invalid",
+  "field": "rowLimit",
+  "rowLimit": 100,
+  "colLimit": 21,
+  "maxCells": 2000
+}

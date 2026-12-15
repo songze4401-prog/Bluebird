@@ -1,0 +1,81 @@
+{
+  "fileId": "of_0123456789abcdef01234567",
+  "name": "expense-ledger.xlsx",
+  "format": "xlsx",
+  "mime": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "sizeBytes": 6161,
+  "kind": "workbook",
+  "version": "wb1_5cecb62d9de498369ab56bcfa2ff9939d47e1fc488518d2c4bdffc58a77b5ff6",
+  "sheets": [
+    {
+      "sheetIndex": 0,
+      "name": "费用明细",
+      "rowCount": 8,
+      "columnCount": 6,
+      "columns": [
+        {
+          "title": "日期",
+          "type": "date"
+        },
+        {
+          "title": "部门",
+          "type": "text"
+        },
+        {
+          "title": "费用科目",
+          "type": "text"
+        },
+        {
+          "title": "金额（元）",
+          "type": "money"
+        },
+        {
+          "title": "占比",
+          "type": "percent"
+        },
+        {
+          "title": "说明",
+          "type": "text"
+        }
+      ],
+      "freezeHeader": true,
+      "autoFilter": true,
+      "hasTotals": true
+    },
+    {
+      "sheetIndex": 1,
+      "name": "部门汇总",
+      "rowCount": 4,
+      "columnCount": 6,
+      "columns": [
+        {
+          "title": "部门",
+          "type": "text"
+        },
+        {
+          "title": "人数",
+          "type": "number"
+        },
+        {
+          "title": "预算金额",
+          "type": "money"
+        },
+        {
+          "title": "实际支出",
+          "type": "money"
+        },
+        {
+          "title": "预算执行率",
+          "type": "percent"
+        },
+        {
+          "title": "待核对项",
+          "type": "number"
+        }
+      ],
+      "freezeHeader": true,
+      "autoFilter": true,
+      "hasTotals": true
+    }
+  ]
+}

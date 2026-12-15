@@ -534,10 +534,10 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 
 ## 16. 阶段 6C1：可编辑 Excel 工作簿生成引擎（服务端独立模块）
 
-6C1 只交付服务端独立引擎、内部渲染适配、离线样例与专项测试：**未把 `xlsx` 注册进
-`spec.FORMATS` / `renderers.IMPLEMENTATIONS`，未改 UI、HTTP、任务接口或旧
-`unknown-format` 行为**；6C2 才接入任务与交付，6C3 才接入只读网格。旧 `requestHash`、
-`outputPlan` 与文本/CSV/DOCX 链路保持原样。
+6C1 交付服务端独立引擎、内部渲染适配、离线样例与专项测试；当时未改 UI、HTTP、
+任务接口或旧 `unknown-format` 行为。**6C2（§17）已在此引擎之上注册生产格式、接入
+任务交付与只读窗口接口**；6C3 才接入 V9 只读网格。旧 `requestHash`、`outputPlan`
+与文本/CSV/DOCX 链路保持原样。
 
 ### 16.1 选型与依赖结论
 
@@ -558,7 +558,7 @@ transitionTask(completed) + confirmRefs（既有五步协议，未改）
 | `server/office/xlsx/render.js` | **唯一组装 OOXML 的文件，只在 Worker 加载**；原生类型、公式+缓存、样式/列宽/行高、超 5 MiB 拒绝 |
 | `server/office/xlsx/container.js` | 独立于生成器的容器/XML 核验：部件白名单、内容类型、关系、sheet 映射、样式与共享字符串计数、公式范围与缓存逐格重算 |
 | `server/office/xlsx/worker.js`、`worker-client.js` | 可终止 Worker 与父线程客户端：取消/超时/崩溃先 `terminate()` 并等退出，再 reject；迟到消息忽略 |
-| `server/office/renderers/xlsx.js` | 内部适配 `validate` / `renderAsync` / `verify`，形状对齐 DOCX 渲染器；**未注册**进 `renderers/index.js` |
+| `server/office/renderers/xlsx.js` | 内部适配 `validate` / `renderAsync` / `verify`，形状对齐 DOCX 渲染器；6C2 起已注册进 `renderers/index.js`（见 §17） |
 | `scripts/office-xlsx-samples.js` | 用正式渲染器离线生成并用两套独立实现回读两份样例；`--check` 只读核验 |
 | `tests/office-xlsx-6c1.test.js` | 227 项专项验收：规格/反例/边界/ST_Xstring/公式缓存/时间预算/Worker/容器攻击/样例/旧兼容/性能 |
 
@@ -764,5 +764,134 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
 
 **未验证项 / 已知限制**：本轮修复环境未再次由本代理打开桌面 Excel 或 LibreOffice，**未重复做
 视觉截图、字体渲染、列宽/换行目视检查与手动重算**；三个 P1 的 LibreOffice 复现由架构复核提供，
-本代理用 SheetJS、独立容器/XML 核验与确定性 Worker 屏障回读验证。6C2 的 `office.file.generate` 接入、预算/计划/交付
-与 HTTP 分页接口，6C3 的 V9 制作面板与虚拟化只读网格均未在本轮实施。
+本代理用 SheetJS、独立容器/XML 核验与确定性 Worker 屏障回读验证。6C2 的任务接入、
+预算/计划/交付与 HTTP 分页接口见 §17；6C3 的 V9 制作面板与虚拟化只读网格未实施。
+
+
+## 17. 阶段 6C2：Excel 任务生成、交付与只读数据接口
+
+6C2 在 6C1 引擎之上只动服务端：注册 `xlsx` 格式、接入既有任务/工具/交付/备份链路，
+并新增 XLSX 摘要与工作表窗口 HTTP 接口。**未改 `desktop-win/`、V9 前端、Word 分页
+引擎、PDF、旧客户端或旧格式协议**；不新增依赖，不安装 Office/LibreOffice，不解析
+任意上传文件（只处理交付路由已确认的任务产物），不提前实施 6C3 网格。
+
+### 17.1 注册、能力、开关与工具输入
+
+- `spec.FORMATS.xlsx`：`.xlsx`、MIME `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`、
+  `binary:true`、`persistent:true`、`preview:"workbook"`、`flag:"xlsx"`；`renderers/index.js`
+  始终挂载 `xlsx` 实现（历史读取/校验/备份不依赖生成开关）。
+- 开关：新生成同时要求 `BLUEBIRD_OFFICE_TOOLS=1` 与 `BLUEBIRD_OFFICE_XLSX=1`（默认关），
+  与 DOCX、分页预览开关独立。关闭时 `officeFormats`/工具枚举/提示不含 xlsx，新建返回
+  `office_format_unavailable`；已交付文件仍可列表、摘要、窗口、下载、另存、备份与恢复。
+  `GET /` 新增独立能力（始终声明，不受生成开关影响）：
+
+  ```json
+  "workbookPreview": {"available": true, "formats": ["xlsx"], "maxRows": 100, "maxColumns": 32, "maxCells": 2000}
+  ```
+
+  老服务缺该字段时，6C3 可退回下载（本轮无前端变更）。
+- 工具 `office_generate` 的 schema/描述按加载时能力动态生成：仅当 xlsx 可生成时暴露
+  `workbook` 字段并提示 WorkbookSpec v1；`EXECUTOR_BOT_PROMPT` 同样按开关追加 workbook
+  约束。`server/office/spec.js` 对 `format:"xlsx"` 只接受 `{format,name,workbook}` 三个
+  文件字段（未知字段/正文伪装/DOCX 模板/workerTest/预算/路径/开关全部入口拒绝），
+  `tool-office-generate.validate` 同时拒绝 `files` 以外的顶层参数；归一化结果不含内部键，
+  可再次输入（工具 validate → handler 二次规范化）。工具结果仍只返回名称/格式/大小，
+  不含字节、整行数据、路径或 blobKey。
+- `outputPlan` 仍只表达文件级意图（名称/格式/数量/sourceId 原语义），按规范化名称、
+  数量、格式一一匹配；重复/漏项/多项错格式在两道路由闸拒绝。旧（无 xlsx）请求指纹与
+  历史 `prepared.json` 逐字节不变；xlsx 文件指纹 = 稳定序列化
+  `{format,name,workbook,xlsxRendererVersion}`，`rendererVersion` 清单字段仍为 `"1"`。
+
+### 17.2 交付、预算、备份与缓存核验
+
+- 生成继续走 `office.file.generate → executor → office_generate → office.bundle.v1 →
+  prepareBundleAsync`：一次调用一组文件、一份清单；单次渲染、现有 conversion-queue
+  外层占槽一次（渲染器不二次占槽），排队/Worker/清理/写入计入绝对预算；单文件 5 MiB、
+  整组 10 MiB、最多 5 文件按实际写盘字节生效。取消、超时、Worker 崩溃或组内任一文件
+  （含最后一份）失败都 abort staging，整组不可见。已实测混合组 XLSX+CSV 与
+  XLSX+DOCX 成功交付；模型跳过工具、提交非法 workbook、计划名称不匹配、混合组第二份
+  非法时任务 `failed`、`errorCode=office_delivery_missing`、无 office 产物；重复同键
+  POST 返回同一任务且清单仍 1 份。
+- 交付路由保留 `requireAuth`、任务归属、提交清单和逐文件长度/SHA-256 校验；任何缓存、
+  版本或窗口请求都先验证本次访问资格。xlsx 不再走主线程 `verifyBundle → renderers.verify`
+  的同步解压：`office.resolveVerifiedFile(..., {skipFormats:['xlsx']})` 仍一次读回全部文件
+  并核对长度/哈希、同步校验非 xlsx 容器；xlsx 容器校验由可终止 Worker 首次提解析完成。
+  实测主任务摘要/首窗/连续 10 窗/三次并发的 `renderers.verify('xlsx')` 主线程调用为
+  **0 次**；冷摘要 Worker 解析 1 次，缓存命中窗口解析 0 次，三次同键并发冷缓存解析 1 次。
+- 解析缓存（`server/office/xlsx/workbook-service.js` + `workbook-worker*.js`）：
+  - 仅内存、不落盘、不进备份；键 = `xlsx-extract-v1:<实际字节 SHA-256>`，值 = 已校验摘要
+    + 紧凑工作表结构（不含原始 XML/ZIP 字节）。首次解析前由 `container.extractWorkbook`
+    完整执行原容器/关系/公式缓存/`ST_Xstring` 校验；版本号 `wb1_<sha256>`。
+  - 上限 32 MiB、空闲 5 分钟、LRU；单条超过 8 MiB（或容量）直接绕过缓存；占用口径为
+    `v8.serialize({summary,sheets}).byteLength`（测试中可用注入 `measureEntry` 验证 LRU/
+    过期/绕过）。`stats()` 暴露 hits/misses/parses/parseErrors/bypassed/evictions/expired/
+    abandoned/lateIgnored/cacheEntries/cacheBytes/active/inFlight。
+  - 全服务在途解析最多 1 个；同键并发共享一个 job（不重复启动 Worker）；等待者可独立
+    取消/超时，最后一个离开时 abort 在途 Worker 并等待 terminate 退出；迟到结果按
+    job 状态丢弃，不写缓存、不返回；失败清空 inFlight 且下一次请求可重新解析。
+  - 大条目绕过缓存时仍只在 Worker 内解析/校验，主线程只在缓存结构上切片窗口（缓存命中
+    不重建整本 JS 对象），不把整本工作簿发给客户端。
+- 备份/恢复：`backup.verifyOfficeBundles` 在长度与 SHA-256 之后对 xlsx 追加受限 OOXML
+  容器校验（`office_blob_container_invalid`，失败关闭）；只读指定快照/恢复目录；新内存
+  索引不写生产目录、不进快照；旧快照无新索引仍可恢复。下载、另存、备份恢复、重启新进程
+  下载四份字节 SHA-256 与清单一致（实测 `c1cb1628…` 见测试日志）。
+
+### 17.3 HTTP 接口契约（只读）
+
+接口均基于 `/agent-tasks/:taskId/office-files/:fileId`，响应 `Cache-Control: private, no-store`；
+错误继续走 `{ error, code, ...白名单字段 }`，日志不记录单元格、查询原文、token 或路径。
+可复制请求/响应 JSON 见 `docs/samples/office-xlsx-service/`（由 `expense-ledger.xlsx` 实际解析生成）。
+
+- `GET /preview`：旧字段（`fileId/name/format/mime/sizeBytes`）保留；XLSX 返回
+  `kind:"workbook"` + 不透明 `version` + `sheets[]`：`{sheetIndex(0起), name, rowCount(仅数据行),
+  columnCount, columns:[{title,type[,titleTruncated]}], freezeHeader, autoFilter, hasTotals}`。
+  类型仅从 XML 样式/值确认（`date/text/number/money/percent/boolean`），无法可靠恢复标
+  `unknown`；不读取/猜测任务输入列 key；不返回任何行数据/整本正文。标题 UTF-8 上限
+  256 字节、完整码点截断。
+- `GET /sheet-window?version=…&sheetIndex=0&rowOffset=0&rowLimit=50&colOffset=0&colLimit=12`：
+  `version` 必填；其余默认如上；偏移从 0 起且表头/合计不计入数据行；整数只接受单个规范
+  十进制（`0|[1-9][0-9]*`），拒绝重复参数/数组、负数、浮点、前导零、未知参数；行≤100、
+  列≤32、`rowLimit*colLimit`≤2000，超限在解析工作簿前 400。工作表越界 400；旧版本 409
+  `office_workbook_version_stale` 带 `currentVersion`/`version`；非 XLSX **415**
+  `office_workbook_unsupported`；权限/任务/交付状态沿用 401/404/409 原语义。
+  成功响应字段：`version,sheetIndex,rowOffset,colOffset,windowRows,windowColumns,
+  rowCount,columnCount,columns,rows,totals?,nextRowOffset,nextColOffset`。`rows` 每格
+  `{type,value,text,truncated?}` 或整格 `null`（空白）；空文本 `""` 与 `0`/`false` 区分；
+  日期 `value/text` 为 UTC 1900 系统换算的 `YYYY-MM-DD`；金额/百分比 `value` 为未舍入
+  原生数、`text` 按工作簿格式（1.005 → value `1.005` / text `¥1.01`；0.125 → value
+  `0.125` / text `12.5%`）；文本 `_x0041_`/`ID_x000A_99` 不二次解码；公式样文本仍是文本。
+  `totals` 只覆盖窗口列（与列对齐，非合计列 `null`；窗口内无合计则省略），项为
+  `{op,type,value,text}`，只含服务端已校验缓存与 op（无公式串/客户端不执行），全空列
+  AVERAGE 为 `{op:"AVERAGE",type:"error",value:"#DIV/0!",text:"#DIV/0!"}`。
+  响应预算 512 KiB UTF-8：单元格文本最多 4096 字节完整码点截断并标 `truncated:true`，
+  必要时二分减少实际行数且至少返回 1 行，游标 `nextRowOffset` 精确推进；`nextColOffset`
+  指向下一列块；原件永不截断。空表返回 `rows:[]`、`rowCount:0`、游标 `null`。
+- `scripts/api-capability-registry.json` 的 `office-files` 族新增 `sheet-window` 为 api-only
+  （6C3 前端尚未接入），`verify-api-capabilities` 通过；AGENTS 登记块由脚本刷新。
+
+### 17.4 验收、样例、性能与限制
+
+- 样例：`docs/samples/office-xlsx/expense-ledger.xlsx`、`project-tracker.xlsx`（6C1 引擎生成，
+  `node scripts/office-xlsx-samples.js --check` 通过）；接口 JSON：
+  `docs/samples/office-xlsx-service/{capabilities,preview-response,sheet-window-response,
+  sheet-window-stale-response,sheet-window-invalid-response}.json` 与 README。
+- 专项：`node tests/office-xlsx-service-6c2.test.js`（自定义 runner，已登记基线）。覆盖独立
+  开关组合/工具 schema 提示、严格输入、服务缓存单并发/LRU/TTL/超时/取消/崩溃/迟到隔离、
+  真实 HTTP 模型 stub 成功/失败/重复/混合组、摘要与窗口契约/越界/旧版本/预算截断/权限/
+  跨任务/原件篡改恢复/撤销、备份恢复、重启后关闭生成仍可读、1000×10 性能。
+- 本地回归：`office-xlsx-6c1`(227)、`office-binary-6a`(97)、`office-docx-6b`(93)、
+  `office-docx-e2e`(26)、`office-files`、`office-delivery`、`office-task-links`(52)、
+  `office-chat-dispatch`(24)、`office-recovery` 全通过；文档计数/能力/依赖/类型/lint 通过，
+  远端 CI 运行全量。旧测试仅按「xlsx 从未知变为已知默认关闭」更新断言并保留真实未知
+  格式反例（pdf/pptx）。
+- 性能（Windows 本机、Node v22.23.4、真实 HTTP、1000 行×10 列、单次串行，任务生成不计入
+  下列窗口耗时）：最终一次实测 `coldPreviewMs=216.6`、`firstWindowMs=7.4`、连续 10 窗总
+  `68.9 ms`（均 `6.9 ms`）、清缓存后三次同键并发 `250.6 ms`；`coldParses=1`、
+  窗口缓存命中解析 `0`、并发解析 `1`；主线程同步 xlsx verify `0`；缓存条目
+  `261525` 字节；RSS 基线 `119.3 MB` / 峰值 `138.5 MB`（增量 `19.2 MB`）；事件循环最大
+  延迟 `24.84 ms`（均值 `14.44 ms`）；结束后 `active=0/inFlight=0/queued=0`。
+- **未验证项 / 限制**：本轮环境未由本代理再次打开桌面 Excel 或 LibreOffice，未做视觉
+  排版/手工重算验证（6C1 复核已用 LibreOffice 验证生成与公式；本轮窗口/摘要是服务端
+  只读派生，结果通过容器核验与 HTTP 断言）；6C3 V9 网格/UI 未接入；缓存是单进程内存，
+  不跨多实例共享，进程重启后首次解析重新计费；任务提交/备份仍各执行既有同步 xlsx 容器
+  校验（不在窗口路径重复）；超过 8 MiB 的大条目绕过缓存、每次按窗口解析。

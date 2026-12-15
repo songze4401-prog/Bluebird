@@ -1,0 +1,122 @@
+{
+  "version": "wb1_5cecb62d9de498369ab56bcfa2ff9939d47e1fc488518d2c4bdffc58a77b5ff6",
+  "sheetIndex": 0,
+  "rowOffset": 0,
+  "colOffset": 0,
+  "windowRows": 2,
+  "windowColumns": 6,
+  "rowCount": 8,
+  "columnCount": 6,
+  "columns": [
+    {
+      "title": "日期",
+      "type": "date"
+    },
+    {
+      "title": "部门",
+      "type": "text"
+    },
+    {
+      "title": "费用科目",
+      "type": "text"
+    },
+    {
+      "title": "金额（元）",
+      "type": "money"
+    },
+    {
+      "title": "占比",
+      "type": "percent"
+    },
+    {
+      "title": "说明",
+      "type": "text"
+    }
+  ],
+  "rows": [
+    [
+      {
+        "type": "date",
+        "value": "2026-12-01",
+        "text": "2026-12-01"
+      },
+      {
+        "type": "text",
+        "value": "研发部",
+        "text": "研发部"
+      },
+      {
+        "type": "text",
+        "value": "云服务器",
+        "text": "云服务器"
+      },
+      {
+        "type": "money",
+        "value": 1250.5,
+        "text": "¥1,250.50"
+      },
+      {
+        "type": "percent",
+        "value": 0.25,
+        "text": "25.0%"
+      },
+      {
+        "type": "text",
+        "value": "华东节点月度结算，含测试环境与备份存储。",
+        "text": "华东节点月度结算，含测试环境与备份存储。"
+      }
+    ],
+    [
+      {
+        "type": "date",
+        "value": "2026-12-02",
+        "text": "2026-12-02"
+      },
+      {
+        "type": "text",
+        "value": "设计部",
+        "text": "设计部"
+      },
+      {
+        "type": "text",
+        "value": "字体授权",
+        "text": "字体授权"
+      },
+      {
+        "type": "money",
+        "value": -50,
+        "text": "-¥50.00"
+      },
+      {
+        "type": "percent",
+        "value": -0.01,
+        "text": "-1.0%"
+      },
+      {
+        "type": "text",
+        "value": "供应商误扣款冲销，原路退回。",
+        "text": "供应商误扣款冲销，原路退回。"
+      }
+    ]
+  ],
+  "nextRowOffset": 2,
+  "nextColOffset": null,
+  "totals": [
+    null,
+    null,
+    null,
+    {
+      "op": "SUM",
+      "type": "money",
+      "value": 4580.24,
+      "text": "¥4,580.24"
+    },
+    {
+      "op": "AVERAGE",
+      "type": "percent",
+      "value": 0.11449999999999999,
+      "text": "11.45%"
+    },
+    null
+  ]
+}

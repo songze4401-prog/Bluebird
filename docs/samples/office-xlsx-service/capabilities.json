@@ -1,0 +1,20 @@
+{
+  "capabilities": {
+    "officeTools": true,
+    "officeFormats": [
+      "txt",
+      "md",
+      "csv",
+      "xlsx"
+    ],
+    "workbookPreview": {
+      "available": true,
+      "formats": [
+        "xlsx"
+      ],
+      "maxRows": 100,
+      "maxColumns": 32,
+      "maxCells": 2000
+    }
+  }
+}
