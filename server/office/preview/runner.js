@@ -46,6 +46,7 @@ function createPreviewRunner({
     peakLayouts: 0,
     pagesRendered: 0,
     pagesFromCache: 0,
+    reopened: 0,
     nodeRssBaselineKb: null,
     nodeRssPeakKb: null,
     nodeRenderPeakDeltaKb: null,
@@ -94,6 +95,14 @@ function createPreviewRunner({
       async extractPageText(page, { signal = null } = {}) {
         assertOpen();
         return engine.extractPageText(handle, page, signal);
+      },
+      /** 内部接口：导出私有 PDF 的独立副本（缓存发布先复制，再释放句柄）。 */
+      exportPdf() {
+        assertOpen();
+        if (!Buffer.isBuffer(handle.pdfBuffer) || handle.pdfBuffer.length === 0) {
+          throw previewError('office_preview_layout_failed', '排版结果缺少私有 PDF');
+        }
+        return Buffer.from(handle.pdfBuffer);
       },
       async dispose() {
         if (disposed) return { removed: true };
@@ -153,8 +162,41 @@ function createPreviewRunner({
     }
   }
 
+  /**
+   * 阶段 6B+2：从私有 PDF 重新打开一个预览会话（不启动排版进程、不占重型槽）。
+   * 供磁盘缓存命中/重启后按页渲染与提取文本；句柄销毁不会删除缓存文件。
+   */
+  async function openFromPdf(pdfBuffer, meta, { signal = null } = {}) {
+    if (signal && signal.aborted) {
+      throw previewError('office_preview_cancelled', '预览已取消');
+    }
+    let handle = null;
+    let session = null;
+    try {
+      handle = await engine.reopenPdf(pdfBuffer, { meta });
+      if (signal && signal.aborted) {
+        throw previewError('office_preview_cancelled', '预览已取消');
+      }
+      validateMeta(handle.meta);
+      session = createSession(handle);
+      stats.reopened += 1;
+      return session;
+    } catch (error) {
+      if (handle && !session) {
+        try {
+          await engine.dispose(handle);
+          stats.disposedOnInitFailure += 1;
+        } catch (_) {
+          /* 释放失败不覆盖原始错误 */
+        }
+      }
+      throw error;
+    }
+  }
+
   return {
     open,
+    openFromPdf,
     swept,
     stats() {
       return { ...stats, queue: queue.stats() };

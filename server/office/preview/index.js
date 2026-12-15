@@ -12,6 +12,8 @@ const libreoffice = require('./libreoffice');
 const docxLayout = require('./docx-layout');
 const runner = require('./runner');
 const processTree = require('./process-tree');
+const cacheStore = require('./cache-store');
+const pageService = require('./page-service');
 
 module.exports = {
   ...engine,
@@ -20,4 +22,6 @@ module.exports = {
   docxLayout,
   runner,
   processTree,
+  cacheStore,
+  pageService,
 };

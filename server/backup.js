@@ -84,6 +84,18 @@ function isOfficeStagingPath(relPath) {
 }
 
 /**
+ * 阶段 6B+2：分页预览私有缓存（`cache/office-preview/`）是派生数据，不参与备份。
+ * 目录内有私有 PDF、页图、文本索引与临时发布目录；丢失后可重建，混进备份会
+ * 让快照体积膨胀，也可能把“正在转换”的临时目录带进恢复结果。
+ */
+const PREVIEW_CACHE_RE = /(^|\/)cache\/office-preview(\/|$)/;
+
+function isPreviewCachePath(relPath) {
+  const normalized = String(relPath).replace(/\\/g, '/');
+  return PREVIEW_CACHE_RE.test(normalized);
+}
+
+/**
  * 密钥文件：默认不进备份。除 api-keys.json 明文密钥库外，Bot Vault 的
  * agent-vault.key 与 agent-credentials.json 也必须排除；否则拿到备份的人
  * 可同时获得主密钥与密文，AES-256-GCM 的静态加密会被备份抵消。
@@ -264,7 +276,11 @@ function collectEntries(dataDir, opts = {}) {
         ? `${relBase}/${entry.name}`
         : entry.name;
 
-      if (isRuntimeArtifact(entry.name) || isOfficeStagingPath(relPath)) {
+      if (
+        isRuntimeArtifact(entry.name) ||
+        isOfficeStagingPath(relPath) ||
+        isPreviewCachePath(relPath)
+      ) {
         skipped.push(relPath);
         continue;
       }
@@ -1612,6 +1628,7 @@ module.exports = {
   isRuntimeArtifact,
   isSecretFile,
   isOfficeStagingPath,
+  isPreviewCachePath,
   verifyOfficeBundles,
   readArtifactIndex,
   normalizeArtifactContent,

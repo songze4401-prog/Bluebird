@@ -30,3 +30,7 @@ node scripts/office-preview-profile-bench.js --out docs/samples/office-preview
 ```
 
 引擎包不随 Git 提交，获取方式见 `docs/office-preview-engine.md` §4。
+
+## 6B+2 服务契约样例
+
+分页预览服务的请求/响应样例（供 6B+3 阅读器直接使用）见 `docs/samples/office-preview/service/`。

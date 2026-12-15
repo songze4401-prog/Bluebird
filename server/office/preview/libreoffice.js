@@ -153,9 +153,216 @@ function tail(text, max = 400) {
   return value.length > max ? value.slice(-max) : value;
 }
 
+const QUARANTINE_MARKER = '.unconfirmed-exit';
+const ROOT_QUARANTINE_VERSION = 1;
+// Shared across engine/runner instances in this Node process. Never retry killing
+// a stored PID (it might have been reused). Recheck on demand, without polling.
+const quarantine = new Set();
+
+function rootQuarantinePath(workRoot) {
+  return path.join(workRoot, QUARANTINE_MARKER);
+}
+
+function isWithin(root, target) {
+  try {
+    const rel = path.relative(path.resolve(root), path.resolve(target));
+    return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel));
+  } catch (_) {
+    return false;
+  }
+}
+
+function readRootQuarantine(workRoot) {
+  const file = rootQuarantinePath(workRoot);
+  if (!fs.existsSync(file)) return { present: false, corrupt: false, entries: [] };
+  try {
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      parsed.version !== ROOT_QUARANTINE_VERSION ||
+      !Array.isArray(parsed.entries)
+    ) {
+      return { present: true, corrupt: true, entries: [] };
+    }
+    return { present: true, corrupt: false, entries: parsed.entries };
+  } catch (_) {
+    return { present: true, corrupt: true, entries: [] };
+  }
+}
+
+function persistRootQuarantine(workRoot, entries) {
+  const file = rootQuarantinePath(workRoot);
+  if (!entries.length) {
+    try {
+      fs.rmSync(file, { force: true });
+    } catch (_) {
+      return false;
+    }
+    return true;
+  }
+  try {
+    const tmp = `${file}.tmp-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`;
+    fs.writeFileSync(tmp, JSON.stringify({ version: ROOT_QUARANTINE_VERSION, entries }), 'utf8');
+    fs.renameSync(tmp, file);
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
+
+/** 把一次终止失败追加进工作根目录标记（重启后仍能发现，不依赖内存）。 */
+function writeRootQuarantine(workRoot, entry) {
+  try {
+    fs.mkdirSync(workRoot, { recursive: true });
+    const current = readRootQuarantine(workRoot);
+    // 标记损坏时保持原样（fail-closed），不覆盖掉可能的人工线索。
+    if (current.present && current.corrupt) return false;
+    const dir = entry && entry.dir ? path.resolve(entry.dir) : null;
+    const pids = Array.isArray(entry && entry.pids) ? entry.pids.slice() : [];
+    const entries = current.entries.filter(item => {
+      if (!item || typeof item !== 'object') return false;
+      if (dir && item.dir && path.resolve(item.dir) === dir) return false;
+      if (!dir && Array.isArray(item.pids) && JSON.stringify(item.pids) === JSON.stringify(pids)) {
+        return false;
+      }
+      return true;
+    });
+    entries.push({ dir, pids, at: (entry && entry.at) || new Date().toISOString() });
+    return persistRootQuarantine(workRoot, entries);
+  } catch (_) {
+    return false;
+  }
+}
+
+function removeRootQuarantineEntry(workRoot, dir) {
+  try {
+    const current = readRootQuarantine(workRoot);
+    if (!current.present || current.corrupt) return;
+    const target = dir ? path.resolve(dir) : null;
+    const entries = current.entries.filter(item => {
+      if (!item || typeof item !== 'object') return true;
+      if (target && item.dir && path.resolve(item.dir) === target) return false;
+      return true;
+    });
+    persistRootQuarantine(workRoot, entries);
+  } catch (_) {
+    /* 清理标记失败不覆盖原始错误；下次仍按标记保守处理 */
+  }
+}
+
+/**
+ * 纯检查（不删除任何目录、不杀进程）：工作根目录标记是否可判定为已退出。
+ * 只有标记里记录的每个 PID 都被确认不存在（isAlive 返回 false）才算可恢复；
+ * 存活、无 PID、PID 非法、存活检查抛错或标记损坏都视为无法确认（fail-closed）。
+ */
+function inspectRootQuarantine(workRoot, { isAlive = isPidAlive } = {}) {
+  const read = readRootQuarantine(workRoot);
+  if (!read.present) {
+    return { present: false, healthy: true, corrupt: false, entries: [], remainingPids: [], resolved: [] };
+  }
+  if (read.corrupt || read.entries.length === 0) {
+    return {
+      present: true,
+      healthy: false,
+      corrupt: read.corrupt,
+      entries: read.entries,
+      remainingPids: [],
+      resolved: [],
+    };
+  }
+  const remainingPids = [];
+  const resolved = [];
+  let invalid = false;
+  for (const entry of read.entries) {
+    if (!entry || typeof entry !== 'object' || !Array.isArray(entry.pids) || entry.pids.length === 0) {
+      invalid = true;
+      continue;
+    }
+    if (entry.dir && !isWithin(workRoot, entry.dir)) {
+      invalid = true;
+      continue;
+    }
+    let allDead = true;
+    for (const pid of entry.pids) {
+      if (!Number.isSafeInteger(pid) || pid <= 0) {
+        allDead = false;
+        break;
+      }
+      let alive;
+      try {
+        alive = isAlive(pid);
+      } catch (_) {
+        alive = null; // 无法确认
+      }
+      if (alive !== false) {
+        allDead = false;
+        break;
+      }
+    }
+    if (!allDead) {
+      remainingPids.push(...entry.pids.filter(Number.isSafeInteger));
+      continue;
+    }
+    resolved.push(entry);
+  }
+  return {
+    present: true,
+    healthy: !invalid && remainingPids.length === 0 && resolved.length === read.entries.length,
+    corrupt: false,
+    entries: read.entries,
+    remainingPids,
+    resolved,
+  };
+}
+
+/**
+ * 重启/启动前恢复：确认全部退出才清理记录目录并删除标记；
+ * 任一存活或无法确认时返回 unhealthy 且不删除任何目录、不尝试杀旧 PID。
+ */
+function recoverWorkRoot(workRoot, { isAlive = isPidAlive } = {}) {
+  const info = inspectRootQuarantine(workRoot, { isAlive });
+  if (!info.present) return { healthy: true, marker: false, cleaned: [], remainingPids: [] };
+  if (!info.healthy) {
+    return {
+      healthy: false,
+      marker: true,
+      corrupt: info.corrupt,
+      cleaned: [],
+      remainingPids: info.remainingPids,
+    };
+  }
+  const cleaned = [];
+  for (const entry of info.resolved) {
+    if (entry.dir) {
+      try {
+        fs.rmSync(entry.dir, { recursive: true, force: true });
+      } catch (_) {
+        return {
+          healthy: false,
+          marker: true,
+          corrupt: false,
+          cleaned,
+          remainingPids: entry.pids.slice(),
+          cleanupFailed: true,
+        };
+      }
+    }
+    cleaned.push(entry.dir || null);
+  }
+  try {
+    fs.rmSync(rootQuarantinePath(workRoot), { force: true });
+  } catch (_) {
+    return { healthy: false, marker: true, corrupt: false, cleaned, remainingPids: [] };
+  }
+  return { healthy: true, marker: false, cleaned, remainingPids: [] };
+}
+
 /**
  * 清理上次进程异常退出留下的任务目录（重启残留清理）。
  * 只删 mtime 早于 olderThanMs 的 job-* 目录，避免误删正在进行的转换。
+ * 根目录存在 .unconfirmed-exit 标记时一律跳过：是否可清理由 recoverWorkRoot 判定，
+ * 不能只看目录年龄。
  */
 function sweepStaleJobs(workRoot, { olderThanMs = 10 * 60 * 1000, now = Date.now() } = {}) {
   const removed = [];
@@ -164,6 +371,9 @@ function sweepStaleJobs(workRoot, { olderThanMs = 10 * 60 * 1000, now = Date.now
     entries = fs.readdirSync(workRoot, { withFileTypes: true });
   } catch (_) {
     return { removed, scanned: 0 };
+  }
+  if (readRootQuarantine(workRoot).present) {
+    return { removed, scanned: entries.length, skippedQuarantine: true };
   }
   for (const entry of entries) {
     if (!entry.isDirectory() || !entry.name.startsWith('job-')) continue;
@@ -182,38 +392,17 @@ function sweepStaleJobs(workRoot, { olderThanMs = 10 * 60 * 1000, now = Date.now
   return { removed, scanned: entries.length };
 }
 
-// Shared across engine/runner instances in this Node process. Never retry killing
-// a stored PID (it might have been reused). Recheck on demand, without polling.
-const quarantine = new Set();
-const QUARANTINE_MARKER = '.unconfirmed-exit';
-
-function assertHealthy() {
-  for (const job of quarantine) {
-    let exited = false;
-    try {
-      exited = job.pids.length > 0 && job.pids.every(pid =>
-        Number.isSafeInteger(pid) && pid > 0 && job.alive(pid) === false);
-    } catch (_) {
-      // Unknown liveness must not permit another conversion.
-    }
-    if (!exited) throw previewError('office_preview_engine_unhealthy', '上次转换进程尚未确认退出');
-    if (job.dir) {
-      try {
-        fs.rmSync(job.dir, { recursive: true, force: true });
-      } catch (_) {
-        throw previewError('office_preview_engine_unhealthy', '上次转换目录尚未释放');
-      }
-    }
-    quarantine.delete(job);
-  }
-}
-
 function createLibreOfficeEngine(options = {}) {
-  function checkTermination(result, dir = null) {
+  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_TIMEOUT_MS;
+  const workRoot = options.workRoot || DEFAULT_WORK_ROOT;
+  const aliveCheck = options.isAlive || isPidAlive;
+
+  function checkTermination(result, dir = null, markerRoot = null) {
     if (!result.killFailed) return;
     const kill = result.kill || {};
-    const pids = kill.remaining || [];
-    quarantine.add({ dir: dir && path.resolve(dir), pids, alive: options.isAlive || isPidAlive });
+    const pids = Array.isArray(kill.remaining) ? kill.remaining.slice() : [];
+    const resolvedDir = dir ? path.resolve(dir) : null;
+    quarantine.add({ dir: resolvedDir, pids, alive: aliveCheck });
     if (dir) {
       try {
         fs.writeFileSync(path.join(dir, QUARANTINE_MARKER), JSON.stringify(pids));
@@ -221,6 +410,8 @@ function createLibreOfficeEngine(options = {}) {
         // The in-memory guard still protects this directory.
       }
     }
+    // 持久化到工作根目录：进程重启后内存 quarantine 丢失，仍能阻止下一次转换/探测。
+    writeRootQuarantine(markerRoot || workRoot, { dir: resolvedDir, pids });
     throw previewError('office_preview_kill_failed', '转换进程终止失败，可能仍有残留进程', {
       reason: result.timedOut ? 'timeout' : result.cancelled ? 'cancelled' : 'unknown',
       remainingPids: pids,
@@ -229,8 +420,34 @@ function createLibreOfficeEngine(options = {}) {
     });
   }
 
-  const timeoutMs = Number.isFinite(options.timeoutMs) ? options.timeoutMs : DEFAULT_TIMEOUT_MS;
-  const workRoot = options.workRoot || DEFAULT_WORK_ROOT;
+  function assertHealthy() {
+    for (const job of quarantine) {
+      let exited = false;
+      try {
+        exited = job.pids.length > 0 && job.pids.every(pid =>
+          Number.isSafeInteger(pid) && pid > 0 && job.alive(pid) === false);
+      } catch (_) {
+        // Unknown liveness must not permit another conversion.
+      }
+      if (!exited) throw previewError('office_preview_engine_unhealthy', '上次转换进程尚未确认退出');
+      if (job.dir) {
+        try {
+          fs.rmSync(job.dir, { recursive: true, force: true });
+        } catch (_) {
+          throw previewError('office_preview_engine_unhealthy', '上次转换目录尚未释放');
+        }
+        removeRootQuarantineEntry(workRoot, job.dir);
+      }
+      quarantine.delete(job);
+    }
+    const recovered = recoverWorkRoot(workRoot, { isAlive: aliveCheck });
+    if (!recovered.healthy) {
+      throw previewError('office_preview_engine_unhealthy', '上次转换进程尚未确认退出', {
+        remainingPids: recovered.remainingPids || [],
+        reason: recovered.corrupt ? 'marker_corrupt' : 'residual_process',
+      });
+    }
+  }
   const substitutions = Array.isArray(options.substitutions)
     ? options.substitutions
     : fontsManifest.substitutions;
@@ -246,6 +463,8 @@ function createLibreOfficeEngine(options = {}) {
   }
 
   async function probe({ deadlineAt = null, signal = null } = {}) {
+    // 未确认退出的残留进程/标记存在时，连版本探测也不允许启动。
+    assertHealthy();
     const { sofficePath, fontsDir } = resolvePaths();
     const fonts = fontStatus(fontsDir);
     if (!sofficePath) {
@@ -262,14 +481,13 @@ function createLibreOfficeEngine(options = {}) {
       Number.isFinite(deadlineAt) && deadlineAt - Date.now() < VERSION_PROBE_TIMEOUT_MS
         ? Math.max(1, deadlineAt - Date.now())
         : VERSION_PROBE_TIMEOUT_MS;
-    assertHealthy();
     const result = await spawnProcess(sofficePath, ['--version'], {
       timeoutMs: budget,
       deadlineAt,
       signal,
       env: { ...process.env, SAL_FONTPATH: fontsDir || '' },
     });
-    checkTermination(result);
+    checkTermination(result, null, workRoot);
     const text = `${result.stdout || ''} ${result.stderr || ''}`;
     const match = /LibreOffice\s+([0-9][0-9A-Za-z.\-]*)/.exec(text);
     if (!match) {
@@ -320,6 +538,8 @@ function createLibreOfficeEngine(options = {}) {
     bytes,
     { signal = null, timeoutMs: budget = timeoutMs, deadlineAt = null, workRoot: root } = {}
   ) {
+    // 残留进程未确认退出时禁止启动转换（在任何路径/预算检查之前）。
+    assertHealthy();
     const { sofficePath, fontsDir } = resolvePaths();
     if (!sofficePath) {
       throw previewError('office_preview_engine_missing', '未找到离线排版引擎（LibreOffice headless）');
@@ -340,7 +560,6 @@ function createLibreOfficeEngine(options = {}) {
         });
       }
     };
-    assertHealthy();
     checkBudget('before_version_probe');
     const engineVersion = await ensureVersion({ deadlineAt: deadline, signal });
     checkBudget('before_spawn');
@@ -428,7 +647,7 @@ function createLibreOfficeEngine(options = {}) {
     });
     if (result.killFailed) {
       try {
-        checkTermination(result, jobDir);
+        checkTermination(result, jobDir, baseRoot);
       } finally {
         if (sampler) await sampler.stop();
       }
@@ -553,13 +772,54 @@ function createLibreOfficeEngine(options = {}) {
     return pdfPages.extractPageText(handle.pdfDoc, page);
   }
 
+  /**
+   * 阶段 6B+2：从私有 PDF 重新打开（不启动 LibreOffice、不写临时目录）。
+   * 只接受内部缓存里的已校验 PDF 与元数据；缓存发布独立副本后据此按页渲染/提取文本。
+   */
+  async function reopenPdf(pdfBuffer, { meta = null } = {}) {
+    if (!Buffer.isBuffer(pdfBuffer) || pdfBuffer.length === 0) {
+      throw previewError('office_preview_layout_failed', '私有 PDF 为空');
+    }
+    if (!meta || typeof meta !== 'object' || Array.isArray(meta)) {
+      throw previewError('office_preview_layout_failed', '重新打开私有 PDF 缺少元数据');
+    }
+    let opened;
+    try {
+      opened = await pdfPages.openPdf(pdfBuffer);
+    } catch (error) {
+      throw previewError('office_preview_layout_failed', '私有 PDF 无法重新打开', {
+        reason: (error && error.code) || 'pdf_open_failed',
+      });
+    }
+    if (
+      opened.pageCount !== meta.pageCount ||
+      !Array.isArray(meta.pages) ||
+      meta.pages.length !== opened.pageCount
+    ) {
+      await pdfPages.closePdf(opened.doc);
+      throw previewError('office_preview_layout_failed', '私有 PDF 与元数据页数不一致', {
+        pageCount: opened.pageCount,
+        metaPageCount: meta.pageCount,
+      });
+    }
+    return {
+      engine: ENGINE_NAME,
+      jobDir: null,
+      pdfDoc: opened.doc,
+      pdfBuffer: Buffer.from(pdfBuffer),
+      disposed: false,
+      meta: { ...meta, embeddedFonts: opened.fonts },
+    };
+  }
+
   async function dispose(handle) {
     if (!handle || handle.disposed) return { removed: true };
     handle.disposed = true;
     await pdfPages.closePdf(handle.pdfDoc);
     handle.pdfDoc = null;
     handle.pdfBuffer = null;
-    const removed = await removeDirWithRetry(handle.jobDir);
+    // 重新打开的缓存句柄没有 jobDir，绝不能删缓存目录。
+    const removed = handle.jobDir ? await removeDirWithRetry(handle.jobDir) : true;
     return { removed };
   }
 
@@ -570,6 +830,7 @@ function createLibreOfficeEngine(options = {}) {
     layout,
     renderPage,
     extractPageText,
+    reopenPdf,
     dispose,
     options: { timeoutMs, workRoot, profileTemplateDir },
   };
@@ -579,11 +840,19 @@ module.exports = {
   ENGINE_NAME,
   DEFAULT_TIMEOUT_MS,
   DEFAULT_WORK_ROOT,
+  QUARANTINE_MARKER,
+  ROOT_QUARANTINE_VERSION,
   resolveSoffice,
   resolveFontsDir,
   fontStatus,
   substitutionXcu,
   removeDirWithRetry,
+  rootQuarantinePath,
+  readRootQuarantine,
+  writeRootQuarantine,
+  removeRootQuarantineEntry,
+  inspectRootQuarantine,
+  recoverWorkRoot,
   sweepStaleJobs,
   createLibreOfficeEngine,
 };

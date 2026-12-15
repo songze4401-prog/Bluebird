@@ -1,0 +1,11 @@
+{
+  "enabled": true,
+  "available": true,
+  "formats": ["docx"],
+  "search": true,
+  "widths": [960, 1600],
+  "engine": { "name": "libreoffice", "present": true, "fonts": "ok" },
+  "leaseTtlMs": 10000,
+  "retryAfterMs": 800,
+  "reason": null
+}

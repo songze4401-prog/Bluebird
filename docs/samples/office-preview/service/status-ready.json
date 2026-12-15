@@ -1,0 +1,17 @@
+{
+  "status": "ready",
+  "version": "pv1_4f3c2d1e0a9b8c7d6e5f4a3b2c1d0e9f8a7b6c5d4e3f2a1b0c9d8e7f6a5b4c3d",
+  "pageCount": 3,
+  "pages": [
+    { "page": 1, "widthPt": 595.3, "heightPt": 841.89, "aspectRatio": 0.7071 },
+    { "page": 2, "widthPt": 595.3, "heightPt": 841.89, "aspectRatio": 0.7071 },
+    { "page": 3, "widthPt": 595.3, "heightPt": 841.89, "aspectRatio": 0.7071 }
+  ],
+  "pageRatios": [0.7071, 0.7071, 0.7071],
+  "searchable": true,
+  "widths": [960, 1600],
+  "engine": { "name": "libreoffice", "version": "26.8.3.1" },
+  "fontVersion": "noto-cjk-2.004",
+  "degraded": null,
+  "retryAfterMs": 0
+}
