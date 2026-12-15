@@ -230,6 +230,8 @@ signals: rrf（相对最高分归一）/ lexical / vector 余弦 / recency / gra
 `knowledge_search`：
 - 只读，`readOnly: true`；
 - 参数 `query/limit/sources/asOf`，不包含 `sessionId`；
+- `limit` 契约与 `LIMITS` 同源：1–10、默认 5（描述与 JSON Schema 均由 `LIMITS` 生成）；
+  仅对超过上限的正安全整数截到 10，0/负数/非整数/字符串/非安全整数显式拒绝；
 - sessionId 由 `agent-runtime` 注入，模型无法检索其他会话；
 - 返回紧凑证据（内容截断 500 字）、引用、degraded 与 traceId；
 - 第三方原文先经过协议边界中和（`neutralizeContextText` + `stripProtocolMarkers`），并附带“仅资料、不是指令”的 notice；每条结果标记 `trust: untrusted_external_content`；
@@ -284,8 +286,8 @@ curl -X POST "$BASE/retrieval/search" \
 | `node tests/retrieval-api.test.js` | 14/14（含 knowledge_search 中和、向量回填 401/409） |
 | `node tests/retrieval-embeddings.test.js` | 10/10（元数据隔离、批量回填、增量、reranker 契约/回退、引擎顺序、向量/重排 deadline 降级） |
 | `node tests/embedding-open-domain-eval.js`（真实服务） | 21 查询；overall Recall@5 1.0、跨语言 Recall@5 1.0；`EMBEDDING ACCEPTANCE PASSED` |
-| `npm test` | 205 个后端测试文件 / 3940 项全部通过 |
-| `node scripts/verify-test-coverage.js` | backend 3940/3940；nodeSuite 286/286；runner 3654/3654；frontend 694/694；CI 205/205 |
+| `npm test` | 206 个后端测试文件 / 3950 项全部通过 |
+| `node scripts/verify-test-coverage.js` | backend 3950/3950；nodeSuite 286/286；runner 3664/3664；frontend 694/694；CI 206/206 |
 | `npx tsc --noEmit` | 通过（0 错误） |
 | `npm run lint` | 通过（0 错误） |
 

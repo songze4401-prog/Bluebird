@@ -55,7 +55,7 @@ const definition = Object.freeze({
         minimum: LIMITS.limitMin,
         maximum: LIMITS.limitMax,
         default: LIMITS.limitDefault,
-        description: '返回证据条数',
+        description: `返回证据条数（${LIMITS.limitMin}-${LIMITS.limitMax}，默认 ${LIMITS.limitDefault}；超过 ${LIMITS.limitMax} 的正整数按 ${LIMITS.limitMax} 截断）`,
       }),
       sources: Object.freeze({
         type: 'array',
@@ -84,10 +84,15 @@ const definition = Object.freeze({
 
     let limit = LIMITS.limitDefault;
     if (args.limit !== undefined) {
-      if (!Number.isInteger(args.limit) || args.limit < LIMITS.limitMin || args.limit > LIMITS.limitMax) {
+      // 只接受正安全整数；超过上限的整数按上限截断，其余非法值（0、负数、
+      // 非整数、字符串、NaN/Infinity、超出安全整数范围）显式拒绝。
+      if (typeof args.limit !== 'number' || !Number.isSafeInteger(args.limit)) {
+        return { ok: false, error: `limit 必须是 ${LIMITS.limitMin}-${LIMITS.limitMax} 之间的整数` };
+      }
+      if (args.limit < LIMITS.limitMin) {
         return { ok: false, error: `limit 必须在 ${LIMITS.limitMin}-${LIMITS.limitMax} 之间` };
       }
-      limit = args.limit;
+      limit = args.limit > LIMITS.limitMax ? LIMITS.limitMax : args.limit;
     }
 
     const sources = validateSources(args.sources);

@@ -831,7 +831,13 @@ test('Agent 工具：参数边界、会话注入与结构化证据', async () =>
   });
   assert.equal(valid.ok, true);
   assert.equal(knowledgeTool.definition.validate({ query: '' }).ok, false);
-  assert.equal(knowledgeTool.definition.validate({ query: 'x', limit: 99 }).ok, false);
+  // 阶段修复：超过上限的正安全整数截到上限（99 → 10），其余非法值拒绝。
+  const clamped = knowledgeTool.definition.validate({ query: 'x', limit: 99 });
+  assert.equal(clamped.ok, true);
+  assert.equal(clamped.args.limit, knowledgeTool.LIMITS.limitMax);
+  for (const bad of [0, -1, 1.5, '5', null, Number.NaN, Number.POSITIVE_INFINITY, Number.MAX_SAFE_INTEGER + 2]) {
+    assert.equal(knowledgeTool.definition.validate({ query: 'x', limit: bad }).ok, false);
+  }
   assert.equal(
     knowledgeTool.definition.validate({ query: 'x', sources: ['bogus'] }).ok,
     false
