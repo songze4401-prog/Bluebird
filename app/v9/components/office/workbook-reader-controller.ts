@@ -396,6 +396,7 @@ export class OfficeWorkbookReaderController {
   private accessClock = 0;
   private staleRefreshInFlight = false;
   private staleRetryUsed = false;
+  private staleTarget: WindowRequestSpec | null = null;
   private previewRequests = 0;
   private windowRequests = 0;
   private activeTransports = 0;
@@ -674,6 +675,7 @@ export class OfficeWorkbookReaderController {
     const controller = new AbortController();
     this.summaryController = controller;
     if (mode !== 'initial') {
+      this.staleTarget = null;
       this.staleRetryUsed = false;
       this.staleRefreshInFlight = false;
     }
@@ -1321,8 +1323,17 @@ export class OfficeWorkbookReaderController {
       });
     }
     this.chunkErrors.delete(spec.key);
-    // 任一窗口成功说明刷新后的版本已可用：下一次版本变化可再次自动重试一次。
-    if (this.staleRetryUsed) {
+    // 相邻列或预取成功不能替过期窗口归还重试次数。
+    const target = this.staleTarget;
+    if (
+      target && target.sheetIndex === spec.sheetIndex &&
+      target.colOffset === spec.colOffset &&
+      (target.totalsOnly
+        ? Boolean(view.totals)
+        : !spec.totalsOnly && spec.rowOffset <= target.rowOffset &&
+          target.rowOffset < spec.rowOffset + view.windowRows)
+    ) {
+      this.staleTarget = null;
       this.staleRetryUsed = false;
       this.staleRefreshInFlight = false;
     }
@@ -1365,7 +1376,7 @@ export class OfficeWorkbookReaderController {
       return;
     }
     if (isWorkbookStaleError(error)) {
-      void this.handleStale();
+      void this.handleStale(job.spec);
       return;
     }
     const code = errorCode(error);
@@ -1378,7 +1389,7 @@ export class OfficeWorkbookReaderController {
     );
   }
 
-  private async handleStale() {
+  private async handleStale(spec: WindowRequestSpec) {
     if (this.disposed) return;
     if (this.staleRefreshInFlight) return;
     if (this.staleRetryUsed) {
@@ -1386,6 +1397,7 @@ export class OfficeWorkbookReaderController {
       this.enterStaleError();
       return;
     }
+    this.staleTarget = spec;
     this.staleRetryUsed = true;
     this.staleRefreshInFlight = true;
     const keepViewport = this.viewportValue ? { ...this.viewportValue } : null;

@@ -1171,3 +1171,30 @@ describe('模拟规模性能基准（10 轮快速跳页 / 切表）', () => {
     controller.dispose();
   });
 });
+
+it('并发列块：左块成功不能重置右块的版本过期重试', async () => {
+  const server = makeServer([{ name: '宽表', rowCount: 10, columnCount: 24 }]);
+  const preview = jest.fn(async () => server.previewView());
+  const gates = [deferred<never>(), deferred<never>()];
+  let right = 0;
+  const controller = startController({
+    ...server.source,
+    preview,
+    fetchSheetWindow: async (_taskId, _fileId, params) => {
+      if (params.colOffset === 0) return server.buildWindow(params);
+      return gates[right++].promise;
+    },
+  });
+  await ticks();
+  controller.setViewport({ rowStart: 0, rowEnd: 10, colStart: 0, colEnd: 24, includeTotals: false });
+  for (const gate of gates) {
+    await ticks(4);
+    expect(controller.getCell(0, 0).status).toBe('ok');
+    gate.reject(Object.assign(new Error('过期'), { status: 409, code: 'office_workbook_version_stale' }));
+  }
+  await ticks(4);
+  expect(preview).toHaveBeenCalledTimes(2);
+  expect(right).toBe(2);
+  expect(controller.getSnapshot().canRefresh).toBe(true);
+  controller.dispose();
+});
