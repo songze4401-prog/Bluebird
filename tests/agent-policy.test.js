@@ -285,8 +285,17 @@ async function main() {
 
   const invalid = await putPolicy({ ...defaultPolicy(), unknown: true });
   check('未知字段 PUT 返回 400', invalid.status === 400 && invalid.json.code === 'invalid_policy');
-  const invalidRange = await putPolicy(defaultPolicy({ budgets: { maxRounds: 6 } }));
+  // 专项整改：base maxRounds 范围由 2-5 放开到 2-12（只有显式 complex 档能到 12）。
+  const invalidRange = await putPolicy(defaultPolicy({ budgets: { maxRounds: 13 } }));
   check('越界 PUT 返回 400', invalidRange.status === 400);
+  const tiered = await putPolicy(defaultPolicy({
+    budgets: { maxRounds: 3, tiers: { fileDelivery: { maxRounds: 6 }, complex: { enabled: true, maxRounds: 12 } } },
+  }));
+  check('分档配置 PUT 成功且回读 tiers', tiered.status === 200 && tiered.json.policy.budgets.tiers.fileDelivery.maxRounds === 6 && tiered.json.policy.budgets.tiers.complex.enabled === true);
+  const badComplex = await putPolicy(defaultPolicy({
+    budgets: { maxRounds: 3, tiers: { complex: { enabled: false, maxRounds: 12 } } },
+  }));
+  check('未启用 complex 配置 12 轮被拒绝', badComplex.status === 400 && badComplex.json.code === 'invalid_policy');
 
   const reset = await fetch(`${BASE}/agent-policy`, {
     method: 'PUT',

@@ -592,10 +592,25 @@ test('s. 参数校验：缺参 / 非法 mode / 超长路径 / 空字节', () => 
     false,
     'read 缺 path 必须拒绝'
   );
+  // 专项整改：仅 workspace_list 的空字符串按省略 path（根目录）处理。
   assert.equal(
     toolWorkspace.workspaceListDefinition.validate({ path: '   ' }).ok,
+    true,
+    'list 的空 path 视为根目录'
+  );
+  assert.equal(
+    toolWorkspace.workspaceListDefinition.validate({ path: '   ' }).args.path,
+    '.'
+  );
+  assert.equal(
+    toolWorkspace.workspaceReadDefinition.validate({ path: '   ' }).ok,
     false,
-    'list 的 path 不能是空字符串'
+    'read 的空 path 仍拒绝'
+  );
+  assert.equal(
+    toolWorkspace.workspaceWriteDefinition.validate({ path: '   ', content: 'x' }).ok,
+    false,
+    'write 的空 path 仍拒绝'
   );
 });
 
