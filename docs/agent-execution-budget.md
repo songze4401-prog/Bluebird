@@ -102,3 +102,47 @@
 - 交付守卫只认本轮工具回执中明确给出的路径、字节数与哈希；自定义写工具若不返回这些字段，会被判为「无法核验」，不会误报成功。
 - 意图识别是文本规则，不覆盖所有自然语言表达；不明确时不自动写入，用户可明确指定目标路径。
 - 路径/扩展名/配额/白名单仍由既有工作区工具实现，本专项只修正 `workspace_list` 空字符串这一个可恢复参数形态。
+
+## 8. PR #304 架构复核修复（同分支追加）
+
+原 PR 初验后，在同一分支集中修复三类 P1，不重写主线、不改桌面副本、不改 `.env`、不执行生产 `reset` / `PUT`。
+
+### 8.1 文件目标错误
+
+- `agent-delivery-guard.js` 改为按上下文把路径分成「待写输出」「只读来源」「冲突待确认」三类。支持中文书名号/反引号内含空格的完整文件名（如 `《Bluebird 产品战略与发展规划.md》`）；明确相对路径必须完整归一后相等，取消 `other/docs/report.md` 这种任意后缀命中；仅文件名才允许按 basename 匹配，显式目录/根目录限定仍走精确匹配。
+- `读取 source.md，整理后保存到 result.md` 不再把 `source.md` 列为缺失交付项；纠偏提示也不会建议覆盖来源。来源与输出指向同一文件（含「读取后覆盖」）进入 `needs_confirmation`，不自动写入。
+- 纠偏文案明确列出「已写入并核对 / 尚未完成目标 / 无权或待审批 / 待确认」，写错名只补缺、不盲目重复覆盖；仅有 `workspace_list` 等无关回执仍判 `missing`。
+
+### 8.2 办公交付状态
+
+- 删除 `officeAnyOk` 的误判。`office_generate` 的 `ok:true, prepared:false` 只算 `preparing`，`prepared:true` 只算 `prepared`；派发其它任务算 `dispatched_unrelated`；准备后失败算 `prepared_failed`。
+- 只有当前任务已 `completed`、回执与任务 ID 关联、结果里有 `office.bundle.v1` 且版本引用与校验通过，才判 `delivered`。历史同名产物、其它任务产物不算本轮成果。
+- executor 不在本轮等待自身任务完成（避免死锁/重复生成），沿用既有任务完成门禁；对外回复按真实阶段收口，不把「已准备」说成「已交付」。
+
+### 8.3 taskType 接线与策略迁移
+
+- `server/agents/runtime.js` 的 `execute()` 现在向 `runAgentTurn()` 传递结构化 `taskType`；`buildPolicy()` 只在共享策略已含 `budgets.tiers` 时增量投影分档配置，旧策略保持无 tiers、不自动升级。
+- 显式任务预算继续优先：`budget.maxRounds`、`tools.maxToolCalls`、`modelProfile.timeoutMs` 都会收紧投影后的档位；全局 `BLUEBIRD_AGENT_MAX_ROUNDS` 与 120s 绝对截止时间仍生效。审批、工具白名单、角色配置与写入授权路径不变。
+- `execute()` 结果回传 `tier` / `budget`，可用不含文件关键词的 goal + `taskType: workspace.file` 从真实调用链回验，而不只测分类函数。
+- 迁移：旧策略文件原样保留即保持旧上限；显式启用仍是「PUT 含 `budgets.tiers` 的策略」或 `PUT {"reset":true}` 恢复新默认。回滚可恢复旧策略文件副本或 PUT 不含 tiers 的旧形状策略；紧急收紧用环境变量。读取回验由 `GET /agent-policy` 的 `budgetTiers` 与任务结果 `tier`/`budget` 给出，不修改生产配置。
+
+### 8.4 修复前后对照（同组输入，模拟服务商 + 隔离工作区）
+
+新增专项：`node tests/agent-pr304-review.test.js`。修复前 **8 通过 / 15 失败**（另有一次测试夹具缺 provider 的初始化异常）；修复后 **23 通过 / 0 失败**。
+
+| 用例 | 修复前 | 修复后 |
+| --- | --- | --- |
+| 《Bluebird 产品战略与发展规划.md》 | `pathHints=[]`，写错名仍 `delivered` | 完整目标入 `pathHints`，错名判 `partial` |
+| 反引号同名目标 | 只识别到 `产品战略与发展规划.md` | 完整识别 `Bluebird 产品战略与发展规划.md` |
+| `docs/report.md` → `other/docs/report.md` | `delivered` | `partial`，`missingHints=[docs/report.md]` |
+| `读取 source.md → 保存 result.md` | `missingHints=[source.md]` | `missingHints=[]`，来源哈希前后一致 |
+| 来源/输出冲突 | 未识别 | `needs_confirmation`，不自动写 |
+| `office_generate prepared:true` | `delivered` | `prepared`，回复「尚未提交」 |
+| 准备后失败 / 历史同名产物 | `delivered` | `prepared_failed` / 未交付 |
+| 派发 `research.analyze` | `dispatched_pending` | `dispatched_unrelated` |
+| `taskType=workspace.file` + 无文件关键词 goal | 未传 taskType、按 standard | `taskType` 到达运行时，按分档且尊重 3 轮低上限 |
+| 旧策略无 tiers | 无分档 | 仍无 tiers，读取回验 3 轮，不自动升级 |
+
+真实写入验证：隔离工作区中 `wrong.md` 8 字节、`other/docs/report.md` 18 字节、`result.md` 18 字节均为真实落盘；`source.md` 写入前后 SHA-256 一致；`result.md` 的字节数与 SHA-256 与回执一致。办公状态由注入的任务/产物检查器判定，没有等待 executor 自身完成。
+
+回归：`agent-execution-budget` 50/50（含 #299），`agent-pr304-review` 23/23；受影响回归 `agent-policy` 1、`agent-dispatch` 12、`agent-runtime-guards` 23、`agent-publish-gate` 4、`agent-workspace-tools` 24、`agent-write-approval` 12、`agent-budget-atomic` 7、`agent-cost-tracking` 3、`agent-run-limits` 4、`agent-orchestrator` 12 全绿。全量交 GitHub Actions。

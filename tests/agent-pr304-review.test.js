@@ -1,0 +1,330 @@
+/**
+ * PR #304 架构复核专项（agent-pr304-review.test.js）。
+ *
+ * 只覆盖本轮 P1：文件目标识别、办公交付状态、taskType 接线与旧策略迁移。
+ * 零付费调用：Agent 执行链用内存桩替代模型；文件检查使用隔离临时目录。
+ *
+ * 运行：node tests/agent-pr304-review.test.js
+ */
+'use strict';
+
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+
+const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'bluebird-pr304-'));
+const DATA_DIR = path.join(TMP, 'data');
+const WORKSPACE = path.join(TMP, 'workspace');
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(WORKSPACE, { recursive: true });
+
+process.env.BLUEBIRD_DATA_DIR = DATA_DIR;
+process.env.BLUEBIRD_WORKSPACE_DIR = WORKSPACE;
+process.env.BLUEBIRD_MONITORING = '0';
+process.env.BLUEBIRD_AGENT_TOOLS = '1';
+process.env.DEEPSEEK_API_KEY = 'sk-stub-pr304';
+delete process.env.BLUEBIRD_AGENT_MAX_ROUNDS;
+
+const SERVER = path.join(__dirname, '..', 'server');
+const ORIG_LOG = console.log;
+
+let passed = 0;
+let failed = 0;
+const failures = [];
+const evidence = [];
+
+function check(name, cond, extra = '') {
+  if (cond === true) {
+    passed += 1;
+    ORIG_LOG(`  ✔ ${name}`);
+  } else {
+    failed += 1;
+    failures.push(name + (extra ? ` — ${extra}` : ''));
+    ORIG_LOG(`  ✖ ${name}${extra ? ` — ${extra}` : ''}`);
+  }
+}
+
+function sha256(text) {
+  return crypto.createHash('sha256').update(text, 'utf8').digest('hex');
+}
+
+function filePath(rel) {
+  return path.join(WORKSPACE, rel);
+}
+
+function writeWorkspace(rel, content) {
+  const absolute = filePath(rel);
+  fs.mkdirSync(path.dirname(absolute), { recursive: true });
+  fs.writeFileSync(absolute, content, 'utf8');
+  return { exists: true, isFile: true, size: Buffer.byteLength(content, 'utf8'), sha256: sha256(content) };
+}
+
+function diskInspect(rel) {
+  const absolute = path.resolve(WORKSPACE, rel);
+  if (!absolute.startsWith(path.resolve(WORKSPACE) + path.sep)) {
+    return { exists: false, isFile: false, size: 0 };
+  }
+  try {
+    const stat = fs.statSync(absolute);
+    if (!stat.isFile()) return { exists: true, isFile: false, size: 0 };
+    const buffer = fs.readFileSync(absolute);
+    return {
+      exists: true,
+      isFile: true,
+      size: stat.size,
+      sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+    };
+  } catch (_) {
+    return { exists: false, isFile: false, size: 0 };
+  }
+}
+
+function writeReceipt(extra = {}) {
+  return {
+    name: 'workspace_write',
+    ok: true,
+    pending: false,
+    path: 'report.md',
+    bytes: 5,
+    sha256: sha256('hello'),
+    mode: 'create',
+    ...extra,
+  };
+}
+
+const guard = require(path.join(SERVER, 'agent-delivery-guard.js'));
+
+async function main() {
+  ORIG_LOG('\nA. 文件目标识别');
+  const fullTitle = 'Bluebird 产品战略与发展规划.md';
+  const titlePrompt = `请在工作区创建一份《${fullTitle}》。直接生成真实 Markdown 文件并保存到工作区，完成后告诉我保存路径和文件大小`;
+  const titleIntent = guard.detectDeliveryIntent(titlePrompt);
+  check('中文书名号内含空格的完整目标被识别', titleIntent.pathHints.includes(fullTitle), JSON.stringify(titleIntent.pathHints));
+  evidence.push({ case: '书名号完整目标', before: '仅识别到后缀片段，错名仍判 delivered', hint: titleIntent.pathHints });
+
+  const backtickIntent = guard.detectDeliveryIntent(`请保存到工作区 \`${fullTitle}\``);
+  check('反引号内含空格的完整目标被识别', backtickIntent.pathHints.includes(fullTitle), JSON.stringify(backtickIntent.pathHints));
+
+  writeWorkspace('other/docs/report.md', 'wrong path content');
+  const relIntent = guard.detectDeliveryIntent('请把报告保存到工作区的 docs/report.md');
+  const relVerify = guard.verifyDelivery({
+    intent: relIntent,
+    receipts: [writeReceipt({ path: 'other/docs/report.md', bytes: 18, sha256: sha256('wrong path content') })],
+    inspectFile: diskInspect,
+  });
+  check('明确相对路径不做后缀匹配', relVerify.state !== 'delivered' && relVerify.missingHints.includes('docs/report.md'), JSON.stringify(relVerify.missingHints));
+  evidence.push({ case: '相对路径误匹配', before: 'other/docs/report.md 被当作 docs/report.md 交付', after: relVerify.state });
+
+  const sourceContent = '# 原始资料\n不能覆盖。\n';
+  writeWorkspace('source.md', sourceContent);
+  const sourceIntent = guard.detectDeliveryIntent('请读取 source.md，整理后保存到 result.md');
+  check('只读来源不进入待写目标', sourceIntent.pathHints.includes('result.md') && !sourceIntent.pathHints.includes('source.md'), JSON.stringify(sourceIntent));
+  writeWorkspace('result.md', '整理后的结果');
+  const sourceVerify = guard.verifyDelivery({
+    intent: sourceIntent,
+    receipts: [writeReceipt({ path: 'result.md', bytes: Buffer.byteLength('整理后的结果', 'utf8'), sha256: sha256('整理后的结果') })],
+    inspectFile: diskInspect,
+  });
+  check('来源文件不被当成缺失交付项', sourceVerify.state === 'delivered' && sourceVerify.missingHints.length === 0, JSON.stringify(sourceVerify.missingHints));
+  check('来源文件哈希保持不变', diskInspect('source.md').sha256 === sha256(sourceContent));
+
+  const conflictIntent = guard.detectDeliveryIntent('请读取 source.md 后把结果覆盖 source.md');
+  check('来源与输出冲突进入待确认', conflictIntent.needsConfirmation === true, JSON.stringify(conflictIntent));
+
+  const corrective = guard.buildCorrectiveInstruction({
+    intent: { ...relIntent, pathHints: ['docs/report.md'] },
+    verification: {
+      state: 'partial',
+      files: [{ path: 'wrong.md', bytes: 3, verified: true, reason: null }],
+      missingHints: ['docs/report.md'],
+      failedCodes: ['approval_required'],
+      pending: false,
+    },
+    remainingRounds: 2,
+  });
+  check(
+    '纠偏提示区分已写、缺少、无权与待确认',
+    corrective.includes('wrong.md') && corrective.includes('docs/report.md') && corrective.includes('无权') && corrective.includes('待确认'),
+    corrective
+  );
+
+  const wrongNameIntent = guard.detectDeliveryIntent(`请在工作区创建《${fullTitle}》并保存`);
+  writeWorkspace('wrong.md', 'misnamed');
+  const wrongVerify = guard.verifyDelivery({
+    intent: wrongNameIntent,
+    receipts: [writeReceipt({ path: 'wrong.md', bytes: 8, sha256: sha256('misnamed') })],
+    inspectFile: diskInspect,
+  });
+  check('写错文件名不得判成功', wrongVerify.state !== 'delivered' && wrongVerify.missingHints.includes(fullTitle), JSON.stringify(wrongVerify.missingHints));
+  check('无关回执不能变成交付成功', (() => {
+    const readOnly = guard.verifyDelivery({
+      intent: relIntent,
+      receipts: [{ name: 'workspace_list', ok: true, path: 'docs' }],
+      inspectFile: diskInspect,
+    });
+    return readOnly.state === 'missing' && readOnly.delivered === false;
+  })());
+
+  ORIG_LOG('\nB. 办公交付状态');
+  const officeIntent = guard.detectDeliveryIntent('请生成 Excel 附件', { taskType: 'office.file.generate' });
+  const officeTask = {
+    taskId: 'task-office-1',
+    taskType: 'office.file.generate',
+    status: 'running',
+    expectedDeliverables: ['office.bundle.v1'],
+  };
+  const dispatched = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'delegate_to_bot', ok: true, taskId: 'task-office-1', taskType: 'office.file.generate', expectedDeliverables: ['office.bundle.v1'] }],
+    getTask: () => officeTask,
+  });
+  check('派发任务只算已派发，不算已交付', dispatched.state === 'dispatched_pending' && dispatched.delivered === false, dispatched.state);
+
+  const unrelated = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'delegate_to_bot', ok: true, taskId: 'task-other', taskType: 'research.analyze', expectedDeliverables: [] }],
+    getTask: () => ({ taskId: 'task-other', taskType: 'research.analyze', status: 'completed' }),
+  });
+  check('派发其它任务不作为办公交付证明', unrelated.delivered === false && unrelated.state !== 'dispatched_pending', unrelated.state);
+
+  const prepared = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'office_generate', ok: true, prepared: true, taskId: 'task-office-1', groupKey: 'g1' }],
+    getTask: () => officeTask,
+  });
+  check('已准备但未提交不算已交付', prepared.state === 'prepared' && prepared.delivered === false, prepared.state);
+
+  const preparedThenFailed = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [
+      { name: 'office_generate', ok: true, prepared: true, taskId: 'task-office-1', groupKey: 'g1' },
+      { name: 'office_generate', ok: false, code: 'office_worker_failed', taskId: 'task-office-1' },
+    ],
+    getTask: () => ({ ...officeTask, status: 'failed' }),
+  });
+  check('准备后失败如实标记失败', preparedThenFailed.delivered === false && preparedThenFailed.state === 'prepared_failed', preparedThenFailed.state);
+
+  const submitted = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'office_generate', ok: true, prepared: true, taskId: 'task-office-1', groupKey: 'g1' }],
+    getTask: () => ({ ...officeTask, status: 'completed' }),
+    artifacts: [{ kind: 'office.bundle.v1', taskId: 'task-office-1', version: 3, verified: true }],
+  });
+  check('任务关联且版本校验通过才算交付', submitted.state === 'delivered' && submitted.delivered === true, submitted.state);
+
+  const historical = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'office_generate', ok: true, prepared: true, taskId: 'task-office-1', groupKey: 'g2' }],
+    getTask: () => ({ ...officeTask, status: 'completed' }),
+    artifacts: [{ kind: 'office.bundle.v1', taskId: 'task-office-2', version: 1, verified: true }],
+  });
+  check('历史同名产物不算本轮交付', historical.delivered === false, historical.state);
+
+  const patched = guard.applyDeliveryToReply('附件已经生成好了。', { intent: officeIntent, delivery: prepared });
+  check('仅准备时对外回复不声称已交付', patched.patched === true && patched.reply.includes('尚未') && !patched.reply.includes('已经生成好了'), patched.reply);
+
+  ORIG_LOG('\nC. taskType 接线与策略迁移');
+  const agentPolicy = require(path.join(SERVER, 'agent-policy.js'));
+  const defaultPolicy = agentPolicy.getPolicy();
+  check('新默认策略包含分档配置', Boolean(defaultPolicy.budgets && defaultPolicy.budgets.tiers));
+
+  const agentRuntimePath = path.join(SERVER, 'agent-runtime.js');
+  let captured = null;
+  require.cache[agentRuntimePath] = {
+    id: agentRuntimePath,
+    filename: agentRuntimePath,
+    loaded: true,
+    exports: {
+      runAgentTurn: async options => {
+        captured = options;
+        return {
+          rawReply: '整理完成。',
+          toolSteps: [],
+          rounds: 1,
+          stopReason: null,
+          usage: null,
+          artifacts: [],
+          runId: 'run_stub',
+          model: { providerId: 'stub', modelId: 'stub' },
+        };
+      },
+    },
+  };
+
+  const apiConfigs = require(path.join(SERVER, 'api-configs.js'));
+  const config = require(path.join(SERVER, 'agents', 'config.js'));
+  const credentials = require(path.join(SERVER, 'agents', 'credentials.js'));
+  const agentsRuntime = require(path.join(SERVER, 'agents', 'runtime.js'));
+  const addedProvider = apiConfigs.addModelProvider({
+    name: 'PR304 Stub Provider',
+    baseUrl: 'http://127.0.0.1:1/v1',
+    apiKey: 'stub-key',
+    models: [
+      { id: 'stub-model', name: 'Stub Model', capabilities: { tools: true, vision: false } },
+    ],
+  });
+  const providerId = addedProvider.provider.id;
+  config.updateConfig('memory', {
+    enabled: true,
+    modelProfile: { providerId, modelId: 'stub-model', temperature: 0.2, maxTokens: 128, timeoutMs: 90000 },
+  });
+  const credential = credentials.putCredential({ botId: 'memory', providerId, apiKey: 'stub-key' });
+  config.setCredentialId('memory', credential.credentialId);
+
+  await agentsRuntime.execute({
+    botId: 'memory',
+    messages: [{ role: 'user', content: '整理资料并给出结论' }],
+    userText: '整理资料并给出结论',
+    taskType: 'workspace.file',
+    budget: { maxRounds: 3, maxToolCalls: 6, maxReadOnlyRetries: 1, generatePlan: false },
+    mode: 'direct_chat',
+  });
+  check('execute 实际向 runAgentTurn 传递 taskType', captured && captured.taskType === 'workspace.file', captured && captured.taskType);
+  check('文件任务策略带 tiers 且尊重显式低轮数', Boolean(captured && captured.policy && captured.policy.budgets && captured.policy.budgets.tiers && captured.policy.budgets.tiers.fileDelivery.maxRounds === 3), JSON.stringify(captured && captured.policy && captured.policy.budgets));
+  check('显式低工具上限继续优先', Boolean(captured && captured.policy && captured.policy.tools.maxToolCalls === 6), captured && captured.policy && captured.policy.tools.maxToolCalls);
+  evidence.push({ case: 'taskType 接线', before: 'execute 未传 taskType，goal 无文件关键词 → standard', after: captured.taskType });
+
+  const legacyPolicy = JSON.parse(JSON.stringify(defaultPolicy));
+  legacyPolicy.budgets.tiers = null;
+  fs.writeFileSync(path.join(DATA_DIR, 'agent-policy.json'), JSON.stringify({
+    schemaVersion: 1,
+    revision: 1,
+    updatedAt: new Date().toISOString(),
+    policy: legacyPolicy,
+  }));
+  for (const key of Object.keys(require.cache)) {
+    if (key.endsWith(`${path.sep}server${path.sep}agent-policy.js`)) delete require.cache[key];
+  }
+  captured = null;
+  await agentsRuntime.execute({
+    botId: 'memory',
+    messages: [{ role: 'user', content: '整理资料并给出结论' }],
+    userText: '整理资料并给出结论',
+    taskType: 'workspace.file',
+    budget: { maxRounds: 3, maxToolCalls: 6, maxReadOnlyRetries: 1, generatePlan: false },
+    mode: 'direct_chat',
+  });
+  check('旧策略不自动升级到分档', Boolean(captured && captured.policy && captured.policy.budgets && !captured.policy.budgets.tiers), JSON.stringify(captured && captured.policy && captured.policy.budgets));
+  check('读取回验：旧策略仍为 3 轮', Boolean(captured && captured.policy.budgets.maxRounds === 3), captured && captured.policy.budgets.maxRounds);
+
+  ORIG_LOG(`\n[agent-pr304-evidence] ${JSON.stringify(evidence)}`);
+  ORIG_LOG(`\n结果：${passed} 通过，${failed} 失败`);
+  if (failures.length) {
+    ORIG_LOG('失败明细：');
+    for (const item of failures) ORIG_LOG(`  - ${item}`);
+  }
+  try {
+    fs.rmSync(TMP, { recursive: true, force: true });
+  } catch (_) {
+    /* Windows 占用：忽略 */
+  }
+  process.exit(failed === 0 ? 0 : 1);
+}
+
+main().catch(error => {
+  console.log = ORIG_LOG;
+  ORIG_LOG(`结果：${passed} 通过，${failed + 1} 失败`);
+  ORIG_LOG(`专项运行异常：${error && error.stack ? error.stack : error}`);
+  process.exit(1);
+});

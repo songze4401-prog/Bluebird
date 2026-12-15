@@ -18,7 +18,17 @@
  */
 
 const MAX_PATH_HINTS = 5;
+const OFFICE_KIND = 'office.bundle.v1';
 const SAFE_PATH_HINT_RE = /^[\w\u4e00-\u9fa5][\w\u4e00-\u9fa5 ._\-/]*\.(?:md|markdown|txt|csv|json)$/i;
+// 带引号的路径要允许文件名内部空格（例如《Bluebird 产品战略与发展规划.md》）；
+// 未加引号的路径仍禁止空白以外的分隔符，避免把整句正文当路径。
+const FILE_TOKEN_RE =
+  /(?:[`"'《「『]([^`"'》」』\n]{1,120}?\.(?:md|markdown|txt|csv|json))[`"'》」』])|((?:[\w\u4e00-\u9fa5.-]+\/)*[\w\u4e00-\u9fa5][\w\u4e00-\u9fa5.-]*\.(?:md|markdown|txt|csv|json))/gi;
+const OUTPUT_MARKER_RE =
+  /(?:保存|写入|写到|存到|存为|另存为|落盘|存入|写进|输出到|导出到|导出为|覆盖|改写|更新|生成|创建|交付|overwrite|save|write|export|create)/gi;
+const SOURCE_MARKER_RE =
+  /(?:读取|阅读|读入|打开|参考|参照|基于|根据|依据|从|查看|检索|搜索|查询|引用|示例|样例|模板|例如|比如|来源|原始|输入|已有|现有|source|input|reference|example|sample)/gi;
+const ROOT_ONLY_RE = /(?:根目录|root)/i;
 
 const DRAFT_ONLY_RE =
   /(?:只要|只需要|仅要|仅需|只给|仅给|只需|不要给我文件)[^。！？\n]{0,8}(?:草稿|文本|回复|内容|答案)|(?:^|[，,。；;\s])(?:不要|不用|无需|不需要|不必|别|切勿)(?:帮我)?[^。！？\n]{0,6}(?:保存|写入|写文件|生成文件|落盘|存文件|存到|写到|创建文件|导出文件)|(?:只|仅)(?:在)?(?:聊天|对话|这里)(?:里|中)?(?:给|输出|贴|回复|回答)?[^。！？\n]{0,10}(?:即可|就行|就好|就可以)|(?:在)?(?:聊天|对话)(?:里|中)?(?:直接)?(?:给|回复|贴)[^。！？\n]{0,12}(?:即可|就行|就好)|draft\s+only|only\s+(?:reply|respond|answer)|do\s+not\s+(?:save|write|create)[^.\n]{0,16}file/i;
@@ -28,15 +38,12 @@ const HOW_TO_QUESTION_RE =
   /(?:怎么|如何|怎样|为什么)(?:才能|去|来|样)?[^。！？\n]{0,12}(?:保存|写入|导出|生成)|(?:保存|写入)[^。！？\n]{0,8}(?:的方法|教程|步骤)/;
 
 const SAVE_VERB_RE =
-  /(?:保存|写入|写到|存到|存为|另存为|落盘|存入|写进|输出到|导出到|导出为|生成并保存|创建)(?:到|至|为|成|在)?|(?:save|write|export|store)\b[^.\n]{0,40}\b(?:to|as|into)\b/i;
+  /(?:保存|写入|写到|存到|存为|另存为|落盘|存入|写进|输出到|导出到|导出为|覆盖|改写|更新|生成并保存|创建)(?:到|至|为|成|在)?|(?:save|write|export|store)\b[^.\n]{0,40}\b(?:to|as|into)\b/i;
 
 const FILE_TARGET_RE =
   /(?:工作区|workspace|磁盘|本地文件|(?:md|markdown|txt|文本|json|csv)\s*文件|\.(?:md|markdown|txt|csv|json)\b|文件路径|(?:保存|存|写|生成)(?:为|成)?(?:一份)?文件)/i;
 
 const SIZE_RE = /(?:大小|字节数|多少字节|文件大小|size|bytes)\b/i;
-
-const PATH_HINT_RE =
-  /(?:^|[\s"'`（(【:：,，、])((?:[\w\u4e00-\u9fa5.-]+\/)*[\w\u4e00-\u9fa5.-]+\.(?:md|markdown|txt|csv|json))(?=$|[\s"'`）)】,，。；;：:])/gi;
 
 const OFFICE_ATTACHMENT_RE =
   /(?:生成|制作|导出|创建|准备|做成|输出)[^。！？\n]{0,16}(?:word|docx|excel|xlsx|pptx|ppt|pdf|文档|表格|附件|演示文稿|幻灯片)|(?:word|docx|excel|xlsx|pptx|ppt|pdf)[^。！？\n]{0,8}(?:文件|文档|表格|附件|演示文稿)|office\.file\.generate/i;
@@ -66,6 +73,10 @@ function emptyIntent() {
     explicit: false,
     draftOnly: false,
     pathHints: [],
+    outputTargets: [],
+    readOnlyHints: [],
+    ambiguousTargets: [],
+    needsConfirmation: false,
     multiFile: false,
     wantsSize: false,
     officeRequested: false,
@@ -73,23 +84,71 @@ function emptyIntent() {
   };
 }
 
-function extractPathHints(text) {
-  const hints = [];
-  const seen = new Set();
-  PATH_HINT_RE.lastIndex = 0;
-  let match = PATH_HINT_RE.exec(text);
-  while (match && hints.length < MAX_PATH_HINTS) {
-    const raw = normalizePath(match[1]);
+function lastMarkerIndex(text, re) {
+  re.lastIndex = 0;
+  let match = null;
+  let last = -1;
+  while ((match = re.exec(text)) !== null) last = match.index;
+  return last;
+}
+
+/**
+ * 把路径提及按上下文分成「待写输出」「只读来源」「冲突待确认」三类。
+ * 只按路径前的最后一个动作词判定，避免把“读取 source.md 后保存到 result.md”
+ * 中的来源文件误记为待写目标。
+ */
+function extractPathTargets(text) {
+  const outputs = new Map();
+  const inputs = new Map();
+  const conflicts = new Map();
+  FILE_TOKEN_RE.lastIndex = 0;
+  let match = FILE_TOKEN_RE.exec(text);
+  while (match !== null) {
+    const raw = normalizePath((match[1] || match[2] || '').trim());
     if (raw && !raw.split('/').includes('..') && SAFE_PATH_HINT_RE.test(raw)) {
+      const before = text.slice(Math.max(0, match.index - 100), match.index);
+      const outputAt = lastMarkerIndex(before, OUTPUT_MARKER_RE);
+      const sourceAt = lastMarkerIndex(before, SOURCE_MARKER_RE);
+      const role =
+        outputAt < 0 && sourceAt < 0
+          ? 'output'
+          : sourceAt < 0 || (outputAt >= 0 && outputAt > sourceAt)
+            ? 'output'
+            : 'source';
       const key = raw.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        hints.push(raw);
+      if (role === 'output') {
+        const existing = inputs.get(key);
+        if (existing) {
+          conflicts.set(key, { path: raw, rootOnly: existing.rootOnly || raw.includes('/') });
+          inputs.delete(key);
+          outputs.delete(key);
+        } else if (!conflicts.has(key)) {
+          outputs.set(key, {
+            path: raw,
+            rootOnly: raw.includes('/') || ROOT_ONLY_RE.test(before) || /工作区|workspace/i.test(before),
+          });
+        }
+      } else if (!outputs.has(key)) {
+        inputs.set(key, { path: raw, rootOnly: raw.includes('/') });
       }
     }
-    match = PATH_HINT_RE.exec(text);
+    match = FILE_TOKEN_RE.exec(text);
   }
-  return hints;
+  const slice = map => Array.from(map.values()).slice(0, MAX_PATH_HINTS);
+  const outputList = slice(outputs);
+  const inputList = slice(inputs);
+  const conflictList = slice(conflicts);
+  return {
+    pathHints: outputList.map(item => item.path),
+    outputTargets: outputList,
+    readOnlyHints: inputList.map(item => item.path),
+    ambiguousTargets: conflictList.map(item => item.path),
+    needsConfirmation: conflictList.length > 0,
+  };
+}
+
+function withTargets(intent, targets) {
+  return { ...intent, ...targets, multiFile: targets.pathHints.length > 1 || intent.multiFile === true };
 }
 
 /**
@@ -103,18 +162,25 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
   const text = normalizeText(userText);
   const normalizedTaskType = typeof taskType === 'string' ? taskType.trim() : '';
 
+  const targets = text ? extractPathTargets(text) : {
+    pathHints: [],
+    outputTargets: [],
+    readOnlyHints: [],
+    ambiguousTargets: [],
+    needsConfirmation: false,
+  };
+
   if (normalizedTaskType === 'office.file.generate') {
-    return {
+    return withTargets({
       kind: 'officeAttachment',
       required: true,
       explicit: true,
       draftOnly: false,
-      pathHints: [],
       multiFile: false,
       wantsSize: false,
       officeRequested: true,
       reason: 'task_type_office_file_generate',
-    };
+    }, { ...targets, pathHints: [], outputTargets: [] });
   }
 
   if (!text) return emptyIntent();
@@ -124,34 +190,32 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
   }
 
   if (DRAFT_ONLY_RE.test(text)) {
-    return {
+    return withTargets({
       kind: 'draftOnly',
       required: false,
       explicit: true,
       draftOnly: true,
-      pathHints: [],
       multiFile: false,
       wantsSize: false,
       officeRequested: false,
       reason: 'draft_only_or_refused_save',
-    };
+    }, { ...targets, pathHints: [], outputTargets: [] });
   }
 
-  const pathHints = extractPathHints(text);
+  const pathHints = targets.pathHints;
   const wantsSize = SIZE_RE.test(text);
 
   if (OFFICE_ATTACHMENT_RE.test(text) && normalizedTaskType !== 'workspace.file') {
-    return {
+    return withTargets({
       kind: 'officeAttachment',
       required: true,
       explicit: true,
       draftOnly: false,
-      pathHints: [],
       multiFile: false,
       wantsSize,
       officeRequested: true,
       reason: 'office_attachment_request',
-    };
+    }, { ...targets, pathHints: [], outputTargets: [] });
   }
 
   const saveVerb = SAVE_VERB_RE.test(text);
@@ -159,47 +223,43 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
   // 只有「保存动作 + 文件/工作区/具体文件名」同时出现才算明确要求写入；
   // 单纯说「写一份报告」「生成一段总结」不自动进入写文件流程。
   if (saveVerb && fileTarget) {
-    return {
+    return withTargets({
       kind: 'workspaceFile',
       required: true,
       explicit: true,
       draftOnly: false,
-      pathHints,
-      multiFile: pathHints.length > 1 || /(?:多个文件|两份|三份|分别保存|逐项|每个文件|每个.*一份)/i.test(text),
+      multiFile: /(?:多个文件|两份|三份|分别保存|逐项|每个文件|每个.*一份)/i.test(text),
       wantsSize: wantsSize || true,
       officeRequested: false,
       reason: pathHints.length ? 'explicit_save_with_path' : 'explicit_save_request',
-    };
+    }, targets);
   }
 
   // 目录写入：明确「保存到工作区」等。
   if (saveVerb && /(?:工作区|workspace)/i.test(text)) {
-    return {
+    return withTargets({
       kind: 'workspaceFile',
       required: true,
       explicit: true,
       draftOnly: false,
-      pathHints,
-      multiFile: pathHints.length > 1,
+      multiFile: false,
       wantsSize,
       officeRequested: false,
       reason: 'explicit_save_to_workspace',
-    };
+    }, targets);
   }
 
   return emptyIntent();
 }
 
-function hintMatchesReceipt(hint, receiptPath) {
+function hintMatchesReceipt(hint, receiptPath, { rootOnly = false } = {}) {
   const normalizedHint = normalizePath(hint).toLowerCase();
   const normalizedReceipt = normalizePath(receiptPath).toLowerCase();
   if (!normalizedHint || !normalizedReceipt) return false;
   if (normalizedHint === normalizedReceipt) return true;
-  if (!normalizedHint.includes('/') && normalizedReceipt.split('/').pop() === normalizedHint) {
-    return true;
-  }
-  if (normalizedReceipt.endsWith(`/${normalizedHint}`)) return true;
-  return false;
+  // 明确相对路径或根目录限定：必须完整归一后相等，禁止任意后缀匹配。
+  if (rootOnly === true || normalizedHint.includes('/')) return false;
+  return normalizedReceipt.split('/').pop() === normalizedHint;
 }
 
 function normalizeReceipt(raw) {
@@ -216,7 +276,20 @@ function normalizeReceipt(raw) {
     sha256: typeof raw.sha256 === 'string' && /^[a-f0-9]{64}$/.test(raw.sha256) ? raw.sha256 : null,
     mode: typeof raw.mode === 'string' && /^[a-z]{1,16}$/.test(raw.mode) ? raw.mode : null,
     prepared: raw.prepared === true,
+    submitted: raw.submitted === true,
     readOnly: raw.readOnly === true,
+    taskId: typeof raw.taskId === 'string' && raw.taskId ? raw.taskId : null,
+    runId: typeof raw.runId === 'string' && raw.runId ? raw.runId : null,
+    taskType: typeof raw.taskType === 'string' ? raw.taskType : null,
+    expectedDeliverables: Array.isArray(raw.expectedDeliverables)
+      ? raw.expectedDeliverables.filter(item => typeof item === 'string')
+      : [],
+    groupKey: typeof raw.groupKey === 'string' ? raw.groupKey : null,
+    fileCount: Number.isInteger(raw.fileCount) ? raw.fileCount : null,
+    artifactRef: raw.artifactRef && typeof raw.artifactRef === 'object' ? raw.artifactRef : null,
+    kind: typeof raw.kind === 'string' ? raw.kind : null,
+    version: Number.isInteger(raw.version) && raw.version > 0 ? raw.version : null,
+    verified: raw.verified === true,
     round: Number.isInteger(raw.round) ? raw.round : null,
   };
 }
@@ -235,7 +308,147 @@ function emptyDelivery(intent) {
     writeCount: 0,
     corrections: 0,
     pathHints: intent && Array.isArray(intent.pathHints) ? intent.pathHints.slice() : [],
+    outputTargets: intent && Array.isArray(intent.outputTargets) ? intent.outputTargets.slice() : [],
+    readOnlyHints: intent && Array.isArray(intent.readOnlyHints) ? intent.readOnlyHints.slice() : [],
+    sourceOverwritten: [],
+    office: null,
+    needsConfirmation: Boolean(intent && intent.needsConfirmation === true),
   };
+}
+
+function normalizeOfficeArtifact(ref) {
+  if (!ref || typeof ref !== 'object') return null;
+  const source = ref.content && typeof ref.content === 'object' ? ref.content : ref;
+  return {
+    kind: typeof source.kind === 'string' ? source.kind : null,
+    taskId:
+      typeof source.taskId === 'string'
+        ? source.taskId
+        : typeof ref.taskId === 'string'
+          ? ref.taskId
+          : null,
+    runId: typeof source.runId === 'string' ? source.runId : null,
+    version: Number.isInteger(source.version) && source.version > 0 ? source.version : null,
+    verified: source.verified === true || ref.verified === true,
+    status: typeof source.status === 'string' ? source.status : null,
+  };
+}
+
+function isOfficeDelegate(receipt, task) {
+  const kinds = receipt.expectedDeliverables || [];
+  return (
+    receipt.taskType === 'office.file.generate' ||
+    kinds.includes(OFFICE_KIND) ||
+    Boolean(task && task.taskType === 'office.file.generate')
+  );
+}
+
+/**
+ * 办公附件核验。派发、准备、提交、失败是四个不同阶段：
+ * - delegate_to_bot 成功只代表已派发；
+ * - office_generate 的 prepared:true 只代表文件组已准备，尚未提交；
+ * - 只有当前任务已 completed，且结果里有 office.bundle.v1 版本引用并通过校验才算交付；
+ * - 任何准备后失败/其它任务派发/历史同名产物都不得冒充本轮成果。
+ */
+function verifyOfficeDelivery(result, { list, getTask, task, artifacts }) {
+  const officeReceipts = list.filter(item => item.name === 'office_generate');
+  const delegateReceipts = list.filter(item => item.name === 'delegate_to_bot');
+  const preparedReceipts = officeReceipts.filter(item => item.ok && item.prepared === true);
+  const preparingReceipts = officeReceipts.filter(
+    item => item.ok && item.prepared !== true
+  );
+  const failedReceipts = officeReceipts.filter(item => !item.ok);
+  const primary = preparedReceipts[0] || preparingReceipts[0] || null;
+  const taskId = (primary && primary.taskId) || null;
+  const resolvedTask =
+    task ||
+    (taskId && typeof getTask === 'function'
+      ? (() => {
+          try {
+            return getTask(taskId);
+          } catch (_) {
+            return null;
+          }
+        })()
+      : null);
+  const artifactList = Array.isArray(artifacts)
+    ? artifacts
+    : resolvedTask && resolvedTask.result && Array.isArray(resolvedTask.result.artifacts)
+      ? resolvedTask.result.artifacts
+      : resolvedTask && Array.isArray(resolvedTask.artifacts)
+        ? resolvedTask.artifacts
+        : [];
+  const refs = artifactList.map(normalizeOfficeArtifact).filter(Boolean);
+  const submitted = refs.find(ref =>
+    ref.kind === OFFICE_KIND &&
+    ref.taskId === taskId &&
+    ref.version > 0 &&
+    ref.verified === true &&
+    ref.status !== 'failed'
+  );
+  const taskCompleted =
+    Boolean(resolvedTask) &&
+    (resolvedTask.status === 'completed' ||
+      (resolvedTask.result && resolvedTask.result.status === 'completed'));
+  if (submitted && taskCompleted && taskId) {
+    result.state = 'delivered';
+    result.delivered = true;
+    result.office = { stage: 'submitted', taskId, version: submitted.version };
+    return result;
+  }
+
+  const officeDelegate = delegateReceipts.find(item =>
+    isOfficeDelegate(item, resolvedTask)
+  );
+  const taskFailed = Boolean(
+    resolvedTask && ['failed', 'timed_out', 'recovery', 'cancelled'].includes(resolvedTask.status)
+  );
+  result.failedCodes = failedReceipts
+    .map(item => item.code || 'office_generate_failed')
+    .filter((code, index, arr) => arr.indexOf(code) === index)
+    .slice(0, 6);
+
+  if (preparedReceipts.length && (failedReceipts.length || taskFailed)) {
+    result.state = 'prepared_failed';
+    result.reason = 'office_prepared_but_failed';
+    result.office = { stage: 'failed', taskId: primary.taskId || null };
+    return result;
+  }
+  if (preparedReceipts.length) {
+    result.state = 'prepared';
+    result.office = {
+      stage: 'prepared',
+      taskId: primary.taskId || null,
+      taskAssociated: Boolean(taskId && resolvedTask && taskId === resolvedTask.taskId),
+      groupKey: primary.groupKey || null,
+    };
+    return result;
+  }
+  if (preparingReceipts.length) {
+    result.state = 'preparing';
+    result.office = { stage: 'preparing', taskId: primary.taskId || null };
+    return result;
+  }
+  if (officeDelegate) {
+    result.state = 'dispatched_pending';
+    result.office = { stage: 'dispatched', taskId: officeDelegate.taskId || null };
+    return result;
+  }
+  if (delegateReceipts.length) {
+    result.state = 'dispatched_unrelated';
+    result.reason = 'delegate_not_office_task';
+    return result;
+  }
+  if (failedReceipts.length) {
+    result.state = 'failed';
+    result.reason = 'office_generate_failed';
+    result.failedCodes = result.failedCodes.length
+      ? result.failedCodes
+      : failedReceipts.map(item => item.code || 'office_generate_failed').slice(0, 6);
+    return result;
+  }
+  result.state = 'missing';
+  return result;
 }
 
 /**
@@ -247,7 +460,14 @@ function emptyDelivery(intent) {
  * @param {(relPath: string) => {exists: boolean, isFile?: boolean, size?: number, sha256?: string}} [input.inspectFile]
  * @returns {object} 只含元数据的交付判定结果
  */
-function verifyDelivery({ intent, receipts = [], inspectFile = null } = {}) {
+function verifyDelivery({
+  intent,
+  receipts = [],
+  inspectFile = null,
+  getTask = null,
+  task = null,
+  artifacts = [],
+} = {}) {
   const result = emptyDelivery(intent);
   if (!intent || !intent.required) return result;
 
@@ -256,24 +476,13 @@ function verifyDelivery({ intent, receipts = [], inspectFile = null } = {}) {
     : [];
 
   if (intent.kind === 'officeAttachment') {
-    const officeOk = list.filter(item => item.name === 'office_generate' && item.ok === true && item.prepared === true);
-    const officeAnyOk = list.filter(item => item.name === 'office_generate' && item.ok === true);
-    const delegateOk = list.filter(item => item.name === 'delegate_to_bot' && item.ok === true);
-    if (officeOk.length || officeAnyOk.length) {
-      result.state = 'delivered';
-      result.delivered = true;
-      return result;
-    }
-    if (delegateOk.length) {
-      result.state = 'dispatched_pending';
-      return result;
-    }
-    const failed = list.filter(
-      item =>
-        (item.name === 'office_generate' || item.name === 'delegate_to_bot') && item.ok !== true
-    );
-    result.failedCodes = failed.map(item => item.code || 'failed').slice(0, 6);
-    result.state = 'missing';
+    return verifyOfficeDelivery(result, { list, getTask, task, artifacts });
+  }
+
+  if (intent.needsConfirmation === true) {
+    result.state = 'needs_confirmation';
+    result.reason = 'ambiguous_source_output_target';
+    result.missingHints = intent.ambiguousTargets || [];
     return result;
   }
 
@@ -347,14 +556,42 @@ function verifyDelivery({ intent, receipts = [], inspectFile = null } = {}) {
   const unverifiedFiles = files.filter(file => file.verified !== true);
 
   const hints = Array.isArray(intent.pathHints) ? intent.pathHints : [];
+  const outputTargets = Array.isArray(intent.outputTargets) && intent.outputTargets.length
+    ? intent.outputTargets
+    : hints.map(path => ({ path, rootOnly: String(path).includes('/') }));
+  const targetFor = hint =>
+    outputTargets.find(target => target.path === hint) || { path: hint, rootOnly: String(hint).includes('/') };
   const missingHints = hints.filter(
-    hint => !verifiedFiles.some(file => hintMatchesReceipt(hint, file.path))
+    hint =>
+      !verifiedFiles.some(file =>
+        hintMatchesReceipt(hint, file.path, { rootOnly: targetFor(hint).rootOnly })
+      )
   );
   result.missingHints = missingHints;
   result.failedCodes = failedReceipts
     .map(item => item.code || 'workspace_write_failed')
     .filter((code, index, arr) => arr.indexOf(code) === index)
     .slice(0, 6);
+
+  const readOnlyHints = Array.isArray(intent.readOnlyHints) ? intent.readOnlyHints : [];
+  result.sourceOverwritten = successReceipts
+    .filter(receipt => {
+      if (!receipt.path) return false;
+      const isSource = readOnlyHints.some(source =>
+        hintMatchesReceipt(source, receipt.path, { rootOnly: false })
+      );
+      const isTarget = outputTargets.some(target =>
+        hintMatchesReceipt(target.path, receipt.path, { rootOnly: target.rootOnly })
+      );
+      return isSource && !isTarget;
+    })
+    .map(receipt => normalizePath(receipt.path));
+  if (result.sourceOverwritten.length) {
+    result.state = 'source_overwritten';
+    result.reason = 'source_file_written_as_output';
+    result.files = files.map(file => ({ ...file }));
+    return result;
+  }
 
   if (verifiedFiles.length === 0) {
     if (pendingReceipts.length > 0) {
@@ -428,19 +665,30 @@ function buildCorrectiveInstruction({ intent, verification, remainingRounds = 0 
     intent && Array.isArray(intent.pathHints) && intent.pathHints.length
       ? `用户指定的目标路径：${intent.pathHints.join('、')}。`
       : '请在 Agent 工作区选择一个清晰的相对路径（如 report.md）。';
+  const written = (verification && Array.isArray(verification.files) ? verification.files : [])
+    .filter(file => file.verified === true)
+    .map(file => file.path);
+  const writtenText = written.length ? `已写入并核对：${written.join('、')}。` : '本轮尚无已核对的写入。';
   const missing =
     verification && Array.isArray(verification.missingHints) && verification.missingHints.length
       ? `尚未完成目标：${verification.missingHints.join('、')}。`
       : '';
-  const existing =
-    verification && verification.reason === 'existing_file_not_written_this_turn'
-      ? '目标同名文件可能已存在，但本轮还没有写入回执；不要把它算成本轮成果。需要交付新内容时请使用 workspace_write 的 overwrite（旧文件会备份到 .history）或换一个文件名。'
-      : '如果文件已存在，请按工具规则处理（create 会报错；overwrite 会备份旧文件）；不要盲目重复相同调用。';
+  const deniedCodes = (verification && Array.isArray(verification.failedCodes) ? verification.failedCodes : [])
+    .filter(code => /approval|confirm|unauthor|denied|forbidden/i.test(String(code)));
+  const deniedText = deniedCodes.length
+    ? `这些目标当前无权写入或仍需审批（${deniedCodes.join('、')}）；不要绕过审批，也不要盲写。`
+    : '';
+  const pendingText = verification && verification.pending === true
+    ? '有写入处于待确认状态，尚未落盘；先等待用户确认，不要重复提交。'
+    : '待确认状态：无。';
+  const wrongText = written.length && verification && Array.isArray(verification.missingHints) && verification.missingHints.length
+    ? '已写入的文件与目标不符时不要删除或盲目覆盖，先按目标路径补齐缺少项；来源文件只可读取，不得当作输出覆盖。'
+    : '如果文件已存在，请按工具规则处理（create 会报错；overwrite 会备份旧文件）；不要盲目重复相同调用。';
   return (
-    '【交付检查】用户明确要求把结果保存为工作区文件，但本轮还没有检测到成功的 workspace_write 回执。' +
-    `${missing}${hints}` +
-    '基于你已经取回的资料，立即调用 workspace_write 写入完整内容（不要只说已经保存，也不要在正文里封装工具调用）。' +
-    `${existing}` +
+    '【交付检查】用户明确要求把结果保存为工作区文件，但尚未完成目标核验。' +
+    `${writtenText}${missing}${hints}${deniedText}${pendingText}` +
+    '基于你已经取回的资料，立即用 workspace_write 补齐缺少的目标（不要只说已经保存，也不要在正文里封装工具调用）。' +
+    `${wrongText}` +
     (remainingRounds > 0 ? `当前仍剩余 ${remainingRounds} 轮可用预算。` : '')
   );
 }
@@ -517,10 +765,27 @@ function applyDeliveryToReply(reply, { intent, delivery } = {}) {
 
   if (intent.kind === 'officeAttachment') {
     if (delivery.state === 'delivered') return { reply: original, patched: false };
-    if (delivery.state === 'dispatched_pending') {
-      if (!claims) return { reply: original, patched: false };
+    const stateReplies = {
+      dispatched_pending:
+        '生成任务已经派发，但尚未完成；文件要等任务完成后才能在任务里领取，当前还不能确认附件已生成。',
+      dispatched_unrelated:
+        '本轮派发的是其它任务，不能作为本次办公附件的交付证明；请等待正确的生成任务完成。',
+      prepared:
+        '文件组已准备，但尚未提交为任务产物；任务完成后才能在任务里领取，当前不能确认已交付。',
+      preparing:
+        '文件正在准备中，还没有可领取的提交产物；当前不能确认已交付。',
+      prepared_failed:
+        '文件准备后未能成功提交，当前不能确认已交付；请查看任务失败原因后重新发起。',
+      failed:
+        '未能确认办公附件已生成：office_generate 本轮失败，当前没有可领取的产物。',
+    };
+    const stateReply = stateReplies[delivery.state];
+    if (stateReply) {
+      if (!claims && delivery.state !== 'prepared' && delivery.state !== 'preparing') {
+        return { reply: original, patched: false };
+      }
       return {
-        reply: `生成任务已经派发，但尚未完成；文件要等任务完成后才能在任务里领取，当前还不能确认附件已生成。`,
+        reply: `${stateReply}${claims ? '' : `\n\n${original}`}`,
         patched: true,
       };
     }
@@ -555,6 +820,22 @@ function applyDeliveryToReply(reply, { intent, delivery } = {}) {
       };
     }
     return { reply: original ? `${original}\n\n${notice}` : notice, patched: true };
+  }
+
+  if (delivery.state === 'needs_confirmation') {
+    const targets = (delivery.missingHints || []).join('、') || '目标路径';
+    return {
+      reply: `目标来源与输出存在冲突，尚未自动写入：${targets}。请确认要保留来源还是覆盖后再发起。`,
+      patched: true,
+    };
+  }
+
+  if (delivery.state === 'source_overwritten') {
+    const files = (delivery.sourceOverwritten || []).join('、') || '来源文件';
+    return {
+      reply: `本轮把只应读取的来源文件当成了输出（${files}），不能算完成交付；已请模型改用新的目标路径，不自动覆盖来源。`,
+      patched: true,
+    };
   }
 
   if (delivery.state === 'partial') {
@@ -601,6 +882,7 @@ function applyDeliveryToReply(reply, { intent, delivery } = {}) {
 
 module.exports = {
   MAX_PATH_HINTS,
+  OFFICE_KIND,
   CLAIM_SAVED_RE,
   CLAIM_OFFICE_DONE_RE,
   detectDeliveryIntent,
