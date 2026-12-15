@@ -808,6 +808,13 @@
             "lib/adapters/office-files.ts"
           ],
           "note": "阶段 6B+2：按页返回有限片段与可选定位框，游标绑定版本与查询；搜索词不写访问/错误日志；无文本层时禁用搜索。 6B+3 内置阅读器（V9OfficeSource）已消费。"
+        },
+        {
+          "name": "GET /sheet-window 工作表分页窗口",
+          "probe": "getTaskOfficeWorkbookSheetWindow",
+          "ui": false,
+          "consumers": [],
+          "note": "阶段 6C2：按 version/工作表/行列窗口只读读取 XLSX 原件，返回类型/原生值/显示文本、列摘要、合计缓存与游标；512 KiB 响应预算与 2000 单元格上限；非 XLSX 415，旧版本 409；6C3 前端接入前为 api-only。"
         }
       ]
     }
