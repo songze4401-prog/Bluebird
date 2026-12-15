@@ -1,0 +1,13 @@
+{
+  "status": "unsupported",
+  "reason": "office_preview_engine_missing",
+  "degraded": true,
+  "retryable": false,
+  "version": null,
+  "pageCount": 0,
+  "pages": [],
+  "pageRatios": [],
+  "searchable": false,
+  "widths": [960, 1600],
+  "format": "docx"
+}

@@ -772,6 +772,34 @@
             "lib/adapters/office-files.ts"
           ],
           "note": "聊天附件面板「制作文件」→ POST /agent-tasks（agentId=executor、taskType=office.file.generate）；契约由服务端注入，入口显隐由 GET / 能力开关决定。"
+        },
+        {
+          "name": "POST /page-preview 准备分页预览",
+          "probe": "prepareTaskOfficePagePreview",
+          "ui": false,
+          "consumers": [],
+          "note": "阶段 6B+2：鉴权并逐次复核任务归属后准备 DOCX 分页预览；准备中 202 + retryAfterMs，已就绪 200，重复请求合并；同键并发只排版一次。6B+3 阅读器将消费。"
+        },
+        {
+          "name": "GET /page-preview 查询分页预览状态",
+          "probe": "getTaskOfficePagePreview",
+          "ui": false,
+          "consumers": [],
+          "note": "阶段 6B+2：返回 preparing/ready/failed/unsupported、version、pageCount、页面比例、searchable 与降级原因；准备中轮询会续租；不触发 LibreOffice。"
+        },
+        {
+          "name": "GET /page-preview/pages/:page 获取页图",
+          "probe": "getTaskOfficePagePreviewPage",
+          "ui": false,
+          "consumers": [],
+          "note": "阶段 6B+2：按页返回 PNG（width=960/1600），支持 ETag/304；未就绪/旧版本/越界显式拒绝；每次请求先鉴权再查缓存。"
+        },
+        {
+          "name": "GET /page-preview/search 搜索文档",
+          "probe": "searchTaskOfficePagePreview",
+          "ui": false,
+          "consumers": [],
+          "note": "阶段 6B+2：按页返回有限片段与可选定位框，游标绑定版本与查询；搜索词不写访问/错误日志；无文本层时禁用搜索。"
         }
       ]
     }

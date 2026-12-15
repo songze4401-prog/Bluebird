@@ -24,6 +24,7 @@ const artifactStore = require('../agents/artifact-store');
 const office = require('../office/service');
 const officeManifest = require('../office/manifest');
 const preview = require('../office/preview');
+const pagePreviewServiceModule = require('../office/preview/page-service');
 const {
   createWorkspaceFileService,
   WorkspaceFileError,
@@ -165,18 +166,65 @@ function sendError(res, error) {
     });
   }
   if (error && typeof error.code === 'string' && error.code.startsWith('office_')) {
-    return res.status(error.status || 409).json({ error: error.message, code: error.code });
+    const body = { error: error.message, code: error.code };
+    // 阶段 6B+2：分页预览错误只透传白名单字段（不暴露路径、查询词、内部句柄）。
+    if (error.code.startsWith('office_preview_') && error.details && typeof error.details === 'object') {
+      for (const key of [
+        'status',
+        'reason',
+        'retryable',
+        'retryAfterMs',
+        'leaseTtlMs',
+        'page',
+        'pageCount',
+        'width',
+        'allowed',
+        'currentVersion',
+        'maxBytes',
+        'maxPixels',
+      ]) {
+        if (error.details[key] !== undefined) body[key] = error.details[key];
+      }
+    }
+    return res.status(error.status || 409).json(body);
   }
   console.error('[office-files] request failed:', (error && error.code) || 'io_error');
   return res.status(500).json({ error: '办公文件操作失败', code: 'office_io_failed' });
 }
 
-function createOfficeFilesRouter({ requireAuth, workspaceFiles = null } = {}) {
+function createOfficeFilesRouter({
+  requireAuth,
+  workspaceFiles = null,
+  pagePreviewService = null,
+} = {}) {
   if (typeof requireAuth !== 'function') {
     throw new TypeError('createOfficeFilesRouter 需要 requireAuth');
   }
   const router = express.Router();
   const workspace = workspaceFiles || createWorkspaceFileService();
+  const resolvePagePreview = () =>
+    pagePreviewService || pagePreviewServiceModule.getSharedPagePreviewService();
+  const previewLoggingEnabled = () =>
+    String(process.env.BLUEBIRD_OFFICE_PREVIEW_ACCESS_LOG || '').trim() === '1';
+  const logPreviewAccess = req => {
+    if (!previewLoggingEnabled()) return;
+    // 访问日志只记录脱敏 URL（q/cursor/token 等值不落日志）。
+    console.log(
+      '[office-preview-access]',
+      req.method,
+      pagePreviewServiceModule.redactPreviewUrl(req.originalUrl)
+    );
+  };
+  const logPreviewError = (req, error) => {
+    const status = Number(error && error.status) || 500;
+    if (!previewLoggingEnabled() && status < 500) return;
+    // 错误日志同样脱敏：不打印 req.query / 原始搜索词 / 游标。
+    console.error(
+      '[office-preview-error]',
+      (error && error.code) || 'office_preview_error',
+      pagePreviewServiceModule.redactPreviewUrl(req.originalUrl)
+    );
+  };
 
   // 交付状态 + 文件摘要。旧任务（没有 office 产物）返回空列表而不是 404。
   router.get('/agent-tasks/:taskId/office-files', requireAuth, (req, res) => {
@@ -198,6 +246,98 @@ function createOfficeFilesRouter({ requireAuth, workspaceFiles = null } = {}) {
       return sendError(res, error);
     }
   });
+
+  // ---- 阶段 6B+2：分页预览服务（docx）----
+  // 每个接口都先 requireReadyFile 复核任务归属、清单与原件字节，再进入缓存/搜索；
+  // 缓存命中、304 或搜索结果都不能绕过逐次授权。
+
+  // POST /page-preview：首次打开或显式重试（202 准备中 / 200 已就绪）。
+  router.post(
+    '/agent-tasks/:taskId/office-files/:fileId/page-preview',
+    requireAuth,
+    async (req, res) => {
+      try {
+        logPreviewAccess(req);
+        const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+        const result = await resolvePagePreview().prepare({ file });
+        if (result.httpStatus === 202 && result.body && result.body.retryAfterMs) {
+          res.setHeader(
+            'Retry-After',
+            String(Math.max(1, Math.ceil(result.body.retryAfterMs / 1000)))
+          );
+        }
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(result.httpStatus || 200).json(result.body);
+      } catch (error) {
+        logPreviewError(req, error);
+        return sendError(res, error);
+      }
+    }
+  );
+
+  // GET /page-preview：preparing / ready / failed / unsupported（准备中续租）。
+  router.get('/agent-tasks/:taskId/office-files/:fileId/page-preview', requireAuth, async (req, res) => {
+    try {
+      logPreviewAccess(req);
+      const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+      const result = await resolvePagePreview().status({ file });
+      res.setHeader('Cache-Control', 'private, no-store');
+      return res.status(result.httpStatus || 200).json(result.body);
+    } catch (error) {
+      logPreviewError(req, error);
+      return sendError(res, error);
+    }
+  });
+
+  // GET /page-preview/pages/:page?width=960&version=…：按页 PNG + ETag/304。
+  router.get(
+    '/agent-tasks/:taskId/office-files/:fileId/page-preview/pages/:page',
+    requireAuth,
+    async (req, res) => {
+      try {
+        logPreviewAccess(req);
+        const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+        const width = req.query.width === undefined ? 960 : Number(req.query.width);
+        const version = typeof req.query.version === 'string' ? req.query.version : '';
+        const result = await resolvePagePreview().page({
+          file,
+          page: req.params.page,
+          width,
+          version,
+          ifNoneMatch: req.headers['if-none-match'] || null,
+        });
+        for (const [key, value] of Object.entries(result.headers || {})) {
+          res.setHeader(key, value);
+        }
+        if (result.status === 304) return res.status(304).end();
+        return res.status(result.status || 200).end(result.body);
+      } catch (error) {
+        logPreviewError(req, error);
+        return sendError(res, error);
+      }
+    }
+  );
+
+  // GET /page-preview/search?q=…&cursor=…&version=…：有限片段与可选定位框。
+  router.get(
+    '/agent-tasks/:taskId/office-files/:fileId/page-preview/search',
+    requireAuth,
+    async (req, res) => {
+      try {
+        logPreviewAccess(req);
+        const { file } = requireReadyFile(req.params.taskId, req.params.fileId);
+        const q = typeof req.query.q === 'string' ? req.query.q : '';
+        const cursor = typeof req.query.cursor === 'string' ? req.query.cursor : null;
+        const version = typeof req.query.version === 'string' ? req.query.version : '';
+        const result = await resolvePagePreview().search({ file, q, cursor, version });
+        res.setHeader('Cache-Control', 'private, no-store');
+        return res.status(result.httpStatus || 200).json(result.body);
+      } catch (error) {
+        logPreviewError(req, error);
+        return sendError(res, error);
+      }
+    }
+  );
 
   // 预览：txt/md 纯文本，csv 结构化表格，docx 限长摘要；超限显式 truncated。
   router.get('/agent-tasks/:taskId/office-files/:fileId/preview', requireAuth, async (req, res) => {
