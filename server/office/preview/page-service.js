@@ -271,6 +271,10 @@ function createPagePreviewService(options = {}) {
   let generationSeq = 0;
   const jobs = new Map();
   const pageInflight = new Map();
+  // 按引擎签名共享在途 probe；成功/失败都清理，过期签名不写回。
+  const identityInflight = new Map();
+  // 同一缓存条目的并发校验（缓存命中 POST 不重复打开 PDF）。
+  const validationInflight = new Map();
   const stats = {
     prepareRequests: 0,
     statusRequests: 0,
@@ -429,47 +433,125 @@ function createPagePreviewService(options = {}) {
   }
 
   async function resolveIdentity({ allowProbe = false } = {}) {
-    const cached = resolveIdentityCached();
-    if (cached) return cached;
-    if (!allowProbe) return null;
-    ensureInit();
-    const signature = computeSignature();
-    stats.probeCalls += 1;
-    const info = await engine.probe();
-    if (!info || !info.available) {
-      const reason = (info && info.reason) || 'office_preview_engine_missing';
-      if (reason === 'office_preview_timeout') {
-        throw previewError('office_preview_timeout', '排版引擎探测超时', { phase: 'probe' });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const cached = resolveIdentityCached();
+      if (cached) return cached;
+      if (!allowProbe) return null;
+      ensureInit();
+      const signature = computeSignature();
+      let inflight = identityInflight.get(signature);
+      if (!inflight) {
+        inflight = (async () => {
+          stats.probeCalls += 1;
+          const info = await engine.probe();
+          if (!info || !info.available) {
+            const reason = (info && info.reason) || 'office_preview_engine_missing';
+            if (reason === 'office_preview_timeout') {
+              throw previewError('office_preview_timeout', '排版引擎探测超时', { phase: 'probe' });
+            }
+            if (reason === 'office_preview_engine_unhealthy') {
+              throw previewError('office_preview_engine_unhealthy', '上次转换进程尚未确认退出');
+            }
+            throw previewError('office_preview_engine_missing', '排版引擎不可用', { reason });
+          }
+          const fonts = info.fonts || {};
+          if (fonts.status && fonts.status !== 'ok') {
+            throw previewError('office_preview_fonts_missing', '预览字体不完整', {
+              missing: Array.isArray(fonts.missing) ? fonts.missing : [],
+            });
+          }
+          return {
+            signature,
+            engine: info.engine || engine.name || 'libreoffice',
+            engineVersion: info.version,
+            fontVersion: fonts.version || info.fontVersion || 'unknown',
+            fonts: {
+              status: fonts.status || 'ok',
+              version: fonts.version || info.fontVersion || 'unknown',
+              families: Array.isArray(fonts.families)
+                ? fonts.families
+                    .map(item => (typeof item === 'string' ? item : item && item.family))
+                    .filter(Boolean)
+                : [],
+              missing: Array.isArray(fonts.missing) ? fonts.missing : [],
+            },
+            probedAt: new Date(clock()).toISOString(),
+          };
+        })();
+        identityInflight.set(signature, inflight);
+        const cleanup = () => {
+          if (identityInflight.get(signature) === inflight) identityInflight.delete(signature);
+        };
+        inflight.then(cleanup, cleanup);
       }
-      if (reason === 'office_preview_engine_unhealthy') {
-        throw previewError('office_preview_engine_unhealthy', '上次转换进程尚未确认退出');
+      const identity = await inflight;
+      // 过期签名不得写回：探测期间引擎身份已变化时丢弃结果，按当前签名重新解析。
+      if (computeSignature() !== signature) continue;
+      cache.writeIdentity(identity);
+      identityMemo = identity;
+      return identity;
+    }
+    throw previewError('office_preview_layout_failed', '引擎身份变化过于频繁，请稍后重试');
+  }
+
+  function sameEntryMeta(a, b) {
+    return Boolean(
+      a &&
+        b &&
+        a.createdAt === b.createdAt &&
+        a.version === b.version &&
+        a.pdf &&
+        b.pdf &&
+        a.pdf.sha256 === b.pdf.sha256 &&
+        a.pdf.bytes === b.pdf.bytes
+    );
+  }
+
+  /**
+   * 所有端点共用的状态判定：活动任务优先于磁盘缓存。
+   * 这样 PDF 已发布但文本索引仍在进行的阶段，POST/GET/页图/搜索看到的是同一状态。
+   */
+  function inspectState(key, { verifyPdf = true, touch = false } = {}) {
+    const job = jobs.get(key);
+    if (job && job.status === 'preparing') return { state: 'preparing', job };
+    if (job && job.status === 'failed') return { state: 'failed', job };
+    const entry = cache.getEntry(key, { verifyPdf, touch });
+    if (entry.ok) return { state: 'ready', entry };
+    return { state: 'missing', reason: entry.reason || 'missing' };
+  }
+
+  /**
+   * 校验已就绪缓存条目：PDF 读取、解析与 dispose 都在重型槽内完成。
+   * 同一条目并发 POST 共享同一次校验，避免重复打开绕过并发上限。
+   */
+  function validateCachedEntry(key, expectedMeta) {
+    const token = `${expectedMeta.createdAt}|${expectedMeta.pdf.sha256}`;
+    const existing = validationInflight.get(key);
+    if (existing && existing.token === token) return existing.promise;
+    const promise = (async () => {
+      try {
+        return await renderLimiter.run(1, {}, async () => {
+          const entry = cache.getEntry(key, { verifyPdf: true, touch: false });
+          if (!entry.ok) return { ok: false, reason: entry.reason || 'missing' };
+          const currentMeta = cache.readMeta(key);
+          if (!currentMeta || `${currentMeta.createdAt}|${currentMeta.pdf.sha256}` !== token) {
+            return { ok: false, reason: 'changed' };
+          }
+          const session = await runner.openFromPdf(entry.pdfBuffer, entry.meta);
+          await session.dispose();
+          return { ok: true };
+        });
+      } catch (_) {
+        return { ok: false, reason: 'reopen_failed' };
       }
-      throw previewError('office_preview_engine_missing', '排版引擎不可用', { reason });
-    }
-    const fonts = info.fonts || {};
-    if (fonts.status && fonts.status !== 'ok') {
-      throw previewError('office_preview_fonts_missing', '预览字体不完整', {
-        missing: Array.isArray(fonts.missing) ? fonts.missing : [],
-      });
-    }
-    const identity = {
-      signature,
-      engine: info.engine || engine.name || 'libreoffice',
-      engineVersion: info.version,
-      fontVersion: fonts.version || info.fontVersion || 'unknown',
-      fonts: {
-        status: fonts.status || 'ok',
-        version: fonts.version || info.fontVersion || 'unknown',
-        families: Array.isArray(fonts.families)
-          ? fonts.families.map(item => (typeof item === 'string' ? item : item && item.family)).filter(Boolean)
-          : [],
-        missing: Array.isArray(fonts.missing) ? fonts.missing : [],
-      },
-      probedAt: new Date(clock()).toISOString(),
+    })();
+    validationInflight.set(key, { token, promise });
+    const cleanup = () => {
+      const current = validationInflight.get(key);
+      if (current && current.promise === promise) validationInflight.delete(key);
     };
-    cache.writeIdentity(identity);
-    identityMemo = identity;
-    return identity;
+    promise.then(cleanup, cleanup);
+    return promise;
   }
 
   function buildKey(sourceSha256, identity) {
@@ -605,8 +687,30 @@ function createPagePreviewService(options = {}) {
 
   async function runJob(job, file, sourceSha) {
     let session = null;
-    let reopened = null;
-    const { key, generation, version } = job;
+    let pinned = false;
+    const { key, generation } = job;
+    const isCurrentJob = () =>
+      jobs.get(key) === job &&
+      job.generation === generation &&
+      job.status === 'preparing' &&
+      !job.controller.signal.aborted;
+    const entryStillCurrent = publishedMeta => {
+      if (jobs.get(key) !== job || job.generation !== generation) return false;
+      const current = cache.readMeta(key);
+      if (!current) return false;
+      return sameEntryMeta(current, publishedMeta);
+    };
+    const failCurrentJob = (code, message) => {
+      if (jobs.get(key) !== job || job.generation !== generation || job.status !== 'preparing') {
+        return;
+      }
+      job.status = 'failed';
+      job.error = { code, message, retryable: true };
+      job.finishedAt = clock();
+      clearLease(job);
+      stats.layoutFailed += 1;
+      scheduleJobCleanup(job);
+    };
     try {
       if (job.controller.signal.aborted) {
         throw previewError('office_preview_cancelled', '预览已取消');
@@ -621,47 +725,74 @@ function createPagePreviewService(options = {}) {
         sourceSha256: sourceSha,
         sourceBytes: file.bytes.length,
       };
-      const pdfCopy = session.exportPdf();
-      const isCurrent = () =>
-        jobs.get(key) === job &&
-        job.generation === generation &&
-        job.status === 'preparing' &&
-        !job.controller.signal.aborted;
-      if (!isCurrent()) throw previewError('office_preview_cancelled', '预览已取消');
+      let pdfCopy = session.exportPdf();
+      if (!isCurrentJob()) throw previewError('office_preview_cancelled', '预览已取消');
       // 先把独立 PDF 副本发布到缓存（fsync + rename），再释放排版句柄/临时目录。
       const published = await cache.publishEntry({
         key,
         meta,
         pdfBuffer: pdfCopy,
-        isCurrent,
+        isCurrent: isCurrentJob,
       });
+      // 发布后不再在内存保留整份 PDF；后续索引在重型槽内从缓存读取。
+      pdfCopy = null;
       if (!published || published.ok !== true) {
         throw previewError('office_preview_cancelled', '预览已取消');
       }
       job.meta = published.meta;
       job.published = true;
+      const publishedMeta = published.meta;
+      // 索引完成前固定缓存项（回收跳过），并释放原排版句柄。
+      cache.pin(key);
+      pinned = true;
       await session.dispose();
       session = null;
 
-      // 从已发布的私有 PDF 重新打开，提取文本索引（不重新排版）。
+      // 从已发布的私有 PDF 重新打开并提取文本索引；解析与提取同样受重型槽限制。
       let searchable = false;
       let degraded = null;
       try {
-        reopened = await runner.openFromPdf(pdfCopy, published.meta);
-        const pages = [];
-        for (let page = 1; page <= published.meta.pageCount; page += 1) {
-          const extracted = await reopened.extractPageText(page);
-          pages.push({
-            page,
-            text: String((extracted && extracted.text) || ''),
-            items: Array.isArray(extracted && extracted.items)
-              ? extracted.items.slice(0, 200)
-              : [],
-          });
+        const indexed = await renderLimiter.run(1, {}, async () => {
+          if (!entryStillCurrent(publishedMeta)) return { skipped: true };
+          const entry = cache.getEntry(key, { verifyPdf: true, touch: false });
+          if (!entry.ok || !sameEntryMeta(entry.meta, publishedMeta)) return { skipped: true };
+          const indexSession = await runner.openFromPdf(entry.pdfBuffer, entry.meta);
+          try {
+            const pages = [];
+            for (let page = 1; page <= entry.meta.pageCount; page += 1) {
+              if (!entryStillCurrent(publishedMeta)) return { skipped: true };
+              const extracted = await indexSession.extractPageText(page);
+              pages.push({
+                page,
+                text: String((extracted && extracted.text) || ''),
+                items: Array.isArray(extracted && extracted.items)
+                  ? extracted.items.slice(0, 200)
+                  : [],
+              });
+            }
+            return { pages };
+          } finally {
+            try {
+              await indexSession.dispose();
+            } catch (_) {
+              /* ignore */
+            }
+          }
+        });
+        if (indexed.skipped || !entryStillCurrent(publishedMeta)) {
+          // 条目已被替换/失效：过期回调不写回，也不覆盖新代次状态。
+          failCurrentJob('office_preview_layout_failed', '缓存条目已失效或被替换');
+          return;
         }
-        await reopened.dispose();
-        reopened = null;
-        const written = cache.writeTextIndex(key, { pages });
+        const written = cache.writeTextIndex(
+          key,
+          { pages: indexed.pages },
+          { isCurrent: () => entryStillCurrent(publishedMeta) }
+        );
+        if (!written.stored && written.reason === 'stale') {
+          failCurrentJob('office_preview_layout_failed', '缓存条目已失效或被替换');
+          return;
+        }
         searchable = written.stored ? Boolean(written.searchable) : false;
         if (!written.stored) {
           degraded = written.reason === 'cache_full' ? 'office_preview_cache_full' : 'text_unavailable';
@@ -670,19 +801,21 @@ function createPagePreviewService(options = {}) {
         }
         job.meta = written.meta || job.meta;
       } catch (_) {
-        if (reopened) {
-          try {
-            await reopened.dispose();
-          } catch (__) {
-            /* ignore */
-          }
-          reopened = null;
+        if (entryStillCurrent(publishedMeta)) {
+          const updated = cache.updateMeta(
+            key,
+            { searchable: false, degraded: 'text_unavailable' },
+            { isCurrent: () => entryStillCurrent(publishedMeta) }
+          );
+          job.meta = updated || job.meta;
         }
-        const updated = cache.updateMeta(key, { searchable: false, degraded: 'text_unavailable' });
-        job.meta = updated || job.meta;
         degraded = 'text_unavailable';
       }
-      if (jobs.get(key) === job && job.generation === generation) {
+      if (jobs.get(key) === job && job.generation === generation && job.status === 'preparing') {
+        if (!entryStillCurrent(publishedMeta)) {
+          failCurrentJob('office_preview_layout_failed', '缓存条目已失效或被替换');
+          return;
+        }
         job.searchable = searchable;
         job.degraded = degraded;
         job.status = 'ready';
@@ -717,13 +850,7 @@ function createPagePreviewService(options = {}) {
           /* ignore */
         }
       }
-      if (reopened) {
-        try {
-          await reopened.dispose();
-        } catch (_) {
-          /* ignore */
-        }
-      }
+      if (pinned) cache.unpin(key);
       clearLease(job);
     }
   }
@@ -751,30 +878,49 @@ function createPagePreviewService(options = {}) {
     const key = buildKey(sourceSha, identity);
     const version = versionForKey(key);
 
-    const existing = cache.getEntry(key, { verifyPdf: true, touch: false });
-    if (existing.ok) {
-      let reopenOk = false;
-      try {
-        const probeSession = await runner.openFromPdf(existing.pdfBuffer, existing.meta);
-        await probeSession.dispose();
-        reopenOk = true;
-      } catch (_) {
-        reopenOk = false;
+    let startJob = false;
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      // 活动任务优先：PDF 已发布但索引未完成时，重复 POST 与 GET/页图看到同一状态。
+      const state = inspectState(key, { verifyPdf: false });
+      if (state.state === 'preparing') {
+        renewLease(state.job);
+        return { httpStatus: 202, body: preparingBody(state.job) };
       }
-      if (reopenOk) {
-        cache.touch(key);
-        stats.cacheHits += 1;
-        const meta = cache.readMeta(key) || existing.meta;
-        return { httpStatus: 200, body: statusBodyFromEntry({ meta }) };
+      if (state.state === 'ready') {
+        const beforeMeta = state.entry.meta;
+        const validation = await validateCachedEntry(key, beforeMeta);
+        // 异步 reopen 返回后重新确认状态/代次（期间可能有新任务或条目替换）。
+        const after = inspectState(key, { verifyPdf: false });
+        if (after.state === 'preparing') {
+          renewLease(after.job);
+          return { httpStatus: 202, body: preparingBody(after.job) };
+        }
+        if (after.state === 'ready' && validation.ok) {
+          if (sameEntryMeta(after.entry.meta, beforeMeta)) {
+            cache.touch(key);
+            stats.cacheHits += 1;
+            return { httpStatus: 200, body: statusBodyFromEntry(after.entry) };
+          }
+          continue; // 条目在校验期间被替换：重新按新条目判定
+        }
+        if (after.state === 'ready' && !validation.ok) {
+          if (validation.reason !== 'changed') cache.invalidate(key, 'pdf_unparseable');
+          continue;
+        }
+        if (after.state === 'failed' || after.state === 'missing') {
+          startJob = true;
+          break;
+        }
+        continue;
       }
-      cache.invalidate(key, 'pdf_unparseable');
+      // failed 或 missing：显式重试/首次准备，启动新代次。
+      startJob = true;
+      break;
+    }
+    if (!startJob) {
+      throw previewError('office_preview_layout_failed', '预览状态变化过于频繁，请稍后重试');
     }
 
-    const active = jobs.get(key);
-    if (active && active.status === 'preparing') {
-      renewLease(active);
-      return { httpStatus: 202, body: preparingBody(active) };
-    }
     // 显式重试：替换旧失败记录；旧代次的回调因 generation 不匹配不会覆盖新版本。
     const generation = ++generationSeq;
     const job = {
@@ -833,27 +979,26 @@ function createPagePreviewService(options = {}) {
     const sourceSha = sha256Hex(file.bytes);
     const key = buildKey(sourceSha, identity);
     const version = versionForKey(key);
-    const job = jobs.get(key);
-    if (job && job.status === 'preparing') {
-      renewLease(job);
-      return { httpStatus: 200, body: preparingBody(job) };
+    const state = inspectState(key, { verifyPdf: true, touch: true });
+    if (state.state === 'preparing') {
+      renewLease(state.job);
+      return { httpStatus: 200, body: preparingBody(state.job) };
     }
-    if (job && job.status === 'failed') {
+    if (state.state === 'failed') {
       return {
         httpStatus: 200,
-        body: failedBody(version, (job.error && job.error.code) || 'office_preview_layout_failed', {
-          message: job.error && job.error.message,
+        body: failedBody(version, (state.job.error && state.job.error.code) || 'office_preview_layout_failed', {
+          message: state.job.error && state.job.error.message,
           retryable: true,
         }),
       };
     }
-    const entry = cache.getEntry(key, { verifyPdf: true, touch: true });
-    if (entry.ok) {
+    if (state.state === 'ready') {
       stats.cacheHits += 1;
-      return { httpStatus: 200, body: statusBodyFromEntry(entry) };
+      return { httpStatus: 200, body: statusBodyFromEntry(state.entry) };
     }
     const reason =
-      entry.reason === 'corrupt'
+      state.reason === 'corrupt'
         ? 'office_preview_cache_corrupted'
         : 'office_preview_not_prepared';
     return { httpStatus: 200, body: failedBody(version, reason, { retryable: true }) };
@@ -930,29 +1075,48 @@ function createPagePreviewService(options = {}) {
     }
     ensureInit();
     const { key, version: currentVersion } = resolveRequestVersion({ file, version });
-    const job = jobs.get(key);
-    if (job && (job.status === 'preparing' || job.status === 'failed')) {
-      throw notReadyError(job);
+
+    // 排队前只用元数据：不读整份 PDF、不解析；先判定状态与像素预算。
+    const state = inspectState(key, { verifyPdf: false });
+    if (state.state === 'preparing' || state.state === 'failed') {
+      throw notReadyError(state.job);
     }
-    const entry = cache.getEntry(key, { verifyPdf: true, touch: false });
-    if (!entry.ok) {
+    if (state.state !== 'ready') {
       throw notReadyError(
         null,
-        entry.reason === 'corrupt'
+        state.reason === 'corrupt'
           ? 'office_preview_cache_corrupted'
           : 'office_preview_not_prepared'
       );
     }
-    if (pageNumber > entry.meta.pageCount) {
+    const meta = state.entry.meta;
+    if (pageNumber > meta.pageCount) {
       throw previewError('office_preview_page_invalid', '页码超出文档范围', {
         page: pageNumber,
-        pageCount: entry.meta.pageCount,
+        pageCount: meta.pageCount,
       });
     }
+    const pageMeta = meta.pages[pageNumber - 1];
+    const estimatedPixels = Math.round(
+      targetWidth * ((targetWidth * pageMeta.heightPt) / pageMeta.widthPt)
+    );
+    if (estimatedPixels > maxPixels) {
+      throw previewError('office_preview_budget_exceeded', '单页像素超过上限', {
+        page: pageNumber,
+        width: targetWidth,
+        maxPixels,
+      });
+    }
+
     cache.pin(key);
     try {
+      // 已缓存页图快速路径：只读 PNG 与其哈希，不占重型槽、不读整份 PDF。
       const cached = cache.readPage(key, pageNumber, targetWidth);
       if (cached.ok) {
+        if (!cache.isPdfStatValid(key, meta)) {
+          cache.invalidate(key, 'pdf_stat_mismatch');
+          throw notReadyError(null, 'office_preview_cache_corrupted');
+        }
         cache.touch(key);
         stats.pageCacheHits += 1;
         return imageResponse({
@@ -968,50 +1132,81 @@ function createPagePreviewService(options = {}) {
         throw notReadyError(null, 'office_preview_cache_corrupted');
       }
 
+      // 同页同宽先去重，再占重型槽；排队期间不持有整份 PDF。
       const dedupKey = `${key}:${pageNumber}:${targetWidth}`;
       let task = pageInflight.get(dedupKey);
       let owner = false;
       if (!task) {
         owner = true;
-        task = (async () => {
-          const fresh = cache.getEntry(key, { verifyPdf: true, touch: false });
-          if (!fresh.ok) {
-            throw notReadyError(
-              null,
-              fresh.reason === 'corrupt'
-                ? 'office_preview_cache_corrupted'
-                : 'office_preview_not_prepared'
-            );
-          }
-          const pageMeta = fresh.meta.pages[pageNumber - 1];
-          const estimatedPixels = Math.round(
-            targetWidth * ((targetWidth * pageMeta.heightPt) / pageMeta.widthPt)
-          );
-          if (estimatedPixels > maxPixels) {
-            throw previewError('office_preview_budget_exceeded', '单页像素超过上限', {
-              page: pageNumber,
-              width: targetWidth,
-              maxPixels,
-            });
-          }
-          const session = await runner.openFromPdf(fresh.pdfBuffer, fresh.meta, { signal });
-          try {
-            const image = await renderLimiter.run(estimatedPixels, { signal }, () =>
-              session.renderPage(pageNumber, targetWidth, { signal })
-            );
-            stats.pageRenders += 1;
-            const stored = cache.putPage(key, pageNumber, targetWidth, image.buffer, {
-              isCurrent: () => Boolean(cache.readMeta(key)),
-            });
-            return { image, stored };
-          } finally {
-            try {
-              await session.dispose();
-            } catch (_) {
-              /* ignore */
+        task = (async () =>
+          renderLimiter.run(estimatedPixels, { signal }, async () => {
+            // 进槽复验：状态、页界、像素预算、缓存页与 PDF 完整性都在槽内重新确认。
+            const fresh = inspectState(key, { verifyPdf: true });
+            if (fresh.state === 'preparing' || fresh.state === 'failed') {
+              throw notReadyError(fresh.job);
             }
-          }
-        })();
+            if (fresh.state !== 'ready') {
+              throw notReadyError(
+                null,
+                fresh.reason === 'corrupt'
+                  ? 'office_preview_cache_corrupted'
+                  : 'office_preview_not_prepared'
+              );
+            }
+            const freshEntry = fresh.entry;
+            if (pageNumber > freshEntry.meta.pageCount) {
+              throw previewError('office_preview_page_invalid', '页码超出文档范围', {
+                page: pageNumber,
+                pageCount: freshEntry.meta.pageCount,
+              });
+            }
+            const freshPageMeta = freshEntry.meta.pages[pageNumber - 1];
+            const freshPixels = Math.round(
+              targetWidth * ((targetWidth * freshPageMeta.heightPt) / freshPageMeta.widthPt)
+            );
+            if (freshPixels > maxPixels) {
+              throw previewError('office_preview_budget_exceeded', '单页像素超过上限', {
+                page: pageNumber,
+                width: targetWidth,
+                maxPixels,
+              });
+            }
+            const cachedNow = cache.readPage(key, pageNumber, targetWidth);
+            if (cachedNow.ok) {
+              return {
+                image: {
+                  buffer: cachedNow.buffer,
+                  width: cachedNow.width,
+                  height: cachedNow.height,
+                },
+                stored: { stored: true, existing: true },
+              };
+            }
+            if (cachedNow.reason === 'corrupt') {
+              throw notReadyError(null, 'office_preview_cache_corrupted');
+            }
+            const entrySnapshot = freshEntry.meta;
+            const session = await runner.openFromPdf(freshEntry.pdfBuffer, freshEntry.meta, {
+              signal,
+            });
+            try {
+              const image = await session.renderPage(pageNumber, targetWidth, { signal });
+              stats.pageRenders += 1;
+              const stored = cache.putPage(key, pageNumber, targetWidth, image.buffer, {
+                isCurrent: () => {
+                  const current = cache.readMeta(key);
+                  return Boolean(current && sameEntryMeta(current, entrySnapshot));
+                },
+              });
+              return { image, stored };
+            } finally {
+              try {
+                await session.dispose();
+              } catch (_) {
+                /* ignore */
+              }
+            }
+          }))();
         pageInflight.set(dedupKey, task);
       } else {
         stats.pageDedup += 1;
@@ -1022,13 +1217,19 @@ function createPagePreviewService(options = {}) {
       } finally {
         if (owner) pageInflight.delete(dedupKey);
       }
+      const cacheState =
+        rendered.stored && rendered.stored.stored
+          ? rendered.stored.existing
+            ? 'hit'
+            : 'miss'
+          : 'bypass';
       return imageResponse({
         buffer: rendered.image.buffer,
         width: rendered.image.width,
         height: rendered.image.height,
         version: currentVersion,
         ifNoneMatch,
-        cacheState: rendered.stored && rendered.stored.stored ? 'miss' : 'bypass',
+        cacheState,
       });
     } finally {
       cache.unpin(key);
@@ -1087,19 +1288,19 @@ function createPagePreviewService(options = {}) {
       }
       startPage = decoded.nextPage;
     }
-    const job = jobs.get(key);
-    if (job && (job.status === 'preparing' || job.status === 'failed')) {
-      throw notReadyError(job);
+    const state = inspectState(key, { verifyPdf: true, touch: false });
+    if (state.state === 'preparing' || state.state === 'failed') {
+      throw notReadyError(state.job);
     }
-    const entry = cache.getEntry(key, { verifyPdf: true, touch: false });
-    if (!entry.ok) {
+    if (state.state !== 'ready') {
       throw notReadyError(
         null,
-        entry.reason === 'corrupt'
+        state.reason === 'corrupt'
           ? 'office_preview_cache_corrupted'
           : 'office_preview_not_prepared'
       );
     }
+    const entry = state.entry;
     cache.pin(key);
     try {
       const text = cache.readTextIndex(key, entry.meta);
@@ -1176,6 +1377,8 @@ function createPagePreviewService(options = {}) {
   }
 
   function shutdown() {
+    identityInflight.clear();
+    validationInflight.clear();
     for (const job of jobs.values()) {
       if (job.cleanupTimer) clearTimeout(job.cleanupTimer);
       if (job.status === 'preparing') {

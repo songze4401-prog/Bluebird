@@ -6,7 +6,8 @@
 ## 推荐调用顺序（6B+3 阅读器）
 
 1. `POST .../page-preview`（无请求体）首次打开：
-   - `202` → 读取 `version`、`retryAfterMs`、`leaseTtlMs`，进入等待；
+   - `202` → 读取 `version`、`retryAfterMs`、`leaseTtlMs`，进入等待（PDF 已发布但文本索引仍在提取时
+     重复 `POST` 同样返回 `202`，不会提前返回 `ready`）；
    - `200` → 已就绪，直接使用 `version` 拉取首页。
 2. 等待期间**按 `retryAfterMs`（默认 800ms）轮询** `GET .../page-preview`：
    - 每次轮询都会续租；**租约时长 `leaseTtlMs` 默认 10000ms**；

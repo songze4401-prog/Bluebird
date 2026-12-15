@@ -63,12 +63,20 @@
 
 - **全服务共享 1 个重型排版槽**：`page-service` 单例持有一个 `createPreviewRunner({maxConcurrent:1})`，
   所有文档排版串行；排队与转换受超时预算约束。无常驻 LibreOffice 进程。
-- **同键合并**：同一缓存键的并发 `POST` 只启动一次排版；准备中再次 `POST` 返回 `202` 并续租。
-- **按页去重与限流**：同页同宽并发只渲染一次（结果共享）；按页渲染独立并发上限默认 2、在途像素上限默认
-  12,000,000、单页像素上限 6,000,000（均可在服务构造参数调整）。
+- **同键合并**：同一缓存键的并发 `POST` 只启动一次排版；准备中（含 PDF 已发布、文本索引仍在提取）
+  再次 `POST` 返回 `202` 并续租。所有端点共用同一状态判定：活动任务优先于磁盘缓存，因此
+  `POST` / `GET` / 页图 / 搜索在索引阶段一致看到 `preparing`；索引失败降级为
+  `ready + searchable=false + degraded="text_unavailable"`，分页仍可用。
+- **重型周期限流**：按页渲染的并发上限默认 2、在途像素上限默认 12,000,000、单页像素上限
+  6,000,000（均可在服务构造参数调整）。**整段重型周期**——缓存 PDF 读取/哈希校验、
+  `reopenPdf` 解析、页面渲染、`dispose`——都在同一个槽内完成；排队前只读元数据估算像素，
+  不持有整份 PDF；同页同宽先合并再去占槽，进槽后复验状态、页界、像素预算、缓存页与 PDF 完整性。
+  缓存命中 `POST` 的 PDF 校验按条目合并为一次打开并同样排队；后台文本索引的 PDF 重开与提取也在
+  该槽内执行，不绕过上限；各路径单层占槽，无嵌套占槽死锁。
 - **失败与显式重试**：排版/缓存失败后状态为 `failed`（`retryable:true`）；再次 `POST` 启动新代次。
-  每个任务有单调递增 `generation`，旧代次的迟到回调在发布前校验 `generation/current/aborted`，
-  且缓存发布使用原子 rename，不会覆盖新代次条目。
+  每个任务有单调递增 `generation`，旧代次的迟到回调在发布前校验 `generation/current/aborted`；
+  文本索引期间缓存条目保持 pin（回收跳过），写回文本/元数据前校验条目身份（`createdAt + pdf.sha256`）
+  与 `generation`，过期回调不能写回替换后的条目；缓存发布使用原子 rename，不会覆盖新代次条目。
 - **阅读租约（客户端契约）**：
   - `POST` 返回 `202` 时创建租约，默认 `leaseTtlMs=10000`、`retryAfterMs=800`；
   - **只有 `GET /page-preview` 状态轮询（以及准备中的再次 `POST`）会续租**；页面/搜索请求不续租；
@@ -80,6 +88,22 @@
   - 多读者共享同一文档时共享同一租约：任一读者轮询即可续租；响应不包含其他会话/任务信息。
 - **无状态 GET**：`GET /page-preview`、能力查询、列表、摘要、下载均不启动 LibreOffice；`GET /page-preview`
   只读取磁盘身份/缓存与做文件系统级隔离检查。
+
+### 3.1 PR #298 P1 复核修复与前后对比
+
+三项均用可控 Promise 屏障在**同一服务实例**上确定性复现（不依赖毫秒延迟），修复前失败、修复后通过：
+
+| 项目 | 修复前实测 | 修复后实测 |
+| --- | --- | --- |
+| P1-1 索引阶段状态一致 | 首次 `POST` 202；阻塞 `extractPageText` 时重复 `POST` 返回 **200 ready**，`GET` 为 preparing，首页 `office_preview_not_ready`（互相矛盾） | 重复 `POST` 返回 **202 preparing**（续租），`GET` 为 preparing，首页明确 `not_ready(preparing)`；释放索引后收到 `ready` 即可取首页；索引失败降级、条目失效旧回调不写回、重试重建均通过 |
+| P1-2 冷启动重复探测 | 空身份缓存下延迟 `probe`，同文件三并发 `probeCalls=3` | 按引擎签名共享在途 Promise，三并发 `probeCalls=1`；不同文件同样 `probe=1` 且各自排版；探测失败全部等待者失败且可重试；过期签名晚返回不写回新身份 |
+| P1-3 资源限制过晚 | 3 页 × 960/1600 六并发、延迟 `reopenPdf`：**同时 reopen 6 次**，limiter active=0/peak=0；缓存命中 POST 三并发同时打开 **3 次** | 六并发下 **reopen 峰值 2**（limiter active=2、queued=4）；完成后渲染 6 页、槽位归零；同页同宽先合并（1 次 reopen、0 排队）；失败释放槽位、重试成功；多文档 FIFO；缓存命中 POST 合并为 **1 次**校验；后台索引解析排队不绕过上限、无嵌套死锁 |
+
+实现落点：`page-service.js` 的 `inspectState`（统一状态判定）、`resolveIdentity`（按签名共享在途探测 +
+过期签名丢弃）、`validateCachedEntry`（缓存命中校验合并并占槽）、`runJob`（索引期 pin 与条目身份守卫、
+索引解析占槽）、`page()`（元数据预估 → 去重 → 占槽 → 进槽复验 → PDF 读取/解析/渲染/dispose）；
+`cache-store.js` 增加 `isPdfStatValid`（页图缓存快速路径轻量校验）与写入 `isCurrent` 守卫。
+契约对外行为不变：索引期间 `POST` 仍返回 202，稳定收到 `ready` 后首页必可读。
 
 ## 4. 重启隔离与资源边界
 
@@ -131,13 +155,15 @@
 
 ## 7. 测试与验收证据
 
-- `tests/office-preview-service.test.js`（129 项，真实 HTTP + 真实已提交 DOCX 任务 + 可控假引擎）：
+- `tests/office-preview-service.test.js`（165 项，真实 HTTP + 真实已提交 DOCX 任务 + 可控假引擎/确定性屏障）：
   能力声明/开关独立、缺引擎仍可摘要下载、不触发 LibreOffice 的查询、冷/热路径调用次数、发布先于释放、
   重启复用（layout=0/probe=0）、缓存损坏（PDF/meta/页图/文本）单条失效重建、同键三并发/三文档单槽串行/
   同页同宽去重、渲染并发与像素预算、租约过期取消后重试、POST 202 断连不取消、轮询续租、失败显式重试、
   过期回调不覆盖新版本、跨任务 404、原件缺失/变更拒绝 304/缓存、引擎升级旧版本 409、搜索游标/限制/无文本层、
   日志脱敏、TTL 过期、预算 LRU 回收与 pin 跳过、空间不足 `cache_full`、备份排除、重启隔离标记（存活阻塞、
-  全部退出恢复）等。
+  全部退出恢复）等；以及 PR #298 P1 回归（确定性 Promise 屏障：索引期状态一致/失败降级/旧回调不写回、
+  探测合并/失败清理/过期签名、六页并发峰值、失败释放、重复页去重、多文档 FIFO、缓存命中 POST 合并与
+  后台索引占槽）。
 - `tests/office-preview-engine.test.js`（106 项）：新增根目录 `.unconfirmed-exit` 纯检查/恢复/部分退出/
   标记损坏/无可核验 PID/真实存活子进程不杀不删/全部退出恢复/`sweepStaleJobs` 跳过/`reopenPdf` 校验与
   `exportPdf` 独立副本。

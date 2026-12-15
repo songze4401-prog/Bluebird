@@ -132,6 +132,7 @@ function normalizeMeta(raw, key) {
   if (raw.pdf.file !== PDF_FILE) return null;
   if (!Number.isInteger(raw.pdf.bytes) || raw.pdf.bytes <= 0) return null;
   if (!SHA256_RE.test(String(raw.pdf.sha256 || ''))) return null;
+  const pdfMtimeMs = Number.isFinite(raw.pdf.mtimeMs) ? raw.pdf.mtimeMs : null;
   if (!Number.isFinite(raw.createdAt) || !Number.isFinite(raw.lastAccessAt)) return null;
   const text =
     raw.text && typeof raw.text === 'object' && raw.text.file === TEXT_FILE
@@ -170,7 +171,12 @@ function normalizeMeta(raw, key) {
     rssPeakKb: Number.isFinite(raw.rssPeakKb) ? raw.rssPeakKb : null,
     createdAt: raw.createdAt,
     lastAccessAt: raw.lastAccessAt,
-    pdf: { file: PDF_FILE, bytes: raw.pdf.bytes, sha256: raw.pdf.sha256 },
+    pdf: {
+      file: PDF_FILE,
+      bytes: raw.pdf.bytes,
+      sha256: raw.pdf.sha256,
+      ...(pdfMtimeMs === null ? {} : { mtimeMs: pdfMtimeMs }),
+    },
     searchable: raw.searchable === true,
     text,
     pageFiles,
@@ -375,6 +381,23 @@ function createPreviewCache(options = {}) {
   }
 
   /**
+   * 轻量 PDF 文件状态检查（不读整份 PDF）：页图缓存命中快速路径在占槽前
+   * 用来发现 PDF 被删除/改写；哈希与可解析性在进入重型槽后复验。
+   */
+  function isPdfStatValid(key, meta) {
+    try {
+      const stat = fs.statSync(path.join(entryDir(key), PDF_FILE));
+      if (stat.size !== meta.pdf.bytes) return false;
+      if (Number.isFinite(meta.pdf.mtimeMs)) {
+        if (Math.abs(stat.mtimeMs - meta.pdf.mtimeMs) > 2) return false;
+      }
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /**
    * 读取并校验一条缓存；损坏/过期单条失效，返回明确原因。
    * verifyPdf=true 时校验 PDF 长度/哈希/魔数并返回字节。
    */
@@ -467,12 +490,13 @@ function createPreviewCache(options = {}) {
       pageFiles: {},
       degraded: null,
     };
-    const normalized = normalizeMeta(candidate, key);
-    if (!normalized) {
+    // 先做一次结构校验估算所需空间；PDF 落临时目录后再补 mtime 并写 meta。
+    const prelim = normalizeMeta(candidate, key);
+    if (!prelim) {
       throw previewError('office_preview_layout_failed', '缓存元数据无效');
     }
-    const metaBuffer = Buffer.from(`${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
-    const needed = pdfBuffer.length + metaBuffer.length + 256;
+    const prelimMetaBytes = Buffer.byteLength(JSON.stringify(prelim), 'utf8') + 512;
+    const needed = pdfBuffer.length + prelimMetaBytes + 256;
     if (!ensureSpace(needed, { excludeKey: key })) {
       throw previewError('office_preview_cache_full', '预览缓存空间不足，请稍后重试', {
         maxBytes,
@@ -482,7 +506,15 @@ function createPreviewCache(options = {}) {
     const tempDir = path.join(tmpDir, `entry-${process.pid}-${Date.now()}-${Math.floor(Math.random() * 1e6)}`);
     fs.mkdirSync(tempDir, { recursive: true });
     try {
-      writeFileDurable(path.join(tempDir, PDF_FILE), pdfBuffer);
+      const tempPdf = path.join(tempDir, PDF_FILE);
+      writeFileDurable(tempPdf, pdfBuffer);
+      const pdfStat = fs.statSync(tempPdf);
+      candidate.pdf = { ...candidate.pdf, mtimeMs: pdfStat.mtimeMs };
+      const normalized = normalizeMeta(candidate, key);
+      if (!normalized) {
+        throw previewError('office_preview_layout_failed', '缓存元数据无效');
+      }
+      const metaBuffer = Buffer.from(`${JSON.stringify(normalized, null, 2)}\n`, 'utf8');
       writeFileDurable(path.join(tempDir, META_FILE), metaBuffer);
       if (typeof isCurrent === 'function' && !isCurrent()) {
         fs.rmSync(tempDir, { recursive: true, force: true });
@@ -515,11 +547,14 @@ function createPreviewCache(options = {}) {
     }
   }
 
-  function updateMeta(key, patch) {
+  function updateMeta(key, patch, { isCurrent = null } = {}) {
+    const current = () => typeof isCurrent !== 'function' || isCurrent();
+    if (!current()) return null;
     const meta = readMeta(key);
     if (!meta) return null;
     const next = normalizeMeta({ ...meta, ...patch, key, version: versionForKey(key) }, key);
     if (!next) return null;
+    if (!current()) return null;
     try {
       writeMeta(key, next);
       return next;
@@ -528,9 +563,14 @@ function createPreviewCache(options = {}) {
     }
   }
 
-  /** 写入文本索引（计入缓存预算）；空间不足返回 stored:false，由上层降级为不可搜索。 */
-  function writeTextIndex(key, index) {
+  /**
+   * 写入文本索引（计入缓存预算）；空间不足返回 stored:false，由上层降级为不可搜索。
+   * isCurrent 用于防止过期回调把旧索引写回已被替换/失效的条目。
+   */
+  function writeTextIndex(key, index, { isCurrent = null } = {}) {
     init();
+    const current = () => typeof isCurrent !== 'function' || isCurrent();
+    if (!current()) return { stored: false, reason: 'stale' };
     const meta = readMeta(key);
     if (!meta) return { stored: false, reason: 'missing' };
     const payload = {
@@ -540,27 +580,38 @@ function createPreviewCache(options = {}) {
     const buffer = Buffer.from(JSON.stringify(payload), 'utf8');
     const searchable = payload.pages.some(page => String(page.text || '').trim().length > 0);
     if (!ensureSpace(buffer.length + 512, { excludeKey: key })) {
-      const degraded = updateMeta(key, { searchable: false, degraded: 'office_preview_cache_full' });
+      const degraded = updateMeta(
+        key,
+        { searchable: false, degraded: 'office_preview_cache_full' },
+        { isCurrent: current }
+      );
       return { stored: false, reason: 'cache_full', meta: degraded || meta };
     }
+    if (!current()) return { stored: false, reason: 'stale' };
     try {
       atomicWriteFile(path.join(entryDir(key), TEXT_FILE), buffer);
     } catch (_) {
       return { stored: false, reason: 'write_failed', meta };
     }
+    if (!current()) return { stored: false, reason: 'stale' };
     const textInfo = {
       file: TEXT_FILE,
       bytes: buffer.length,
       sha256: sha256Hex(buffer),
       pages: payload.pages.length,
     };
-    const updated = updateMeta(key, {
-      text: textInfo,
-      searchable,
-      degraded: searchable ? null : 'no_text_layer',
-    });
+    const updated = updateMeta(
+      key,
+      {
+        text: textInfo,
+        searchable,
+        degraded: searchable ? null : 'no_text_layer',
+      },
+      { isCurrent: current }
+    );
+    if (!updated) return { stored: false, reason: 'stale' };
     stats.textWritten += 1;
-    return { stored: true, meta: updated || meta, searchable };
+    return { stored: true, meta: updated, searchable };
   }
 
   function readTextIndex(key, meta) {
@@ -710,6 +761,7 @@ function createPreviewCache(options = {}) {
     listKeys,
     entryDir,
     readMeta,
+    isPdfStatValid,
     getEntry,
     touch,
     publishEntry,

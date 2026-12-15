@@ -306,6 +306,171 @@ function createFakeEngine(options = {}) {
   return engine;
 }
 
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+async function waitUntil(fn, label, timeoutMs = 5000) {
+  const start = Date.now();
+  while (!fn()) {
+    if (Date.now() - start > timeoutMs) throw new Error(`waitUntil timeout: ${label}`);
+    await new Promise(resolve => setImmediate(resolve));
+  }
+}
+
+/**
+ * 确定性屏障引擎：probe / extractPageText / reopenPdf 可被 Promise 阻塞，
+ * 记录并发峰值与调用次数，用于 P1 回归（不依赖毫秒延迟）。
+ */
+function createBarrierEngine(options = {}) {
+  const config = {
+    version: options.version || '1.0.0',
+    fontVersion: options.fontVersion || 'fake-fonts-1',
+    pageCount: options.pageCount || 3,
+    probeGateOnce: options.probeGateOnce === true,
+    reopenFailures: options.reopenFailures || 0,
+    extractFailures: options.extractFailures || 0,
+  };
+  const barriers = { probe: null, extract: null, reopen: null };
+  const state = {
+    probes: 0,
+    layouts: 0,
+    reopens: 0,
+    renders: 0,
+    extracts: 0,
+    activeReopens: 0,
+    peakReopens: 0,
+    enteredReopens: 0,
+    reopenLog: [],
+  };
+  const engine = {
+    config,
+    barriers,
+    state,
+    name: 'barrier-fake',
+    identitySignature() {
+      return `barrier-fake|${config.version}|${config.fontVersion}`;
+    },
+    async probe() {
+      state.probes += 1;
+      const capturedVersion = config.version;
+      const capturedFontVersion = config.fontVersion;
+      const gate = barriers.probe;
+      if (gate) {
+        if (config.probeGateOnce) barriers.probe = null;
+        await gate.promise;
+      }
+      return {
+        available: true,
+        engine: 'barrier-fake',
+        version: capturedVersion,
+        fonts: {
+          status: 'ok',
+          version: capturedFontVersion,
+          families: ['Fake'],
+          missing: [],
+        },
+      };
+    },
+    async layout(bytes, layoutOptions = {}) {
+      state.layouts += 1;
+      const call = state.layouts;
+      if (layoutOptions.signal && layoutOptions.signal.aborted) {
+        const error = new Error('预览已取消');
+        error.code = 'office_preview_cancelled';
+        throw error;
+      }
+      const pdfBuffer = Buffer.from(`%PDF-1.4 barrier ${call}`);
+      return {
+        meta: {
+          engine: 'barrier-fake',
+          engineVersion: config.version,
+          fontVersion: config.fontVersion,
+          fonts: { status: 'ok', version: config.fontVersion, families: ['Fake'], missing: [] },
+          embeddedFonts: ['FakeFont'],
+          pageCount: config.pageCount,
+          pages: Array.from({ length: config.pageCount }, (_, index) => ({
+            page: index + 1,
+            widthPt: 595,
+            heightPt: 842,
+          })),
+          layoutMs: 1,
+          rssPeakKb: 1,
+        },
+        pdfBuffer,
+        jobDir: null,
+        disposed: false,
+      };
+    },
+    async reopenPdf(pdfBuffer, { meta } = {}) {
+      state.reopens += 1;
+      state.enteredReopens += 1;
+      state.activeReopens += 1;
+      state.peakReopens = Math.max(state.peakReopens, state.activeReopens);
+      state.reopenLog.push(Buffer.isBuffer(pdfBuffer) ? pdfBuffer.toString('latin1') : '');
+      try {
+        const gate = barriers.reopen;
+        if (gate) await gate.promise;
+        if (config.reopenFailures > 0) {
+          config.reopenFailures -= 1;
+          const error = new Error('模拟重新打开失败');
+          error.code = 'office_preview_layout_failed';
+          throw error;
+        }
+        if (
+          !Buffer.isBuffer(pdfBuffer) ||
+          pdfBuffer.subarray(0, 5).toString('latin1') !== '%PDF-' ||
+          !meta
+        ) {
+          const error = new Error('私有 PDF 无效');
+          error.code = 'office_preview_layout_failed';
+          throw error;
+        }
+        return {
+          meta: { ...meta, embeddedFonts: meta.embeddedFonts || ['FakeFont'] },
+          pdfBuffer: Buffer.from(pdfBuffer),
+          pdfDoc: null,
+          disposed: false,
+        };
+      } finally {
+        state.activeReopens -= 1;
+      }
+    },
+    async renderPage(handle, page, width) {
+      state.renders += 1;
+      const height = Math.round((width * 842) / 595);
+      return { page, width, height, mime: 'image/png', buffer: pngOf(width, height) };
+    },
+    async extractPageText(handle, page) {
+      state.extracts += 1;
+      const gate = barriers.extract;
+      if (gate && page === 1) await gate.promise;
+      if (config.extractFailures > 0) {
+        config.extractFailures -= 1;
+        const error = new Error('模拟文本提取失败');
+        error.code = 'office_preview_text_failed';
+        throw error;
+      }
+      return {
+        page,
+        text: `第${page}页 关键词 行动项`,
+        items: [{ text: '行动项', x: 10, y: 20, width: 60, height: 12 }],
+      };
+    },
+    async dispose(handle) {
+      if (handle) handle.disposed = true;
+      return { removed: true };
+    },
+  };
+  return engine;
+}
+
 function makeService(engine, overrides = {}) {
   cacheSeq += 1;
   const cacheDir = overrides.cacheDir || path.join(TMP, `preview-cache-${cacheSeq}`);
@@ -1493,6 +1658,504 @@ async function main() {
       !fs.existsSync(libreoffice.rootQuarantinePath(workRoot)) &&
       unhealthyEngine.state.layouts === 1
   );
+
+  // ================= G. P1 回归（确定性屏障，不依赖毫秒延迟） =================
+  console.log('\nG. P1 回归：状态一致 / 探测合并 / 资源限制');
+  const fileA = {
+    fileId: taskA.fileId,
+    name: '文档A.docx',
+    format: 'docx',
+    bytes: taskA.bytes,
+    sizeBytes: taskA.bytes.length,
+  };
+  const fileB = {
+    fileId: taskB.fileId,
+    name: '文档B.docx',
+    format: 'docx',
+    bytes: taskB.bytes,
+    sizeBytes: taskB.bytes.length,
+  };
+  const fileC = {
+    fileId: taskC.fileId,
+    name: '文档C.docx',
+    format: 'docx',
+    bytes: taskC.bytes,
+    sizeBytes: taskC.bytes.length,
+  };
+  async function waitServiceState(service, file, predicate, label, timeoutMs = 5000) {
+    const start = Date.now();
+    let last = null;
+    while (Date.now() - start < timeoutMs) {
+      last = await service.status({ file });
+      if (predicate(last.body)) return last.body;
+      await new Promise(resolve => setImmediate(resolve));
+    }
+    throw new Error(`waitServiceState timeout: ${label} (${JSON.stringify(last && last.body)})`);
+  }
+
+  // ---- P1-1：准备状态一致 + 索引期间固定缓存项 + 旧回调不写回 ----
+  {
+    const engine = createBarrierEngine();
+    const service = makeService(engine, { leaseTtlMs: 60000 });
+    const gate = deferred();
+    engine.barriers.extract = gate;
+    const first = await service.prepare({ file: fileA });
+    check('P1-1 首次 POST 返回 202 preparing', first.httpStatus === 202 && first.body.status === 'preparing');
+    await waitUntil(() => engine.state.extracts >= 1, 'index extract entered');
+    const key = cacheStoreModule.keyFromVersion(first.body.version);
+    check(
+      'P1-1 索引期间缓存条目存在且被 pin 固定',
+      Boolean(service.cache.readMeta(key)) && service.cache.isPinned(key) === true
+    );
+    const repeated = await service.prepare({ file: fileA });
+    check(
+      'P1-1 索引期间重复 POST 同样 202 preparing（续租）',
+      repeated.httpStatus === 202 &&
+        repeated.body.status === 'preparing' &&
+        repeated.body.version === first.body.version &&
+        repeated.body.retryAfterMs === 20
+    );
+    const statusDuring = await service.status({ file: fileA });
+    check('P1-1 索引期间 GET 状态为 preparing（与 POST 一致）', statusDuring.body.status === 'preparing');
+    let pageDuringError = null;
+    try {
+      await service.page({ file: fileA, page: 1, width: 960, version: first.body.version });
+    } catch (error) {
+      pageDuringError = error;
+    }
+    check(
+      'P1-1 索引期间页图请求明确 not_ready(preparing)（与状态一致）',
+      Boolean(pageDuringError) &&
+        pageDuringError.code === 'office_preview_not_ready' &&
+        pageDuringError.details &&
+        pageDuringError.details.status === 'preparing'
+    );
+    gate.resolve();
+    const ready = await waitServiceState(service, fileA, body => body.status === 'ready', 'P1-1 ready');
+    const page = await service.page({ file: fileA, page: 1, width: 960, version: ready.version });
+    check(
+      'P1-1 收到 ready 后首页可读，索引完成解除 pin',
+      ready.searchable === true &&
+        page.status === 200 &&
+        service.cache.isPinned(key) === false &&
+        engine.state.layouts === 1
+    );
+  }
+  {
+    // 索引失败降级：仍 ready，搜索禁用，分页可用
+    const engine = createBarrierEngine({ extractFailures: 1 });
+    const service = makeService(engine);
+    await service.prepare({ file: fileB });
+    const ready = await waitServiceState(service, fileB, body => body.status === 'ready', 'index failure degrade');
+    let searchError = null;
+    try {
+      await service.search({ file: fileB, q: '行动项', version: ready.version });
+    } catch (error) {
+      searchError = error;
+    }
+    const page = await service.page({ file: fileB, page: 1, width: 960, version: ready.version });
+    check(
+      'P1-1 索引失败降级：ready + searchable=false + degraded=text_unavailable',
+      ready.searchable === false && ready.degraded === 'text_unavailable'
+    );
+    check(
+      'P1-1 索引失败降级：分页可读、搜索明确不可用',
+      page.status === 200 &&
+        Boolean(searchError) &&
+        searchError.code === 'office_preview_search_unavailable'
+    );
+  }
+  {
+    // 索引期间条目被替换/失效：旧回调不得写回；显式重试重建
+    const engine = createBarrierEngine();
+    const service = makeService(engine, { leaseTtlMs: 60000 });
+    const gate = deferred();
+    engine.barriers.extract = gate;
+    const first = await service.prepare({ file: fileC });
+    await waitUntil(() => engine.state.extracts >= 1, 'replace extract entered');
+    const key = cacheStoreModule.keyFromVersion(first.body.version);
+    const entryDir = service.cache.entryDir(key);
+    service.cache.invalidate(key, 'simulate_replacement');
+    check('P1-1 失效后旧缓存目录已删除', !fs.existsSync(entryDir));
+    gate.resolve();
+    const failed = await waitServiceState(
+      service,
+      fileC,
+      body => body.status === 'failed',
+      'old callback failure'
+    );
+    check(
+      'P1-1 旧回调检测条目失效后不写回，任务失败可重试',
+      failed.status === 'failed' &&
+        failed.retryable === true &&
+        failed.reason === 'office_preview_layout_failed' &&
+        !fs.existsSync(entryDir) &&
+        service.cache.readMeta(key) === null
+    );
+    const retry = await service.prepare({ file: fileC });
+    const retryReady = await waitServiceState(service, fileC, body => body.status === 'ready', 'replace retry ready');
+    const page = await service.page({ file: fileC, page: 1, width: 960, version: retryReady.version });
+    check(
+      'P1-1 失效后显式重试重建成功（layout=2）',
+      retry.httpStatus === 202 &&
+        retryReady.status === 'ready' &&
+        page.status === 200 &&
+        engine.state.layouts === 2
+    );
+    const guardWrite = service.cache.writeTextIndex(
+      key,
+      { pages: [{ page: 1, text: 'x', items: [] }] },
+      { isCurrent: () => false }
+    );
+    check('P1-1 缓存写入守卫：过期回调返回 stale 且不落盘', guardWrite.stored === false && guardWrite.reason === 'stale');
+  }
+
+  // ---- P1-2：冷启动按引擎签名共享在途探测 ----
+  {
+    const engine = createBarrierEngine();
+    const service = makeService(engine);
+    const gate = deferred();
+    engine.barriers.probe = gate;
+    const pending = [
+      service.prepare({ file: fileA }),
+      service.prepare({ file: fileA }),
+      service.prepare({ file: fileA }),
+    ];
+    await new Promise(resolve => setImmediate(resolve));
+    check('P1-2 同文件三并发 prepare 只触发一次 probe', engine.state.probes === 1 && service.stats().probeCalls === 1);
+    gate.resolve();
+    const results = await Promise.all(pending);
+    const ready = await waitServiceState(service, fileA, body => body.status === 'ready', 'shared probe ready');
+    check(
+      'P1-2 同文件三并发全部 202 且只排版一次',
+      results.every(item => item.httpStatus === 202) &&
+        ready.status === 'ready' &&
+        engine.state.layouts === 1 &&
+        engine.state.probes === 1
+    );
+  }
+  {
+    const engine = createBarrierEngine();
+    const service = makeService(engine);
+    const gate = deferred();
+    engine.barriers.probe = gate;
+    const pending = [
+      service.prepare({ file: fileA }),
+      service.prepare({ file: fileB }),
+      service.prepare({ file: fileC }),
+    ];
+    await new Promise(resolve => setImmediate(resolve));
+    check('P1-2 不同文件并发 prepare 也共享同一次 probe', engine.state.probes === 1);
+    gate.resolve();
+    const results = await Promise.all(pending);
+    const readyA = await waitServiceState(service, fileA, body => body.status === 'ready', 'diff A ready');
+    const readyB = await waitServiceState(service, fileB, body => body.status === 'ready', 'diff B ready');
+    const readyC = await waitServiceState(service, fileC, body => body.status === 'ready', 'diff C ready');
+    check(
+      'P1-2 不同文件共享探测后各自排版（probe=1、layout=3）',
+      results.every(item => item.httpStatus === 202) &&
+        readyA.status === 'ready' &&
+        readyB.status === 'ready' &&
+        readyC.status === 'ready' &&
+        engine.state.probes === 1 &&
+        engine.state.layouts === 3
+    );
+  }
+  {
+    // 探测失败：共享 Promise 清理，下一次可重试
+    const engine = createBarrierEngine();
+    const service = makeService(engine);
+    const gate = deferred();
+    engine.barriers.probe = gate;
+    const pending = [
+      service.prepare({ file: fileA }),
+      service.prepare({ file: fileA }),
+      service.prepare({ file: fileA }),
+    ];
+    await new Promise(resolve => setImmediate(resolve));
+    check('P1-2 失败探测场景：三并发仍只探测一次', engine.state.probes === 1);
+    const failure = new Error('模拟探测失败');
+    failure.code = 'office_preview_engine_missing';
+    gate.reject(failure);
+    const settled = await Promise.allSettled(pending);
+    check(
+      'P1-2 探测失败：所有等待者收到同一失败，不重复探测',
+      settled.every(
+        item => item.status === 'rejected' && item.reason && item.reason.code === 'office_preview_engine_missing'
+      ) && engine.state.probes === 1
+    );
+    engine.barriers.probe = null;
+    const retry = await service.prepare({ file: fileA });
+    const ready = await waitServiceState(service, fileA, body => body.status === 'ready', 'probe retry ready');
+    check(
+      'P1-2 失败后可重试：再次探测并成功排版',
+      retry.httpStatus === 202 && ready.status === 'ready' && engine.state.probes === 2 && engine.state.layouts === 1
+    );
+  }
+  {
+    // 过期签名不得写回：旧签名 probe 晚返回，不覆盖新签名身份
+    const engine = createBarrierEngine({ version: '1.0.0', probeGateOnce: true });
+    const service = makeService(engine);
+    const gate = deferred();
+    engine.barriers.probe = gate;
+    const oldPrepare = service.prepare({ file: fileA });
+    await new Promise(resolve => setImmediate(resolve));
+    check('P1-2 旧签名探测在途（probes=1）', engine.state.probes === 1);
+    engine.config.version = '2.0.0';
+    const newPrepare = await service.prepare({ file: fileA });
+    const readyNew = await waitServiceState(service, fileA, body => body.status === 'ready', 'new signature ready');
+    const identityBefore = service.cache.readIdentity();
+    check(
+      'P1-2 新签名先完成并写入身份（2.0.0）',
+      newPrepare.httpStatus === 202 &&
+        readyNew.status === 'ready' &&
+        identityBefore &&
+        identityBefore.engineVersion === '2.0.0' &&
+        engine.state.probes === 2
+    );
+    gate.resolve();
+    const oldResult = await oldPrepare;
+    const identityAfter = service.cache.readIdentity();
+    check(
+      'P1-2 过期签名晚返回不写回身份、不复用旧版本缓存键',
+      identityAfter &&
+        identityAfter.engineVersion === '2.0.0' &&
+        identityAfter.signature === identityBefore.signature &&
+        oldResult.body.version === readyNew.version &&
+        service.cache.listKeys().length === 1 &&
+        engine.state.layouts === 1
+    );
+  }
+  {
+    const engine = createBarrierEngine();
+    const service = makeService(engine);
+    await service.status({ file: fileA });
+    const caps = service.capabilities();
+    check('P1-2 GET 状态与能力查询不启动探测', engine.state.probes === 0 && caps.available === true);
+  }
+
+  // ---- P1-3：PDF 读取/解析/渲染/dispose 整个周期受重型槽限制 ----
+  {
+    const engine = createBarrierEngine();
+    const service = makeService(engine);
+    await service.prepare({ file: fileA });
+    const readyA = await waitServiceState(service, fileA, body => body.status === 'ready', 'P1-3 ready');
+    const versionA = readyA.version;
+    engine.state.reopens = 0;
+    engine.state.renders = 0;
+    engine.state.activeReopens = 0;
+    engine.state.peakReopens = 0;
+    engine.state.enteredReopens = 0;
+    engine.state.reopenLog.length = 0;
+    const gate = deferred();
+    engine.barriers.reopen = gate;
+    const requests = [];
+    for (let page = 1; page <= 3; page += 1) {
+      for (const width of [960, 1600]) {
+        requests.push(service.page({ file: fileA, page, width, version: versionA }));
+      }
+    }
+    await waitUntil(
+      () => engine.state.enteredReopens + service.stats().renderLimiter.queued >= 6,
+      '6 page requests accounted'
+    );
+    const limiterDuring = service.stats().renderLimiter;
+    check(
+      'P1-3 六页并发时 reopen 峰值受默认并发 2 限制（不是 6）',
+      engine.state.peakReopens === 2 &&
+        engine.state.enteredReopens === 2 &&
+        limiterDuring.active === 2 &&
+        limiterDuring.queued === 4
+    );
+    gate.resolve();
+    const results = await Promise.all(requests);
+    const limiterAfter = service.stats().renderLimiter;
+    check(
+      'P1-3 全部完成后峰值仍为 2、渲染 6 页且槽位归零',
+      results.every(item => item.status === 200) &&
+        engine.state.peakReopens === 2 &&
+        engine.state.renders === 6 &&
+        engine.state.reopens === 6 &&
+        limiterAfter.active === 0 &&
+        limiterAfter.queued === 0
+    );
+  }
+  {
+    // 相同页宽先合并再占槽
+    const engine = createBarrierEngine();
+    const service = makeService(engine);
+    await service.prepare({ file: fileA });
+    const ready = await waitServiceState(service, fileA, body => body.status === 'ready', 'dedup ready');
+    engine.state.reopens = 0;
+    engine.state.renders = 0;
+    engine.state.peakReopens = 0;
+    engine.state.enteredReopens = 0;
+    const gate = deferred();
+    engine.barriers.reopen = gate;
+    const requests = [1, 2, 3].map(() =>
+      service.page({ file: fileA, page: 1, width: 960, version: ready.version })
+    );
+    await waitUntil(() => service.stats().pageDedup >= 2, 'page dedup waiters');
+    const limiterDuring = service.stats().renderLimiter;
+    check(
+      'P1-3 同页同宽先合并再占槽（只 1 次 reopen、0 排队）',
+      engine.state.enteredReopens === 1 &&
+        engine.state.reopens === 1 &&
+        limiterDuring.active === 1 &&
+        limiterDuring.queued === 0 &&
+        service.stats().pageDedup >= 2
+    );
+    gate.resolve();
+    const results = await Promise.all(requests);
+    check(
+      'P1-3 同页同宽并发共享同一结果（ETag 一致、只渲染一次）',
+      results.every(item => item.status === 200) &&
+        new Set(results.map(item => item.headers.etag)).size === 1 &&
+        engine.state.renders === 1 &&
+        engine.state.peakReopens === 1
+    );
+  }
+  {
+    // 失败释放槽位，后续请求继续推进
+    const engine = createBarrierEngine();
+    const service = makeService(engine, { renderConcurrency: 1 });
+    await service.prepare({ file: fileA });
+    const ready = await waitServiceState(service, fileA, body => body.status === 'ready', 'failure release ready');
+    // 在准备完成后再注入 reopen 失败，确保命中页图渲染阶段而不是后台索引。
+    engine.config.reopenFailures = 1;
+    engine.state.reopens = 0;
+    engine.state.renders = 0;
+    engine.state.peakReopens = 0;
+    engine.state.enteredReopens = 0;
+    const gate = deferred();
+    engine.barriers.reopen = gate;
+    const requests = [1, 2, 3].map(page =>
+      service.page({ file: fileA, page, width: 960, version: ready.version }).then(
+        result => ({ ok: true, result }),
+        error => ({ ok: false, error })
+      )
+    );
+    await waitUntil(
+      () => service.stats().renderLimiter.active === 1 && service.stats().renderLimiter.queued === 2,
+      'failure release queue'
+    );
+    check('P1-3 失败释放场景：并发 1 时 1 个在槽、2 个排队', engine.state.enteredReopens === 1);
+    gate.resolve();
+    const settled = await Promise.all(requests);
+    const failedCount = settled.filter(item => !item.ok).length;
+    const okCount = settled.filter(item => item.ok).length;
+    const limiterAfter = service.stats().renderLimiter;
+    check(
+      'P1-3 首个 reopen 失败后槽位释放，其余请求继续完成',
+      failedCount === 1 &&
+        okCount === 2 &&
+        settled.find(item => !item.ok).error.code === 'office_preview_layout_failed' &&
+        engine.state.peakReopens === 1 &&
+        limiterAfter.active === 0 &&
+        limiterAfter.queued === 0
+    );
+    const failedPage = settled.findIndex(item => !item.ok) + 1;
+    engine.barriers.reopen = null;
+    const retry = await service.page({ file: fileA, page: failedPage, width: 960, version: ready.version });
+    check('P1-3 失败页重试成功且不再占用槽位', retry.status === 200 && service.stats().renderLimiter.active === 0);
+  }
+  {
+    // 多文档公平推进（并发 1，FIFO）
+    const engine = createBarrierEngine();
+    const service = makeService(engine, { renderConcurrency: 1 });
+    await service.prepare({ file: fileA });
+    await service.prepare({ file: fileB });
+    const readyA = await waitServiceState(service, fileA, body => body.status === 'ready', 'fair A ready');
+    const readyB = await waitServiceState(service, fileB, body => body.status === 'ready', 'fair B ready');
+    engine.state.reopens = 0;
+    engine.state.renders = 0;
+    engine.state.peakReopens = 0;
+    engine.state.enteredReopens = 0;
+    engine.state.reopenLog.length = 0;
+    const gate = deferred();
+    engine.barriers.reopen = gate;
+    const requestA = service.page({ file: fileA, page: 1, width: 960, version: readyA.version });
+    await waitUntil(() => engine.state.enteredReopens === 1, 'fair A entered');
+    const requestB = service.page({ file: fileB, page: 1, width: 960, version: readyB.version });
+    await waitUntil(() => service.stats().renderLimiter.queued === 1, 'fair B queued');
+    check('P1-3 多文档：B 在槽外排队，不绕过并发 1', engine.state.enteredReopens === 1 && engine.state.peakReopens === 1);
+    gate.resolve();
+    const [pageA, pageB] = await Promise.all([requestA, requestB]);
+    check(
+      'P1-3 多文档公平推进：A 后 B 依次完成，峰值 1',
+      pageA.status === 200 &&
+        pageB.status === 200 &&
+        engine.state.peakReopens === 1 &&
+        engine.state.renders === 2 &&
+        engine.state.reopenLog.length === 2 &&
+        engine.state.reopenLog[0].includes('barrier 1') &&
+        engine.state.reopenLog[1].includes('barrier 2')
+    );
+  }
+  {
+    // 缓存命中 POST 校验与后台索引解析同样受重型槽限制，不绕过上限、不嵌套死锁
+    const engine = createBarrierEngine();
+    const service = makeService(engine);
+    await service.prepare({ file: fileA });
+    const readyA = await waitServiceState(service, fileA, body => body.status === 'ready', 'index limit A ready');
+    engine.state.reopens = 0;
+    engine.state.renders = 0;
+    engine.state.peakReopens = 0;
+    engine.state.enteredReopens = 0;
+    engine.state.reopenLog.length = 0;
+    const extractsBeforeB = engine.state.extracts;
+    const gate = deferred();
+    engine.barriers.reopen = gate;
+    // 先占满 2 个重型槽（A 的 2 个页图请求）
+    const pageRequests = [1, 2].map(page =>
+      service.page({ file: fileA, page, width: 960, version: readyA.version })
+    );
+    await waitUntil(
+      () => service.stats().renderLimiter.active === 2 && engine.state.enteredReopens === 2,
+      'slots occupied'
+    );
+    // 缓存命中 POST 三并发：校验共享且排队，不重复打开、不绕过上限
+    const cachePosts = [
+      service.prepare({ file: fileA }),
+      service.prepare({ file: fileA }),
+      service.prepare({ file: fileA }),
+    ];
+    await waitUntil(() => service.stats().renderLimiter.queued === 1, 'validation queued');
+    check(
+      'P1-3 缓存命中 POST 校验共享并排队（不绕过并发上限）',
+      engine.state.enteredReopens === 2 &&
+        engine.state.peakReopens === 2 &&
+        service.stats().renderLimiter.active === 2
+    );
+    // 后台索引（B 排版发布后）的解析也要排队，且尚未开始 extract
+    await service.prepare({ file: fileB });
+    await waitUntil(() => service.cache.listKeys().length >= 2, 'B published');
+    await waitUntil(() => service.stats().renderLimiter.queued >= 2, 'B index queued');
+    check(
+      'P1-3 后台索引解析在槽外排队，不绕过上限',
+      engine.state.enteredReopens === 2 &&
+        engine.state.peakReopens === 2 &&
+        engine.state.extracts === extractsBeforeB &&
+        service.stats().renderLimiter.queued >= 2
+    );
+    gate.resolve();
+    const pages = await Promise.all(pageRequests);
+    const postResults = await Promise.all(cachePosts);
+    const readyB = await waitServiceState(service, fileB, body => body.status === 'ready', 'index limit B ready');
+    const limiterAfter = service.stats().renderLimiter;
+    check(
+      'P1-3 释放后全部推进：峰值仍 2、POST 合并为一次校验、无嵌套死锁',
+      pages.every(item => item.status === 200) &&
+        postResults.every(item => item.httpStatus === 200 && item.body.status === 'ready') &&
+        readyB.status === 'ready' &&
+        engine.state.peakReopens === 2 &&
+        engine.state.reopens === 4 &&
+        limiterAfter.active === 0 &&
+        limiterAfter.queued === 0
+    );
+    const pageB = await service.page({ file: fileB, page: 1, width: 960, version: readyB.version });
+    check('P1-3 后台索引完成后 B 首页可读', pageB.status === 200);
+  }
 
   // ================= 收尾 =================
   try {
