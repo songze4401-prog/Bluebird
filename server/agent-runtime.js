@@ -1041,12 +1041,20 @@ async function executeToolCall(name, rawArgs, context) {
 }
 
 // 模型 tool_calls 条目归一化：补齐缺失 id（tool 消息必须与之对应），
-// 统一 arguments 为字符串。
-function normalizeToolCall(call) {
-  const id =
-    typeof call.id === 'string' && call.id
+// 统一 arguments 为字符串。usedIds 用于保证同一回合内 id 唯一：
+// 模型重复给出同一个 id 时为后续调用生成新 id，assistant.tool_calls 与
+// tool 回执始终使用同一份归一化结果，避免服务商因重复/悬空 id 拒收。
+function normalizeToolCall(call, usedIds = null) {
+  let id =
+    typeof call.id === 'string' && call.id && (!usedIds || !usedIds.has(call.id))
       ? call.id
-      : `call_${crypto.randomUUID()}`;
+      : '';
+  if (!id) {
+    do {
+      id = `call_${crypto.randomUUID()}`;
+    } while (usedIds && usedIds.has(id));
+  }
+  if (usedIds) usedIds.add(id);
 
   return {
     id,
@@ -1060,6 +1068,27 @@ function normalizeToolCall(call) {
           ? call.function.arguments
           : '{}',
     },
+  };
+}
+
+// 结论补轮失败时保留可诊断的错误信息（只用于结果/受控日志，绝不包含密钥）。
+function describeConclusionError(error, credentialKey = null) {
+  const code =
+    (error && (error.kind || error.code || error.name)) || 'conclusion_retry_failed';
+  const status =
+    error && Number.isInteger(error.status) && error.status > 0 ? error.status : null;
+  let message =
+    error && typeof error.message === 'string' && error.message.trim()
+      ? error.message.trim()
+      : '结论补轮失败';
+  if (typeof credentialKey === 'string' && credentialKey) {
+    message = message.split(credentialKey).join('***');
+  }
+  message = message.replace(/sk-[A-Za-z0-9_-]{4,}/g, 'sk-***').replace(/\s+/g, ' ').slice(0, 200);
+  return {
+    code: String(code),
+    ...(status === null ? {} : { status }),
+    message,
   };
 }
 
@@ -1140,6 +1169,18 @@ async function runAgentTurn({
   // 请求内上下文：中间轮 tool_calls / tool 消息只在这里，随请求消亡，
   // 绝不写入 sessions.json（落盘由调用方只收最终消息）。
   const conversation = messages.map(message => ({ ...message }));
+  // 本回合已使用的 tool_call id（含历史消息），后续归一化避免重复 id。
+  const usedToolCallIds = new Set();
+  for (const message of conversation) {
+    if (Array.isArray(message.tool_calls)) {
+      for (const call of message.tool_calls) {
+        if (call && typeof call.id === 'string' && call.id) usedToolCallIds.add(call.id);
+      }
+    }
+    if (message.role === 'tool' && typeof message.tool_call_id === 'string' && message.tool_call_id) {
+      usedToolCallIds.add(message.tool_call_id);
+    }
+  }
   const instruction = buildPolicyInstruction(activePolicy);
   const toolSteps = [];
   const cache = new Map();
@@ -1171,6 +1212,8 @@ async function runAgentTurn({
   let readOnlyRetries = 0;
   let streamedLive = false;
   let consecutiveFailures = 0;
+  // 是否有工具回执已写入 conversation 但模型尚未在后续请求中看到。
+  let toolResultsPending = false;
   // B-06：累计本次 Run 的供应商真实 usage（每轮一次）。供应商没回 usage 时保持 null，
   // 绝不用字符数估算冒充 token 计量；累计值交给 Task 预算的 settle。
   let usageTotals = null;
@@ -1319,19 +1362,19 @@ async function runAgentTurn({
         : {}),
     });
 
-    conversation.push(
-      tagModelMessage(
-        {
-          role: 'tool',
-          tool_call_id: normalized.id,
-          content: buildToolMessageContent(result, {
-            sessionId: typeof sessionId === 'string' ? sessionId : '',
-            toolName,
-            callId: normalized.id,
-          }),
-        },
-        `tool:${normalized.id}`
-      )
+    // 不在这里直接写入 conversation：调用方按「实际执行成功的调用」生成
+    // assistant.tool_calls 后再成对追加，保证一一对应、不出现悬空回执。
+    const toolMessage = tagModelMessage(
+      {
+        role: 'tool',
+        tool_call_id: normalized.id,
+        content: buildToolMessageContent(result, {
+          sessionId: typeof sessionId === 'string' ? sessionId : '',
+          toolName,
+          callId: normalized.id,
+        }),
+      },
+      `tool:${normalized.id}`
     );
 
     monitoring.recordToolResultReturned({
@@ -1342,7 +1385,53 @@ async function runAgentTurn({
 
     console.log(`[agent-result] round=${round} name=${toolName} forwarded=true`);
 
-    return result;
+    return { result, toolMessage };
+  };
+
+  // 执行一批工具，并把「实际执行的调用」与对应 tool 回执成对追加到 conversation。
+  // 预算/断连/连续失败导致部分执行时，assistant.tool_calls 只包含真正执行的子集，
+  // 未执行的调用不会出现在 assistant 消息里（避免悬空 tool_calls 或无主 tool 回执）。
+  const runToolBatch = async (calls, round, assistantMessageContent = null) => {
+    const executed = [];
+    const toolMessages = [];
+    let batchStopReason = null;
+    for (const normalized of calls) {
+      if (typeof isClientGone === 'function' && isClientGone()) {
+        batchStopReason = 'client_gone';
+        break;
+      }
+      if (Date.now() - startedAt > maxTotalMs) {
+        batchStopReason = 'total_time_budget';
+        break;
+      }
+      if (toolCallCount >= maxToolCalls) {
+        batchStopReason = 'tool_call_budget';
+        break;
+      }
+      const { toolMessage } = await performToolCall(normalized, round);
+      executed.push(normalized);
+      toolMessages.push(toolMessage);
+      if (consecutiveFailures >= 2) {
+        batchStopReason = 'repeated_tool_failure';
+        break;
+      }
+    }
+    if (executed.length) {
+      conversation.push(
+        tagModelMessage(
+          {
+            role: 'assistant',
+            content:
+              assistantMessageContent === undefined ? null : assistantMessageContent,
+            tool_calls: executed,
+          },
+          `assistant-tool-call:${round}`
+        )
+      );
+      conversation.push(...toolMessages);
+      toolResultsPending = true;
+    }
+    return { executed, batchStopReason };
   };
 
   // 子 agent 委派由模型通过 delegate_to_bot 工具自主发起：主控不再强制派发，
@@ -1489,6 +1578,8 @@ async function runAgentTurn({
       if (completion && completion.streamed) streamedLive = true;
     }
     addUsage(completion && completion.usage);
+    // 本轮请求已把之前所有工具回执发给模型；之后新执行的工具才算「模型未看到」。
+    toolResultsPending = false;
 
     const message =
       completion &&
@@ -1548,22 +1639,21 @@ async function runAgentTurn({
     if (isFinalRound) {
       // 末轮本就不下发 tools。模型仍可能以正文封装明确要求调用（textual），
       // 之前会被静默当成最终文本丢掉、任务却标记 completed。这里只在工具
-      // 预算内执行解析出的调用，再用剩余正文收尾——不追加模型轮次。
+      // 预算内执行解析出的调用；实际执行的调用与回执成对写回 conversation，
+      // 随后由统一的纯文本补轮让模型看到结果并给出结论（不追加工具轮次）。
       // 原生 tool_calls 出现在末轮仍是服务商无视约束的异常，维持只收文本。
       if (textual) {
-        const executable = toolCalls
-          .map(normalizeToolCall)
-          .slice(0, Math.max(0, maxToolCalls - toolCallCount));
-
-        for (const normalized of executable) {
-          if (typeof isClientGone === 'function' && isClientGone()) break;
-          if (Date.now() - startedAt > maxTotalMs) break;
-          if (toolCallCount >= maxToolCalls) break;
-
-          await performToolCall(normalized, round);
-
-          if (consecutiveFailures >= 2) break;
-        }
+        const normalizedCalls = toolCalls.map(call => normalizeToolCall(call, usedToolCallIds));
+        const remainingToolCalls = Math.max(0, maxToolCalls - toolCallCount);
+        const executable = normalizedCalls.slice(0, remainingToolCalls);
+        const budgetTruncated = executable.length < normalizedCalls.length;
+        const { batchStopReason } = await runToolBatch(
+          executable,
+          round,
+          textual.text || null
+        );
+        if (batchStopReason) stopReason = batchStopReason;
+        if (budgetTruncated && !stopReason) stopReason = 'tool_call_budget';
       }
 
       rawReply = stripToolProtocolText(
@@ -1573,59 +1663,25 @@ async function runAgentTurn({
       break;
     }
 
-    // F2 修复：一次归一化。模型不给 id 时 normalizeToolCall 会生成随机 id，
-    // 若在 assistant 消息与 tool 循环里各归一化一次，两边 id 对不上号
-    // （次轮请求会被服务商以 400 拒绝）。这里只生成一次，两边共用。
-    const normalizedCalls = toolCalls.map(normalizeToolCall);
+    // F2 修复：一次归一化（并保证 id 在本回合内唯一）。assistant 消息与
+    // tool 回执共用同一份归一化结果，两边 id 必然对得上号。
+    const normalizedCalls = toolCalls.map(call => normalizeToolCall(call, usedToolCallIds));
     // 预算只允许执行剩余数量的调用；未执行的调用不能写进 assistant 消息，
     // 否则下一轮会缺少对应的 tool 结果，部分服务商会直接以 400 拒绝。
     const remainingToolCalls = Math.max(0, maxToolCalls - toolCallCount);
     const executableCalls = normalizedCalls.slice(0, remainingToolCalls);
     const budgetTruncated = executableCalls.length < normalizedCalls.length;
 
-    // 追加 assistant tool_calls 消息（仅请求内存）：后续轮次需要读到
-    // 完整的调用记录，否则模型会重复发起相同调用。
-    conversation.push(
-      tagModelMessage(
-        {
-          role: 'assistant',
-          // 正文封装解析出的调用：只把剥离后的正文写回请求，避免模型在下一轮
-          // 继续模仿自己上一轮的协议包装。
-          content:
-            textual != null
-              ? textual.text || null
-              : assistantContent == null
-                ? null
-                : assistantContent,
-          tool_calls: executableCalls,
-        },
-        `assistant-tool-call:${round}`
-      )
-    );
-
-    let batchStopReason = null;
-
-    for (const normalized of executableCalls) {
-      if (typeof isClientGone === 'function' && isClientGone()) {
-        batchStopReason = 'client_gone';
-        break;
-      }
-      if (Date.now() - startedAt > maxTotalMs) {
-        batchStopReason = 'total_time_budget';
-        break;
-      }
-      if (toolCallCount >= maxToolCalls) {
-        batchStopReason = 'tool_call_budget';
-        break;
-      }
-
-      await performToolCall(normalized, round);
-
-      if (consecutiveFailures >= 2) {
-        batchStopReason = 'repeated_tool_failure';
-        break;
-      }
-    }
+    // 正文封装解析出的调用：只把剥离后的正文写回请求，避免模型在下一轮
+    // 继续模仿自己上一轮的协议包装。
+    const assistantMessageContent =
+      textual != null
+        ? textual.text || null
+        : assistantContent == null
+          ? null
+          : assistantContent;
+    const batch = await runToolBatch(executableCalls, round, assistantMessageContent);
+    let batchStopReason = batch.batchStopReason;
 
     if (budgetTruncated && !batchStopReason) {
       batchStopReason = 'tool_call_budget';
@@ -1653,15 +1709,20 @@ async function runAgentTurn({
   // 监控口径与真实行为对不上。
   const reachedMaxRounds = rounds >= maxRounds;
   const clientGone = typeof isClientGone === 'function' && isClientGone();
+  if (clientGone && !stopReason) stopReason = 'client_gone';
 
   // 工具已真实执行、模型却没留下正文（典型：末轮只吐了正文封装的工具调用，
-  // 或直接返回空正文）。此时绝不能把整轮判成「模型没有返回有效内容」——
-  // 成功时用最后一条工具结果摘要收尾，让用户看到操作确实完成了。
-  // 失败时不能用工具摘要当回复：那是内部校验文案（如「缺少必填参数 botId」），
-  // 直接透传会把工具错误伪装成助手说的话。
+  // 或直接返回空正文），或末轮/中断前有实际工具结果但模型尚未看到。
+  // 此时绝不能把整轮判成「模型没有返回有效内容」或把旁白当结论：
+  // 复用现有纯文本补轮（不下发 tools、不解析/执行正文封装），最多补一次；
+  // 预算耗尽/断连/补轮失败时如实降级为工具回执摘要，并保留真实错误。
   let conclusionFallback = false;
   let conclusionRetry = false;
-  if (!rawReply && toolSteps.length) {
+  let conclusionError = null;
+  let conclusionSkippedReason = null;
+  const needsConclusionRetry =
+    toolSteps.length > 0 && (!rawReply || toolResultsPending);
+  if (needsConclusionRetry) {
     const lastStep = toolSteps[toolSteps.length - 1];
     const executed = toolSteps
       .map(step => `${step.name}${step.ok === true ? '' : '（失败）'}`)
@@ -1671,12 +1732,12 @@ async function runAgentTurn({
         ? `本轮执行了 ${executed}，但模型没有生成结论。请重试或让我继续。`
         : `本轮执行了 ${executed}，但最后一步失败。请重试或让我继续。`;
 
-    // 空正文 + 有工具回执：无论调用方是否声明 requireConclusion，都补一轮
-    // 「只要文字结论」的调用。否则会把工具摘要（如「找到 8 条网络结果」）
-    // 当成助手回复直接展示，答非所问。
-    if (!clientGone) {
+    const remainingBudgetMs = maxTotalMs - (Date.now() - startedAt);
+    if (!clientGone && remainingBudgetMs >= 1) {
       conclusionRetry = true;
       try {
+        // 纯文本补轮：禁止下发工具；响应只做协议文本剥离，绝不再次执行
+        // 正文封装里的工具调用。
         const forced = await createChatCompletion({
           providerId,
           modelId,
@@ -1691,7 +1752,7 @@ async function runAgentTurn({
           ],
           temperature,
           maxTokens,
-          timeout: Math.min(timeout, Math.max(1000, maxTotalMs - (Date.now() - startedAt))),
+          timeout: Math.min(timeout, remainingBudgetMs),
           credentialKey,
           signal: abortSignal,
         });
@@ -1700,13 +1761,27 @@ async function runAgentTurn({
         const forcedText = stripToolProtocolText(
           typeof forcedMessage?.content === 'string' ? forcedMessage.content : ''
         ).trim();
-        if (forcedText) rawReply = forcedText;
-      } catch {
-        // 补轮失败仍走工具回执兜底，但标记 conclusionFallback 由调用方拦截。
+        if (forcedText) {
+          rawReply = forcedText;
+        } else {
+          conclusionError = { code: 'empty_response', message: '结论补轮未返回正文' };
+        }
+      } catch (error) {
+        const safe = describeConclusionError(error, credentialKey);
+        conclusionError = safe;
+        // 日志只输出受控错误码/状态，不输出原始服务商响应、正文或密钥。
+        console.warn(
+          `[agent] 结论补轮失败 code=${safe.code}${safe.status ? ` status=${safe.status}` : ''}`
+        );
+      }
+    } else {
+      conclusionSkippedReason = clientGone ? 'client_gone' : 'total_time_budget';
+      if (conclusionSkippedReason === 'total_time_budget' && !stopReason) {
+        stopReason = 'total_time_budget';
       }
     }
 
-    if (!rawReply) {
+    if (!rawReply || conclusionError || conclusionSkippedReason) {
       rawReply = fallbackReply;
       conclusionFallback = true;
     }
@@ -1735,6 +1810,9 @@ async function runAgentTurn({
     usage: usageTotals,
     conclusionFallback,
     conclusionRetry,
+    conclusionError,
+    conclusionSkippedReason,
+    modelCalls: rounds + (conclusionRetry ? 1 : 0),
   };
 }
 
