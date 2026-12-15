@@ -708,6 +708,20 @@ async function main() {
   check('不存在任务 → 404 task_not_found', missingTask.status === 404 && missingTask.json && missingTask.json.code === 'task_not_found');
 
   // 冷摘要：首次触发 Worker 校验+解析并缓存。
+  // Force the same bypass path as a large entry without allocating a large workbook.
+  const uncached = workbookServiceModule.createWorkbookPreviewService({ maxEntryBytes: 1 });
+  const originalEnsure = sharedWorkbookService.ensureParsed;
+  try {
+    sharedWorkbookService.ensureParsed = uncached.ensureParsed;
+    const response = await get(`/agent-tasks/${mainTaskId}/office-files/${mainFileId}/preview`);
+    const { parses, bypassed, cacheEntries } = uncached.stats();
+    check('摘要绕过缓存时单次请求只解析一次',
+      response.status === 200 && response.json.version === mainVersion &&
+      parses === 1 && bypassed === 1 && cacheEntries === 0);
+  } finally {
+    sharedWorkbookService.ensureParsed = originalEnsure;
+  }
+
   const parseBeforePreview = sharedWorkbookService.stats().parses;
   const preview1 = await get(`/agent-tasks/${mainTaskId}/office-files/${mainFileId}/preview`);
   const statsAfterPreview = sharedWorkbookService.stats();

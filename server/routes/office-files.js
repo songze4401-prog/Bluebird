@@ -473,6 +473,7 @@ function createOfficeFilesRouter({
     try {
       const workbookService = resolveWorkbookPreview();
       const { file } = await requireReadyFile(req.params.taskId, req.params.fileId, {
+        ensureWorkbook: false,
         workbookService,
       });
       if (!officeManifest.PREVIEWABLE_FORMATS.includes(file.format)) {
@@ -484,7 +485,7 @@ function createOfficeFilesRouter({
       let result;
       if (file.format === 'xlsx') {
         // 轻量摘要：不返回任何行数据/公式明细/整本正文。
-        const entry = await workbookService.ensureParsed(file);
+        const entry = await ensureWorkbookParsed(workbookService, file);
         result = workbookService.previewFromEntry(entry, entry.version);
       } else if (file.format === 'docx') {
         // DOCX 摘要要解压 + 解析，异步执行；失败只影响预览，不影响下载。
