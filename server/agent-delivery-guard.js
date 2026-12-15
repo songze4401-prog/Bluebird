@@ -373,6 +373,122 @@ function isOfficeDelegate(receipt, task, getTask = null) {
   return typeIsOffice || contractIsOffice;
 }
 
+// 仓库状态词表：recovery 是正式终态（副作用未知、等待人工核对），retrying 才是恢复中。
+// 终态失败的派发不能再报告“等待结果”，否则会把失败包装成稍后交付。
+const OFFICE_TERMINAL_FAILURE_STATES = new Set(['failed', 'cancelled', 'timed_out', 'recovery']);
+
+function safeOfficeFailureCode(task, receipt) {
+  const candidates = [
+    receipt && receipt.code,
+    task && task.errorCode,
+    task && task.lastErrorCode,
+    task && task.result && task.result.errorCode,
+  ];
+  for (const candidate of candidates) {
+    if (typeof candidate === 'string' && /^[A-Za-z0-9_.-]{1,80}$/.test(candidate)) return candidate;
+  }
+  return 'office_delivery_failed';
+}
+
+/**
+ * 评估一条成功办公派发回执自己的任务终态。
+ * 关键约束：只读该回执 taskId 回查到的任务及其产物，不借用另一条派发的状态或产物。
+ * 返回 priority：0=已交付，1=明确失败/未核验，2=仍在等待。
+ */
+function evaluateOfficeDelegate(delegate, { getTask, task, artifacts, inspectOfficeArtifact }) {
+  const delegateTaskId = delegate.taskId || null;
+  const delegateTask =
+    delegateTaskId && task && task.taskId === delegateTaskId
+      ? task
+      : readTaskById(getTask, delegateTaskId);
+  const associated = Boolean(delegateTask && delegateTaskId && delegateTask.taskId === delegateTaskId);
+  const base = {
+    taskId: delegateTaskId,
+    taskType: delegate.taskType || (delegateTask && delegateTask.taskType) || null,
+    taskAssociated: associated,
+    resultPending: false,
+  };
+  if (!delegateTaskId || !delegateTask) {
+    return {
+      priority: 2,
+      state: 'dispatched_pending',
+      office: { ...base, stage: 'dispatched', resultPending: delegate.resultPending === true },
+    };
+  }
+
+  const status =
+    delegateTask.status ||
+    (delegateTask.result && delegateTask.result.status) ||
+    null;
+
+  if (status === 'completed') {
+    const taskArtifacts =
+      delegateTask.result && Array.isArray(delegateTask.result.artifacts)
+        ? delegateTask.result.artifacts
+        : Array.isArray(delegateTask.artifacts)
+          ? delegateTask.artifacts
+          : null;
+    const ownArtifacts = taskArtifacts
+      ? taskArtifacts
+      : (Array.isArray(artifacts) ? artifacts : []).filter(ref => {
+          const normalized = normalizeOfficeArtifact(ref);
+          return normalized && normalized.kind === OFFICE_KIND && normalized.taskId === delegateTaskId;
+        });
+    const submitted = ownArtifacts.map(normalizeOfficeArtifact).find(ref => {
+      if (!ref || ref.kind !== OFFICE_KIND || !(ref.version > 0) || ref.status === 'failed') return false;
+      if (ref.taskId && ref.taskId !== delegateTaskId) return false;
+      if (typeof inspectOfficeArtifact !== 'function') return ref.verified === true;
+      try {
+        const inspected = inspectOfficeArtifact(ref, delegateTaskId);
+        if (!inspected || inspected.verified !== true) return false;
+        if (inspected.taskId && inspected.taskId !== delegateTaskId) return false;
+        if (Number.isInteger(inspected.version) && inspected.version !== ref.version) return false;
+        return true;
+      } catch (_) {
+        return false;
+      }
+    });
+    if (submitted) {
+      return {
+        priority: 0,
+        state: 'delivered',
+        delivered: true,
+        office: { stage: 'submitted', taskId: delegateTaskId, version: submitted.version },
+      };
+    }
+    // 任务完成但产物未通过核验：明确“未核验”，不能伪装为等待稍后交付。
+    return {
+      priority: 1,
+      state: 'completed_unverified',
+      reason: 'office_delivery_unverified',
+      office: { ...base, stage: 'unverified' },
+    };
+  }
+
+  if (OFFICE_TERMINAL_FAILURE_STATES.has(status)) {
+    return {
+      priority: 1,
+      state: 'failed',
+      reason: status === 'recovery' ? 'office_task_recovery' : 'office_task_terminal',
+      failedCodes: [safeOfficeFailureCode(delegateTask, delegate)],
+      office: { ...base, stage: status },
+    };
+  }
+
+  // waiting_approval / retrying / queued / accepted / running 都还在处理中；
+  // retrying 是恢复中而非终态，仍可等待，但不把审批中误说成结果即将产生。
+  return {
+    priority: 2,
+    state: 'dispatched_pending',
+    reason: status === 'waiting_approval' ? 'office_approval_pending' : null,
+    office: {
+      ...base,
+      stage: status || 'dispatched',
+      resultPending: status === 'waiting_approval' ? false : true,
+    },
+  };
+}
+
 /**
  * 办公附件核验。派发、准备、提交、失败是四个不同阶段：
  * - delegate_to_bot 成功只代表已派发；
@@ -432,11 +548,11 @@ function verifyOfficeDelivery(result, { list, getTask, task, artifacts, inspectO
     return result;
   }
 
-  const officeDelegate = successfulDelegates.find(item =>
+  const officeDelegates = successfulDelegates.filter(item =>
     isOfficeDelegate(item, task, getTask)
   );
   const taskFailed = Boolean(
-    resolvedTask && ['failed', 'timed_out', 'recovery', 'cancelled'].includes(resolvedTask.status)
+    resolvedTask && OFFICE_TERMINAL_FAILURE_STATES.has(resolvedTask.status)
   );
   result.failedCodes = [...failedReceipts, ...failedDelegates]
     .map(item => item.code || (item.name === 'delegate_to_bot' ? 'delegate_failed' : 'office_generate_failed'))
@@ -464,16 +580,29 @@ function verifyOfficeDelivery(result, { list, getTask, task, artifacts, inspectO
     result.office = { stage: 'preparing', taskId: primaryTaskId || null };
     return result;
   }
-  if (officeDelegate) {
-    const delegateTask = readTaskById(getTask, officeDelegate.taskId);
-    result.state = 'dispatched_pending';
-    result.office = {
-      stage: 'dispatched',
-      taskId: officeDelegate.taskId || null,
-      taskType: officeDelegate.taskType || (delegateTask && delegateTask.taskType) || null,
-      taskAssociated: Boolean(delegateTask && delegateTask.taskId === officeDelegate.taskId),
-      resultPending: officeDelegate.resultPending === true,
-    };
+  if (officeDelegates.length) {
+    const evaluations = officeDelegates.map(delegate =>
+      evaluateOfficeDelegate(delegate, { getTask, task, artifacts, inspectOfficeArtifact })
+    );
+    // 多派发时按“已交付 > 明确失败/未核验 > 仍等待”取最有结论的一条；
+    // 每条评估只读自己的 taskId，不串用其它任务的状态与产物。
+    let best = evaluations[0];
+    for (const candidate of evaluations.slice(1)) {
+      if (candidate.priority < best.priority) best = candidate;
+    }
+    const delegateCodes = evaluations
+      .flatMap(item => (Array.isArray(item.failedCodes) ? item.failedCodes : []))
+      .filter((code, index, arr) => arr.indexOf(code) === index)
+      .slice(0, 6);
+    if (delegateCodes.length) {
+      result.failedCodes = [...result.failedCodes, ...delegateCodes]
+        .filter((code, index, arr) => arr.indexOf(code) === index)
+        .slice(0, 6);
+    }
+    result.state = best.state;
+    result.delivered = best.delivered === true;
+    if (best.reason) result.reason = best.reason;
+    result.office = best.office;
     return result;
   }
   if (delegateReceipts.length) {
@@ -819,18 +948,37 @@ function applyDeliveryToReply(reply, { intent, delivery } = {}) {
         '文件正在准备中，还没有可领取的提交产物；当前不能确认已交付。',
       prepared_failed:
         '文件准备后未能成功提交，当前不能确认已交付；请查看任务失败原因后重新发起。',
+      completed_unverified:
+        '生成任务已完成，但产物未通过核验，当前不能确认附件可领取；请检查任务产物后重新发起。',
       failed:
         delivery.reason === 'delegate_failed'
           ? '生成任务派发失败，当前没有可领取的办公附件。'
-          : '未能确认办公附件已生成：office_generate 本轮失败，当前没有可领取的产物。',
+          : delivery.reason === 'office_task_recovery'
+            ? '生成任务进入恢复终态（副作用未确认），不能等待稍后交付；请核对任务产物后重新发起。'
+            : delivery.reason === 'office_task_terminal'
+              ? '生成任务已失败、取消或超时，不能等待稍后交付；请查看任务失败原因后重新发起。'
+              : '未能确认办公附件已生成：office_generate 本轮失败，当前没有可领取的产物。',
     };
     const stateReply = stateReplies[delivery.state];
     if (stateReply) {
-      if (!claims && delivery.state !== 'prepared' && delivery.state !== 'preparing') {
+      // 失败与未核验状态必须改写“稍后会交付”的承诺，即使模型没有显式声称成功。
+      const mustCorrect =
+        delivery.state === 'failed' ||
+        delivery.state === 'prepared_failed' ||
+        delivery.state === 'completed_unverified' ||
+        delivery.state === 'prepared' ||
+        delivery.state === 'preparing';
+      if (!claims && !mustCorrect) {
         return { reply: original, patched: false };
       }
+      // 终态失败与未核验必须移除模型原文里的“稍后交付”承诺，不能只在其前面加一句更正。
+      const dropOriginal =
+        !claims &&
+        (delivery.state === 'failed' ||
+          delivery.state === 'prepared_failed' ||
+          delivery.state === 'completed_unverified');
       return {
-        reply: `${stateReply}${claims ? '' : `\n\n${original}`}`,
+        reply: dropOriginal || claims ? stateReply : `${stateReply}\n\n${original}`,
         patched: true,
       };
     }

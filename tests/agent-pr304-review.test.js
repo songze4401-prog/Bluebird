@@ -255,6 +255,93 @@ async function main() {
   const patched = guard.applyDeliveryToReply('附件已经生成好了。', { intent: officeIntent, delivery: prepared });
   check('仅准备时对外回复不声称已交付', patched.patched === true && patched.reply.includes('尚未') && !patched.reply.includes('已经生成好了'), patched.reply);
 
+  // 三审：派发回执必须按自己的 taskId 回查终态，失败/取消/超时/恢复不能再等待。
+  const failedDelegateTask = {
+    taskId: 'task-office-failed',
+    taskType: 'office.file.generate',
+    status: 'failed',
+    errorCode: 'office_delivery_missing',
+    expectedDeliverables: ['office.bundle.v1'],
+  };
+  const failedTerminal = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'delegate_to_bot', ok: true, taskId: 'task-office-failed', taskType: 'office.file.generate', expectedDeliverables: ['office.bundle.v1'] }],
+    getTask: id => (id === 'task-office-failed' ? failedDelegateTask : null),
+  });
+  check(
+    '派发任务终态失败不再报等待',
+    failedTerminal.state === 'failed' &&
+      failedTerminal.delivered === false &&
+      failedTerminal.office.taskId === 'task-office-failed' &&
+      failedTerminal.office.resultPending === false &&
+      failedTerminal.failedCodes.includes('office_delivery_missing'),
+    JSON.stringify(failedTerminal)
+  );
+  check(
+    '终态失败回复不承诺稍后交付',
+    !guard.applyDeliveryToReply('任务完成后会把结果发回本会话。', { intent: officeIntent, delivery: failedTerminal }).reply.includes('任务完成后'),
+    failedTerminal.reason
+  );
+
+  const recoveryTask = { ...failedDelegateTask, taskId: 'task-office-recovery', status: 'recovery', errorCode: 'recovery_uncertain_side_effects' };
+  const recovery = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'delegate_to_bot', ok: true, taskId: 'task-office-recovery', taskType: 'office.file.generate', expectedDeliverables: ['office.bundle.v1'] }],
+    getTask: id => (id === 'task-office-recovery' ? recoveryTask : null),
+  });
+  check('恢复终态按仓库语义不再等待', recovery.state === 'failed' && recovery.reason === 'office_task_recovery' && recovery.office.resultPending === false, JSON.stringify(recovery));
+
+  const retryingTask = { ...failedDelegateTask, taskId: 'task-office-retrying', status: 'retrying' };
+  const retrying = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'delegate_to_bot', ok: true, taskId: 'task-office-retrying', taskType: 'office.file.generate', expectedDeliverables: ['office.bundle.v1'] }],
+    getTask: id => (id === 'task-office-retrying' ? retryingTask : null),
+  });
+  check('retrying 是恢复中而非终态', retrying.state === 'dispatched_pending' && retrying.office.stage === 'retrying', JSON.stringify(retrying));
+
+  const completedUnverified = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [{ name: 'delegate_to_bot', ok: true, taskId: 'task-office-unverified', taskType: 'office.file.generate', expectedDeliverables: ['office.bundle.v1'] }],
+    getTask: id => (id === 'task-office-unverified'
+      ? { taskId: id, taskType: 'office.file.generate', status: 'completed', expectedDeliverables: ['office.bundle.v1'] }
+      : null),
+  });
+  check(
+    '完成但产物未核验不得伪装等待',
+    completedUnverified.state === 'completed_unverified' &&
+      completedUnverified.delivered === false &&
+      completedUnverified.office.resultPending === false,
+    JSON.stringify(completedUnverified)
+  );
+
+  const multiDelegates = guard.verifyDelivery({
+    intent: officeIntent,
+    receipts: [
+      { name: 'delegate_to_bot', ok: true, taskId: 'task-office-failed', taskType: 'office.file.generate', expectedDeliverables: ['office.bundle.v1'] },
+      { name: 'delegate_to_bot', ok: true, taskId: 'task-office-ok', taskType: 'office.file.generate', expectedDeliverables: ['office.bundle.v1'] },
+    ],
+    getTask: id => {
+      if (id === 'task-office-failed') return failedDelegateTask;
+      if (id === 'task-office-ok') {
+        return {
+          taskId: id,
+          taskType: 'office.file.generate',
+          status: 'completed',
+          expectedDeliverables: ['office.bundle.v1'],
+          result: { artifacts: [{ kind: 'office.bundle.v1', taskId: id, version: 7, verified: true }] },
+        };
+      }
+      return null;
+    },
+  });
+  check(
+    '多派发只取本任务已核验产物，不串用失败任务状态',
+    multiDelegates.state === 'delivered' &&
+      multiDelegates.office.taskId === 'task-office-ok' &&
+      multiDelegates.office.version === 7,
+    JSON.stringify(multiDelegates)
+  );
+
   ORIG_LOG('\nC. taskType 接线与策略迁移');
   const agentPolicy = require(path.join(SERVER, 'agent-policy.js'));
   const defaultPolicy = agentPolicy.getPolicy();

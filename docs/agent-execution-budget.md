@@ -155,3 +155,22 @@
 - 真实 `office-chat-dispatch` 回归把用户消息改为「请生成办公文件附件：会议纪要.md 和 行动项.csv」，断言 `chat.json.delivery` 与真实创建的任务 ID 一致，同时保留任务归属、清单版本、下载哈希与 BOM 验证；另加真实 `/chat` 无关派发与失败派发反例。
 
 回归：`office-chat-dispatch` 27/27（修复前 24 通过 + 新增 1 项失败：`dispatched_unrelated / office=null`），`agent-pr304-review` 26/26，`agent-execution-budget` 50/50（含 #299）。受影响回归与全量 CI 交 GitHub Actions。
+
+## 10. PR #304 三审修复（派发终态与时序）
+
+三审发现：主控在派发后生成回复之前，任务已经进入终态时，`verifyOfficeDelivery()` 仍只看 `resolvedTask` 是否失败，而成功派发回执一旦命中就无条件返回 `dispatched_pending`。真实 `/chat` 中，把执行器的 `会议纪要.md` 改成 `会议纪要.invalid` 后，回复前任务已是 `failed / office_delivery_missing`，但 HTTP 仍返回 `dispatched_pending`、`resultPending=true`、`failedCodes=[]`，并把失败包装成“稍后交付”。
+
+- `evaluateOfficeDelegate()` 对每条成功办公派发只按该回执自己的 `taskId` 回查可信任务与产物；多派发按「已交付 > 明确失败/未核验 > 仍等待」取最有结论的一条，不串用其它任务的状态或产物。
+- 终态语义按仓库 `status-vocabulary.js`：`failed` / `cancelled` / `timed_out` / `recovery` 是终态，不再等待；`retrying` 与 `waiting_approval` 属于恢复中/审批中，仍可等待但 `resultPending` 反映真实阶段。终态失败返回 `failed`、正确任务 ID、`resultPending=false` 与安全失败码（如 `office_delivery_missing`）。
+- 任务 `completed` 但产物未通过版本归属和清单字节哈希核验时，返回 `completed_unverified`，明确“未核验”，不伪装等待，也不声称交付。
+- `applyDeliveryToReply()` 对终态失败与未核验移除模型原文里的“稍后交付”承诺，不再只在前面追加一句更正。
+
+三组真实 `/chat` 时序由 Promise 屏障控制（禁止 sleep）。`tests/office-chat-dispatch.test.js` 修复前：任务先完成场景固定 `pending` 断言失败；任务先失败场景 HTTP 为 `dispatched_pending`、`resultPending=true`。修复后：
+
+| 时序 | 回复前任务 | HTTP delivery | 对外回复 |
+| --- | --- | --- | --- |
+| 主控先回复 | `queued`，未终态 | `dispatched_pending`、`resultPending=true` | 任务完成前不确认附件 |
+| 任务先完成 | `completed` | `delivered`，钉住任务 ID 与版本 | 不声称未完成 |
+| 任务先失败 | `failed / office_delivery_missing` | `failed`，`resultPending=false`，`failedCodes=[office_delivery_missing]` | 不承诺稍后交付 |
+
+回归：`office-chat-dispatch` 35/35（修复前 27 项中固定 pending 断言失败 + 新增 8 项时序断言），`agent-pr304-review` 32/32（新增 6 项终态/恢复中/多派发断言），`agent-execution-budget` 50/50（含 #299）。无关派发与派发调用失败反例保留；全量 CI 交 GitHub Actions。
