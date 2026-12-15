@@ -1810,6 +1810,59 @@ async function main() {
     check('P1-1 缓存写入守卫：过期回调返回 stale 且不落盘', guardWrite.stored === false && guardWrite.reason === 'stale');
   }
 
+  {
+    // 租约过期取消索引中的未完成工作；重试复用已发布 PDF，旧回调晚返回不覆盖新条目
+    const engine = createBarrierEngine();
+    const service = makeService(engine, { leaseTtlMs: 50, retryAfterMs: 10 });
+    const gate = deferred();
+    engine.barriers.extract = gate;
+    const first = await service.prepare({ file: fileA });
+    await waitUntil(() => engine.state.extracts >= 1, 'lease index extract entered');
+    const key = cacheStoreModule.keyFromVersion(first.body.version);
+    await waitUntil(() => service.stats().leaseExpirations >= 1, 'lease expired during index');
+    const failed = await service.status({ file: fileA });
+    check(
+      'P1-1 索引期间租约过期 → failed(cancelled) 且已发布 PDF 保留',
+      failed.body.status === 'failed' &&
+        failed.body.reason === 'office_preview_cancelled' &&
+        failed.body.retryable === true &&
+        Boolean(service.cache.readMeta(key))
+    );
+    engine.barriers.extract = null;
+    const retry = await service.prepare({ file: fileA });
+    const retryReady = await waitServiceState(service, fileA, body => body.status === 'ready', 'lease index retry ready');
+    check(
+      'P1-1 索引取消后重试成功：复用已发布 PDF（layout=2、条目仍 1 个）',
+      retry.httpStatus === 202 &&
+        retryReady.status === 'ready' &&
+        retryReady.searchable === true &&
+        engine.state.layouts === 2 &&
+        service.cache.listKeys().length === 1
+    );
+    const metaBeforeOld = service.cache.readMeta(key);
+    gate.resolve(); // 放行旧代次的 extractPageText
+    await waitUntil(
+      () => service.stats().renderLimiter.active === 0 && service.stats().renderLimiter.queued === 0,
+      'old callback drained'
+    );
+    const statusAfterOld = await service.status({ file: fileA });
+    const metaAfterOld = service.cache.readMeta(key);
+    check(
+      'P1-1 旧代次回调晚返回不覆盖新条目（仍 ready、索引与元数据保持）',
+      statusAfterOld.body.status === 'ready' &&
+        statusAfterOld.body.searchable === true &&
+        Boolean(metaAfterOld && metaAfterOld.text) &&
+        metaAfterOld.text.sha256 === metaBeforeOld.text.sha256 &&
+        metaAfterOld.createdAt === metaBeforeOld.createdAt
+    );
+    const page = await service.page({ file: fileA, page: 1, width: 960, version: retryReady.version });
+    const search = await service.search({ file: fileA, q: '行动项', version: retryReady.version });
+    check(
+      'P1-1 旧回调结束后页面与搜索仍正常',
+      page.status === 200 && search.httpStatus === 200 && search.body.results.length >= 1
+    );
+  }
+
   // ---- P1-2：冷启动按引擎签名共享在途探测 ----
   {
     const engine = createBarrierEngine();

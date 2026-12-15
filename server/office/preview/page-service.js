@@ -657,8 +657,8 @@ function createPagePreviewService(options = {}) {
   function onLeaseExpired(job) {
     if (jobs.get(job.key) !== job) return;
     if (job.status !== 'preparing') return;
-    // 缓存已发布后工作即完成，不再受租约取消影响。
-    if (job.published) return;
+    // 文本索引也是未完成工作：租约过期同样取消；已发布的 PDF 缓存保留，
+    // 显式重试会复用已发布副本并重新建立索引（旧回调由条目身份守卫拦截）。
     stats.leaseExpirations += 1;
     job.leaseExpired = true;
     job.status = 'failed';
@@ -695,7 +695,13 @@ function createPagePreviewService(options = {}) {
       job.status === 'preparing' &&
       !job.controller.signal.aborted;
     const entryStillCurrent = publishedMeta => {
-      if (jobs.get(key) !== job || job.generation !== generation) return false;
+      if (
+        jobs.get(key) !== job ||
+        job.generation !== generation ||
+        job.status !== 'preparing'
+      ) {
+        return false;
+      }
       const current = cache.readMeta(key);
       if (!current) return false;
       return sameEntryMeta(current, publishedMeta);
