@@ -26,6 +26,7 @@
  * 进程内修改环境变量即时生效；状态变化打 warn 日志。
  */
 const crypto = require('crypto');
+const fs = require('fs');
 const { tagModelMessage } = require('./context/projection');
 
 const crashHook = require('./agents/crash-hook');
@@ -43,8 +44,10 @@ const decideBotApprovalTool = require('./tool-decide-bot-approval');
 const readToolResultTool = require('./tool-read-result');
 const searchPastMessagesTool = require('./tool-search-past-messages');
 const { TOOL_RESULT_MAX, buildToolMessageContent } = require('./tool-result-message');
-const { truncateText } = require('./text-utils');
+const { truncateText, estimateTokens } = require('./text-utils');
 const { buildPolicyInstruction } = require('./agent-policy');
+const executionBudget = require('./agent-execution-budget');
+const deliveryGuard = require('./agent-delivery-guard');
 const { parseTextualToolCalls, stripToolProtocolText } = require('./textual-tool-calls');
 const { sanitizeToolEvidence } = require('./tool-step');
 const {
@@ -77,11 +80,20 @@ function clampIntEnv(raw, fallback, min, max, name) {
   return n;
 }
 
-// 一次 Agent 流程的模型调用硬上限。末轮强制无 tools 收尾，
-// 因此小于 2 时工具永远不会被执行——加载时钳到 >= 2。
+// 专项整改：一次 Agent 回合的有效轮数由 agent-execution-budget 按任务档位解析：
+//   standard 默认 3 轮；fileDelivery 默认 8 轮；complex 仅在策略显式启用后最多 12 轮。
+// MAX_ROUNDS 保留为「默认 standard 档上限」导出（=3），同时被运行时环境变量收紧；
+// MAX_ROUNDS_CEILING 是环境变量允许的最大上限（默认 12）；禁止全局加轮。
 const MAX_ROUNDS = Math.max(
   2,
-  clampIntEnv(process.env.BLUEBIRD_AGENT_MAX_ROUNDS, 3, 2, 5, 'BLUEBIRD_AGENT_MAX_ROUNDS')
+  Math.min(
+    executionBudget.TIER_DEFAULTS.standard.maxRounds,
+    clampIntEnv(process.env.BLUEBIRD_AGENT_MAX_ROUNDS, 3, 2, 12, 'BLUEBIRD_AGENT_MAX_ROUNDS')
+  )
+);
+const MAX_ROUNDS_CEILING = Math.max(
+  2,
+  clampIntEnv(process.env.BLUEBIRD_AGENT_MAX_ROUNDS, 12, 2, 12, 'BLUEBIRD_AGENT_MAX_ROUNDS')
 );
 // 未在工具定义里声明 timeoutMs 时的兜底超时。
 const TOOL_TIMEOUT_DEFAULT = clampIntEnv(
@@ -1092,6 +1104,18 @@ function describeConclusionError(error, credentialKey = null) {
   };
 }
 
+// 参数纠错提示：只给一次机会，提示文案不包含原始参数值。
+function buildParamCorrectionHint(toolName, result) {
+  const detail =
+    result && typeof result.error === 'string' && result.error
+      ? result.error.slice(0, 120)
+      : '参数校验失败';
+  if (toolName === 'workspace_list') {
+    return `${detail}。path 省略或传空字符串都表示列工作区根目录；请修正参数后重试一次。`;
+  }
+  return `${detail}。请按工具声明的参数 schema 修正后重试一次；不要原样重复上一次参数。`;
+}
+
 /**
  * 驱动一次 Agent 回合。
  *
@@ -1161,6 +1185,9 @@ async function runAgentTurn({
   // 委派任务要求"正文结论"：跑满轮次却只有工具回执时，再补一轮纯文本收尾。
   // 主控直聊不传，行为完全不变。
   requireConclusion = false,
+  // 专项整改：显式任务类型 / 显式档位（complex 仍需策略启用；不得由模型自报扩大权限）。
+  taskType = null,
+  executionTier = null,
 }) {
   logSwitchIfChanged();
 
@@ -1185,24 +1212,28 @@ async function runAgentTurn({
   const toolSteps = [];
   const cache = new Map();
 
-  const configuredRounds =
-    activePolicy && activePolicy.budgets ? activePolicy.budgets.maxRounds : null;
-  const maxRounds = Number.isInteger(configuredRounds)
-    ? Math.min(MAX_ROUNDS, Math.max(2, configuredRounds))
-    : MAX_ROUNDS;
-  const maxToolCalls =
-    activePolicy && activePolicy.tools && Number.isInteger(activePolicy.tools.maxToolCalls)
-      ? activePolicy.tools.maxToolCalls
-      : 12;
-  const maxTotalMs =
-    activePolicy && activePolicy.budgets && Number.isInteger(activePolicy.budgets.maxTotalMs)
-      ? activePolicy.budgets.maxTotalMs
-      : 90000;
+  const startedAt = Date.now();
+  const budget = executionBudget.resolveExecutionBudget({
+    policy: activePolicy,
+    explicitTier: executionTier || null,
+    taskType,
+    userText,
+    now: startedAt,
+    deadlineAt: Number.isFinite(deadlineAt) ? deadlineAt : null,
+    env: process.env,
+  });
+  const intent = budget.intent;
+  const tier = budget.tier;
+  const deliveryRequired = Boolean(intent && intent.required);
+  const maxRounds = budget.maxRounds;
+  const maxToolCalls = budget.maxToolCalls;
+  const maxTotalMs = budget.maxTotalMs;
+  const budgetDeadlineAt = budget.deadlineAt;
+  const remainingBudgetMs = () => budgetDeadlineAt - Date.now();
   const maxReadOnlyRetries =
     activePolicy && activePolicy.tools && Number.isInteger(activePolicy.tools.maxReadOnlyRetries)
       ? activePolicy.tools.maxReadOnlyRetries
       : 0;
-  const startedAt = Date.now();
 
   let completion = null;
   let rawReply = '';
@@ -1215,24 +1246,142 @@ async function runAgentTurn({
   // 是否有工具回执已写入 conversation 但模型尚未在后续请求中看到。
   let toolResultsPending = false;
   // B-06：累计本次 Run 的供应商真实 usage（每轮一次）。供应商没回 usage 时保持 null，
-  // 绝不用字符数估算冒充 token 计量；累计值交给 Task 预算的 settle。
+  // 绝不把缺失 usage 当作 0 成本：另记到 usageMeta 的估算/未知计数里。
   let usageTotals = null;
-  const addUsage = usage => {
-    if (!usage || typeof usage !== 'object') return;
-    const prompt = Number.isFinite(usage.prompt_tokens) ? usage.prompt_tokens : 0;
-    const completionTokens = Number.isFinite(usage.completion_tokens)
-      ? usage.completion_tokens
-      : 0;
-    const total = Number.isFinite(usage.total_tokens)
-      ? usage.total_tokens
-      : prompt + completionTokens;
-    if (!total) return;
-    if (!usageTotals) {
-      usageTotals = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+  const usageMeta = {
+    providerUsageRequests: 0,
+    estimatedRequests: 0,
+    unknownUsageRequests: 0,
+    estimated: { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 },
+    billableTokens: 0,
+  };
+  const tokenUsedTotal = () =>
+    (usageTotals ? usageTotals.total_tokens : 0) + usageMeta.estimated.total_tokens;
+  const addUsage = (usage, detail = {}) => {
+    const hasProviderUsage =
+      usage &&
+      typeof usage === 'object' &&
+      (Number.isFinite(usage.prompt_tokens) ||
+        Number.isFinite(usage.completion_tokens) ||
+        Number.isFinite(usage.total_tokens));
+    if (hasProviderUsage) {
+      const prompt = Number.isFinite(usage.prompt_tokens) ? usage.prompt_tokens : 0;
+      const completionTokens = Number.isFinite(usage.completion_tokens)
+        ? usage.completion_tokens
+        : 0;
+      const total = Number.isFinite(usage.total_tokens)
+        ? usage.total_tokens
+        : prompt + completionTokens;
+      usageMeta.providerUsageRequests += 1;
+      if (total) {
+        if (!usageTotals) {
+          usageTotals = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+        }
+        usageTotals.prompt_tokens += prompt;
+        usageTotals.completion_tokens += completionTokens;
+        usageTotals.total_tokens += total;
+        usageMeta.billableTokens += total;
+      }
+      return;
     }
-    usageTotals.prompt_tokens += prompt;
-    usageTotals.completion_tokens += completionTokens;
-    usageTotals.total_tokens += total;
+    // 无 usage：标记未知并给出保守估算，不能记为零成本。
+    usageMeta.unknownUsageRequests += 1;
+    usageMeta.estimatedRequests += 1;
+    let promptEstimate = 0;
+    try {
+      const requestText = Array.isArray(detail.messages)
+        ? JSON.stringify(detail.messages)
+        : '';
+      promptEstimate = Math.ceil(estimateTokens(requestText));
+    } catch (_) {
+      promptEstimate = 0;
+    }
+    let completionEstimate = 0;
+    try {
+      const message = detail.message && typeof detail.message === 'object' ? detail.message : null;
+      const responseText = message
+        ? JSON.stringify({
+            content: message.content || '',
+            tool_calls: Array.isArray(message.tool_calls) ? message.tool_calls : undefined,
+          })
+        : typeof detail.streamedContent === 'string'
+          ? detail.streamedContent
+          : '';
+      completionEstimate = Math.ceil(estimateTokens(responseText));
+    } catch (_) {
+      completionEstimate = 0;
+    }
+    const total = promptEstimate + completionEstimate;
+    usageMeta.estimated.prompt_tokens += promptEstimate;
+    usageMeta.estimated.completion_tokens += completionEstimate;
+    usageMeta.estimated.total_tokens += total;
+    usageMeta.billableTokens += total;
+  };
+
+  let requestAttempts = 0;
+  let forcedChoiceFallbacks = 0;
+  let paramCorrectionUsed = false;
+  let paramCorrectionExhausted = false;
+  let noProgressRepeats = 0;
+  let deliveryCorrections = 0;
+  let blockedFinalRoundWrites = 0;
+  let finalRoundWriteBlocked = false;
+  const receipts = [];
+  const signatureRounds = new Map();
+  const uncertainWrites = new Map();
+
+  const inspectWorkspaceFile = relPath => {
+    try {
+      const resolved = workspaceTools.resolveWithinRoot(relPath);
+      let stat;
+      try {
+        stat = fs.statSync(resolved.absolutePath);
+      } catch (_) {
+        return { exists: false, isFile: false, size: 0, relativePath: resolved.relativePath };
+      }
+      if (!stat.isFile()) {
+        return { exists: true, isFile: false, size: 0, relativePath: resolved.relativePath };
+      }
+      const buffer = fs.readFileSync(resolved.absolutePath);
+      return {
+        exists: true,
+        isFile: true,
+        size: stat.size,
+        sha256: crypto.createHash('sha256').update(buffer).digest('hex'),
+        relativePath: resolved.relativePath,
+      };
+    } catch (error) {
+      return { exists: false, isFile: false, size: 0, error: (error && error.code) || 'inspect_failed' };
+    }
+  };
+  const verifyCurrentDelivery = () =>
+    deliveryGuard.verifyDelivery({ intent, receipts, inspectFile: inspectWorkspaceFile });
+
+  const buildCallMessages = (round, isFinalRound) => {
+    if (tier !== 'fileDelivery' || !deliveryRequired) return conversation;
+    const extra = [];
+    if (isFinalRound) {
+      extra.push(deliveryGuard.buildFinalRoundReminder());
+    } else if (round >= maxRounds - 1) {
+      const delivery = verifyCurrentDelivery();
+      extra.push(
+        deliveryGuard.buildBudgetReminder({
+          round,
+          maxRounds,
+          delivery,
+          intent,
+        })
+      );
+    }
+    if (!extra.length) return conversation;
+    // 提醒只作为本轮请求的临时消息追加，不写回 conversation / 不落盘。
+    return [
+      ...conversation,
+      {
+        role: 'user',
+        content: `【系统提醒，不是用户新指令】${extra.join(' ')}`,
+      },
+    ];
   };
 
   // 执行并记录一次工具调用：循环与「强制委派」共用同一路径，
@@ -1270,7 +1419,8 @@ async function runAgentTurn({
       getTask,
       // 阶段 6A：只投影当前任务的计划；模型不能从别处拿到其他任务的计划。
       outputPlan: Array.isArray(outputPlan) ? outputPlan : null,
-      deadlineAt: Number.isFinite(deadlineAt) ? deadlineAt : null,
+      // 统一绝对截止时间：模型、工具、重试与结论共享同一 deadline。
+      deadlineAt: budgetDeadlineAt,
       callTools,
       cache,
       abortSignal,
@@ -1282,11 +1432,27 @@ async function runAgentTurn({
       failOpen,
       writeAuthorization,
     };
-    let result = await executeToolCall(toolName, rawArgs, toolContext);
+    const toolDef = tools.get(toolName);
+    const pathFromArgs =
+      rawArgs && typeof rawArgs === 'object' && typeof rawArgs.path === 'string'
+        ? deliveryGuard.normalizePath(rawArgs.path).toLowerCase()
+        : null;
+    let result;
+    // 写入结果不明（例如超时可能已在后台完成）：先查证，不盲目重试或覆盖同一路径。
+    if (toolDef && toolDef.readOnly === false && pathFromArgs && uncertainWrites.has(pathFromArgs)) {
+      result = {
+        ok: false,
+        code: 'write_outcome_unknown',
+        error:
+          '上次对同一路径的写入结果不明（可能已执行）；请先读取/列出实际文件核对后再决定，不能直接重试或覆盖。',
+      };
+    } else {
+      result = await executeToolCall(toolName, rawArgs, toolContext);
+    }
     toolCallCount += 1;
 
-    const toolDef = tools.get(toolName);
     if (
+      result &&
       !result.ok &&
       toolDef &&
       toolDef.readOnly === true &&
@@ -1300,8 +1466,69 @@ async function runAgentTurn({
       });
     }
 
+    // 可恢复参数错误：整个回合只有一次纠正机会；提示只给修正指路，不回显原始参数。
+    if (result && result.ok === false && result.code === 'invalid_params') {
+      if (!paramCorrectionUsed) {
+        paramCorrectionUsed = true;
+        result = {
+          ...result,
+          recoverable: true,
+          correction: {
+            attempt: 1,
+            max: 1,
+            hint: buildParamCorrectionHint(toolName, result),
+          },
+        };
+      } else {
+        paramCorrectionExhausted = true;
+        result = {
+          ...result,
+          recoverable: false,
+          error: `${result.error || '参数校验失败'}（本轮可恢复参数错误的纠正机会已用完）`,
+        };
+      }
+    }
+
+    if (toolDef && toolDef.readOnly === false && pathFromArgs) {
+      if (result && result.ok === false && result.code === 'tool_timeout') {
+        uncertainWrites.set(pathFromArgs, { round, tool: toolName });
+      }
+    }
+    if (
+      toolDef &&
+      toolDef.readOnly === true &&
+      result &&
+      result.ok === true &&
+      pathFromArgs
+    ) {
+      for (const key of Array.from(uncertainWrites.keys())) {
+        if (
+          key === pathFromArgs ||
+          key.startsWith(`${pathFromArgs}/`) ||
+          pathFromArgs === '.' ||
+          pathFromArgs === ''
+        ) {
+          uncertainWrites.delete(key);
+        }
+      }
+    }
+
+    // 跨轮重复相同只读操作且结果未变：计一次无进展重复（同批去重保持既有语义）。
+    const callSignature = `${toolName}|${stableStringify(rawArgs)}`;
+    if (result && result.ok === true && toolDef && toolDef.readOnly === true) {
+      const seenRounds = signatureRounds.get(callSignature);
+      if (seenRounds && Array.from(seenRounds).some(item => item !== round)) {
+        noProgressRepeats += 1;
+        result = { ...result, no_progress: true };
+      }
+      if (seenRounds) seenRounds.add(round);
+      else signatureRounds.set(callSignature, new Set([round]));
+    }
+
     if (result.ok) consecutiveFailures = 0;
-    else consecutiveFailures += 1;
+    else if (result && result.code === 'write_outcome_unknown') {
+      // 写入结果不明的拦截是护栏，不是工具本身故障，不应触发连续失败停机。
+    } else consecutiveFailures += 1;
 
     const summary = buildToolSummary(result);
     const evidence = sanitizeToolEvidence(result);
@@ -1385,6 +1612,26 @@ async function runAgentTurn({
 
     console.log(`[agent-result] round=${round} name=${toolName} forwarded=true`);
 
+    receipts.push({
+      name: toolName,
+      ok: result.ok === true,
+      code: typeof result.code === 'string' ? result.code : null,
+      pending: result.pending === true,
+      path:
+        typeof result.path === 'string'
+          ? result.path
+          : rawArgs && typeof rawArgs.path === 'string'
+            ? rawArgs.path
+            : null,
+      bytes: result.bytes,
+      sha256: result.sha256,
+      mode: result.mode,
+      prepared: result.prepared === true,
+      readOnly: toolDef ? toolDef.readOnly === true : undefined,
+      round,
+      deduped: result.deduped === true,
+    });
+
     return { result, toolMessage };
   };
 
@@ -1400,7 +1647,7 @@ async function runAgentTurn({
         batchStopReason = 'client_gone';
         break;
       }
-      if (Date.now() - startedAt > maxTotalMs) {
+      if (remainingBudgetMs() <= 0) {
         batchStopReason = 'total_time_budget';
         break;
       }
@@ -1411,6 +1658,14 @@ async function runAgentTurn({
       const { toolMessage } = await performToolCall(normalized, round);
       executed.push(normalized);
       toolMessages.push(toolMessage);
+      if (paramCorrectionExhausted) {
+        batchStopReason = 'param_error_exhausted';
+        break;
+      }
+      if (noProgressRepeats >= 2) {
+        batchStopReason = 'no_progress_repeat';
+        break;
+      }
       if (consecutiveFailures >= 2) {
         batchStopReason = 'repeated_tool_failure';
         break;
@@ -1454,8 +1709,13 @@ async function runAgentTurn({
       stopReason = 'client_gone';
       break;
     }
-    if (Date.now() - startedAt > maxTotalMs) {
+    if (remainingBudgetMs() <= 0) {
       stopReason = 'total_time_budget';
+      break;
+    }
+    const tokenBudgetRemaining = budget.maxTotalTokens - tokenUsedTotal();
+    if (tokenBudgetRemaining <= 0) {
+      stopReason = 'token_budget';
       break;
     }
 
@@ -1475,20 +1735,45 @@ async function runAgentTurn({
         ` toolNames=${requestToolNames || 'none'}`
     );
 
+    // 执行预算提醒只注入本轮请求，不写回会话、不落盘，也不改变 tool 消息配对。
+    const callMessages = buildCallMessages(round, isFinalRound);
+
     // 在真正调用提供方之前，把实际要发送的消息交给调用方记录 sent 证据。
     if (typeof onRequest === 'function') {
       try {
         onRequest({
           round,
-          messages: conversation,
+          messages: callMessages,
           toolsCount: requestToolCount,
+          tier,
         });
       } catch (_) {
         /* trace 回调失败不影响聊天 */
       }
     }
 
-    const remainingMs = Math.max(1000, maxTotalMs - (Date.now() - startedAt));
+    // 绝对截止时间：剩余不足 1 秒就按真实剩余传入，不放宽到 1 秒。
+    const remainingMs = remainingBudgetMs();
+    if (remainingMs <= 0) {
+      stopReason = 'total_time_budget';
+      break;
+    }
+    const estimatePromptTokens = () => {
+      try {
+        const toolsTokens = requestToolCount
+          ? Math.ceil(estimateTokens(JSON.stringify(requestSpecs)))
+          : 0;
+        return Math.ceil(estimateTokens(JSON.stringify(callMessages))) + toolsTokens;
+      } catch (_) {
+        return 0;
+      }
+    };
+    const outputAllowance = Math.max(0, tokenBudgetRemaining - estimatePromptTokens());
+    if (outputAllowance <= 0) {
+      stopReason = 'token_budget';
+      break;
+    }
+    const effectiveMaxTokens = Math.min(maxTokens, budget.maxOutputTokens, outputAllowance);
     const forceMemoryTool =
       round === 1 &&
       memoryWriteRequired &&
@@ -1522,9 +1807,9 @@ async function runAgentTurn({
     const completionRequest = {
       providerId,
       modelId,
-      messages: conversation,
+      messages: callMessages,
       temperature,
-      maxTokens,
+      maxTokens: effectiveMaxTokens,
       timeout: Math.min(timeout, remainingMs),
       monitoringRound: round,
       credentialKey,
@@ -1544,6 +1829,7 @@ async function runAgentTurn({
         : {}),
     };
     try {
+      requestAttempts += 1;
       completion = await createChatCompletion(completionRequest);
     } catch (error) {
       const errorText = `${error && error.message ? error.message : ''} ${
@@ -1553,9 +1839,18 @@ async function runAgentTurn({
         round === 1 &&
         (memoryWriteRequired || delegationRequired || readBackRequired) &&
         completionRequest.tool_choice !== 'auto';
-      if (!forcedChoice || error.kind !== 'bad_request' || !errorText.includes('tool_choice')) {
+      if (
+        !forcedChoice ||
+        error.kind !== 'bad_request' ||
+        !errorText.includes('tool_choice') ||
+        forcedChoiceFallbacks >= 1
+      ) {
+        // 网络/工具强制回退最多一次，不能靠反复重试绕过预算。
         throw error;
       }
+      forcedChoiceFallbacks += 1;
+      const fallbackRemainingMs = remainingBudgetMs();
+      if (fallbackRemainingMs <= 0) throw error;
       console.warn('[agent] 强制 tool_choice 不被 Provider 支持，回退 auto');
       monitoring.recordEvent({
         event_name: 'agent.tool_choice_fallback',
@@ -1564,12 +1859,10 @@ async function runAgentTurn({
         // forcedToolName 为空时只可能是读回用的 tool_choice: 'required'。
         attributes: { round, tool: forcedToolName || 'any_read_tool', provider_attempt: 2 },
       });
+      requestAttempts += 1;
       completion = await createChatCompletion({
         ...completionRequest,
-        timeout: Math.min(
-          timeout,
-          Math.max(1000, maxTotalMs - (Date.now() - startedAt))
-        ),
+        timeout: Math.min(timeout, fallbackRemainingMs),
         tool_choice: 'auto',
       });
     }
@@ -1577,7 +1870,15 @@ async function runAgentTurn({
       completion = await consumeCompletionStream(completion, onDelta);
       if (completion && completion.streamed) streamedLive = true;
     }
-    addUsage(completion && completion.usage);
+    addUsage(completion && completion.usage, {
+      round,
+      messages: completionRequest.messages,
+      message:
+        completion &&
+        completion.choices &&
+        completion.choices[0] &&
+        completion.choices[0].message,
+    });
     // 本轮请求已把之前所有工具回执发给模型；之后新执行的工具才算「模型未看到」。
     toolResultsPending = false;
 
@@ -1628,6 +1929,54 @@ async function runAgentTurn({
     // 保持一致的可选链降级——收不到内容时按"无有效内容"可控结束，
     // 不向路由层抛 TypeError。
     if (!toolCalls.length) {
+      const deliverySnapshot = verifyCurrentDelivery();
+      // 明确要求文件但只检索 / 声称成功：预算允许时做一次有工具的纠偏，
+      // 纠偏轮之后还保留至少一轮结论机会；待确认写入不触发纠偏（不许绕过审批）。
+      const canCorrectDelivery =
+        deliveryRequired &&
+        intent.kind === 'workspaceFile' &&
+        deliverySnapshot.required &&
+        (deliverySnapshot.state === 'missing' || deliverySnapshot.state === 'partial') &&
+        !deliverySnapshot.pending &&
+        !toolBudgetReached &&
+        tier === 'fileDelivery' &&
+        deliveryCorrections < 2 &&
+        round + 1 < maxRounds &&
+        remainingBudgetMs() > 1200 &&
+        budget.maxTotalTokens - tokenUsedTotal() > 0 &&
+        !(typeof isClientGone === 'function' && isClientGone());
+      if (canCorrectDelivery) {
+        const correctionText = stripToolProtocolText(
+          typeof assistantContent === 'string' ? assistantContent : ''
+        );
+        if (correctionText) {
+          conversation.push(
+            tagModelMessage(
+              { role: 'assistant', content: correctionText },
+              `assistant-delivery:${round}`
+            )
+          );
+        }
+        conversation.push(
+          tagModelMessage(
+            {
+              role: 'user',
+              content: deliveryGuard.buildCorrectiveInstruction({
+                intent,
+                verification: deliverySnapshot,
+                remainingRounds: maxRounds - round - 1,
+              }),
+            },
+            `delivery-correction:${round}`
+          )
+        );
+        deliveryCorrections += 1;
+        rawReply = '';
+        console.log(
+          `[agent-delivery] correction round=${round} attempt=${deliveryCorrections} state=${deliverySnapshot.state}`
+        );
+        continue;
+      }
       // 交付正文兜底：模型若把调用写成无法解析的协议块，也绝不原样透传。
       rawReply = stripToolProtocolText(
         typeof assistantContent === 'string' ? assistantContent : ''
@@ -1645,21 +1994,42 @@ async function runAgentTurn({
       if (textual) {
         const normalizedCalls = toolCalls.map(call => normalizeToolCall(call, usedToolCallIds));
         const remainingToolCalls = Math.max(0, maxToolCalls - toolCallCount);
-        const executable = normalizedCalls.slice(0, remainingToolCalls);
-        const budgetTruncated = executable.length < normalizedCalls.length;
+        const candidate = normalizedCalls.slice(0, remainingToolCalls);
+        // 末轮禁止正文封装绕过预算或执行额外写入：只放行已注册且只读的工具，
+        // 写操作一律不执行（原生 tool_calls 在末轮仍只收文本）。
+        const executable = candidate.filter(call => {
+          const def = tools.get(call.function.name);
+          return Boolean(def && def.readOnly === true);
+        });
+        const blocked = candidate.length - executable.length;
+        if (blocked > 0) {
+          blockedFinalRoundWrites += blocked;
+          finalRoundWriteBlocked = true;
+          stopReason = 'final_round_write_blocked';
+        }
+        const budgetTruncated = candidate.length < normalizedCalls.length;
         const { batchStopReason } = await runToolBatch(
           executable,
           round,
           textual.text || null
         );
-        if (batchStopReason) stopReason = batchStopReason;
+        if (batchStopReason && !stopReason) stopReason = batchStopReason;
         if (budgetTruncated && !stopReason) stopReason = 'tool_call_budget';
       }
 
       rawReply = stripToolProtocolText(
         typeof assistantContent === 'string' ? assistantContent : ''
       );
-      if (toolBudgetReached) stopReason = 'tool_call_budget';
+      if (finalRoundWriteBlocked && !rawReply.trim()) {
+        const snapshot = verifyCurrentDelivery();
+        rawReply =
+          deliveryGuard.buildDeliveryFallbackReply({
+            delivery: snapshot,
+            conclusionSkippedReason: stopReason,
+          }) ||
+          '本轮已是最后一轮，服务端不再执行额外的文件写入；交付尚未完成，请重新发起任务以完成保存。';
+      }
+      if (toolBudgetReached && !finalRoundWriteBlocked) stopReason = 'tool_call_budget';
       break;
     }
 
@@ -1727,38 +2097,62 @@ async function runAgentTurn({
     const executed = toolSteps
       .map(step => `${step.name}${step.ok === true ? '' : '（失败）'}`)
       .join('、');
-    const fallbackReply =
+    const deliveryAtConclusion = verifyCurrentDelivery();
+    const genericFallback =
       lastStep.ok === true
         ? `本轮执行了 ${executed}，但模型没有生成结论。请重试或让我继续。`
         : `本轮执行了 ${executed}，但最后一步失败。请重试或让我继续。`;
+    const fallbackReply =
+      deliveryGuard.buildDeliveryFallbackReply({
+        delivery: deliveryAtConclusion,
+        conclusionSkippedReason,
+      }) || genericFallback;
 
-    const remainingBudgetMs = maxTotalMs - (Date.now() - startedAt);
-    if (!clientGone && remainingBudgetMs >= 1) {
+    const conclusionRemainingMs = remainingBudgetMs();
+    const conclusionTokens = budget.maxTotalTokens - tokenUsedTotal();
+    const forcedMessages = [
+      ...conversation,
+      {
+        role: 'user',
+        content:
+          '上面的工具结果已取回。请不要再调用任何工具，直接用中文给出最终结论：' +
+          '做到哪一步、结果是什么、有什么限制。' +
+          (deliveryAtConclusion.delivered
+            ? ' 已经写入的文件必须按真实路径与字节数如实说明，不得否认已完成的写入。'
+            : ''),
+      },
+    ];
+    let conclusionPromptEstimate = 0;
+    try {
+      conclusionPromptEstimate = Math.ceil(estimateTokens(JSON.stringify(forcedMessages)));
+    } catch (_) {
+      conclusionPromptEstimate = 0;
+    }
+    const conclusionOutput =
+      Math.min(maxTokens, budget.maxOutputTokens, conclusionTokens - conclusionPromptEstimate);
+    if (!clientGone && conclusionRemainingMs > 0 && conclusionOutput > 0) {
       conclusionRetry = true;
       try {
         // 纯文本补轮：禁止下发工具；响应只做协议文本剥离，绝不再次执行
-        // 正文封装里的工具调用。
+        // 正文封装里的工具调用。补轮 usage 与本轮其它请求相同口径累计。
+        requestAttempts += 1;
         const forced = await createChatCompletion({
           providerId,
           modelId,
-          messages: [
-            ...conversation,
-            {
-              role: 'user',
-              content:
-                '上面的工具结果已取回。请不要再调用任何工具，直接用中文给出最终结论：' +
-                '做到哪一步、结果是什么、有什么限制。',
-            },
-          ],
+          messages: forcedMessages,
           temperature,
-          maxTokens,
-          timeout: Math.min(timeout, remainingBudgetMs),
+          maxTokens: conclusionOutput,
+          timeout: Math.min(timeout, conclusionRemainingMs),
           credentialKey,
           signal: abortSignal,
         });
-        addUsage(forced && forced.usage);
         const forcedMessage =
           forced && forced.choices && forced.choices[0] && forced.choices[0].message;
+        addUsage(forced && forced.usage, {
+          round: rounds + 1,
+          messages: forcedMessages,
+          message: forcedMessage,
+        });
         const forcedText = stripToolProtocolText(
           typeof forcedMessage?.content === 'string' ? forcedMessage.content : ''
         ).trim();
@@ -1776,18 +2170,51 @@ async function runAgentTurn({
         );
       }
     } else {
-      conclusionSkippedReason = clientGone ? 'client_gone' : 'total_time_budget';
-      if (conclusionSkippedReason === 'total_time_budget' && !stopReason) {
-        stopReason = 'total_time_budget';
-      }
+      conclusionSkippedReason = clientGone
+        ? 'client_gone'
+        : conclusionRemainingMs <= 0
+          ? 'total_time_budget'
+          : 'token_budget';
+      if (!stopReason) stopReason = conclusionSkippedReason;
     }
 
     if (!rawReply || conclusionError || conclusionSkippedReason) {
-      rawReply = fallbackReply;
+      rawReply =
+        deliveryGuard.buildDeliveryFallbackReply({
+          delivery: deliveryAtConclusion,
+          conclusionSkippedReason: conclusionSkippedReason || (conclusionError && conclusionError.code),
+        }) || fallbackReply;
       conclusionFallback = true;
     }
   }
 
+  const finalDelivery = verifyCurrentDelivery();
+  finalDelivery.corrections = deliveryCorrections;
+  finalDelivery.tier = tier;
+  if (finalDelivery.required) {
+    if (!rawReply && finalDelivery.state === 'delivered') {
+      rawReply =
+        deliveryGuard.buildDeliveryFallbackReply({
+          delivery: finalDelivery,
+          conclusionSkippedReason: stopReason,
+        }) || '文件已写入并核对，但模型未生成结论。';
+    }
+    if (!rawReply && finalDelivery.state !== 'delivered') {
+      rawReply =
+        '本轮未能完成文件交付：没有检测到本次成功的写入回执；请核对实际文件或重新发起任务。';
+    }
+    const applied = deliveryGuard.applyDeliveryToReply(rawReply, {
+      intent,
+      delivery: finalDelivery,
+    });
+    rawReply = applied.reply;
+    if (applied.patched && finalDelivery.state !== 'delivered') {
+      // 未落盘的交付不允许被当成成功结果：停止原因显式标记，供调用方如实反馈。
+      if (!stopReason) stopReason = 'delivery_unverified';
+    }
+  }
+
+  const modelRounds = rounds + (conclusionRetry ? 1 : 0);
   monitoring.recordAgentRun({
     status: clientGone ? 'cancelled' : rawReply ? 'success' : 'failed',
     rounds,
@@ -1795,6 +2222,15 @@ async function runAgentTurn({
     maxRounds,
     reachedMaxRounds,
     clientGone,
+    // 以下为专项整改新增的可观测字段（只含元数据/计数，不含正文）。
+    tier,
+    stopReason,
+    modelCalls: requestAttempts,
+    modelRounds,
+    deliveryRequired: finalDelivery.required,
+    deliveryState: finalDelivery.state,
+    billedTokens: usageMeta.billableTokens,
+    tokenBudget: budget.maxTotalTokens,
   });
 
   return {
@@ -1809,11 +2245,40 @@ async function runAgentTurn({
     reachedMaxRounds,
     streamed: streamedLive,
     usage: usageTotals,
+    usageMeta: {
+      ...usageMeta,
+      estimated: { ...usageMeta.estimated },
+      usageKnown: usageMeta.unknownUsageRequests === 0,
+    },
     conclusionFallback,
     conclusionRetry,
     conclusionError,
     conclusionSkippedReason,
-    modelCalls: rounds + (conclusionRetry ? 1 : 0),
+    // 实际向服务商发起的请求数：模型轮 + 强制 tool_choice 回退 + 纯文本补轮。
+    modelCalls: requestAttempts,
+    actualRequests: requestAttempts,
+    modelRounds,
+    tier,
+    budget: {
+      version: budget.version,
+      tier,
+      requestedTier: budget.requestedTier,
+      reason: budget.reason,
+      legacyTiers: budget.legacyTiers,
+      tierFallback: budget.tierFallback,
+      maxRounds,
+      maxToolCalls,
+      maxTotalMs,
+      maxOutputTokens: budget.maxOutputTokens,
+      maxTotalTokens: budget.maxTotalTokens,
+      deadlineAt: budgetDeadlineAt,
+    },
+    delivery: finalDelivery,
+    deliveryCorrections,
+    blockedFinalRoundWrites,
+    noProgressRepeats,
+    paramCorrectionUsed,
+    forcedChoiceFallbacks,
   };
 }
 
@@ -1835,6 +2300,7 @@ function listToolRegistry() {
 
 module.exports = {
   MAX_ROUNDS,
+  MAX_ROUNDS_CEILING,
   TOOL_TIMEOUT_DEFAULT,
   TOOL_RESULT_MAX,
   registerTool,

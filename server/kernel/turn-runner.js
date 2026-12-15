@@ -586,6 +586,10 @@ async function executeTurn(turn, hooks = {}) {
     agentReachedMaxRounds,
     upstreamModel,
     rounds,
+    // 专项整改：交付核验与分档预算作为 additive 元数据向上传递；
+    // 只有明确文件交付意图时路由层才把它放进响应，普通聊天形状不变。
+    delivery: agentOutcome && agentOutcome.delivery ? agentOutcome.delivery : null,
+    agentBudget: agentOutcome && agentOutcome.budget ? agentOutcome.budget : null,
   };
 }
 

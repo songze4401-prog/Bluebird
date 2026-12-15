@@ -515,6 +515,7 @@ const {
   savePolicy: saveAgentPolicy,
   resetPolicy: resetAgentPolicy,
 } = require('./agent-policy');
+const executionBudget = require('./agent-execution-budget');
 
 const { getTask: getAgentTask } = require('./agents/tasks');
 
@@ -961,14 +962,23 @@ app.get('/agent-policy', requireAuth, (req, res) => {
       defaults: AGENT_POLICY_DEFAULTS,
       meta: getAgentPolicyMeta(),
       limits: AGENT_POLICY_LIMITS,
-      runtimeLimits: { maxRounds: MAX_ROUNDS },
+      runtimeLimits: {
+        // 兼容旧字段：默认 standard 档上限；新增全局/总时限上限供配置展示。
+        maxRounds: MAX_ROUNDS,
+        maxRoundsCeiling: executionBudget.readRuntimeCaps().maxRounds,
+        maxTotalMs: AGENT_POLICY_LIMITS.maxTotalMs.max,
+        maxToolCalls: AGENT_POLICY_LIMITS.maxToolCalls.max,
+      },
       runtime: {
         // 只读状态：UI 可以展示，不能通过本接口改写服务端环境开关。
         switchOn: agentToolsEnabled(),
         maxRounds: MAX_ROUNDS,
+        maxRoundsCeiling: executionBudget.readRuntimeCaps().maxRounds,
         toolTimeoutDefaultMs: TOOL_TIMEOUT_DEFAULT,
         imageRequestsDisableTools: true,
       },
+      // 专项整改：任务分档配置与生效上限、旧策略迁移路径（只读展示）。
+      budgetTiers: executionBudget.describeBudgetPolicy(getAgentPolicy()),
       availableTools: listToolMetadata(),
     });
   } catch (_) {
@@ -2363,6 +2373,10 @@ app.post('/chat', requireAuth, async (req, res) => {
       ...(agentGate.notice ? { agentNotice: agentGate.notice } : {}),
       // 轮 4（Orchestrator）：编排回执（additive；未派发时缺省不出现该键）
       ...(turn.orchestrationMeta ? { orchestration: turn.orchestrationMeta } : {}),
+      // 专项整改：明确文件交付时才返回核验回执，普通聊天响应形状不变。
+      ...(outcome.delivery && outcome.delivery.required
+        ? { delivery: outcome.delivery, agentBudget: outcome.agentBudget }
+        : {}),
       // 记忆编排状态（阶段3 可观测性，additive）：标准契约状态 ok/empty/degraded/failed
       memoryState: ctx.contextMemoryState,
       memoryStatus: ctx.contextMemoryStatus,
@@ -2632,6 +2646,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
   };
 
   let rawReply = '';
+  let streamOutcome = null;
   // 轮 4（Orchestrator）：编排回执元数据（done 事件 additive 字段）。
   let streamOrchestrationMeta = null;
   // model 保持为「本次实际请求的模型」，不被上游回显覆盖；
@@ -2681,6 +2696,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
       },
     });
 
+    streamOutcome = outcome;
     rawReply = outcome.rawReply;
     toolSteps = outcome.toolSteps;
     agentReachedMaxRounds = outcome.agentReachedMaxRounds;
@@ -2837,6 +2853,9 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
     ...result,
     ...(agentGate.notice ? { agentNotice: agentGate.notice } : {}),
     ...(streamOrchestrationMeta ? { orchestration: streamOrchestrationMeta } : {}),
+    ...(streamOutcome && streamOutcome.delivery && streamOutcome.delivery.required
+      ? { delivery: streamOutcome.delivery, agentBudget: streamOutcome.agentBudget }
+      : {}),
     model,
     providerId: ctx.providerId,
     upstreamModel,
