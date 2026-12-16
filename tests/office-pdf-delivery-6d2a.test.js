@@ -686,6 +686,67 @@ async function main() {
   const restored = await backup.restoreSnapshotVerified(goodBackup.snapshotDir, path.join(TMP, 'restore-target'));
   check('恢复前后深校验通过', restored.ok === true, JSON.stringify(restored));
 
+  // 三审：公开 deferRetention:true 不再绕过 PDF 拒绝；空 outRoot 不暴露候选。
+  const publicArgs = { dataDir: process.env.BLUEBIRD_DATA_DIR, outRoot: path.join(TMP, 'probe-sync'), keep: 2, deferRetention: true };
+  const publicBypass = backup.createBackup(publicArgs);
+  check('公开 deferRetention 不能绕过同步拒绝', publicBypass.ok === false &&
+    publicBypass.error && publicBypass.error.code === 'office_pdf_deep_verify_required' &&
+    backup.listSnapshots(publicArgs.outRoot).length === 0, JSON.stringify(publicBypass.error));
+
+  // Promise 屏障：深校验暂停期间只存在 .staging-*，listSnapshots 长度为 0。
+  const asyncOut = path.join(TMP, 'probe-async-fixed');
+  let releaseGate = null;
+  const gate = new Promise(resolve => { releaseGate = resolve; });
+  const originalVerifyDeep = renderers.verifyDeep;
+  let gateHit = false;
+  renderers.verifyDeep = async (format, buffer) => {
+    if (format === 'pdf') {
+      gateHit = true;
+      await gate;
+    }
+    return originalVerifyDeep(format, buffer);
+  };
+  const inFlight = backup.createBackupVerified({ dataDir: process.env.BLUEBIRD_DATA_DIR, outRoot: asyncOut, keep: 2 });
+  const gateDeadline = Date.now() + 10000;
+  while (!gateHit && Date.now() < gateDeadline) {
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+  const stagingNames = fs.existsSync(asyncOut) ? fs.readdirSync(asyncOut) : [];
+  check('深验暂停时候选快照对列表不可见', gateHit === true &&
+    backup.listSnapshots(asyncOut).length === 0 &&
+    stagingNames.some(name => name.startsWith('.staging-')), JSON.stringify(stagingNames));
+  releaseGate();
+  const gatedResult = await inFlight;
+  renderers.verifyDeep = originalVerifyDeep;
+  check('深验完成后才原子发布 data-* 快照', gatedResult.ok === true &&
+    backup.listSnapshots(asyncOut).length === 1 &&
+    path.basename(gatedResult.snapshotDir).startsWith('data-') &&
+    gatedResult.deepVerification.problems.length === 0, JSON.stringify({
+      snapshotDir: gatedResult.snapshotDir,
+      snapshots: backup.listSnapshots(asyncOut).map(item => item.name),
+    }));
+
+  // 深验失败时只隔离暂存候选，上一份好快照继续可见且可恢复。
+  const beforeFailure = backup.listSnapshots(backupOut).map(item => item.name);
+  const failingVerifyDeep = renderers.verifyDeep;
+  renderers.verifyDeep = async (format, buffer) => {
+    if (format === 'pdf') throw new OfficeError('office_pdf_corrupt', '屏障深验失败', 409);
+    return failingVerifyDeep(format, buffer);
+  };
+  const failedPublish = await backup.createBackupVerified({
+    dataDir: process.env.BLUEBIRD_DATA_DIR,
+    outRoot: backupOut,
+    keep: 2,
+  });
+  renderers.verifyDeep = failingVerifyDeep;
+  const afterFailure = backup.listSnapshots(backupOut).map(item => item.name);
+  check('深验失败不发布候选也不轮转上一份好快照', failedPublish.ok === false &&
+    JSON.stringify(afterFailure) === JSON.stringify(beforeFailure), JSON.stringify({ beforeFailure, afterFailure, error: failedPublish.error }));
+  check('失败候选进入 .incomplete 隔离', fs.readdirSync(backupOut).some(name =>
+    name.startsWith('.staging-') && name.endsWith('.incomplete')), JSON.stringify(fs.readdirSync(backupOut)));
+  const stillRestorable = await backup.restoreSnapshotVerified(path.join(backupOut, beforeFailure[0]), path.join(TMP, 'restore-after-failure'));
+  check('上一份好快照仍可恢复', stillRestorable.ok === true, JSON.stringify(stillRestorable));
+
   // 结构损坏但 Blob/清单/产物哈希链全部重算：同步验收通过，PDF 深校验拒绝。
   const badBackup = await backup.createBackupVerified({
     dataDir: process.env.BLUEBIRD_DATA_DIR,

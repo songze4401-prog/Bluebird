@@ -735,20 +735,24 @@ function pdfDeepRequiredProblem(context) {
  * 因此上一次完整好快照仍是 listSnapshots 可见的最新快照。
  */
 async function createBackupVerified(options = {}) {
-  const result = createBackup({ ...options, deferRetention: true });
+  const startedAt = Date.now();
+  // 私有 staged 构建：候选在 .staging-* 目录，listSnapshots / 恢复入口都看不见。
+  const result = createBackupInternal(options, { staged: true });
   if (!result.ok || !result.snapshotDir) return result;
-  const deep = await verifyOfficeBundlesDeep(result.snapshotDir);
+  const stagingDir = result.snapshotDir;
+  const finalName = result.snapshotName || path.basename(stagingDir).replace(/^\.staging-/, '');
+  const deep = await verifyOfficeBundlesDeep(stagingDir);
   result.deepVerification = {
     checked: deep.checked,
     files: deep.files,
     problems: deep.problems,
   };
   if (deep.problems.length) {
-    let isolated = `${result.snapshotDir}.incomplete`;
+    let isolated = `${stagingDir}.incomplete`;
     try {
-      fs.renameSync(result.snapshotDir, isolated);
+      fs.renameSync(stagingDir, isolated);
     } catch (_) {
-      isolated = result.snapshotDir;
+      isolated = stagingDir;
       try {
         fs.writeFileSync(path.join(isolated, 'INCOMPLETE'), `${deep.problems[0].code}\n`);
       } catch (_) { /* ignore */ }
@@ -757,13 +761,42 @@ async function createBackupVerified(options = {}) {
     result.snapshotDir = isolated;
     result.error = {
       code: deep.problems[0].code,
-      message: `PDF 深校验失败，快照已隔离：${deep.problems[0].message}`,
+      message: `PDF 深校验失败，暂存快照已隔离：${deep.problems[0].message}`,
     };
     return result;
   }
-  const keep = Number.isInteger(options.keep) ? options.keep : DEFAULT_KEEP;
-  result.retention = applyRetention(result.outRoot, keep);
-  return result;
+
+  // 深验通过后才原子发布为 data-*；同目录 rename 不会跨卷，失败不轮转旧快照。
+  const outRoot = result.outRoot;
+  let finalDir = path.join(outRoot, finalName);
+  let suffix = 2;
+  while (fs.existsSync(finalDir)) {
+    finalDir = path.join(outRoot, `${finalName}-${suffix}`);
+    suffix += 1;
+  }
+  try {
+    fs.renameSync(stagingDir, finalDir);
+  } catch (error) {
+    result.ok = false;
+    result.error = {
+      code: 'backup_publish_failed',
+      message: error && error.message ? error.message : String(error),
+    };
+    return result;
+  }
+  result.snapshotDir = finalDir;
+  result.snapshotName = path.basename(finalDir);
+  const manifestJson = fs.readFileSync(path.join(finalDir, MANIFEST_JSON), 'utf8');
+  return finalizeBackupPublish(result, options, {
+    outRoot,
+    snapshotDir: finalDir,
+    dataDir: result.dataDir,
+    fileCount: result.files,
+    bytes: result.bytes,
+    manifestJson,
+    startedAt,
+    nowMs: typeof options.now === 'number' ? options.now : Date.now(),
+  });
 }
 
 /** 6D2A：快照验收必须先过 PDF 深校验，不能让哈希自洽的损坏 PDF 蒙混过关。 */
@@ -931,6 +964,54 @@ function applyRetention(outRoot, keep) {
   return { removed, kept: snapshots.length - removed.length, limit };
 }
 
+/**
+ * 发布后统一写运行日志/成功状态并执行轮转。
+ * 只在候选目录已原子 rename 为 data-* 后调用，深验完成前绝不触碰。
+ */
+function finalizeBackupPublish(result, options, ctx) {
+  const { outRoot, snapshotDir, dataDir, fileCount, bytes, manifestJson, startedAt, nowMs } = ctx;
+  const staleHours =
+    typeof options.staleHours === 'number' ? options.staleHours : DEFAULT_STALE_HOURS;
+  const keep = Number.isInteger(options.keep) ? options.keep : DEFAULT_KEEP;
+  result.ok = true;
+  result.durationMs = Date.now() - startedAt;
+
+  appendJsonLine(runLogPath(outRoot), {
+    ts: new Date(nowMs).toISOString(),
+    ok: true,
+    snapshot: path.basename(snapshotDir),
+    snapshotDir,
+    source: dataDir,
+    durationMs: result.durationMs,
+    files: fileCount,
+    bytes,
+    consistent: true,
+    sameVolumeAsSource: result.sameVolumeAsSource,
+    manifestSha256: sha256Text(manifestJson),
+    error: null,
+  });
+
+  writeJsonAtomic(statusPath(outRoot), {
+    version: 1,
+    staleAfterHours: staleHours,
+    lastRunAt: new Date(nowMs).toISOString(),
+    lastRunOk: true,
+    lastSuccessAt: new Date(nowMs).toISOString(),
+    lastSuccessSnapshot: path.basename(snapshotDir),
+    lastSuccessBytes: bytes,
+    lastSuccessFiles: fileCount,
+    consecutiveFailures: 0,
+    lastError: null,
+    sameVolumeAsSource: result.sameVolumeAsSource,
+    differentLogicalDrive: result.differentLogicalDrive,
+    disasterRecoveryGrade: false,
+    offHostUnverified: true,
+  });
+
+  result.retention = applyRetention(outRoot, keep);
+  return result;
+}
+
 // ---------------------------------------------------------------- 备份
 
 function formatBytes(bytes) {
@@ -963,7 +1044,7 @@ function formatBytes(bytes) {
  *   - encryptSecrets 默认 false：若 true，需 backupKey（环境变量 BLUEBIRD_BACKUP_KEY
  *     或 options.backupKey），把密钥加密为 <name>.enc 后入库，明文不出现
  */
-function createBackup(options = {}) {
+function createBackupInternal(options = {}, { staged = false } = {}) {
   const dataDir = resolveDataDir(options.dataDir);
   const outRoot = resolveOutRoot(options.outRoot);
   const keep = Number.isInteger(options.keep) ? options.keep : DEFAULT_KEEP;
@@ -1028,9 +1109,9 @@ function createBackup(options = {}) {
     return fail('data_dir_missing', `数据目录不存在: ${dataDir}`);
   }
 
-  // 6D2A 二审：旧同步入口不接管 PDF 组；内部 Verified 路径用 deferRetention 跳过，
-  // 由 createBackupVerified 在轮转前显式 await 深校验。
-  if (options.deferRetention !== true && directoryHasPdfArtifact(dataDir)) {
+  // 6D2A 三审：公开同步入口无条件拒绝 PDF；只有私有 staged 构建允许 PDF，
+  // 且候选目录在深验完成前不可见。公开 option 不能改变这一判定。
+  if (!staged && directoryHasPdfArtifact(dataDir)) {
     return fail('office_pdf_deep_verify_required',
       '数据目录含 PDF 交付物，请使用 createBackupVerified 完成深校验后再轮转');
   }
@@ -1074,7 +1155,9 @@ function createBackup(options = {}) {
   try {
     ensureDir(outRoot);
 
-    const baseName = options.snapshotName || `data-${utcStamp(nowMs)}`;
+    const finalName = options.snapshotName || `data-${utcStamp(nowMs)}`;
+    // staged 候选不用 data- 前缀，listSnapshots 与恢复入口都看不见它。
+    const baseName = staged ? `.staging-${finalName}` : finalName;
     let candidate = path.join(outRoot, baseName);
     let suffix = 2;
 
@@ -1087,6 +1170,7 @@ function createBackup(options = {}) {
     snapshotDir = candidate;
     ensureDir(snapshotDir);
     result.snapshotDir = snapshotDir;
+    result.snapshotName = finalName;
 
     // ---- 采集：先取源文件指纹（内容 SHA-256 + size/mtime），再复制，最后复核源是否在拷贝期间变化
     const sourceFingerprints = new Map();
@@ -1274,7 +1358,7 @@ function createBackup(options = {}) {
       kind: BACKUP_KIND,
       createdAt: new Date(nowMs).toISOString(),
       source: dataDir,
-      snapshot: path.basename(snapshotDir),
+      snapshot: finalName,
       durationMs: Date.now() - startedAt,
       consistent: true,
       sameVolumeAsSource: result.sameVolumeAsSource,
@@ -1326,50 +1410,23 @@ function createBackup(options = {}) {
       /* 权限收紧失败不改变「备份是否可用」的结论，但会在状态里如实反映同卷风险 */
     }
 
-    result.ok = true;
-    result.durationMs = Date.now() - startedAt;
-
-    appendJsonLine(runLogPath(outRoot), {
-      ts: new Date(nowMs).toISOString(),
-      ok: true,
-      snapshot: path.basename(snapshotDir),
-      snapshotDir,
-      source: dataDir,
-      durationMs: result.durationMs,
-      files: entries.length,
-      bytes,
-      consistent: true,
-      sameVolumeAsSource: result.sameVolumeAsSource,
-      manifestSha256: sha256Text(manifestJson),
-      error: null,
-    });
-
-    writeJsonAtomic(statusPath(outRoot), {
-      version: 1,
-      staleAfterHours: staleHours,
-      lastRunAt: new Date(nowMs).toISOString(),
-      lastRunOk: true,
-      lastSuccessAt: new Date(nowMs).toISOString(),
-      lastSuccessSnapshot: path.basename(snapshotDir),
-      lastSuccessBytes: bytes,
-      lastSuccessFiles: entries.length,
-      consecutiveFailures: 0,
-      lastError: null,
-      sameVolumeAsSource: result.sameVolumeAsSource,
-      differentLogicalDrive: result.differentLogicalDrive,
-      // 本地备份路径无法确认目标是否落在异机/远端；真正的灾难恢复需要 off-host。
-      // 因此 disasterRecoveryGrade 在本地路径下永远为 false，必须由部署层去核实
-      // 备份根是否指向独立存储（另一块物理盘或远端）。不同盘符 ≠ 不同物理盘。
-      disasterRecoveryGrade: false,
-      offHostUnverified: true,
-    });
-
-    // 6D2A：异步验收路径会先做 PDF 深校验，通过后再轮转；同步旧接口保持原行为。
-    if (options.deferRetention !== true) {
-      result.retention = applyRetention(outRoot, keep);
+    if (staged) {
+      // 候选只在 .staging-* 目录里存在：不写 lastSuccess、不轮转、不可恢复。
+      result.ok = true;
+      result.durationMs = Date.now() - startedAt;
+      return result;
     }
 
-    return result;
+    return finalizeBackupPublish(result, options, {
+      outRoot,
+      snapshotDir,
+      dataDir,
+      fileCount: entries.length,
+      bytes,
+      manifestJson,
+      startedAt,
+      nowMs,
+    });
   } catch (error) {
     return fail('io_error', `${error && error.message ? error.message : error}`);
   }
@@ -1415,6 +1472,11 @@ function recordFailure(result, knownStatus, staleHours, nowMs) {
   } catch (_) {
     /* 状态写入失败不能掩盖原始错误 */
   }
+}
+
+/** 公开同步入口：PDF 组无条件拒绝；deferRetention 等参数不能绕过。 */
+function createBackup(options = {}) {
+  return createBackupInternal(options, { staged: false });
 }
 
 // ---------------------------------------------------------------- 状态判定

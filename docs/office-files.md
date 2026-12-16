@@ -975,7 +975,7 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
 - 复用：直接复用 6D1 的 `server/office/pdf/`、`renderers/pdf.js` 与共享排版 runner，
   沿袭 MiniMax 本地 `docx_to_pdf.py` 的隔离 profile 思路但未移植其脚本；
   HTML 模板与 PDF Skill 留到 6D3，没有第二套转换器、浏览器或 Python。
-- 专项与样例：`tests/office-pdf-delivery-6d2a.test.js` 73/73，真实 HTTP + 模拟模型 +
+- 专项与样例：`tests/office-pdf-delivery-6d2a.test.js` 79/79，真实 HTTP + 模拟模型 +
   可控排版器覆盖两模板同源、乱序三格式、失败回滚、幂等、预算/取消、sources 校验、
   损坏重算哈希与下载/另存；`scripts/office-pdf-delivery-samples.js` 用真实离线引擎串行
   生成三格式样例到 `docs/samples/office-6d2a/`，`--check` 只读核验。
@@ -1015,3 +1015,15 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
   正常 PDF 进入 `reconciled` 并变为 `committed`，结构损坏但哈希链重算的 PDF 进入
   `unverified` 且不能按已提交引用领取；同步扫描对两者都不确认。重复扫描幂等，
   无引用反例继续保留。
+
+### 19.3 PR #306 三审修复
+
+- 备份构建拆成私有 staged 路径与公开同步入口。公开 `createBackup()` 对含 PDF 的数据目录
+  无条件拒绝，`deferRetention:true` 等公开参数不能绕过；非 PDF 旧语义保持兼容。
+- `createBackupVerified()` 先在同盘、非 `data-` 前缀的 `.staging-*` 暂存目录完成复制与
+  清单，再显式 `await` PDF 深校验；只有成功后才原子 `rename` 为正式 `data-*` 目录，
+  随后写运行日志、成功状态和轮转。失败或进程中断不会把候选暴露为可恢复快照，也不会
+  轮转掉上一份好备份；失败候选隔离为 `.staging-*.incomplete`。
+- Promise 屏障专项证明：深校验暂停期间 `listSnapshots()` 为 0 且只存在 `.staging-*`；
+  放行后才出现一份 `data-*` 正式快照。公开 `deferRetention:true`、遗留暂存、深验失败、
+  旧快照保留与恢复均有反例覆盖。
