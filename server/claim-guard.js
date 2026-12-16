@@ -279,6 +279,19 @@ function detectMemorySuccessClaim(reply, { userText = '' } = {}) {
 function detectClaimMismatch(reply, toolSteps, { userText = '' } = {}) {
   if (typeof reply !== 'string') return null;
   const steps = Array.isArray(toolSteps) ? toolSteps : [];
+  // 服务端已按本轮真实回执追加【工具回执】事实段（agent-delivery-guard）时，
+  // 不再让模型正文里的否定句触发二次改写：事实段本身就是核验结果。
+  const factIndex = reply.indexOf('【工具回执】');
+  if (factIndex >= 0) {
+    const block = reply.slice(factIndex, factIndex + 500);
+    if (
+      steps.some(
+        step => step && typeof step.name === 'string' && block.includes(step.name)
+      )
+    ) {
+      return null;
+    }
+  }
   // W2：没有工具调用也必须核对完成声明，不能因为 toolSteps=[] 就跳过。
   if (!steps.length) return detectNoReceiptClaim(reply, { userText });
   const memoryContext =

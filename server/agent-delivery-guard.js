@@ -30,8 +30,23 @@ const SOURCE_MARKER_RE =
   /(?:读取|阅读|读入|打开|参考|参照|基于|根据|依据|从|查看|检索|搜索|查询|引用|示例|样例|模板|例如|比如|来源|原始|输入|已有|现有|source|input|reference|example|sample)/gi;
 const ROOT_ONLY_RE = /(?:根目录|root)/i;
 
-const DRAFT_ONLY_RE =
-  /(?:只要|只需要|仅要|仅需|只给|仅给|只需|不要给我文件)[^。！？\n]{0,8}(?:草稿|文本|回复|内容|答案)|(?:^|[，,。；;\s])(?:不要|不用|无需|不需要|不必|别|切勿)(?:帮我)?[^。！？\n]{0,6}(?:保存|写入|写文件|生成文件|落盘|存文件|存到|写到|创建文件|导出文件)|(?:只|仅)(?:在)?(?:聊天|对话|这里)(?:里|中)?(?:给|输出|贴|回复|回答)?[^。！？\n]{0,10}(?:即可|就行|就好|就可以)|(?:在)?(?:聊天|对话)(?:里|中)?(?:直接)?(?:给|回复|贴)[^。！？\n]{0,12}(?:即可|就行|就好)|draft\s+only|only\s+(?:reply|respond|answer)|do\s+not\s+(?:save|write|create)[^.\n]{0,16}file/i;
+// 「只要文字 / 别生成文件」的显式排除。带格式词的否定（“不要生成 PDF 文件”）
+// 单独成支：格式词与动词之间只允许很短的量词，避免把“不要图片、给我 PDF”
+// 这类对比句误判成拒绝交付。
+const DRAFT_ONLY_RE = new RegExp(
+  [
+    '(?:只要|只需要|仅要|仅需|只给|仅给|只需|不要给我文件)[^。！？\\n]{0,8}(?:草稿|文本|文字|纯文本|回复|内容|答案)',
+    '(?:^|[，,。；;\\s])(?:不要|不用|无需|不需要|不必|别|切勿|不)(?:帮我|给我)?[^。！？\\n]{0,6}(?:保存|写入|写文件|生成文件|落盘|存文件|存到|写到|创建文件|导出文件)',
+    '(?:^|[，,。；;\\s])(?:不要|不用|无需|不需要|不必|别|切勿|不)(?:帮我|给我)?[^。！？\\n]{0,4}(?:生成|制作|导出|创建|做成|输出)(?:一份|一个|个|份)?\\s*(?:word|docx|excel|xlsx|pptx|ppt|pdf)(?:\\s*(?:文件|文档|表格|附件))?',
+    '(?:^|[，,。；;\\s])(?:不要|不用|无需|不需要|不必|别|切勿|不)(?:帮我|给我)?[^。！？\\n]{0,4}(?:生成|制作|导出|创建|做成|输出)[^。！？\\n]{0,4}(?:文件|文档|表格|附件)',
+    '(?:只|仅)(?:在)?(?:聊天|对话|这里)(?:里|中)?(?:给|输出|贴|回复|回答)?[^。！？\\n]{0,10}(?:即可|就行|就好|就可以)',
+    '(?:在)?(?:聊天|对话)(?:里|中)?(?:直接)?(?:给|回复|贴)[^。！？\\n]{0,12}(?:即可|就行|就好)',
+    'draft\\s+only',
+    'only\\s+(?:reply|respond|answer)',
+    'do\\s+not\\s+(?:save|write|create)[^.\\n]{0,16}file',
+  ].join('|'),
+  'i'
+);
 
 // 明显是在问「怎么做」而非要求执行：意图不明确不自动进入写入流程。
 const HOW_TO_QUESTION_RE =
@@ -47,6 +62,37 @@ const SIZE_RE = /(?:大小|字节数|多少字节|文件大小|size|bytes)\b/i;
 
 const OFFICE_ATTACHMENT_RE =
   /(?:生成|制作|导出|创建|准备|做成|输出)[^。！？\n]{0,16}(?:word|docx|excel|xlsx|pptx|ppt|pdf|文档|表格|附件|演示文稿|幻灯片)|(?:word|docx|excel|xlsx|pptx|ppt|pdf)[^。！？\n]{0,8}(?:文件|文档|表格|附件|演示文稿)|office\.file\.generate/i;
+// 只有「创建/转换/指定格式交付」才算要求本轮生成；单纯提到已有 PDF 文件
+// （“帮我总结这个 PDF 文件”）仍可识别为办公上下文，但不触发派发纠偏。
+const OFFICE_CREATE_RE =
+  /(?:生成|制作|导出|创建|准备|做成|输出)[^。！？\n]{0,16}(?:word|docx|excel|xlsx|pptx|ppt|pdf|文档|表格|附件|演示文稿|幻灯片)/i;
+
+// 「格式即交付」：用户用「以/用/按 PDF 格式」「整理成 PDF」「PDF 格式发我」
+// 指定交付格式时，同样属于办公附件请求。格式词必须与格式/转换/给予动作同现，
+// 避免把「总结这个 PDF」「这个 PDF 的格式」当成生成请求。
+const OFFICE_FORMAT_WORD = '(?:word|docx|excel|xlsx|pptx|ppt|pdf|演示文稿|表格|幻灯片)';
+const OFFICE_FORMAT_RE = new RegExp(
+  `(?:以|用|按|按照|依照|采用)\\s*${OFFICE_FORMAT_WORD}\\s*(?:的)?\\s*(?:格式|形式|版式)`,
+  'i'
+);
+const OFFICE_CONVERT_RE =
+  /(?:整理|汇总|总结|转换|转|导出|输出|生成|制作|做成|做|弄成|写成|排版)(?:成|为|到)\s*(?:一份|一个|个|份)?\s*(?:word|docx|excel|xlsx|pptx|ppt|pdf)/i;
+const OFFICE_FORMAT_GIVE_RE = new RegExp(
+  `${OFFICE_FORMAT_WORD}\\s*(?:的)?\\s*格式\\s*(?:发|传|给)`,
+  'i'
+);
+
+// 能力问句（“能生成 PDF 吗”“PDF 能导出吗”）只回答能力，不自动派发任务；
+// 句首/句尾的疑问标记都要有，避免把“帮我生成一份 PDF，好吗？”误判成问句。
+const CAPABILITY_QUESTION_HEAD_RE = new RegExp(
+  '^(?:请问|想问一下|想问下|问一下)?\\s*(?:你|你们)?\\s*(?:能不能|能否|可不可以|可以|能|会)' +
+    '[^。！？\\n]{0,20}(?:生成|制作|导出|创建|输出|做|出)[^。！？\\n]{0,12}' +
+    '(?:文件|文档|表格|附件|pdf|word|excel|docx|xlsx|pptx|ppt)[^。！？\\n]{0,6}(?:吗|呢|么|？|\\?)$',
+  'i'
+);
+const CAPABILITY_QUESTION_TAIL_RE =
+  /(?:word|docx|excel|xlsx|pptx|ppt|pdf|文件|文档|表格|附件)[^。！？\n]{0,10}(?:能|可以|能否)(?:生成|制作|导出|创建|输出|做)?[^。！？\n]{0,4}(?:吗|呢|么|？|\?)$/i;
+
 
 const CLAIM_SAVED_RE =
   /(?:已(?:经)?(?:保存|写入|写好|写到|落盘|创建文件|生成文件|生成并保存|完成文件|完成交付)|保存成功|写入成功|文件已(?:保存|写入|生成|创建|准备)|已为你(?:保存|写入|生成|创建)|成功(?:保存|写入|创建)|(?:保存|写入|写)好了|交付完成|file\s+(?:saved|written|created)\b|saved\s+(?:to|as)\b|written\s+to\b)/i;
@@ -80,8 +126,64 @@ function emptyIntent() {
     multiFile: false,
     wantsSize: false,
     officeRequested: false,
+    officeFormats: [],
+    officeDeliveryRequested: false,
     reason: 'no_file_request',
   };
+}
+
+function normalizeOfficeFormat(raw) {
+  const value = String(raw || '').toLowerCase();
+  if (value === 'pdf') return 'pdf';
+  if (value === 'docx' || value === 'doc' || value === 'word') return 'word';
+  if (value === 'xlsx' || value === 'xls' || value === 'excel') return 'excel';
+  if (value === 'pptx' || value === 'ppt') return 'slides';
+  if (value === 'md' || value === 'markdown' || value === 'txt') return 'markdown';
+  return value;
+}
+
+/** 从用户原话里提取明确要求的办公格式，顺序稳定、去重。 */
+function detectOfficeFormats(text) {
+  const source = normalizeText(text).toLowerCase();
+  const formats = [];
+  const push = format => {
+    if (!formats.includes(format)) formats.push(format);
+  };
+  if (/pdf/.test(source)) push('pdf');
+  if (/word|docx/.test(source)) push('word');
+  if (/excel|xlsx/.test(source)) push('excel');
+  if (/pptx|ppt|演示文稿|幻灯片/.test(source)) push('slides');
+  if (/markdown|md\b/.test(source)) push('markdown');
+  return formats;
+}
+
+function officeFormatLabel(format) {
+  switch (format) {
+    case 'pdf':
+      return 'PDF';
+    case 'word':
+      return 'Word（docx）';
+    case 'excel':
+      return 'Excel（xlsx）';
+    case 'slides':
+      return 'PPT';
+    case 'markdown':
+      return 'Markdown';
+    default:
+      return String(format || '');
+  }
+}
+
+/**
+ * 校验产物格式是否覆盖用户明确要求的格式。
+ * 产物清单没有格式信息时返回 unverified，不把“没有证据”当成格式错误。
+ */
+function checkOfficeFormats(required, actual) {
+  if (!Array.isArray(required) || required.length === 0) return { ok: true };
+  if (!Array.isArray(actual) || actual.length === 0) return { ok: true, unverified: true };
+  const have = new Set(actual.map(normalizeOfficeFormat));
+  const missing = required.filter(kind => !have.has(normalizeOfficeFormat(kind)));
+  return { ok: missing.length === 0, missing };
 }
 
 function lastMarkerIndex(text, re) {
@@ -179,6 +281,8 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
       multiFile: false,
       wantsSize: false,
       officeRequested: true,
+      officeFormats: text ? detectOfficeFormats(text) : [],
+      officeDeliveryRequested: true,
       reason: 'task_type_office_file_generate',
     }, { ...targets, pathHints: [], outputTargets: [] });
   }
@@ -198,22 +302,43 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
       multiFile: false,
       wantsSize: false,
       officeRequested: false,
+      officeFormats: [],
+      officeDeliveryRequested: false,
       reason: 'draft_only_or_refused_save',
     }, { ...targets, pathHints: [], outputTargets: [] });
   }
 
+  // 能力问句先于格式交付判断：问“能不能生成 PDF”只回答能力，不自动派发。
+  if (CAPABILITY_QUESTION_HEAD_RE.test(text) || CAPABILITY_QUESTION_TAIL_RE.test(text)) {
+    return { ...emptyIntent(), reason: 'ambiguous_capability_question' };
+  }
+
   const pathHints = targets.pathHints;
   const wantsSize = SIZE_RE.test(text);
+  const officeFormats = detectOfficeFormats(text);
+  const officeRequested =
+    OFFICE_ATTACHMENT_RE.test(text) ||
+    OFFICE_FORMAT_RE.test(text) ||
+    OFFICE_CONVERT_RE.test(text) ||
+    OFFICE_FORMAT_GIVE_RE.test(text);
+  const officeDeliveryRequested =
+    OFFICE_CREATE_RE.test(text) ||
+    OFFICE_FORMAT_RE.test(text) ||
+    OFFICE_CONVERT_RE.test(text) ||
+    OFFICE_FORMAT_GIVE_RE.test(text) ||
+    /office\.file\.generate/i.test(text);
 
-  if (OFFICE_ATTACHMENT_RE.test(text) && normalizedTaskType !== 'workspace.file') {
+  if (officeRequested && normalizedTaskType !== 'workspace.file') {
     return withTargets({
       kind: 'officeAttachment',
       required: true,
       explicit: true,
       draftOnly: false,
-      multiFile: false,
+      multiFile: officeFormats.length > 1,
       wantsSize,
       officeRequested: true,
+      officeFormats,
+      officeDeliveryRequested,
       reason: 'office_attachment_request',
     }, { ...targets, pathHints: [], outputTargets: [] });
   }
@@ -313,6 +438,7 @@ function emptyDelivery(intent) {
     corrections: 0,
     pathHints: intent && Array.isArray(intent.pathHints) ? intent.pathHints.slice() : [],
     outputTargets: intent && Array.isArray(intent.outputTargets) ? intent.outputTargets.slice() : [],
+    officeFormats: intent && Array.isArray(intent.officeFormats) ? intent.officeFormats.slice() : [],
     readOnlyHints: intent && Array.isArray(intent.readOnlyHints) ? intent.readOnlyHints.slice() : [],
     sourceOverwritten: [],
     office: null,
@@ -395,7 +521,13 @@ function safeOfficeFailureCode(task, receipt) {
  * 关键约束：只读该回执 taskId 回查到的任务及其产物，不借用另一条派发的状态或产物。
  * 返回 priority：0=已交付，1=明确失败/未核验，2=仍在等待。
  */
-function evaluateOfficeDelegate(delegate, { getTask, task, artifacts, inspectOfficeArtifact }) {
+function evaluateOfficeDelegate(delegate, {
+  getTask,
+  task,
+  artifacts,
+  inspectOfficeArtifact,
+  officeFormats = [],
+}) {
   const delegateTaskId = delegate.taskId || null;
   const delegateTask =
     delegateTaskId && task && task.taskId === delegateTaskId
@@ -434,26 +566,53 @@ function evaluateOfficeDelegate(delegate, { getTask, task, artifacts, inspectOff
           const normalized = normalizeOfficeArtifact(ref);
           return normalized && normalized.kind === OFFICE_KIND && normalized.taskId === delegateTaskId;
         });
-    const submitted = ownArtifacts.map(normalizeOfficeArtifact).find(ref => {
-      if (!ref || ref.kind !== OFFICE_KIND || !(ref.version > 0) || ref.status === 'failed') return false;
-      if (ref.taskId && ref.taskId !== delegateTaskId) return false;
-      if (typeof inspectOfficeArtifact !== 'function') return ref.verified === true;
+    let submitted = null;
+    let formatMismatch = null;
+    for (const ref of ownArtifacts.map(normalizeOfficeArtifact)) {
+      if (!ref || ref.kind !== OFFICE_KIND || !(ref.version > 0) || ref.status === 'failed') continue;
+      if (ref.taskId && ref.taskId !== delegateTaskId) continue;
+      if (typeof inspectOfficeArtifact !== 'function') {
+        if (ref.verified === true) {
+          submitted = { version: ref.version };
+          break;
+        }
+        continue;
+      }
       try {
         const inspected = inspectOfficeArtifact(ref, delegateTaskId);
-        if (!inspected || inspected.verified !== true) return false;
-        if (inspected.taskId && inspected.taskId !== delegateTaskId) return false;
-        if (Number.isInteger(inspected.version) && inspected.version !== ref.version) return false;
-        return true;
+        if (!inspected || inspected.verified !== true) continue;
+        if (inspected.taskId && inspected.taskId !== delegateTaskId) continue;
+        if (Number.isInteger(inspected.version) && inspected.version !== ref.version) continue;
+        const coverage = checkOfficeFormats(officeFormats, inspected.fileFormats);
+        if (!coverage.ok) {
+          formatMismatch = formatMismatch || {
+            missing: coverage.missing,
+            actual: inspected.fileFormats || [],
+          };
+          continue;
+        }
+        submitted = { version: inspected.version || ref.version };
+        break;
       } catch (_) {
-        return false;
+        continue;
       }
-    });
+    }
     if (submitted) {
       return {
         priority: 0,
         state: 'delivered',
         delivered: true,
         office: { stage: 'submitted', taskId: delegateTaskId, version: submitted.version },
+      };
+    }
+    if (formatMismatch) {
+      return {
+        priority: 1,
+        state: 'format_mismatch',
+        reason: 'office_format_mismatch',
+        missingFormats: formatMismatch.missing,
+        actualFormats: formatMismatch.actual,
+        office: { ...base, stage: 'submitted', formats: formatMismatch.actual },
       };
     }
     // 任务完成但产物未通过核验：明确“未核验”，不能伪装为等待稍后交付。
@@ -520,23 +679,41 @@ function verifyOfficeDelivery(result, { list, getTask, task, artifacts, inspectO
         ? resolvedTask.artifacts
         : [];
   const refs = artifactList.map(normalizeOfficeArtifact).filter(Boolean);
-  const submitted = refs.find(ref => {
-    if (ref.kind !== OFFICE_KIND || !(ref.version > 0) || ref.status === 'failed') return false;
+  const officeFormats = Array.isArray(result.officeFormats) ? result.officeFormats : [];
+  let submitted = null;
+  let formatMismatch = null;
+  for (const ref of refs) {
+    if (ref.kind !== OFFICE_KIND || !(ref.version > 0) || ref.status === 'failed') continue;
     const ownerTaskId = primaryTaskId || (resolvedTask && resolvedTask.taskId) || null;
-    if (!ownerTaskId || (ref.taskId && ref.taskId !== ownerTaskId)) return false;
-    if (typeof inspectOfficeArtifact !== 'function') return ref.verified === true;
+    if (!ownerTaskId || (ref.taskId && ref.taskId !== ownerTaskId)) continue;
+    if (typeof inspectOfficeArtifact !== 'function') {
+      if (ref.verified === true) {
+        submitted = { version: ref.version };
+        break;
+      }
+      continue;
+    }
     try {
       // 提交后的产物由产物存储与办公清单复核：引用版本、任务归属、
       // 清单字节哈希必须同时一致；模型回执与任务正文都不能替代这一层。
       const inspected = inspectOfficeArtifact(ref, ownerTaskId);
-      if (!inspected || inspected.verified !== true) return false;
-      if (inspected.taskId && inspected.taskId !== ownerTaskId) return false;
-      if (Number.isInteger(inspected.version) && inspected.version !== ref.version) return false;
-      return true;
+      if (!inspected || inspected.verified !== true) continue;
+      if (inspected.taskId && inspected.taskId !== ownerTaskId) continue;
+      if (Number.isInteger(inspected.version) && inspected.version !== ref.version) continue;
+      const coverage = checkOfficeFormats(officeFormats, inspected.fileFormats);
+      if (!coverage.ok) {
+        formatMismatch = formatMismatch || {
+          missing: coverage.missing,
+          actual: inspected.fileFormats || [],
+        };
+        continue;
+      }
+      submitted = { version: inspected.version || ref.version };
+      break;
     } catch (_) {
-      return false;
+      continue;
     }
-  });
+  }
   const taskCompleted =
     Boolean(resolvedTask) &&
     (resolvedTask.status === 'completed' ||
@@ -545,6 +722,18 @@ function verifyOfficeDelivery(result, { list, getTask, task, artifacts, inspectO
     result.state = 'delivered';
     result.delivered = true;
     result.office = { stage: 'submitted', taskId: primaryTaskId, version: submitted.version };
+    return result;
+  }
+  if (formatMismatch && taskCompleted) {
+    result.state = 'format_mismatch';
+    result.reason = 'office_format_mismatch';
+    result.missingFormats = formatMismatch.missing;
+    result.actualFormats = formatMismatch.actual;
+    result.office = {
+      stage: 'submitted',
+      taskId: primaryTaskId || null,
+      formats: formatMismatch.actual,
+    };
     return result;
   }
 
@@ -582,7 +771,13 @@ function verifyOfficeDelivery(result, { list, getTask, task, artifacts, inspectO
   }
   if (officeDelegates.length) {
     const evaluations = officeDelegates.map(delegate =>
-      evaluateOfficeDelegate(delegate, { getTask, task, artifacts, inspectOfficeArtifact })
+      evaluateOfficeDelegate(delegate, {
+        getTask,
+        task,
+        artifacts,
+        inspectOfficeArtifact,
+        officeFormats,
+      })
     );
     // 多派发时按“已交付 > 明确失败/未核验 > 仍等待”取最有结论的一条；
     // 每条评估只读自己的 taskId，不串用其它任务的状态与产物。
@@ -832,7 +1027,39 @@ function formatFiles(files) {
     .join('、');
 }
 
-function buildCorrectiveInstruction({ intent, verification, remainingRounds = 0 } = {}) {
+/**
+ * 办公附件纠偏：把用户明确格式、用户原话与本轮真实回执交给主控，
+ * 强制走 delegate_to_bot → office.file.generate；不允许主控直写或空目标派发。
+ */
+function buildOfficeCorrectiveInstruction({ intent, verification, remainingRounds = 0, userText = '' }) {
+  const formats = Array.isArray(intent && intent.officeFormats) ? intent.officeFormats : [];
+  const formatText = formats.length
+    ? `用户明确要求的格式：${formats.map(officeFormatLabel).join('、')}；派发计划与生成调用都必须覆盖这些格式。`
+    : '用户要求交付办公附件；具体格式以用户原话为准，派发计划里必须写明文件格式。';
+  const original = normalizeText(userText).slice(0, 300);
+  const originalText = original ? `用户原话：${original}。` : '';
+  const failed = verification && Array.isArray(verification.failedCodes)
+    ? verification.failedCodes.filter(Boolean)
+    : [];
+  const failedText = failed.length ? `本轮已有工具失败：${failed.join('、')}。` : '';
+  return (
+    '【交付检查】用户明确要求交付办公文件，但本轮只有检索/文字回答，尚未派发生成任务。' +
+    `${originalText}${formatText}${failedText}` +
+    '现在必须调用 delegate_to_bot：botId=executor、taskType=office.file.generate，' +
+    'goal 里写明要生成的文件名与格式（必须覆盖用户要求的格式），' +
+    'context 里附上你本轮已经取回的材料要点与来源（不能留空，也不能只写“根据资料整理”）；' +
+    'allowedTools 只填 ["office_generate"]。' +
+    '不要自己直接生成文件，也不要在正文里声称已生成；' +
+    '派发成功后如实说明任务已派发、需要等任务完成后在任务里领取。' +
+    '如果办公工具未启用、被拒绝、待审批或超时，如实说明当前不可用及原因；已派发过就不要重复创建任务。' +
+    (remainingRounds > 0 ? `当前仍剩余 ${remainingRounds} 轮可用预算。` : '')
+  );
+}
+
+function buildCorrectiveInstruction({ intent, verification, remainingRounds = 0, userText = '' } = {}) {
+  if (intent && intent.kind === 'officeAttachment') {
+    return buildOfficeCorrectiveInstruction({ intent, verification, remainingRounds, userText });
+  }
   const hints =
     intent && Array.isArray(intent.pathHints) && intent.pathHints.length
       ? `用户指定的目标路径：${intent.pathHints.join('、')}。`
@@ -950,6 +1177,7 @@ function applyDeliveryToReply(reply, { intent, delivery } = {}) {
         '文件准备后未能成功提交，当前不能确认已交付；请查看任务失败原因后重新发起。',
       completed_unverified:
         '生成任务已完成，但产物未通过核验，当前不能确认附件可领取；请检查任务产物后重新发起。',
+      format_mismatch: `生成任务已完成，但产物格式与要求不符（要求：${(delivery.missingFormats || []).map(officeFormatLabel).join('、') || '指定格式'}；实际：${(delivery.actualFormats || []).map(officeFormatLabel).join('、') || '未知'}），当前不能算完成交付；请重新发起所需格式。`,
       failed:
         delivery.reason === 'delegate_failed'
           ? '生成任务派发失败，当前没有可领取的办公附件。'
@@ -966,6 +1194,7 @@ function applyDeliveryToReply(reply, { intent, delivery } = {}) {
         delivery.state === 'failed' ||
         delivery.state === 'prepared_failed' ||
         delivery.state === 'completed_unverified' ||
+        delivery.state === 'format_mismatch' ||
         delivery.state === 'prepared' ||
         delivery.state === 'preparing';
       if (!claims && !mustCorrect) {
@@ -1073,6 +1302,76 @@ function applyDeliveryToReply(reply, { intent, delivery } = {}) {
   return { reply: original, patched: false };
 }
 
+/**
+ * 模型正文与工具回执冲突时的受控修正。
+ *
+ * 真实记录里出现过「workspace_list / knowledge_search 已经成功返回」但最终
+ * 回复说「未执行任何工具」。这里只在同时满足两个条件时追加一段回执事实：
+ * - 模型正文出现“未执行/没有调用……工具”这类否认句；
+ * - 本轮确有成功的工具回执。
+ *
+ * 不做全局字符串替换，也不改写模型正文：事实段放在正文前面，正文原样保留。
+ * 没有回执的普通聊天、正常回复都不受影响。
+ */
+const TOOL_DENIAL_RE =
+  /(?:没有|未|没|并未|未曾|无)[^。！？\n]{0,10}(?:执行|调用|使用|发起|派发|触发)[^。！？\n]{0,6}(?:任何)?[^。！？\n]{0,4}工具/;
+
+function describeDeliveryFacts(delivery) {
+  // 事实段只补充办公附件状态；工作区文件交付已有自己的路径/字节核验文案。
+  if (!delivery || delivery.required !== true || delivery.kind !== 'officeAttachment') return '';
+  switch (delivery.state) {
+    case 'delivered':
+      return '办公附件已生成并通过核验，可在任务里领取。';
+    case 'dispatched_pending':
+      return '已派发办公生成任务，但任务尚未完成，当前还没有可领取的附件。';
+    case 'dispatched_unrelated':
+      return '本轮派发的是其它任务，不能作为本次办公附件的交付证明。';
+    case 'prepared':
+      return '文件组已准备但尚未提交为任务产物，当前还没有可领取的附件。';
+    case 'preparing':
+      return '文件正在准备中，当前还没有可领取的附件。';
+    case 'prepared_failed':
+      return '文件准备后未能提交，当前没有可领取的附件。';
+    case 'completed_unverified':
+      return '生成任务已完成，但产物未通过核验，当前不能确认附件可领取。';
+    case 'format_mismatch':
+      return '生成任务已完成，但产物格式与要求不符，当前不能算完成交付。';
+    case 'failed':
+      return '办公附件生成失败，当前没有可领取的产物。';
+    case 'missing':
+      return '但本轮未调用 office_generate，也未派发 office.file.generate 任务，办公附件尚未生成。';
+    default:
+      return '';
+  }
+}
+
+function applyToolReceiptFacts(reply, { receipts = [], delivery = null } = {}) {
+  const original = typeof reply === 'string' ? reply : '';
+  if (!original || !TOOL_DENIAL_RE.test(original)) {
+    return { reply: original, patched: false };
+  }
+  const list = Array.isArray(receipts) ? receipts.map(normalizeReceipt).filter(Boolean) : [];
+  // 待确认不算已执行；失败调用同样属于“本轮执行过工具”，不能配合“未执行”否认。
+  const executed = list.filter(item => item.pending !== true);
+  if (executed.length === 0) return { reply: original, patched: false };
+  const succeeded = executed.filter(item => item.ok === true);
+  const failed = executed.filter(item => item.ok !== true);
+  const names = [];
+  for (const item of executed) {
+    if (!names.includes(item.name)) names.push(item.name);
+  }
+  const failedText = failed.length
+    ? `失败 ${failed.length} 次：${failed
+        .map(item => `${item.name}${item.code ? `（${item.code}）` : ''}`)
+        .join('、')}。`
+    : '';
+  const facts =
+    `【工具回执】本轮实际执行了 ${executed.length} 次工具调用：${names.join('、')}` +
+    `（成功 ${succeeded.length} 次、失败 ${failed.length} 次）。` +
+    `${failedText}${describeDeliveryFacts(delivery)}`;
+  return { reply: `${facts}\n\n${original}`, patched: true };
+}
+
 module.exports = {
   MAX_PATH_HINTS,
   OFFICE_KIND,
@@ -1085,7 +1384,10 @@ module.exports = {
   buildFinalRoundReminder,
   buildDeliveryFallbackReply,
   applyDeliveryToReply,
+  applyToolReceiptFacts,
   formatFiles,
   hintMatchesReceipt,
   normalizePath,
+  normalizeOfficeFormat,
+  officeFormatLabel,
 };

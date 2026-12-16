@@ -119,3 +119,29 @@ test('工具在缺少用户身份时明确拒绝', async () => {
   assert.equal(result.ok, false);
   assert.equal(result.code, 'user_required');
 });
+
+test('工具跨会话检索可查本用户其它会话，排除当前会话与其他用户', async () => {
+  const marker = `隔离词${Date.now()}`;
+  const older = sessions.createSession({ title: '跨会话来源', userId: 'u1' });
+  sessions.appendMessages(older.id, [
+    { role: 'user', content: `${marker} 只出现在这个旧会话里。`, createdAt: '2026-11-02T10:00:00.000Z' },
+  ]);
+  const current = sessions.createSession({ title: '当前会话', userId: 'u1' });
+  sessions.appendMessages(current.id, [
+    { role: 'user', content: `${marker} 属于当前会话，必须被排除。`, createdAt: '2026-11-03T10:00:00.000Z' },
+  ]);
+  const otherUser = sessions.createSession({ title: '其他用户', userId: 'u2' });
+  sessions.appendMessages(otherUser.id, [
+    { role: 'user', content: `${marker} 属于其他用户，不能返回。`, createdAt: '2026-11-04T10:00:00.000Z' },
+  ]);
+
+  const result = await tool.definition.handler(
+    { query: marker, limit: 5 },
+    { userId: 'u1', sessionId: current.id }
+  );
+  assert.equal(result.ok, true);
+  assert.ok(result.matches.length >= 1);
+  assert.ok(result.matches.every(item => item.sessionId !== current.id));
+  assert.ok(result.matches.every(item => !item.text.includes('其他用户')));
+  assert.ok(result.matches.some(item => item.text.includes('只出现在这个旧会话里')));
+});
