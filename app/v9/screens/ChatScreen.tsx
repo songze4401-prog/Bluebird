@@ -260,8 +260,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
     goal: string;
     files: {
       name: string;
-      format: 'md' | 'csv' | 'txt' | 'docx' | 'xlsx';
+      format: 'md' | 'csv' | 'txt' | 'docx' | 'xlsx' | 'pdf';
       template?: 'minutes' | 'report';
+      sourceId?: string;
     }[];
     clientMessageId: string;
   }) {

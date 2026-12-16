@@ -701,7 +701,16 @@ async function main() {
   const missingService = makeService(missingEngine);
   useService(missingService);
   const missingCaps = missingService.capabilities();
-  check('缺引擎能力声明 available=false + reason', missingCaps.available === false && missingCaps.reason === 'office_preview_engine_missing');
+  check(
+    '缺引擎时 PDF 仍可读，DOCX 按格式声明不可用',
+    missingCaps.available === true &&
+      missingCaps.formats.includes('pdf') &&
+      !missingCaps.formats.includes('docx') &&
+      missingCaps.formatsAvailability.docx.available === false &&
+      missingCaps.formatsAvailability.docx.reason === 'office_preview_engine_missing' &&
+      missingCaps.formatsAvailability.pdf.available === true,
+    JSON.stringify(missingCaps)
+  );
   const missingStatus = await get(`${fileBase(taskB.taskId, taskB.fileId)}/page-preview`);
   check(
     '缺引擎 GET 状态 → unsupported + engine_missing',

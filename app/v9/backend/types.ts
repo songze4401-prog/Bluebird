@@ -414,7 +414,7 @@ export interface V9OfficeDeliveryPage {
 
 /** 办公文件预览视图：txt/md 纯文本，csv 结构化表格，xlsx 轻量工作簿摘要。 */
 /** 制作格式：docx/xlsx 由服务端能力声明决定是否出现，老服务只有前三种。 */
-export type V9OfficeFileFormat = 'md' | 'csv' | 'txt' | 'docx' | 'xlsx';
+export type V9OfficeFileFormat = 'md' | 'csv' | 'txt' | 'docx' | 'xlsx' | 'pdf';
 export type V9OfficeTemplate = 'minutes' | 'report';
 
 export interface V9OfficeWorkbookColumn {
@@ -506,6 +506,10 @@ export interface V9OfficePagePreviewCapabilities {
   retryAfterMs: number | null;
   reason: string | null;
   usable: boolean;
+  /** 6D2B：按格式声明能力；老服务缺字段时由 formats 推导。 */
+  formatsAvailability?: Record<string, { available: boolean; reason: string | null }>;
+  pdfReader?: { available: boolean; reason: string | null };
+  supportedFormats?: string[];
 }
 
 export interface V9OfficePagePreviewPageMeta {
@@ -647,8 +651,10 @@ export interface V9OfficeSource {
     files: {
       name: string;
       format: V9OfficeFileFormat;
-      /** 仅 docx：用户选择的模板，模型不能覆盖。 */
+      /** docx/pdf：用户选择的模板，模型不能覆盖。 */
       template?: V9OfficeTemplate;
+      /** 6D2B：明确同源选择才传；未关联不传，旧请求与指纹兼容。 */
+      sourceId?: string;
     }[];
     clientMessageId: string;
   }): Promise<V9OfficeTaskCreated>;

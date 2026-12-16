@@ -107,7 +107,7 @@ function normalizeMeta(raw, key) {
   if (raw.key !== key) return null;
   if (raw.version !== versionForKey(key)) return null;
   if (!SHA256_RE.test(String(raw.sourceSha256 || ''))) return null;
-  if (raw.format !== 'docx') return null;
+  if (raw.format !== 'docx' && raw.format !== 'pdf') return null;
   if (!Number.isInteger(raw.pageCount) || raw.pageCount <= 0) return null;
   if (!Array.isArray(raw.pages) || raw.pages.length !== raw.pageCount) return null;
   const pages = [];
@@ -159,7 +159,7 @@ function normalizeMeta(raw, key) {
     version: raw.version,
     sourceSha256: raw.sourceSha256,
     sourceBytes: Number.isInteger(raw.sourceBytes) ? raw.sourceBytes : 0,
-    format: 'docx',
+    format: raw.format,
     engine: typeof raw.engine === 'string' ? raw.engine : 'libreoffice',
     engineVersion: String(raw.engineVersion),
     fontVersion: String(raw.fontVersion),
@@ -472,7 +472,7 @@ function createPreviewCache(options = {}) {
       version: versionForKey(key),
       sourceSha256: meta && meta.sourceSha256,
       sourceBytes: Number.isInteger(meta && meta.sourceBytes) ? meta.sourceBytes : 0,
-      format: 'docx',
+      format: (meta && (meta.format === 'pdf' ? 'pdf' : 'docx')),
       engine: (meta && meta.engine) || 'libreoffice',
       engineVersion: meta && meta.engineVersion,
       fontVersion: meta && meta.fontVersion,
