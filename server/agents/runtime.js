@@ -589,9 +589,8 @@ function buildPolicy({ config, allowedTools, toolsSupported, budget = null }) {
   // 且显式任务预算/模型 profile 超时/工具白名单仍是更低优先的硬上限。
   if (toolsSupported) {
     try {
-      const shared = require('../agent-policy').getPolicy();
       const budgetModule = require('../agent-execution-budget');
-      const tiers = budgetModule.normalizedTiers(shared);
+      const tiers = getAgentRuntime().getSharedBudgetTiers();
       if (tiers) {
         const roundCap = planned ? planned.maxRounds : budgetModule.TIER_DEFAULTS.fileDelivery.maxRounds;
         const toolCap = policy.tools.maxToolCalls;

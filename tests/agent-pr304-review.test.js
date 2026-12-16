@@ -354,6 +354,7 @@ async function main() {
     filename: agentRuntimePath,
     loaded: true,
     exports: {
+      getSharedBudgetTiers: require(agentRuntimePath).getSharedBudgetTiers,
       runAgentTurn: async options => {
         captured = options;
         return {
@@ -414,6 +415,11 @@ async function main() {
   for (const key of Object.keys(require.cache)) {
     if (key.endsWith(`${path.sep}server${path.sep}agent-policy.js`)) delete require.cache[key];
   }
+  // 模拟重启时同步重载持有策略的运行时，保留模型桩。
+  const stub = require.cache[agentRuntimePath];
+  delete require.cache[agentRuntimePath];
+  stub.exports.getSharedBudgetTiers = require(agentRuntimePath).getSharedBudgetTiers;
+  require.cache[agentRuntimePath] = stub;
   captured = null;
   await agentsRuntime.execute({
     botId: 'memory',

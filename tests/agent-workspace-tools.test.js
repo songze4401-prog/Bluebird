@@ -592,7 +592,17 @@ test('s. 参数校验：缺参 / 非法 mode / 超长路径 / 空字节', () => 
     false,
     'read 缺 path 必须拒绝'
   );
-  // 专项整改：仅 workspace_list 的空字符串按省略 path（根目录）处理。
+});
+
+test('workspace_list：空路径与省略路径均列出根目录', async () => {
+  const root = await runTool(toolWorkspace.workspaceListDefinition, {});
+  assert.equal(root.ok, true);
+  for (const path of ['', '   ']) {
+    const result = await runTool(toolWorkspace.workspaceListDefinition, { path });
+    assert.equal(result.ok, true);
+    assert.equal(result.path, '.');
+    assert.deepEqual(result.entries, root.entries);
+  }
   assert.equal(
     toolWorkspace.workspaceListDefinition.validate({ path: '   ' }).ok,
     true,
@@ -602,6 +612,9 @@ test('s. 参数校验：缺参 / 非法 mode / 超长路径 / 空字节', () => 
     toolWorkspace.workspaceListDefinition.validate({ path: '   ' }).args.path,
     '.'
   );
+});
+
+test('workspace_read 和 workspace_write 仍拒绝空白路径', () => {
   assert.equal(
     toolWorkspace.workspaceReadDefinition.validate({ path: '   ' }).ok,
     false,

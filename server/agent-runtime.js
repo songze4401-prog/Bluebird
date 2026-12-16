@@ -45,7 +45,7 @@ const readToolResultTool = require('./tool-read-result');
 const searchPastMessagesTool = require('./tool-search-past-messages');
 const { TOOL_RESULT_MAX, buildToolMessageContent } = require('./tool-result-message');
 const { truncateText, estimateTokens } = require('./text-utils');
-const { buildPolicyInstruction } = require('./agent-policy');
+const agentPolicy = require('./agent-policy');
 const executionBudget = require('./agent-execution-budget');
 const deliveryGuard = require('./agent-delivery-guard');
 const { parseTextualToolCalls, stripToolProtocolText } = require('./textual-tool-calls');
@@ -1260,7 +1260,7 @@ async function runAgentTurn({
       usedToolCallIds.add(message.tool_call_id);
     }
   }
-  const instruction = buildPolicyInstruction(activePolicy);
+  const instruction = agentPolicy.buildPolicyInstruction(activePolicy);
   const toolSteps = [];
   const cache = new Map();
 
@@ -2430,6 +2430,7 @@ function listToolRegistry() {
 }
 
 module.exports = {
+  getSharedBudgetTiers: () => executionBudget.normalizedTiers(agentPolicy.getPolicy()),
   MAX_ROUNDS,
   MAX_ROUNDS_CEILING,
   TOOL_TIMEOUT_DEFAULT,
