@@ -975,7 +975,7 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
 - 复用：直接复用 6D1 的 `server/office/pdf/`、`renderers/pdf.js` 与共享排版 runner，
   沿袭 MiniMax 本地 `docx_to_pdf.py` 的隔离 profile 思路但未移植其脚本；
   HTML 模板与 PDF Skill 留到 6D3，没有第二套转换器、浏览器或 Python。
-- 专项与样例：`tests/office-pdf-delivery-6d2a.test.js` 65/65，真实 HTTP + 模拟模型 +
+- 专项与样例：`tests/office-pdf-delivery-6d2a.test.js` 73/73，真实 HTTP + 模拟模型 +
   可控排版器覆盖两模板同源、乱序三格式、失败回滚、幂等、预算/取消、sources 校验、
   损坏重算哈希与下载/另存；`scripts/office-pdf-delivery-samples.js` 用真实离线引擎串行
   生成三格式样例到 `docs/samples/office-6d2a/`，`--check` 只读核验。
@@ -1002,3 +1002,16 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
 - 待提交产物：同步 `scanPendingCommits()` 不再确认含 PDF 的 `office.bundle.v1`；
   新增异步 `scanPendingCommitsVerified()`，在启动恢复中显式深校验通过后才确认引用，
   失败保持 pending，不确认也不交付。
+
+### 19.2 PR #306 二审修复
+
+- 旧同步备份 API 不再绕过深校验：非 PDF 快照仍按旧语义工作；含 PDF 的
+  `createBackup()` / `verifySnapshot()` / `restoreSnapshot()` 明确返回
+  `office_pdf_deep_verify_required` 并引导 Verified 接口。同步恢复在写目标之前拒绝，
+  同步备份在轮转之前拒绝，不会把候选快照暴露为最新可恢复版本。
+  `.incomplete` 目录与 `INCOMPLETE` 标记从 `listSnapshots()` 排除，坏快照隔离后
+  上一份好备份仍可恢复；Verified 入口保持轮转前深校验与恢复前验收。
+- 待提交扫描补上真实 owner：专项现在构造有任务引用且版本匹配的 pending-commit，
+  正常 PDF 进入 `reconciled` 并变为 `committed`，结构损坏但哈希链重算的 PDF 进入
+  `unverified` 且不能按已提交引用领取；同步扫描对两者都不确认。重复扫描幂等，
+  无引用反例继续保留。

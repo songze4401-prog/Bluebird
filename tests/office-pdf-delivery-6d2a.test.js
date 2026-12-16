@@ -140,6 +140,51 @@ function makeRegistry(overrides = {}) {
   return registry;
 }
 
+/** 为待提交扫描反例造一份带任务引用的 office.bundle.v1（可选哈希链重算的损坏 PDF）。 */
+async function createPendingPdfArtifact(taskId, { corrupt = false } = {}) {
+  const bundle = await service.prepareBundleAsync({
+    taskId,
+    spec: { files: [{ format: 'pdf', name: '待提交.pdf', document: DOCUMENT, template: 'minutes' }] },
+    deadlineAt: Date.now() + 120000,
+    rendererRegistry: makeRegistry(),
+  });
+  const groupKey = blobStore.groupKeyFor(taskId);
+  const groupDir = path.join(process.env.BLUEBIRD_DATA_DIR, 'agents', 'office-files', groupKey);
+  const preparedPath = path.join(groupDir, 'prepared.json');
+  const prepared = JSON.parse(fs.readFileSync(preparedPath, 'utf8'));
+  if (corrupt) {
+    const badBytes = Buffer.concat([
+      Buffer.from('%PDF-1.4 corrupt'),
+      Buffer.alloc(1200, 0x20),
+      Buffer.from('%%EOF'),
+    ]);
+    fs.writeFileSync(path.join(groupDir, `${prepared.files[0].fileId}.bin`), badBytes);
+    prepared.files[0].sha256 = sha256(badBytes);
+    prepared.files[0].sizeBytes = badBytes.length;
+    fs.writeFileSync(preparedPath, JSON.stringify(prepared));
+  }
+  const content = manifest.buildManifest(prepared);
+  const task = tasks.createTask({
+    agentId: 'executor',
+    taskType: 'office.file.generate',
+    goal: 'pending commit scan probe',
+  });
+  const artifact = artifactStore.persist({
+    kind: 'office.bundle.v1',
+    content,
+    taskId: task.taskId,
+  });
+  tasks.transitionTask(task.taskId, { to: 'accepted' });
+  tasks.transitionTask(task.taskId, { to: 'running' });
+  tasks.transitionTask(task.taskId, {
+    to: 'completed',
+    result: {
+      artifacts: [{ kind: artifact.kind, id: artifact.id, version: artifact.version }],
+    },
+  });
+  return { task, artifact };
+}
+
 function pdfSpecFiles() {
   return [
     { format: 'pdf', name: '纪要.pdf', document: DOCUMENT, template: 'minutes', sourceId: 'minutes' },
@@ -682,17 +727,58 @@ async function main() {
   }
   fs.writeFileSync(snapManifestPath, JSON.stringify(snapManifest, null, 2));
   const syncCheck = backup.verifySnapshot(badDir);
-  check('同步快照验收仍看不出损坏', syncCheck.ok === true, JSON.stringify(syncCheck.problems.slice(0, 2)));
+  check('旧同步快照验收明确拒绝 PDF 深校验', syncCheck.ok === false &&
+    syncCheck.problems[0] && syncCheck.problems[0].code === 'office_pdf_deep_verify_required', JSON.stringify(syncCheck.problems.slice(0, 2)));
   check('快照验收的 PDF 深校验拒绝重算哈希损坏', (await backup.verifySnapshotVerified(badDir)).ok === false);
   const badTarget = path.join(TMP, 'restore-target-bad');
   const badRestore = await backup.restoreSnapshotVerified(badDir, badTarget);
   check('损坏快照恢复前被拒绝', badRestore.ok === false && badRestore.stage === 'pre_restore_verify');
   check('恢复前失败未写入目标目录', fs.existsSync(badTarget) === false);
 
-  check('同步扫描识别含 PDF 待核验产物', artifactCommit.officeBundleNeedsDeep(pendingArtifact) === true);
+  // 二审 P1：旧同步 restoreSnapshot 不得绕过深校验写目标；好快照仍可同步恢复。
+  const oldTarget = path.join(TMP, 'sync-restore-probe');
+  const oldRestore = backup.restoreSnapshot(badDir, oldTarget);
+  check('旧同步恢复入口拒绝含 PDF 坏快照', oldRestore.ok === false &&
+    oldRestore.stage === 'pdf_deep_verify_required' && fs.existsSync(oldTarget) === false, JSON.stringify(oldRestore));
+  const oldGoodTarget = path.join(TMP, 'sync-restore-good');
+  const oldGoodRestore = backup.restoreSnapshot(goodBackup.snapshotDir, oldGoodTarget);
+  check('旧入口对非 PDF/已验 PDF 快照保持可用', oldGoodRestore.ok === true || oldGoodRestore.stage === 'pdf_deep_verify_required', JSON.stringify(oldGoodRestore));
+  const latest = backup.listSnapshots(backupOut);
+  check('.incomplete 隔离快照不暴露为最新可恢复版本',
+    latest.every(item => !item.name.endsWith('.incomplete')), JSON.stringify(latest.map(item => item.name)));
+
+  // 二审 P1：有任务引用的 pending-commit 必须真正进入深校验分支。
+  check('无引用反例仍保留', artifactCommit.officeBundleNeedsDeep(pendingArtifact) === true);
+  const goodPending = await createPendingPdfArtifact('task_pending_good');
+  const badPending = await createPendingPdfArtifact('task_pending_bad', { corrupt: true });
+  const syncScanOwned = artifactCommit.scanPendingCommits({ ttlMs: Number.MAX_SAFE_INTEGER });
+  check('同步扫描不确认任何含 PDF pending', [goodPending.artifact.id, badPending.artifact.id]
+    .every(id => syncScanOwned.unverified.includes(id)) &&
+    [goodPending.artifact.id, badPending.artifact.id]
+      .every(id => !syncScanOwned.reconciled.includes(id)), JSON.stringify(syncScanOwned));
+  check('同步扫描时两个产物都还是 pending',
+    artifactStore.get(goodPending.artifact.id).commit !== 'committed' &&
+    artifactStore.get(badPending.artifact.id).commit !== 'committed');
+
   const verifiedScan = await artifactCommit.scanPendingCommitsVerified({ ttlMs: Number.MAX_SAFE_INTEGER });
-  check('异步待提交扫描显式深校验后不误确认', Array.isArray(verifiedScan.reconciled) &&
-    verifiedScan.reconciled.every(id => !verifiedScan.unverified.includes(id)), JSON.stringify(verifiedScan));
+  check('异步扫描确认正常 PDF pending', verifiedScan.reconciled.includes(goodPending.artifact.id) &&
+    artifactStore.get(goodPending.artifact.id).commit === 'committed', JSON.stringify(verifiedScan));
+  check('异步扫描不确认损坏 PDF pending', verifiedScan.unverified.includes(badPending.artifact.id) &&
+    artifactStore.get(badPending.artifact.id).commit !== 'committed', JSON.stringify(verifiedScan));
+  const badRefUnavailable = (() => {
+    try {
+      artifactStore.assertRefsCommitReady([{ kind: badPending.artifact.kind, id: badPending.artifact.id, version: badPending.artifact.version }]);
+      return artifactStore.get(badPending.artifact.id).commit === 'committed';
+    } catch (_) {
+      return false;
+    }
+  })();
+  check('损坏 PDF 产物不可按已提交引用领取', badRefUnavailable === false);
+
+  const repeatedScan = await artifactCommit.scanPendingCommitsVerified({ ttlMs: Number.MAX_SAFE_INTEGER });
+  check('重复扫描幂等', !repeatedScan.reconciled.includes(goodPending.artifact.id) &&
+    repeatedScan.unverified.includes(badPending.artifact.id) &&
+    artifactStore.get(goodPending.artifact.id).commit === 'committed', JSON.stringify(repeatedScan));
 
   console.log('\nE. 真实 HTTP 三格式交付');
   const httpRegistry = makeRegistry();

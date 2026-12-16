@@ -701,6 +701,34 @@ async function verifyOfficeBundlesDeep(baseDir) {
   return result;
 }
 
+/** 同步判定目录内是否含 PDF 交付物；只用于拒绝旧 API，不做深校验。 */
+function directoryHasPdfArtifact(baseDir) {
+  try {
+    const index = readArtifactIndex(baseDir);
+    if (!index.present || !index.ok || !index.artifacts) return false;
+    for (const artifact of Object.values(index.artifacts)) {
+      if (!isPlainObject(artifact) || artifact.kind !== officeManifest.KIND) continue;
+      if (artifact.status === 'invalidated') continue;
+      const record = JSON.parse(fs.readFileSync(artifactContentPath(baseDir, String(artifact.id || '')), 'utf8'));
+      const files = record && record.content && Array.isArray(record.content.files)
+        ? record.content.files
+        : [];
+      if (files.some(file => file && file.format === 'pdf')) return true;
+    }
+  } catch (_) {
+    // 读不出来时按 fail-closed 处理：同步 API 不接管无法判定的 PDF 组。
+    return true;
+  }
+  return false;
+}
+
+function pdfDeepRequiredProblem(context) {
+  return {
+    code: 'office_pdf_deep_verify_required',
+    message: `${context}含 PDF 交付物，同步接口不做深校验；请使用 Verified 异步接口`,
+  };
+}
+
 /**
  * 6D2A：创建并在轮转/上线前完成 PDF 深校验的异步备份入口。
  * 失败时坏快照改名成 .incomplete 隔离，不执行 applyRetention，
@@ -740,7 +768,8 @@ async function createBackupVerified(options = {}) {
 
 /** 6D2A：快照验收必须先过 PDF 深校验，不能让哈希自洽的损坏 PDF 蒙混过关。 */
 async function verifySnapshotVerified(snapshotDir) {
-  const result = verifySnapshot(snapshotDir);
+  // 内部浅校验 + 显式深校验，不调用会拒绝 PDF 的旧公开同步入口。
+  const result = verifySnapshotInternal(snapshotDir);
   if (!result.ok) return result;
   const deep = await verifyOfficeBundlesDeep(snapshotDir);
   for (const problem of deep.problems) result.problems.push(problem);
@@ -762,7 +791,7 @@ async function restoreSnapshotVerified(snapshotDir, targetDir) {
       durationMs: 0,
     };
   }
-  const restored = restoreSnapshot(snapshotDir, targetDir);
+  const restored = restoreSnapshotInternal(snapshotDir, targetDir);
   if (!restored.ok) return restored;
   const deep = await verifyOfficeBundlesDeep(targetDir);
   if (deep.problems.length) {
@@ -841,8 +870,11 @@ function listSnapshots(outRoot) {
 
   for (const entry of names) {
     if (!entry.isDirectory() || !entry.name.startsWith('data-')) continue;
+    // 6D2A 二审：深校验失败隔离的候选快照不得成为“最新可恢复版本”。
+    if (entry.name.endsWith('.incomplete')) continue;
 
     const dir = path.join(outRoot, entry.name);
+    if (fs.existsSync(path.join(dir, 'INCOMPLETE'))) continue;
     const manifest = readJsonIfExists(path.join(dir, MANIFEST_JSON));
 
     if (!manifest || manifest.formatVersion !== BACKUP_FORMAT_VERSION) continue;
@@ -994,6 +1026,13 @@ function createBackup(options = {}) {
 
   if (!fs.existsSync(dataDir) || !fs.statSync(dataDir).isDirectory()) {
     return fail('data_dir_missing', `数据目录不存在: ${dataDir}`);
+  }
+
+  // 6D2A 二审：旧同步入口不接管 PDF 组；内部 Verified 路径用 deferRetention 跳过，
+  // 由 createBackupVerified 在轮转前显式 await 深校验。
+  if (options.deferRetention !== true && directoryHasPdfArtifact(dataDir)) {
+    return fail('office_pdf_deep_verify_required',
+      '数据目录含 PDF 交付物，请使用 createBackupVerified 完成深校验后再轮转');
   }
 
   // 备份根落在数据目录里 → 直接拒绝：那不是备份，只是另一份生产数据
@@ -1478,7 +1517,7 @@ function checkStatus(outRoot, options = {}) {
  * 校对一个快照目录：MANIFEST 可读、逐文件存在、大小一致、SHA-256 一致、结构有效。
  * 只读，不改任何内容。
  */
-function verifySnapshot(snapshotDir) {
+function verifySnapshotInternal(snapshotDir) {
   const manifestPath = path.join(snapshotDir, MANIFEST_JSON);
   const manifest = readJsonIfExists(manifestPath);
 
@@ -1496,6 +1535,23 @@ function verifySnapshot(snapshotDir) {
   }
 
   return verifyAgainstManifest(snapshotDir, manifest);
+}
+
+/** 旧同步入口：非 PDF 快照完全兼容；含 PDF 明确拒绝并指向 Verified 接口。 */
+function verifySnapshot(snapshotDir) {
+  if (directoryHasPdfArtifact(snapshotDir)) {
+    return {
+      ok: false,
+      problems: [pdfDeepRequiredProblem('快照')],
+      files: 0,
+      bytes: 0,
+      missing: 0,
+      mismatched: 0,
+      invalid: 0,
+      manifest: null,
+    };
+  }
+  return verifySnapshotInternal(snapshotDir);
 }
 
 /**
@@ -1598,9 +1654,9 @@ function verifyAgainstManifest(baseDir, manifest) {
  * 把快照恢复到一个**独立目录**（绝不写快照本身、绝不碰生产数据）。
  * 先校验后复制，复制后再逐文件比对 SHA-256。
  */
-function restoreSnapshot(snapshotDir, targetDir) {
+function restoreSnapshotInternal(snapshotDir, targetDir) {
   const startedAt = Date.now();
-  const verification = verifySnapshot(snapshotDir);
+  const verification = verifySnapshotInternal(snapshotDir);
 
   if (!verification.ok) {
     return {
@@ -1731,6 +1787,22 @@ function restoreSnapshot(snapshotDir, targetDir) {
       targetDir,
     };
   }
+}
+
+/** 旧同步恢复入口：含 PDF 快照先拒绝，绝不写目标目录。 */
+function restoreSnapshot(snapshotDir, targetDir) {
+  if (directoryHasPdfArtifact(snapshotDir)) {
+    return {
+      ok: false,
+      stage: 'pdf_deep_verify_required',
+      problems: [pdfDeepRequiredProblem('快照')],
+      restored: 0,
+      bytes: 0,
+      durationMs: 0,
+      targetDir,
+    };
+  }
+  return restoreSnapshotInternal(snapshotDir, targetDir);
 }
 
 /**
