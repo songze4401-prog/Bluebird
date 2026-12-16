@@ -14,7 +14,8 @@ function configuredDirectory(name, requiredFile) {
 }
 
 function copyTrackedBackend(destination) {
-  const tracked = execFileSync('git', ['ls-files', '-z', '--', 'server', 'assets', 'package.json', 'package-lock.json'], {
+  const tracked = execFileSync('git', ['ls-files', '-z', '--',
+    'server', 'assets', 'lib/split-reply.js', 'package.json', 'package-lock.json'], {
     cwd: root,
     encoding: 'utf8',
   }).split('\0').filter(Boolean);
