@@ -1828,15 +1828,17 @@ function completeChatTurn({
   const { reply: remindStripped0, reminders: parsedReminders } = stripRemindTags(moodStripped);
 
   // 提醒承诺校验：正文说"13:55叫你喝水"但本轮没输出 [remind:] 标签，
-  // 就是没真正设置。替换成明确提示，不让用户以为设好了。
+  // 就是没真正设置。只追加一句提示，绝不整条替换：实测用户上传 PDF 问
+  // 「总结这个文档」，模型正文里顺带提了句到点提醒，整条总结被这一句吞掉，
+  // 用户看到的是"本轮没有真正设置提醒"，误以为文档没解析。
   // 只改可见文本——rawReply / mood / 标签注册保持原样。
-  let remindStripped = remindStripped0;
+  let reminderClaimUnbacked = false;
   if (
     claimGuard.claimGuardEnabled() &&
     claimGuard.detectUnbackedReminderClaim(moodStripped, parsedReminders.length)
   ) {
     console.warn(`[reminder-claim-guard] session=${sessionId} promised-but-no-tag`);
-    remindStripped = '本轮没有真正设置提醒（回复里没有提醒标签），不能确认到点会叫你。';
+    reminderClaimUnbacked = true;
   }
 
   if (parsedReminders.length) {
@@ -1855,17 +1857,22 @@ function completeChatTurn({
   }
   // 工具协议文本兜底（2026-11-22）：工具未启用（如视觉模型轮次）或模型把
   // 调用写成正文时，<tool_call>…</tool_call> 绝不能进入气泡或落盘历史。
-  const protocolMarkup = looksLikeToolProtocol(remindStripped);
-  const strippedReply = stripToolProtocolText(remindStripped);
+  const protocolMarkup = looksLikeToolProtocol(remindStripped0);
+  const strippedReply = stripToolProtocolText(remindStripped0);
   // 整条回复只有协议块时给一句可读的兜底，不能留空气泡。
   const cleanedReply =
     protocolMarkup && !strippedReply
       ? '（原本是一条工具调用，但这次没有执行成功）'
       : strippedReply;
 
+  // 提醒未真正设置：正文保留，末尾追加一句如实说明，避免用户以为到点会被叫。
+  const replyWithReminderNote = reminderClaimUnbacked
+    ? `${cleanedReply}${cleanedReply ? '\n\n' : ''}（提醒未真正设置：这条回复没有输出提醒标签，到点不会通知你。）`
+    : cleanedReply;
+
   // 图片/表情包声明解析（[sticker:ID] / [image:ID]）在情绪标签清洗之后：
   // 标记可能在正文任意位置，三级校验通过转为消息附件，不通过整段删除。
-  const parsedReply = parseReplyAttachments(cleanedReply, MAX_ATTACHMENTS);
+  const parsedReply = parseReplyAttachments(replyWithReminderNote, MAX_ATTACHMENTS);
 
   // BUG-03：整条回复只有一个表情包标记时，剥离后正文为空；旧实现用
   // `body || cleanedReply` 兜底，把原始 [sticker:...] 又拼回正文。
