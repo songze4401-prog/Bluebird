@@ -6,6 +6,10 @@
  * 也不允许主控直接调用记忆维护接口。
  */
 const { getManifest, isKnownBot, listManifests } = require('./agents/manifest');
+// 默认工具必须按「Agent 实际启用配置 ∩ Manifest」取交集：Router 用实际配置
+// 校验 allowedTools，只用静态 Manifest 生成默认值会把已禁用的可选工具带进去，
+// 导致整个派发被 task_not_allowed 拒绝。
+const { publicConfig } = require('./agents/config');
 // Phase 1 交付物 1：创建/排队统一走唯一编排入口（内部复用 Router，不另起一套）。
 const orchestrator = require('./agents/orchestrator');
 const mainSessions = require('./sessions');
@@ -47,6 +51,20 @@ function isLegacyMemoryTaskType(taskType) {
   return typeof taskType === 'string' && taskType.startsWith('memory.');
 }
 
+/**
+ * 目标 Agent 实际可用的工具 = 运行配置的白名单 ∩ Manifest。
+ * 读取失败返回 null，由调用方对办公任务 fail-closed。
+ */
+function effectiveAgentTools(botId, manifest) {
+  try {
+    const config = publicConfig(botId);
+    const configured = Array.isArray(config.toolAllowlist) ? config.toolAllowlist : [];
+    return manifest.toolAllowlist.filter(name => configured.includes(name));
+  } catch (_) {
+    return null;
+  }
+}
+
 function delegatableTaskTypes() {
   return listManifests()
     .map(manifest => ({
@@ -81,6 +99,7 @@ function validate(args) {
     return { ok: false, error: `未知的 Agent：${botId}` };
   }
   const manifest = getManifest(botId);
+  const agentTools = effectiveAgentTools(botId, manifest);
   if (isLegacyMemoryTaskType(args.taskType)) {
     return {
       ok: false,
@@ -153,20 +172,28 @@ function validate(args) {
     if (args.allowedTools.length > ALLOWED_TOOLS_MAX) {
       return { ok: false, error: 'allowedTools 数量超限' };
     }
-    const allowed = new Set(manifest.toolAllowlist);
+    // 显式请求严格校验：只允许实际启用（配置 ∩ Manifest）的工具，
+    // 不静默扩大或改写权限；Router 也会按同一集合复核。
+    const allowed = new Set(agentTools || manifest.toolAllowlist);
     for (const name of args.allowedTools) {
       if (typeof name !== 'string' || !allowed.has(name)) {
-        return { ok: false, error: `allowedTools 超出 ${botId} 能力范围` };
+        return { ok: false, error: `allowedTools 超出 ${botId} 当前启用的能力范围` };
       }
     }
     allowedTools = [...new Set(args.allowedTools)];
   }
   if (args.taskType === OFFICE_TASK_TYPE && allowedTools === null) {
-    allowedTools = OFFICE_DEFAULT_TOOLS.filter(name => manifest.toolAllowlist.includes(name));
+    if (!Array.isArray(agentTools)) {
+      return {
+        ok: false,
+        error: '无法读取 executor 的 Agent 工具配置，不能安全派发办公交付任务',
+      };
+    }
+    allowedTools = OFFICE_DEFAULT_TOOLS.filter(name => agentTools.includes(name));
     if (!allowedTools.includes('office_generate')) {
       return {
         ok: false,
-        error: 'executor 的 Agent 工具白名单未启用 office_generate，无法派发办公交付任务',
+        error: 'executor 的 Agent 配置未启用 office_generate，无法派发办公交付任务',
       };
     }
   }

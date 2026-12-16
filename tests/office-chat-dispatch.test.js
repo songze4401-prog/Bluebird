@@ -773,6 +773,62 @@ async function main() {
     JSON.stringify(unrestrictedDelegate)
   );
 
+  // ---- 5c. 默认工具按 Agent 实际配置与 Manifest 取交集（架构复核 P1） ----
+  agentConfig.updateConfig('executor', { toolAllowlist: ['office_generate', 'workspace_read'] });
+  const partialDefault = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+  });
+  check(
+    '部分只读工具启用时默认只申请交集工具',
+    partialDefault.ok === true &&
+      JSON.stringify(partialDefault.args.allowedTools) ===
+        JSON.stringify(['office_generate', 'workspace_read']),
+    JSON.stringify(partialDefault)
+  );
+
+  agentConfig.updateConfig('executor', { toolAllowlist: ['office_generate'] });
+  const onlyOfficeDefault = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+  });
+  check(
+    '只启用 office_generate 时默认派发仅含该工具',
+    onlyOfficeDefault.ok === true &&
+      JSON.stringify(onlyOfficeDefault.args.allowedTools) === JSON.stringify(['office_generate']),
+    JSON.stringify(onlyOfficeDefault)
+  );
+  const escalatedDelegate = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+    allowedTools: ['office_generate', 'workspace_write'],
+  });
+  check(
+    '显式申请未启用工具（越权）被拒绝',
+    escalatedDelegate.ok === false && /能力范围/.test(escalatedDelegate.error || ''),
+    JSON.stringify(escalatedDelegate)
+  );
+
+  agentConfig.updateConfig('executor', { toolAllowlist: ['workspace_read'] });
+  const missingOfficeDelegate = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+  });
+  check(
+    '必需工具未启用时清楚拒绝派发',
+    missingOfficeDelegate.ok === false &&
+      /office_generate/.test(missingOfficeDelegate.error || ''),
+    JSON.stringify(missingOfficeDelegate)
+  );
+
+  // 后续 PDF 场景在「只启用 office_generate」的真实配置下执行，
+  // 验证默认派发仍能完成任务并领取 PDF。
+  agentConfig.updateConfig('executor', { toolAllowlist: ['office_generate'] });
+
   // ---- 6. P1：格式交付识别 + 「先检索、只回文字」纠偏后派发 PDF ----
   stubMode = 'lazy_pdf';
   lazyDispatched = false;
