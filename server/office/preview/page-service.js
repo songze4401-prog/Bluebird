@@ -570,12 +570,36 @@ function createPagePreviewService(options = {}) {
    * 所有端点共用的状态判定：活动任务优先于磁盘缓存。
    * 这样 PDF 已发布但文本索引仍在进行的阶段，POST/GET/页图/搜索看到的是同一状态。
    */
-  function inspectState(key, { verifyPdf = true, touch = false } = {}) {
+  /**
+   * 旧版本 PDF 分支发布缓存时漏写 format，cache-store 会按 docx 归一化。
+   * 这里只按「已鉴权原件对象的 format」纠正这一条缓存的 meta；不从文件名推断，
+   * 不清其它缓存。纠正失败时只失效当前 key，让下一次显式 POST 选择性重建。
+   */
+  function reconcileReadyFormat(key, entry, expectedFormat) {
+    if (!entry || !entry.meta || !expectedFormat || entry.meta.format === expectedFormat) {
+      return { ok: true, entry };
+    }
+    const isCurrent = () => {
+      const meta = cache.readMeta(key);
+      return Boolean(meta && sameEntryMeta(meta, entry.meta));
+    };
+    const corrected = cache.updateMeta(key, { format: expectedFormat }, { isCurrent });
+    if (corrected) return { ok: true, entry: { ...entry, meta: corrected } };
+    if (!isCurrent()) return { ok: false, reason: 'changed' };
+    cache.invalidate(key, 'format_mismatch');
+    return { ok: false, reason: 'format_mismatch' };
+  }
+
+  function inspectState(key, { verifyPdf = true, touch = false, expectedFormat = null } = {}) {
     const job = jobs.get(key);
     if (job && job.status === 'preparing') return { state: 'preparing', job };
     if (job && job.status === 'failed') return { state: 'failed', job };
     const entry = cache.getEntry(key, { verifyPdf, touch });
-    if (entry.ok) return { state: 'ready', entry };
+    if (entry.ok) {
+      const reconciled = reconcileReadyFormat(key, entry, expectedFormat);
+      if (reconciled.ok) return { state: 'ready', entry: reconciled.entry };
+      return { state: 'missing', reason: reconciled.reason };
+    }
     return { state: 'missing', reason: entry.reason || 'missing' };
   }
 
@@ -804,6 +828,8 @@ function createPagePreviewService(options = {}) {
           });
           stats.pdfVerifications += 1;
           meta = {
+            // 6D2B：显式写入格式，不能依赖 cache-store 的默认 docx。
+            format: 'pdf',
             engine: 'pdfjs',
             engineVersion: officeSpec.PDF_RENDERER_VERSION,
             fontVersion: 'pdf-embedded',
@@ -818,7 +844,8 @@ function createPagePreviewService(options = {}) {
             signal: job.controller.signal,
             timeoutMs: layoutTimeoutMs,
           });
-          meta = { ...session.meta };
+          // DOCX 分支同样显式落格式，避免未来默认值变化造成跨格式错报。
+          meta = { ...session.meta, format: 'docx' };
           pdfCopy = session.exportPdf();
         }
         meta.sourceSha256 = sourceSha;
@@ -984,7 +1011,7 @@ function createPagePreviewService(options = {}) {
     let startJob = false;
     for (let attempt = 0; attempt < 4; attempt += 1) {
       // 活动任务优先：PDF 已发布但索引未完成时，重复 POST 与 GET/页图看到同一状态。
-      const state = inspectState(key, { verifyPdf: false });
+      const state = inspectState(key, { verifyPdf: false, expectedFormat: file.format });
       if (state.state === 'preparing') {
         renewLease(state.job);
         return { httpStatus: 202, body: preparingBody(state.job) };
@@ -993,7 +1020,7 @@ function createPagePreviewService(options = {}) {
         const beforeMeta = state.entry.meta;
         const validation = await validateCachedEntry(key, beforeMeta);
         // 异步 reopen 返回后重新确认状态/代次（期间可能有新任务或条目替换）。
-        const after = inspectState(key, { verifyPdf: false });
+        const after = inspectState(key, { verifyPdf: false, expectedFormat: file.format });
         if (after.state === 'preparing') {
           renewLease(after.job);
           return { httpStatus: 202, body: preparingBody(after.job) };
@@ -1088,7 +1115,7 @@ function createPagePreviewService(options = {}) {
     const sourceSha = sha256Hex(file.bytes);
     const key = buildKey(sourceSha, identity, file.format);
     const version = versionForKey(key);
-    const state = inspectState(key, { verifyPdf: true, touch: true });
+    const state = inspectState(key, { verifyPdf: true, touch: true, expectedFormat: file.format });
     if (state.state === 'preparing') {
       renewLease(state.job);
       return { httpStatus: 200, body: preparingBody(state.job) };
@@ -1186,7 +1213,7 @@ function createPagePreviewService(options = {}) {
     const { key, version: currentVersion } = resolveRequestVersion({ file, version });
 
     // 排队前只用元数据：不读整份 PDF、不解析；先判定状态与像素预算。
-    const state = inspectState(key, { verifyPdf: false });
+    const state = inspectState(key, { verifyPdf: false, expectedFormat: file.format });
     if (state.state === 'preparing' || state.state === 'failed') {
       throw notReadyError(state.job);
     }
@@ -1250,7 +1277,7 @@ function createPagePreviewService(options = {}) {
         task = (async () =>
           renderLimiter.run(estimatedPixels, { signal }, async () => {
             // 进槽复验：状态、页界、像素预算、缓存页与 PDF 完整性都在槽内重新确认。
-            const fresh = inspectState(key, { verifyPdf: true });
+            const fresh = inspectState(key, { verifyPdf: true, expectedFormat: file.format });
             if (fresh.state === 'preparing' || fresh.state === 'failed') {
               throw notReadyError(fresh.job);
             }
@@ -1397,7 +1424,7 @@ function createPagePreviewService(options = {}) {
       }
       startPage = decoded.nextPage;
     }
-    const state = inspectState(key, { verifyPdf: true, touch: false });
+    const state = inspectState(key, { verifyPdf: true, touch: false, expectedFormat: file.format });
     if (state.state === 'preparing' || state.state === 'failed') {
       throw notReadyError(state.job);
     }
