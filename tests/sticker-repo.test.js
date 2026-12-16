@@ -704,8 +704,8 @@ async function main() {
     plainSystem.slice(0, 120)
   );
   check(
-    '纯文本请求仍走 deepseek-chat（注入不改变模型选择）',
-    modelCalls[modelCalls.length - 1].model === 'deepseek-chat',
+    '纯文本请求仍走默认 deepseek-flash（注入不改变模型选择）',
+    modelCalls[modelCalls.length - 1].model === 'deepseek-flash',
     modelCalls[modelCalls.length - 1].model
   );
   const candidateBlock = plainSystem.slice(

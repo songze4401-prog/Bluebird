@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState, type ComponentRef } from 'react';
 import { Image, Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
@@ -7,6 +7,10 @@ import { V9_RADII, V9_SIZES } from '../../theme';
 import { useV9 } from '../../V9Provider';
 import { V9GlassSurface } from '../primitives/GlassSurface';
 
+/**
+ * 手机端输入条：单行胶囊 / 多行圆角，附件面板打开时整体上移。
+ * 桌面端的方形输入卡在 desktop/chat/ChatComposerDesktop.tsx，两者共用 ChatScreen 的状态。
+ */
 export function ChatComposer({
   value,
   onChangeText,
@@ -18,8 +22,6 @@ export function ChatComposer({
   onAttach,
   onRemoveAttachment,
   onImagePress,
-  desktop = false,
-  desktopBottom = 24,
 }: {
   value: string;
   onChangeText: (value: string) => void;
@@ -31,13 +33,11 @@ export function ChatComposer({
   onAttach: () => void;
   onRemoveAttachment: (index: number) => void;
   onImagePress: (index: number) => void;
-  /** 桌面布局：输入条不再跟随假键盘，也不触发 web 假键盘。 */
-  desktop?: boolean;
-  /** 桌面布局下的底部偏移（空态时抬到画面中部）。 */
-  desktopBottom?: number;
 }) {
   const { colors, resolvedTheme, keyboardOpen, keyboardHeight, setKeyboardOpen } = useV9();
   const [inputHeight, setInputHeight] = useState(36);
+  const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
+
   // 真机输入框随行数长高，上限放宽到 200；web 冻结上限仍是 104。
   const maxInputHeight = Platform.OS === 'web' ? 104 : 200;
   // 文字清空就强制回到单行胶囊，避免原生 onContentSizeChange 竞态把高度卡在展开态。
@@ -53,25 +53,87 @@ export function ChatComposer({
       '[data-testid="chat:input"]::-webkit-resizer{display:none!important}',
       '[data-testid="chat:input"]::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}',
       '[data-testid="chat:input"]::-webkit-scrollbar-button{display:none!important}',
+      // 浏览器默认焦点框会画成一道亮黄描边，和玻璃卡不搭，直接关掉。
+      '[data-testid="chat:input"]:focus{outline:none!important}',
     ].join('');
     document.head.appendChild(style);
     return () => style.remove();
   }, []);
 
   // 真机用系统键盘实际高度；web 保持冻结模板的假键盘偏移。
-  // 桌面布局不吃键盘高度：输入条始终贴在画布底部（空态时由页面抬高）。
-  const bottom = desktop
-    ? (attachOpen ? V9_SIZES.attachmentSheet + 8 : desktopBottom)
-    : attachOpen
-      ? V9_SIZES.attachmentSheet + 8
-      : keyboardOpen
-        ? (Platform.OS === 'web' ? 300 : keyboardHeight + 8)
-        : 70;
+  const bottom = attachOpen
+    ? V9_SIZES.attachmentSheet + 8
+    : keyboardOpen
+      ? (Platform.OS === 'web' ? 300 : keyboardHeight + 8)
+      : 70;
+
+  const inputField = (
+    <TextInput
+      ref={inputRef}
+      testID="chat:input"
+      accessibilityLabel="消息"
+      placeholder="发送消息"
+      placeholderTextColor={colors.mut}
+      value={value}
+      onChangeText={(nextValue) => {
+        if (!nextValue) setInputHeight(36);
+        onChangeText(nextValue);
+      }}
+      onSubmitEditing={onSend}
+      onFocus={() => { if (Platform.OS === 'web') setKeyboardOpen(true); }}
+      onBlur={() => { if (Platform.OS === 'web') setKeyboardOpen(false); }}
+      onContentSizeChange={(event) => {
+        if (!value) return;
+        const nextHeight = event.nativeEvent.contentSize.height + 16;
+        setInputHeight(Math.min(maxInputHeight, Math.max(36, nextHeight)));
+      }}
+      multiline
+      style={[
+        styles.input,
+        {
+          color: colors.ink,
+          height: effectiveHeight,
+          ...(multiline ? { textAlignVertical: 'top' as const } : null),
+          // 冻结模板用 :focus-visible 画描边；捕获脚本的点击聚焦不触发
+          // :focus-visible，所以 HTML 版没有黄框。RN Web 的 TextInput 默认
+          // 走浏览器 :focus 描边，这里显式关掉以对齐模板。
+          // zIndex：Chromium 里玻璃的 backdrop-filter 合成会盖住 textarea 的文字和
+          // 光标（只显示占比不对，文字整个不绘制），抬高层级后文字才画得出来。
+          ...(Platform.OS === 'web' ? { outlineWidth: 0, position: 'relative' as const, zIndex: 1 } : null),
+        },
+      ]}
+    />
+  );
+
+  const attachButton = (
+    <Pressable
+      testID="chat:attach-button"
+      accessibilityRole="button"
+      accessibilityLabel="更多"
+      accessibilityState={{ expanded: attachOpen }}
+      onPress={onAttach}
+      style={styles.roundButton}
+    >
+      <V9Icon name="plus" size={20} color={colors.ink} />
+    </Pressable>
+  );
+
+  const sendButton = (
+    <Pressable
+      testID="chat:send-button"
+      accessibilityRole="button"
+      accessibilityLabel={sending ? '停止' : '发送'}
+      onPress={sending ? onStop : onSend}
+      style={[styles.roundButton, { backgroundColor: sending ? colors.down : colors.card }]}
+    >
+      <V9Icon name={sending ? 'stop' : 'send'} size={20} color={sending ? '#ffffff' : colors.on} />
+    </Pressable>
+  );
 
   return (
-    <View testID="chat:composer" style={[styles.dock, desktop && styles.dockDesktop, { bottom }]}>
+    <View testID="chat:composer" style={[styles.dock, { bottom }]}>
       {attachments.length > 0 && (
-        <View testID="chat:pending-attachments" style={[styles.pending, desktop && styles.pendingDesktop]}>
+        <View testID="chat:pending-attachments" style={styles.pending}>
           {attachments.map((attachment, index) => (
             <View
               key={attachment.id}
@@ -124,63 +186,11 @@ export function ChatComposer({
         testID="chat:composer-pill"
         mode={resolvedTheme}
         radius={multiline ? 20 : V9_RADII.pill}
-        style={[styles.composer, desktop && styles.composerDesktop, { height: effectiveHeight + 13 }]}
+        style={[styles.composer, { height: effectiveHeight + 13 }]}
       >
-        <Pressable
-          testID="chat:attach-button"
-          accessibilityRole="button"
-          accessibilityLabel="更多"
-          accessibilityState={{ expanded: attachOpen }}
-          onPress={onAttach}
-          style={styles.roundButton}
-        >
-          <V9Icon name="plus" size={20} color={colors.ink} />
-        </Pressable>
-        <TextInput
-          testID="chat:input"
-          accessibilityLabel="消息"
-          placeholder="与 Bluebird 对话…"
-          placeholderTextColor={colors.mut}
-          value={value}
-          onChangeText={(nextValue) => {
-            if (!nextValue) setInputHeight(36);
-            onChangeText(nextValue);
-          }}
-          onSubmitEditing={onSend}
-          onFocus={() => { if (Platform.OS === 'web' && !desktop) setKeyboardOpen(true); }}
-          onBlur={() => { if (Platform.OS === 'web' && !desktop) setKeyboardOpen(false); }}
-          onContentSizeChange={(event) => {
-            if (!value) return;
-            const nextHeight = event.nativeEvent.contentSize.height + 16;
-            setInputHeight(Math.min(maxInputHeight, Math.max(36, nextHeight)));
-          }}
-          multiline
-          style={[
-            styles.input,
-            {
-              color: colors.ink,
-              height: effectiveHeight,
-              ...(multiline ? { textAlignVertical: 'top' as const } : null),
-              // 冻结模板用 :focus-visible 画描边；捕获脚本的点击聚焦不触发
-              // :focus-visible，所以 HTML 版没有黄框。RN Web 的 TextInput 默认
-              // 走浏览器 :focus 描边，这里显式关掉以对齐模板。
-              ...(Platform.OS === 'web' ? { outlineWidth: 0 } : null),
-            },
-          ]}
-        />
-        <Pressable
-          testID="chat:send-button"
-          accessibilityRole="button"
-          accessibilityLabel={sending ? '停止' : '发送'}
-          onPress={sending ? onStop : onSend}
-          style={[
-            styles.roundButton,
-            styles.sendButton,
-            { backgroundColor: sending ? colors.down : colors.card },
-          ]}
-        >
-          <V9Icon name={sending ? 'stop' : 'send'} size={20} color={sending ? '#ffffff' : colors.on} />
-        </Pressable>
+        {attachButton}
+        {inputField}
+        {sendButton}
       </V9GlassSurface>
     </View>
   );
@@ -195,20 +205,11 @@ const styles = StyleSheet.create({
     zIndex: 7,
     paddingHorizontal: 18,
   },
-  dockDesktop: {
-    paddingHorizontal: 24,
-    alignItems: 'center',
-  },
   pending: {
     flexDirection: 'row',
     gap: 8,
     paddingHorizontal: 2,
     paddingBottom: 8,
-  },
-  pendingDesktop: {
-    width: '100%',
-    maxWidth: 760,
-    alignSelf: 'center',
   },
   pendingItem: {
     position: 'relative',
@@ -280,9 +281,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 14 },
     elevation: 12,
   },
-  composerDesktop: {
-    maxWidth: 760,
-  },
   input: {
     flex: 1,
     minWidth: 0,
@@ -300,5 +298,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     borderRadius: 18,
   },
-  sendButton: {},
 });

@@ -94,6 +94,9 @@ export function toV9Model(
     description: `${caps.tools ? '工具' : '对话'} · ${modality} · ${window}`,
     providerId: provider?.id,
     providerName: provider?.name,
+    ...(Number.isFinite(raw.contextWindow) && Number(raw.contextWindow) > 0
+      ? { contextWindow: Math.floor(Number(raw.contextWindow)) }
+      : {}),
     isDefault:
       !!defaults && !!provider && defaults.providerId === provider.id && defaults.modelId === raw.id,
   };

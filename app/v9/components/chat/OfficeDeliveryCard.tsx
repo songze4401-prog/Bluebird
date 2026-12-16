@@ -11,6 +11,8 @@ import type {
 import { V9_GLASS, V9_RADII } from '../../theme';
 import { V9GlassSurface } from '../primitives/GlassSurface';
 import { useV9 } from '../../V9Provider';
+import { isV9DesktopLayout } from '../../desktop/detect';
+import { requestDocumentPreview } from '../../desktop/document-preview-bus';
 
 const STATE_ICON: Record<string, 'file' | 'check' | 'alert' | 'refresh' | 'close'> = {
   making: 'refresh',
@@ -74,6 +76,19 @@ export function OfficeDeliveryCard({
 
   async function openPreview(file: V9OfficeFileView) {
     if (!file.previewable || busyFileId) return;
+    // 桌面：DOCX 打开右侧常驻分页阅读器（6B+2），失败/未启用时面板内回退摘要。
+    // 手机壳与轻量格式（md/txt/csv）仍走卡内文本弹层。
+    if (isV9DesktopLayout() && file.format === 'docx') {
+      requestDocumentPreview({
+        taskId: delivery.taskId,
+        fileId: file.fileId,
+        name: file.name,
+        format: file.format,
+        mime: file.mime,
+        sizeLabel: file.sizeLabel,
+      });
+      return;
+    }
     setBusyFileId(file.fileId);
     try {
       setPreview(await officeSource.preview(delivery.taskId, file.fileId));

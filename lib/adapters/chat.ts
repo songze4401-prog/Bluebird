@@ -9,6 +9,8 @@ import { FileSystemUploadType, uploadAsync } from 'expo-file-system/legacy';
 import { parseChatReply, type ParsedChatReply, type ParsedReplyImage } from '../../app/v9/backend/chat-reply';
 import type {
   V9ChatSource,
+  V9ContextUsageCategory,
+  V9ContextUsageView,
   V9HistoryPage,
   V9VideoJobView,
   V9VideoTimelineEvent,
@@ -388,15 +390,10 @@ export function createChatSource(): V9ChatSource | undefined {
       clientMessageId?: string,
       videoContext?: string,
       signal?: AbortSignal,
-      options?: { deviceContext?: string; fileIds?: string[] }
+      options?: { deviceContext?: string; fileIds?: string[]; providerId?: string; modelId?: string }
     ) {
-      // DEFERRED(F2b-请求级模型, 2026-12-05)：这里刻意不传 providerId / modelId。
-      // 服务端 /chat 已支持请求级模型（见 server/index.js 的 requestedProviderId /
-      // requestedModelId：请求级优先、缺省回退全局默认、非法明确报错、不写回默认），
-      // 但当前产品决定不做灵活切换，所有请求统一走服务端全局默认模型。
-      // 后续若恢复：在本接口与 V9ChatSource.send 增加两个参数，并在聊天页加选择器；
-      // 若要做会话级记忆，还需给 sessions 增加 modelId 字段。
-      // 此能力只归档、不删除，服务器侧实现保持可用。
+      // 请求级模型：对话框里选中的 providerId/modelId 只作用于本次请求；
+      // 服务端优先用它、缺省回退全局默认，且不写回默认。
       const response = await apiFetch(API_PATHS.chat, {
         method: 'POST',
         body: JSON.stringify({
@@ -411,6 +408,9 @@ export function createChatSource(): V9ChatSource | undefined {
           ...(options?.fileIds && options.fileIds.length ? { fileIds: options.fileIds } : {}),
           // 设备上下文（日历/通讯录/位置/文件名）：同样只注入本次请求，不落盘。
           ...(options?.deviceContext ? { deviceContext: options.deviceContext } : {}),
+          // 请求级模型：缺省不传，服务端走全局默认。
+          ...(options?.providerId ? { providerId: options.providerId } : {}),
+          ...(options?.modelId ? { modelId: options.modelId } : {}),
         }),
         // 与服务端 Agent 预算对齐（默认 90s、上限 120s）。
         timeoutMs: TIMEOUTS.chat,
@@ -429,7 +429,8 @@ export function createChatSource(): V9ChatSource | undefined {
       handlers?: {
         onToolEvent?: (event: V9ToolStreamEvent) => void;
         signal?: AbortSignal;
-      }
+      },
+      options?: { providerId?: string; modelId?: string }
     ) {
       const outcome = await streamChatRequest(
         {
@@ -438,6 +439,8 @@ export function createChatSource(): V9ChatSource | undefined {
           ...(imageIds && imageIds.length ? { attachmentIds: imageIds } : {}),
           ...(clientMessageId ? { clientMessageId } : {}),
           ...(videoContext ? { videoContext } : {}),
+          ...(options?.providerId ? { providerId: options.providerId } : {}),
+          ...(options?.modelId ? { modelId: options.modelId } : {}),
         },
         {
           // 正文仍以 done 的权威回复为准：这里不渲染增量，只消费工具事件。
@@ -477,6 +480,59 @@ export function createChatSource(): V9ChatSource | undefined {
       const id = (payload as { session?: { id?: string } })?.session?.id;
       if (!id) throw new Error('new session failed');
       return id;
+    },
+    async getContextUsage(sessionId: string, model?: { providerId?: string; modelId?: string }) {
+      const response = await apiFetch(API_PATHS.sessionContext(sessionId, model));
+      const payload = (await response.json()) as {
+        windowTokens?: unknown;
+        declaredWindow?: unknown;
+        windowSource?: unknown;
+        limitTokens?: unknown;
+        usedTokens?: unknown;
+        reservedTokens?: unknown;
+        categories?: Record<string, unknown>;
+        updatedAt?: unknown;
+        estimator?: unknown;
+      };
+      const numberOrNull = (value: unknown): number | null => {
+        const number = Number(value);
+        return Number.isFinite(number) && number > 0 ? number : null;
+      };
+      const categories = payload?.categories || {};
+      const category = (id: V9ContextUsageCategory['id']): V9ContextUsageCategory => ({
+        id,
+        tokens: Number(categories[id]) > 0 ? Math.floor(Number(categories[id])) : 0,
+      });
+      const windowSource =
+        payload?.windowSource === 'declared' ||
+        payload?.windowSource === 'session_limit' ||
+        payload?.windowSource === 'unknown_guard'
+          ? payload.windowSource
+          : null;
+      return {
+        sessionId,
+        windowTokens: numberOrNull(payload?.windowTokens),
+        declaredWindowTokens: numberOrNull(payload?.declaredWindow),
+        windowSource,
+        limitTokens: numberOrNull(payload?.limitTokens),
+        usedTokens: numberOrNull(payload?.usedTokens) ?? 0,
+        reservedTokens: numberOrNull(payload?.reservedTokens) ?? 0,
+        categories: [
+          category('system'),
+          category('tools'),
+          category('conversation'),
+          category('connectors'),
+          category('skills'),
+        ],
+        updatedAt: typeof payload?.updatedAt === 'string' ? payload.updatedAt : null,
+        estimator: typeof payload?.estimator === 'string' ? payload.estimator : null,
+      } satisfies V9ContextUsageView;
+    },
+    async setContextLimit(sessionId: string, tokens: number | null) {
+      await apiFetch(API_PATHS.sessionContextLimit(sessionId), {
+        method: 'PUT',
+        body: JSON.stringify({ tokens }),
+      });
     },
   };
 }

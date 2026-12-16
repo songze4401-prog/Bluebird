@@ -97,6 +97,119 @@ export async function previewTaskOfficeFile(
   return jsonRequest<OfficePreviewDto>(response, '读取预览失败');
 }
 
+// ---- 阶段 6B+2：分页预览（docx） ----
+
+export interface OfficePagePreviewPageDto {
+  page: number;
+  widthPt: number;
+  heightPt: number;
+  aspectRatio: number;
+}
+
+/**
+ * 分页预览状态。字段与服务端 page-service 响应一一对应：
+ *   preparing → 202 + retryAfterMs，客户端继续轮询 status 并续租；
+ *   ready     → pages 提供页数与每页比例；
+ *   failed / unsupported → reason/code 说明降级原因。
+ */
+export interface OfficePagePreviewDto {
+  status: 'preparing' | 'ready' | 'failed' | 'unsupported';
+  version: string | null;
+  pageCount?: number | null;
+  pages?: OfficePagePreviewPageDto[];
+  pageRatios?: number[];
+  searchable?: boolean;
+  widths?: number[];
+  retryAfterMs?: number;
+  leaseTtlMs?: number;
+  reason?: string;
+  code?: string;
+  retryable?: boolean;
+  message?: string;
+  engine?: { name: string; version: string };
+  fontVersion?: string;
+  degraded?: string | null;
+}
+
+export interface OfficePagePreviewSearchDto {
+  version: string | null;
+  results: Array<{
+    page: number;
+    snippets: Array<{
+      text: string;
+      boxes?: Array<{ x: number; y: number; width: number; height: number }>;
+    }>;
+  }>;
+  nextCursor: string | null;
+  truncated: boolean;
+  searchable: boolean;
+}
+
+/** 发起/重试准备：缓存命中直接 200 ready，否则 202 preparing。 */
+export async function prepareTaskOfficeFilePagePreview(
+  taskId: string,
+  fileId: string
+): Promise<OfficePagePreviewDto> {
+  const response = await apiFetch(API_PATHS.agentTaskOfficeFilePagePreview(taskId, fileId), {
+    method: 'POST',
+    // 首次打开可能触发一次 LibreOffice 排版（服务端预算 60s），轮询本身很快。
+    timeoutMs: TIMEOUTS.upload,
+  });
+  return jsonRequest<OfficePagePreviewDto>(response, '分页预览准备失败');
+}
+
+/** 查询状态：preparing 期间同时承担阅读租约续期。 */
+export async function getTaskOfficeFilePagePreview(
+  taskId: string,
+  fileId: string
+): Promise<OfficePagePreviewDto> {
+  const response = await apiFetch(API_PATHS.agentTaskOfficeFilePagePreview(taskId, fileId), {
+    timeoutMs: TIMEOUTS.upload,
+  });
+  return jsonRequest<OfficePagePreviewDto>(response, '读取分页预览状态失败');
+}
+
+export async function searchTaskOfficeFilePagePreview(
+  taskId: string,
+  fileId: string,
+  q: string,
+  options: { cursor?: string | null; version?: string | null } = {}
+): Promise<OfficePagePreviewSearchDto> {
+  const response = await apiFetch(
+    API_PATHS.agentTaskOfficeFilePagePreviewSearch(taskId, fileId, q, options)
+  );
+  return jsonRequest<OfficePagePreviewSearchDto>(response, '搜索预览内容失败');
+}
+
+/** 页图字节：web 侧转 Blob URL，原生侧写缓存文件（见 adapter）。 */
+export async function fetchTaskOfficeFilePagePreviewImage(
+  taskId: string,
+  fileId: string,
+  options: { page: number; width: number; version?: string | null }
+): Promise<Blob> {
+  const response = await apiFetch(
+    API_PATHS.agentTaskOfficeFilePagePreviewImage(
+      taskId,
+      fileId,
+      options.page,
+      options.width,
+      options.version ?? null
+    ),
+    // 页图渲染走服务端共享槽位，首次可能排队；给足预算但不阻塞 UI。
+    { timeoutMs: TIMEOUTS.upload }
+  );
+  if (!response.ok) {
+    let payload: unknown;
+    try {
+      payload = await response.json();
+    } catch {
+      payload = null;
+    }
+    throw apiErrorFromPayload(payload, response.status, '读取预览页失败');
+  }
+  return response.blob();
+}
+
 export async function downloadTaskOfficeFile(
   taskId: string,
   fileId: string

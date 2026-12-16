@@ -16,6 +16,8 @@ import type {
   V9WechatStatus,
 } from '../../backend/types';
 import { SettingsCard, SettingsPage, SettingsRow } from '../../components/settings/SettingsPrimitives';
+import { createDarkStyleSheet, useLegacyStyles } from '../../components/settings/legacyStyles';
+import { isV9DesktopLayout } from '../../desktop/detect';
 import { useV9 } from '../../V9Provider';
 
 const POLL_MS = 2500;
@@ -37,6 +39,8 @@ export function WechatClawBotPage({
   wechatSource?: V9WechatSource;
   onStatusChange?: (status: V9WechatStatus) => void;
 }) {
+  const styles = useStyles();
+  const desktop = isV9DesktopLayout();
   const { colors, showToast } = useV9();
   const [status, setStatus] = useState<V9WechatStatus | null>(null);
   const [loading, setLoading] = useState(Boolean(wechatSource));
@@ -192,7 +196,12 @@ export function WechatClawBotPage({
   const expired = loginState === 'expired' || loginState === 'verify_code_blocked';
 
   return (
-    <SettingsPage testID="settings:wechat" title="" onBack={onBack}>
+    <SettingsPage
+      testID="settings:wechat"
+      title={desktop ? '微信 ClawBot' : ''}
+      subtitle={desktop ? '在微信中与 Bluebird 收发消息' : undefined}
+      onBack={onBack}
+    >
       <View style={styles.hero}>
         <View style={styles.badge}>
           <View style={styles.eyes}>
@@ -200,7 +209,7 @@ export function WechatClawBotPage({
             <View style={styles.eye} />
           </View>
         </View>
-        <Text style={[styles.title, { color: colors.ink }]}>微信 ClawBot</Text>
+        {!desktop && <Text style={[styles.title, { color: colors.ink }]}>微信 ClawBot</Text>}
         <Text style={[styles.description, { color: colors.ink }]}>
           在微信中与 Bluebird 收发消息。当你发消息后，微信 ClawBot 仅接收 Bluebird 在 24
           小时内的回复。
@@ -269,7 +278,7 @@ export function WechatClawBotPage({
                     onChangeText={setVerifyCode}
                     keyboardType="number-pad"
                     placeholder="验证码"
-                    placeholderTextColor="#9a9a98"
+                    placeholderTextColor={desktop ? colors.mut : '#9a9a98'}
                     style={[styles.verifyInput, { color: colors.ink, borderColor: colors.line }]}
                   />
                   <Pressable
@@ -336,7 +345,7 @@ export function WechatClawBotPage({
   );
 }
 
-const styles = StyleSheet.create({
+const lightStyles = StyleSheet.create({
   hero: {
     alignItems: 'center',
     paddingTop: 8,
@@ -469,3 +478,8 @@ const styles = StyleSheet.create({
     paddingBottom: 20,
   },
 });
+
+const darkStyles = createDarkStyleSheet(lightStyles);
+function useStyles() {
+  return useLegacyStyles(lightStyles, darkStyles);
+}

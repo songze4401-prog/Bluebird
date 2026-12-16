@@ -17,6 +17,7 @@ import {
   SettingsSheet,
   SettingsToggle,
 } from '../../components/settings/SettingsPrimitives';
+import { createDarkStyleSheet, useLegacyStyles } from '../../components/settings/legacyStyles';
 import { useVoicePlayer } from '../../components/voice/useVoicePlayer';
 import { useV9 } from '../../V9Provider';
 
@@ -80,6 +81,7 @@ function errorText(error: unknown, fallback: string): string {
 type ProfileSheetState = { mode: 'create' } | { mode: 'edit'; profile: V9VoiceProfile };
 
 export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSource?: V9VoiceSource }) {
+  const styles = useStyles();
   const { colors, showToast } = useV9();
   const [config, setConfig] = useState<V9VoiceConfig>(MOCK_CONFIG);
   const [apiKey, setApiKey] = useState('');
@@ -266,6 +268,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
     <SettingsPage
       testID="settings:voice-screen"
       title="语音"
+      subtitle="语音输入、朗读与语音模型"
       onBack={onBack}
       overlay={
         <>
@@ -566,7 +569,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
   );
 }
 
-const styles = StyleSheet.create({
+const lightStyles = StyleSheet.create({
   field: { marginBottom: 18 },
   sectionLabel: { marginBottom: 8, fontSize: 13, fontWeight: '800' },
   cardBody: { paddingHorizontal: 14, paddingVertical: 12, gap: 10 },
@@ -612,3 +615,8 @@ const styles = StyleSheet.create({
   chevronOpen: { transform: [{ rotate: '90deg' }] },
   sheetBody: { gap: 10, paddingBottom: 10 },
 });
+
+const darkStyles = createDarkStyleSheet(lightStyles);
+function useStyles() {
+  return useLegacyStyles(lightStyles, darkStyles);
+}

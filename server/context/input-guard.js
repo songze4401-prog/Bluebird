@@ -50,6 +50,7 @@ function measureRequest({
   model = {},
   config = defaultConfig,
   calibration = null,
+  windowCapTokens = null,
 }) {
   const guard = config.inputGuard;
   const systemPrompt = renderSystem(systemBlocks);
@@ -92,7 +93,20 @@ function measureRequest({
   const declaredWindow = Number.isFinite(model.contextWindow) && model.contextWindow > 0
     ? Math.floor(model.contextWindow)
     : null;
-  const windowTokens = declaredWindow || guard.unknownWindowGuardTokens;
+  // 会话级上限只能把声明窗口往下压，不能放大；未声明窗口的模型不接受上限，
+  // 继续用 unknownWindowGuardTokens 的守护值（不能凭空给模型编造能力）。
+  const sessionCap =
+    Number.isFinite(windowCapTokens) && windowCapTokens > 0
+      ? Math.floor(windowCapTokens)
+      : null;
+  const cappedWindow =
+    declaredWindow && sessionCap ? Math.min(declaredWindow, sessionCap) : declaredWindow;
+  const windowTokens = cappedWindow || guard.unknownWindowGuardTokens;
+  const windowSource = !declaredWindow
+    ? 'unknown_guard'
+    : cappedWindow < declaredWindow
+      ? 'session_limit'
+      : 'declared';
   const reserved = guard.outputReserveTokens + toolsReserveTokens + guard.safetyMarginTokens;
   const safeInputTokens = windowTokens - reserved;
 
@@ -113,8 +127,12 @@ function measureRequest({
       : null,
     window: {
       tokens: windowTokens,
-      source: declaredWindow ? 'declared' : 'unknown_guard',
+      source: windowSource,
       verified: Boolean(declaredWindow),
+      ...(declaredWindow ? { declaredTokens: declaredWindow } : {}),
+      ...(cappedWindow && declaredWindow && cappedWindow < declaredWindow
+        ? { limitTokens: cappedWindow }
+        : {}),
     },
     outputReserveTokens: guard.outputReserveTokens,
     toolsReserveTokens,
@@ -157,6 +175,7 @@ function fitRequest({
   model = {},
   config = defaultConfig,
   calibration = null,
+  windowCapTokens = null,
 } = {}) {
   const guard = config.inputGuard;
   let baseBlocks = systemBlocks.slice();
@@ -175,6 +194,7 @@ function fitRequest({
       model,
       config,
       calibration,
+      windowCapTokens,
     });
     return { blocks, systemPrompt, measurement };
   };

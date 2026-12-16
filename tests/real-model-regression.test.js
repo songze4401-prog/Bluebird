@@ -1010,14 +1010,14 @@ async function main() {
   const contextConfig = require(path.join(SERVER, 'context', 'config.json'));
   const apiConfigSource = fs.readFileSync(path.join(SERVER, 'api-configs.js'), 'utf8');
   const textModelStart = apiConfigSource.indexOf('id: BUILTIN_TEXT_MODEL');
-  const textModelEnd = apiConfigSource.indexOf('id: BUILTIN_VISION_MODEL', textModelStart);
+  const textModelEnd = apiConfigSource.indexOf('id: BUILTIN_PRO_MODEL', textModelStart);
   const textModelBlock =
     textModelStart >= 0 && textModelEnd > textModelStart
       ? apiConfigSource.slice(textModelStart, textModelEnd)
       : '';
   // 窗口与校准按行为观察，而不是 grep 源码常量：声明值走 declared、未声明仍走
   // 保守护栏且不谎称已验证、校准比值只放大估算、小窗口提前收缩预算，
-  // 同时内置 deepseek-chat 依旧不声明窗口（没实测就不编造）。
+  // 同时内置 Flash 按官方 /models 声明 1M 窗口。
   const { measureRequest, deriveBudgets } = require(path.join(SERVER, 'context', 'input-guard.js'));
   const probeRequest = {
     systemBlocks: [{ id: 'core', kind: 'core', text: '核心规则。'.repeat(400) }],
@@ -1046,7 +1046,7 @@ async function main() {
   checkCase(
     'context_window',
     textModelBlock &&
-      !textModelBlock.includes('contextWindow') &&
+      textModelBlock.includes('contextWindow: 1048576') &&
       guardProbe.window.source === 'unknown_guard' &&
       guardProbe.window.verified === false &&
       guardProbe.window.tokens === contextConfig.inputGuard.unknownWindowGuardTokens &&

@@ -57,7 +57,6 @@ describe('v9 设置主页面', () => {
     ['system', 'settings:monitoring'],
     ['skills', 'settings:skills'],
     ['connections', 'settings:connections'],
-    ['wallpaper', 'settings:wallpaper'],
     ['profile', 'settings:profile'],
     ['language', 'settings:language'],
     ['font-size', 'settings:font'],
@@ -131,8 +130,8 @@ describe('v9 设置主页面', () => {
     await fireEvent.press(utils.getByTestId('settings:provider-card:deepseek'));
     await fireEvent.press(utils.getByTestId('settings:model-menu-button:deepseek-flash'));
     await fireEvent.press(utils.getByTestId('settings:model-delete:deepseek-flash'));
-    await fireEvent.press(utils.getByTestId('settings:model-menu-button:deepseek-chat'));
-    await fireEvent.press(utils.getByTestId('settings:model-delete:deepseek-chat'));
+    await fireEvent.press(utils.getByTestId('settings:model-menu-button:deepseek-v4-pro'));
+    await fireEvent.press(utils.getByTestId('settings:model-delete:deepseek-v4-pro'));
     expect(utils.getByTestId('settings:model-empty')).toBeTruthy();
   });
 

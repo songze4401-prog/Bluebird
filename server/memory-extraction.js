@@ -464,7 +464,7 @@ uncertainty 在原话有犹豫表达时必须为 source_hedged，否则为 none�
       const auxiliary = client
         ? monitoringApi.beginAuxiliaryModel({
             providerId: options.providerId || 'deepseek',
-            modelId: options.modelId || 'deepseek-chat',
+            modelId: options.modelId || 'deepseek-flash',
             kind: 'memory_extract',
             sessionRef: monitoringApi.sessionRefFor(sessionId),
           })
@@ -473,7 +473,7 @@ uncertainty 在原话有犹豫表达时必须为 source_hedged，否则为 none�
         if (client) {
           completion = await client.chat.completions.create(
             {
-              model: options.modelId || 'deepseek-chat',
+              model: options.modelId || 'deepseek-flash',
               temperature: 0,
               max_tokens: 300,
               messages,

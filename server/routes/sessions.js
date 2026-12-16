@@ -18,6 +18,8 @@ const {
   deleteSession,
 } = require('../sessions');
 const { recallMemoryBySourceQuote, verifyStoreConsistency } = require('../memory');
+const contextUsage = require('../context-usage');
+const { getModelProvider } = require('../api-configs');
 const { resetSessionWait, forgetSession } = require('../presence');
 const { KIND_STICKER } = require('../uploads');
 const { getSticker } = require('../sticker-repo');
@@ -86,6 +88,102 @@ router.get('/sessions/:id', requireAuth, (req, res) => {
   }
 });
 
+// 上下文用量：真实读取最近一轮上下文构建的 measurement 快照。
+// providerId/modelId 可选：新会话没有快照时也能按模型声明窗口展示分母。
+router.get('/sessions/:id/context', requireAuth, (req, res) => {
+  try {
+    const access = checkSessionOwnership(req.params.id, resolveUserId(req));
+    if (!access.ok) {
+      return res.status(404).json({ error: '会话不存在' });
+    }
+
+    const sessionId = req.params.id;
+    const snapshot = contextUsage.getSnapshot(sessionId);
+    const providerId =
+      typeof req.query.providerId === 'string' ? req.query.providerId.slice(0, 120) : '';
+    const modelId =
+      typeof req.query.modelId === 'string' ? req.query.modelId.slice(0, 200) : '';
+
+    let declaredWindow = snapshot ? snapshot.declaredWindow : null;
+    if (providerId && modelId) {
+      const provider = getModelProvider(providerId);
+      const model =
+        provider && Array.isArray(provider.models)
+          ? provider.models.find(item => item && item.id === modelId)
+          : null;
+      if (model && Number.isFinite(model.contextWindow) && model.contextWindow > 0) {
+        declaredWindow = Math.floor(model.contextWindow);
+      }
+    }
+
+    const limitTokens = contextUsage.getLimit(sessionId);
+    const effectiveWindow = declaredWindow
+      ? Math.min(declaredWindow, limitTokens || declaredWindow)
+      : snapshot && snapshot.window.tokens > 0
+        ? snapshot.window.tokens
+        : null;
+
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      sessionId,
+      updatedAt: snapshot ? snapshot.updatedAt : null,
+      model: {
+        providerId: providerId || (snapshot ? snapshot.providerId : null),
+        modelId: modelId || (snapshot ? snapshot.modelId : null),
+      },
+      declaredWindow,
+      limitTokens,
+      windowTokens: effectiveWindow,
+      windowSource: declaredWindow
+        ? limitTokens && limitTokens < declaredWindow
+          ? 'session_limit'
+          : 'declared'
+        : snapshot
+          ? snapshot.window.source
+          : null,
+      usedTokens: snapshot ? snapshot.usedTokens : 0,
+      reservedTokens: snapshot ? snapshot.reservedTokens : 0,
+      categories: snapshot
+        ? snapshot.categories
+        : { system: 0, tools: 0, conversation: 0, connectors: 0, skills: 0 },
+      estimator: snapshot ? snapshot.estimator : null,
+    });
+  } catch (error) {
+    console.error('Session context API Error:', error);
+    res.status(500).json({ error: '读取上下文用量失败' });
+  }
+});
+
+// 会话级上下文上限：null 表示清除，恢复按模型声明窗口。
+router.put('/sessions/:id/context-limit', requireAuth, (req, res) => {
+  try {
+    const access = checkSessionOwnership(req.params.id, resolveUserId(req));
+    if (!access.ok) {
+      return res.status(404).json({ error: '会话不存在' });
+    }
+
+    const raw = req.body ? req.body.tokens : null;
+    if (raw !== null && raw !== undefined) {
+      const value = Number(raw);
+      if (
+        !Number.isInteger(value) ||
+        value < contextUsage.MIN_LIMIT_TOKENS ||
+        value > contextUsage.MAX_LIMIT_TOKENS
+      ) {
+        return res.status(400).json({
+          error: `上下文上限必须是 ${contextUsage.MIN_LIMIT_TOKENS}~${contextUsage.MAX_LIMIT_TOKENS} 的整数 tokens`,
+        });
+      }
+    }
+
+    const limitTokens = contextUsage.setLimit(req.params.id, raw === undefined ? null : raw);
+    res.json({ limitTokens });
+  } catch (error) {
+    console.error('Session context limit API Error:', error);
+    res.status(500).json({ error: '保存上下文上限失败' });
+  }
+});
+
 // 删除指定会话：元信息与消息一并移除；跨会话共享的长期记忆与全局情绪不受影响。
 // default 被删时会立即重建为空会话（sessions.js 的不变量），客户端可安全切回。
 router.delete('/sessions/:id', requireAuth, (req, res) => {
@@ -133,6 +231,9 @@ router.delete('/sessions/:id', requireAuth, (req, res) => {
     } catch (error) {
       console.error('Presence forget error:', error);
     }
+
+    // 上下文用量快照随会话一起清理，避免孤儿条目占用存储。
+    contextUsage.clearSession(req.params.id);
 
     // 附件与派生索引都按删除后的 canonical 数据重新计算；清理失败不把
     // 已成功的会话删除回滚为失败，但必须留日志，便于后续重建/人工清理。

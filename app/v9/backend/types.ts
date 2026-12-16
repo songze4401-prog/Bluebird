@@ -92,6 +92,16 @@ export interface V9HistorySource {
   delete?(id: string): Promise<void>;
 }
 
+/** 后端应用信息视图：左栏品牌头部只取版本号。 */
+export interface V9AppInfo {
+  version: string;
+}
+
+/** 应用信息数据源（GET /）；未注入或拉取失败时界面不显示版本号。 */
+export interface V9AppInfoSource {
+  info(): Promise<V9AppInfo | null>;
+}
+
 /** 聊天主体数据源：加载真实历史 + 发送 + 新建独立会话。 */
 /** 语音模块配置（对外不含 API Key 明文）。 */
 /** 语音模型档案：一套可并存的「模型 + 音色」组合，切换不影响其他档案。 */
@@ -220,6 +230,33 @@ export interface V9ChatReplyView {
   toolSteps?: V9AgentStep[];
 }
 
+/** 上下文用量面板的一类占用；tokens 是服务端 input-guard 的估算值。 */
+export interface V9ContextUsageCategory {
+  id: 'system' | 'tools' | 'conversation' | 'connectors' | 'skills';
+  tokens: number;
+}
+
+/**
+ * 一处会话的真实上下文用量视图（来自服务端最近一轮上下文构建快照）。
+ * windowTokens 是本次生效窗口（模型声明与用户上限取小），usedTokens 不含输出预留。
+ */
+export interface V9ContextUsageView {
+  sessionId: string;
+  /** 生效窗口（分母）；窗口未知且无快照时可能为 null。 */
+  windowTokens: number | null;
+  /** 模型声明的真实窗口；未声明时为 null。 */
+  declaredWindowTokens: number | null;
+  windowSource: 'declared' | 'session_limit' | 'unknown_guard' | null;
+  /** 会话级上限；null 表示按模型声明窗口。 */
+  limitTokens: number | null;
+  usedTokens: number;
+  reservedTokens: number;
+  categories: V9ContextUsageCategory[];
+  /** 快照时间；新会话尚未产生请求时为 null。 */
+  updatedAt: string | null;
+  estimator: string | null;
+}
+
 export interface V9ChatSource {
   recall?(sessionId: string, messageId: string): Promise<{ removedIds: string[]; warning?: string }>;
   loadHistory(sessionId: string): Promise<V9ChatMessage[]>;
@@ -280,9 +317,8 @@ export interface V9ChatSource {
    * signal 用于“停止生成”：非流式请求同样可以中止在途 HTTP；未实现的数据源
    * 忽略该参数时，停止按钮只会清理界面。
    *
-   * DEFERRED(F2b-请求级模型)：providerId / modelId 目前刻意不传，所有请求走
-   * 服务端全局默认。服务端已支持请求级选择，恢复时在本接口加参数即可；
-   * 详见 lib/adapters/chat.ts 的同名标记。此能力归档保留，不删除。
+   * DEFERRED(F2b-请求级模型)：providerId / modelId 为请求级模型选择，
+   * 由对话框的模型切换提供；缺省时走服务端全局默认，不写回默认。
    */
   send(
     sessionId: string,
@@ -293,7 +329,8 @@ export interface V9ChatSource {
     signal?: AbortSignal,
     /** options.deviceContext：设备授权数据的当轮摘要，服务端只注入本次请求、不落盘。 */
     /** options.fileIds：已上传文件 id，服务端把文件元信息/文本内容注入本次请求。 */
-    options?: { deviceContext?: string; fileIds?: string[] }
+    /** options.providerId/modelId：本次请求使用的模型；缺省走服务端默认。 */
+    options?: { deviceContext?: string; fileIds?: string[]; providerId?: string; modelId?: string }
   ): Promise<V9ChatReplyView>;
   /**
    * 流式发送：与 send 同参数，额外接收工具进度事件。
@@ -310,11 +347,22 @@ export interface V9ChatSource {
     handlers?: {
       onToolEvent?: (event: V9ToolStreamEvent) => void;
       signal?: AbortSignal;
-    }
+    },
+    options?: { providerId?: string; modelId?: string }
   ): Promise<V9ChatReplyView | null>;
   newSession(): Promise<string>;
   /** 最近更新的会话 id；无会话或失败时返回 null。 */
   latestSessionId(): Promise<string | null>;
+  /**
+   * 读取会话真实上下文用量（最近一轮构建快照）。
+   * 可选：老数据源未实现时输入卡不显示上下文入口。
+   */
+  getContextUsage?(
+    sessionId: string,
+    model?: { providerId?: string; modelId?: string }
+  ): Promise<V9ContextUsageView>;
+  /** 保存会话级上下文上限（tokens=null 清除）；可选，未实现时面板只读。 */
+  setContextLimit?(sessionId: string, tokens: number | null): Promise<void>;
 }
 
 export interface V9ProfileGroupView {
@@ -436,6 +484,57 @@ export interface V9OfficePreviewView {
 }
 
 /**
+ * 分页预览（阶段 6B+2）。docx 由服务端排版为私有 PDF 后按页出 PNG：
+ * 前端只拿页码、页面比例和页图，不接触原件字节或文件路径。
+ */
+export interface V9OfficePagePreviewPage {
+  page: number;
+  widthPt: number;
+  heightPt: number;
+  aspectRatio: number;
+}
+
+export type V9OfficePagePreviewStatus = 'preparing' | 'ready' | 'failed' | 'unsupported';
+
+export interface V9OfficePagePreviewView {
+  status: V9OfficePagePreviewStatus;
+  version: string | null;
+  pageCount: number;
+  pages: V9OfficePagePreviewPage[];
+  /** 每页宽高比，顺序与 pages 一致；用于先占位再加载页图。 */
+  pageRatios: number[];
+  searchable: boolean;
+  /** 服务端允许的页图宽度（像素）。 */
+  widths: number[];
+  retryAfterMs?: number;
+  leaseTtlMs?: number;
+  engine?: { name: string; version: string };
+  fontVersion?: string;
+  degraded?: string | null;
+  /** failed / unsupported 的原因码与可读提示。 */
+  reason?: string;
+  code?: string;
+  retryable?: boolean;
+  message?: string;
+}
+
+export interface V9OfficePagePreviewHit {
+  page: number;
+  snippets: Array<{
+    text: string;
+    boxes?: Array<{ x: number; y: number; width: number; height: number }>;
+  }>;
+}
+
+export interface V9OfficePagePreviewSearch {
+  version: string | null;
+  results: V9OfficePagePreviewHit[];
+  nextCursor: string | null;
+  truncated: boolean;
+  searchable: boolean;
+}
+
+/**
  * 办公交付数据源（阶段 5C）。未实现（mock / 未配置 API 地址）时：
  * 制作入口隐藏，聊天页与任务中心不渲染办公卡片，行为与旧版本一致。
  */
@@ -458,6 +557,24 @@ export interface V9OfficeSource {
   /** 按任务 ID 读取交付视图；非办公任务返回 null。 */
   listForTask(taskId: string): Promise<V9OfficeDeliveryView | null>;
   preview(taskId: string, fileId: string): Promise<V9OfficePreviewView>;
+  /**
+   * 分页预览：发起准备。缓存命中直接 ready；否则 preparing，需轮询状态。
+   * 老服务没有该能力时 adapter 不实现这些方法，UI 回退到文本摘要。
+   */
+  pagePreview?(taskId: string, fileId: string): Promise<V9OfficePagePreviewView>;
+  pagePreviewStatus?(taskId: string, fileId: string): Promise<V9OfficePagePreviewView>;
+  /** 页图 URL：web 为 blob URL，原生为缓存文件 URI。 */
+  pagePreviewImage?(
+    taskId: string,
+    fileId: string,
+    options: { page: number; width: number; version?: string | null }
+  ): Promise<string>;
+  searchPagePreview?(
+    taskId: string,
+    fileId: string,
+    query: string,
+    options?: { cursor?: string | null; version?: string | null }
+  ): Promise<V9OfficePagePreviewSearch>;
   /** Web 下载到本地；原生写缓存后系统预览或分享。 */
   download(taskId: string, fileId: string, name: string, mime: string): Promise<void>;
   /** 另存工作区；同名冲突抛 ApiError（code=office_save_conflict）。 */
@@ -760,4 +877,163 @@ export interface V9WechatSource {
   startLogin(): Promise<V9WechatLogin>;
   pollLogin(qrcode: string, verifyCode?: string): Promise<V9WechatLoginStatus>;
   disconnect(): Promise<V9WechatStatus>;
+}
+
+/** 系统监控的查询区间：与后端 /monitoring/metrics 的分桶粒度对应。 */
+export type V9MonitoringRange = '1h' | '24h' | '7d';
+
+/** 监控健康状态：disabled 与 no_data 都不是「健康」，页面必须区分展示。 */
+export type V9MonitoringHealthStatus = 'ok' | 'degraded' | 'no_data' | 'disabled';
+
+export interface V9MonitoringCardMetric {
+  label: string;
+  /** 已格式化；无样本时为「—」，不伪装成 0。 */
+  value: string;
+  approximate?: boolean;
+}
+
+export interface V9MonitoringCardView {
+  id: string;
+  title: string;
+  /** no_data 表示窗口内没有样本，卡片需要显示「无样本」。 */
+  dataStatus: 'ok' | 'no_data' | 'disabled';
+  value: string;
+  unit: string;
+  metrics: V9MonitoringCardMetric[];
+}
+
+export interface V9MonitoringTrendSeries {
+  id: 'http' | 'model' | 'tool';
+  label: string;
+  /** 每分钟桶的计数；绘图只关心相对高度。 */
+  points: number[];
+}
+
+export interface V9MonitoringTrendView {
+  series: V9MonitoringTrendSeries[];
+  fromLabel: string;
+  midLabel: string;
+  toLabel: string;
+  /** 三条序列共享的纵轴上限，避免各自缩放看不出量级差。 */
+  max: number;
+}
+
+export interface V9MonitoringTraceView {
+  id: string;
+  model: string;
+  status: string;
+  /** 失败/超时/拒绝为 true：列表里显示橙色状态点。 */
+  warn: boolean;
+  timeLabel: string;
+  durationLabel: string;
+  tokensLabel: string;
+}
+
+export interface V9MonitoringAlertView {
+  id: string;
+  level: string;
+  code: string;
+  source: string;
+  timeLabel: string;
+}
+
+export interface V9MonitoringStorageRowView {
+  id: string;
+  label: string;
+  value: string;
+}
+
+export interface V9MonitoringSnapshot {
+  /** ISO 时间戳：数据生成时间（服务端）。 */
+  generatedAt: string;
+  updatedLabel: string;
+  status: V9MonitoringHealthStatus;
+  statusLabel: string;
+  statusNote: string;
+  /** 是否演示数据（没有 live 源时页面回落 mock）。 */
+  sample: boolean;
+  cards: V9MonitoringCardView[];
+  trend: V9MonitoringTrendView;
+  traces: V9MonitoringTraceView[];
+  tracesTotal: number;
+  alerts: V9MonitoringAlertView[];
+  firingAlerts: number;
+  storage: V9MonitoringStorageRowView[];
+}
+
+export interface V9MonitoringTraceStageView {
+  key: string;
+  label: string;
+  value: string;
+}
+
+export interface V9MonitoringTraceDetailView {
+  id: string;
+  model: string;
+  timeLabel: string;
+  statusLabel: string;
+  warn: boolean;
+  durationLabel: string;
+  tokensLabel: string;
+  toolsLabel: string;
+  /** 候选/选中/接受/注入/发送/消费 六阶段；consumed 固定「未采集」。 */
+  stages: V9MonitoringTraceStageView[];
+  note: string;
+}
+
+export interface V9MonitoringSource {
+  loadSnapshot(range: V9MonitoringRange): Promise<V9MonitoringSnapshot>;
+  /** 详情查不到（超出保留期）时返回 null，由页面提示而不是渲染空壳。 */
+  loadTraceDetail(traceId: string): Promise<V9MonitoringTraceDetailView | null>;
+}
+
+/**
+ * 用量页区间：监控调用链最多保留 7 天，更长的窗口后端会直接 400，
+ * 因此不提供 30 天/全部，避免页面展示截断后的假总量。
+ */
+export type V9UsageRange = '24h' | '7d';
+
+export interface V9UsageBarView {
+  key: string;
+  label: string;
+  tokens: number;
+}
+
+export interface V9UsageModelView {
+  id: string;
+  name: string;
+  tokens: number;
+  /** 占窗口内已知 Token 的比例（0..1）。 */
+  share: number;
+}
+
+export interface V9UsageSnapshot {
+  generatedAt: string;
+  /** 24 小时窗口按小时分桶，7 天窗口按本地自然日分桶。 */
+  granularity: 'hour' | 'day';
+  bars: V9UsageBarView[];
+  axis: [string, string, string];
+  /** Token 只累计供应商 usage；缺失的调用链只计数，绝不估算。 */
+  totalTokens: number;
+  requests: number;
+  activeDays: number;
+  activeTotalDays: number;
+  streakDays: number;
+  peak: V9UsageBarView | null;
+  models: V9UsageModelView[];
+  /** 至少有一次模型调用且 token 可用的调用链数。 */
+  tracesWithUsage: number;
+  /** 实际扫描的调用链条数（含没有模型调用的 HTTP 链路）。 */
+  tracesScanned: number;
+  /** 窗口内的调用链总数；超过扫描上限时大于 tracesScanned。 */
+  tracesTotal: number;
+  truncated: boolean;
+  /** 供应商没有返回 usage 的调用链数；这些不计入 Token。 */
+  usageMissing: number;
+  /** 监控关闭时后端返回 disabled，页面要明确说「未开启」。 */
+  disabled: boolean;
+}
+
+export interface V9UsageSource {
+  loadUsage(range: V9UsageRange): Promise<V9UsageSnapshot>;
 }

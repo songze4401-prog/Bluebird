@@ -37,8 +37,15 @@ const CONFIG_VERSION = 1;
 // 升级后无感知的关键——默认服务商/模型即内置 DeepSeek，与改造前行为一致。
 const BUILTIN_PROVIDER_ID = 'deepseek';
 const BUILTIN_BASE_URL = 'https://api.deepseek.com';
-const BUILTIN_TEXT_MODEL = 'deepseek-chat';
+// 2026-12-14 起官方 API 只暴露两个模型名：deepseek-flash（= V4.1-Flash-1214）
+// 和 deepseek-v4-pro（= V4-Pro-0813）。deepseek-chat 不再是独立模型，官方把
+// 这个旧名字直接路由到 Flash；这里保留为内部别名，只解析历史配置/会话，不进列表。
+const BUILTIN_TEXT_MODEL = 'deepseek-flash';
 const BUILTIN_VISION_MODEL = 'deepseek-flash';
+const BUILTIN_PRO_MODEL = 'deepseek-v4-pro';
+const BUILTIN_LEGACY_TEXT_MODEL = 'deepseek-chat';
+// 代码写死、不接受运行时增删/改窗口的内置模型。
+const BUILTIN_MANAGED_MODEL_IDS = [BUILTIN_TEXT_MODEL, BUILTIN_PRO_MODEL, BUILTIN_LEGACY_TEXT_MODEL];
 
 // 规模上限：服务商与模型数量做硬顶，防止配置文件被刷爆
 const MAX_PROVIDERS = 20;
@@ -73,30 +80,35 @@ function builtinProvider() {
     models: [
       {
         id: BUILTIN_TEXT_MODEL,
-        name: 'DeepSeek Chat',
+        name: 'DeepSeek V4.1 Flash（1214）',
         enabled: true,
-        // 能力声明只写代码确实依赖且确实存在的：视觉能力（flash 原生多模态）、
-        // 工具调用（Agent V1 用 deepseek-chat 的 Function Calling）。
-        // deepseek-chat 不在 provider /models 返回列表中，上下文长度保持未声明；
-        // Context Runtime 会把未知窗口标注为 unknown_guard，不编造数值。
-        capabilities: { vision: false, tools: true },
-      },
-      {
-        id: BUILTIN_VISION_MODEL,
-        name: 'DeepSeek Flash（视觉）',
-        enabled: true,
-        // V4.1 Flash 同时支持视觉与工具调用（2026-11-23 实测 provider：
-        // 带 tools 的 chat/completions 返回 finish_reason=tool_calls + 真实调用）。
-        // 因此它可以作为单模型同时承担图文与 Agent 工具循环。
-        // contextWindow 来自 provider GET /models 的真实元数据
-        // （2026-10-29 实测 deepseek-flash context_window=1048576,
-        //  max_output_tokens=393216, input_modalities=[text,image]）。
+        // 官方 GET /models 的元数据：1M 窗口；原生多模态 + 工具调用
+        //（2026-11-23 实测带 tools 的 chat/completions 返回 finish_reason=tool_calls）。
         contextWindow: 1048576,
         capabilities: { vision: true, tools: true },
       },
+      {
+        id: BUILTIN_PRO_MODEL,
+        name: 'DeepSeek V4 Pro（0813）',
+        enabled: true,
+        // 官方文档：V4 Pro 支持 Tool Calls，但不支持图像理解。
+        contextWindow: 1048576,
+        capabilities: { vision: false, tools: true },
+      },
+      {
+        // 旧模型名，只在内部解析：官方已把它路由到 Flash 1214，
+        // 不再作为独立模型展示（hidden 由 publicProvider 过滤）。
+        id: BUILTIN_LEGACY_TEXT_MODEL,
+        name: 'DeepSeek Chat（旧别名）',
+        enabled: true,
+        hidden: true,
+        capabilities: { vision: false, tools: true },
+      },
       // 「读取接口模型」从内置服务商上游同步进来的额外模型（持久化在
       // builtinModels）。能力保持未声明（不虚报），用户可后续显式开启。
-      ...(state.builtinModels || []).map(model => ({ ...model })),
+      ...(state.builtinModels || [])
+        .filter(model => !BUILTIN_MANAGED_MODEL_IDS.includes(model.id))
+        .map(model => ({ ...model })),
     ],
   };
 }
@@ -180,15 +192,15 @@ function loadConfigs() {
       ? parsed.defaults
       : {};
 
-  // 内置服务商的额外模型（“读取接口模型”新增的条目）。与写死的
-  // BUILTIN_TEXT_MODEL / BUILTIN_VISION_MODEL 去重，并按模型规则清洗。
+  // 内置服务商的额外模型（“读取接口模型”新增的条目）。先按模型规则清洗，
+  // 再与代码管理的内置模型去重（含旧别名 deepseek-chat）。
   const builtinModels = Array.isArray(parsed.builtinModels)
     ? parsed.builtinModels
         .filter(m => m && typeof m.id === 'string' && MODEL_ID_RE.test(m.id))
-        .filter(m => m.id !== BUILTIN_TEXT_MODEL && m.id !== BUILTIN_VISION_MODEL)
+        .filter(m => !BUILTIN_MANAGED_MODEL_IDS.includes(m.id))
         .map(m => normalizeModel(m))
         .filter(Boolean)
-        .slice(0, MAX_MODELS_PER_PROVIDER - 2)
+        .slice(0, MAX_MODELS_PER_PROVIDER - BUILTIN_MANAGED_MODEL_IDS.length)
     : [];
 
   state = {
@@ -432,7 +444,10 @@ function publicProvider(provider) {
     enabled: provider.enabled !== false,
     keyConfigured: Boolean(key),
     keyHint: keyHint(key),
-    models: provider.models.map(m => ({ ...m, capabilities: { ...m.capabilities } })),
+    // hidden 的内置旧别名（deepseek-chat）只供内部解析，不出现在模型列表。
+    models: provider.models
+      .filter(m => m.hidden !== true)
+      .map(m => ({ ...m, capabilities: { ...m.capabilities } })),
     createdAt: provider.createdAt,
     updatedAt: provider.updatedAt,
   };
@@ -591,7 +606,7 @@ function applyProviderModelMetadata(id, models) {
   if (configCorrupted) return { error: 'config_corrupted', updated: [], rejected: [] };
   const target = String(id || '');
   if (target === BUILTIN_PROVIDER_ID) {
-    // 写死的两个模型窗口由代码管理，不接受运行时覆盖；但「读取接口模型」
+    // 代码管理的模型窗口由代码维护，不接受运行时覆盖；但「读取接口模型」
     // 新同步进来的 builtinModels 允许写服务商真实声明的窗口。
     const list = Array.isArray(models) ? models : [];
     const declared = new Map();
@@ -664,7 +679,7 @@ function applyProviderModelMetadata(id, models) {
  * 「读取接口模型」：把服务商 GET /models 返回的模型列表合并进本地记录。
  * 只新增本地没有的模型（name 暂用 id 占位），已存的模型一个都不动——
  * 窗口元数据由 /test 的 applyProviderModelMetadata 负责，这里绝不编造。
- * 内置 DeepSeek：写死的两个模型不可增删，但允许从上游同步新增额外模型
+ * 内置 DeepSeek：代码管理的模型不可增删，但允许从上游同步新增额外模型
  * （持久化在 state.builtinModels）。
  */
 function addProviderModelsFromUpstream(id, upstreamModels) {
@@ -672,19 +687,20 @@ function addProviderModelsFromUpstream(id, upstreamModels) {
   const target = String(id || '');
   if (!Array.isArray(upstreamModels)) return { error: 'invalid_models', added: [] };
 
-  // 内置服务商：只允许「读取上游新增」，不允许删除/改名写死的两个模型。
+  // 内置服务商：只允许「读取上游新增」，不允许删除/改名代码管理的模型。
   // 新增条目持久化在 state.builtinModels，重启后仍存在。
   if (target === BUILTIN_PROVIDER_ID) {
     const known = new Set([
       BUILTIN_TEXT_MODEL,
-      BUILTIN_VISION_MODEL,
+      BUILTIN_PRO_MODEL,
+      BUILTIN_LEGACY_TEXT_MODEL,
       ...(state.builtinModels || []).map(model => model.id),
     ]);
     const added = [];
     for (const item of upstreamModels) {
       if (!item || typeof item.id !== 'string' || !MODEL_ID_RE.test(item.id)) continue;
       if (known.has(item.id)) continue;
-      if (2 + (state.builtinModels || []).length >= MAX_MODELS_PER_PROVIDER) break;
+      if (BUILTIN_MANAGED_MODEL_IDS.length + (state.builtinModels || []).length >= MAX_MODELS_PER_PROVIDER) break;
       const model = normalizeModel({ id: item.id, name: item.name || item.id, enabled: true });
       if (!model) continue;
       if (!Array.isArray(state.builtinModels)) state.builtinModels = [];

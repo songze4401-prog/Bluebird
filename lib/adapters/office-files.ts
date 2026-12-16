@@ -13,12 +13,15 @@
  *   - 制作入口显隐完全由服务端能力信息决定，客户端不读环境变量。
  */
 import * as Sharing from 'expo-sharing';
+import { File, Paths } from 'expo-file-system';
 import { Platform } from 'react-native';
 
 import type {
   V9OfficeDeliveryView,
   V9OfficeFileFormat,
   V9OfficeFileView,
+  V9OfficePagePreviewSearch,
+  V9OfficePagePreviewView,
   V9OfficePreviewView,
   V9OfficeSource,
   V9OfficeTaskCreated,
@@ -28,16 +31,22 @@ import {
   downloadTaskOfficeFile,
   downloadTaskOfficeFileToCache,
   fetchServerCapabilities,
+  fetchTaskOfficeFilePagePreviewImage,
+  getTaskOfficeFilePagePreview,
   listTaskOfficeFiles,
+  prepareTaskOfficeFilePagePreview,
   previewTaskOfficeFile,
   saveTaskOfficeFileToWorkspace,
+  searchTaskOfficeFilePagePreview,
   type OfficeDeliveryDto,
+  type OfficePagePreviewDto,
   type OfficePreviewDto,
   type OfficeTaskDto,
   type ServerCapabilities,
 } from '../api/office-files';
 import { API_PATHS } from '../api/endpoints';
-import { apiFetch } from '../api/client';
+import { API_BASE, apiFetch } from '../api/client';
+import { API_TOKEN } from '../constants';
 import { subscribeAgentResults } from '../agent-results-stream';
 import { parseResultFrame } from './tasks';
 import { formatFileSize } from './format';
@@ -185,6 +194,103 @@ export function previewTruncateNote(preview: V9OfficePreviewView): string {
     return `预览仅显示前 100 行 / 30 列（共 ${preview.rowCount ?? 0} 行），下载可获取完整原件。`;
   }
   return '预览仅显示前 64 KB，下载可获取完整原件。';
+}
+
+/** 分页预览 DTO → 视图；服务端老版本没有字段时补默认值，界面不读 undefined。 */
+export function toPagePreviewView(dto: OfficePagePreviewDto): V9OfficePagePreviewView {
+  const pages = Array.isArray(dto.pages)
+    ? dto.pages.filter(
+        (page) =>
+          page &&
+          Number.isInteger(page.page) &&
+          Number.isFinite(page.aspectRatio) &&
+          page.aspectRatio > 0
+      )
+    : [];
+  const ratios = Array.isArray(dto.pageRatios)
+    ? dto.pageRatios.filter((ratio) => Number.isFinite(ratio) && ratio > 0)
+    : pages.map((page) => page.aspectRatio);
+  return {
+    status: dto.status,
+    version: dto.version ?? null,
+    pageCount: Number.isFinite(dto.pageCount) ? Number(dto.pageCount) : pages.length,
+    pages,
+    pageRatios: ratios.length === pages.length ? ratios : pages.map((page) => page.aspectRatio),
+    searchable: dto.searchable === true,
+    widths:
+      Array.isArray(dto.widths) && dto.widths.length
+        ? dto.widths.filter((width) => Number.isFinite(width) && width > 0)
+        : [960],
+    retryAfterMs: Number.isFinite(dto.retryAfterMs) ? dto.retryAfterMs : undefined,
+    leaseTtlMs: Number.isFinite(dto.leaseTtlMs) ? dto.leaseTtlMs : undefined,
+    engine: dto.engine,
+    fontVersion: dto.fontVersion,
+    degraded: dto.degraded ?? null,
+    reason: dto.reason,
+    code: dto.code,
+    retryable: dto.retryable,
+    message: dto.message,
+  };
+}
+
+/**
+ * 页图 URL 缓存：web 用 Blob URL（页图接口需要 Authorization 头，
+ * <img> 带不了），原生下载到缓存文件。最多留 30 页，超出按插入顺序回收。
+ */
+const PAGE_IMAGE_CACHE_MAX = 30;
+const pageImageCache = new Map<string, string>();
+
+function rememberPageImage(key: string, url: string): string {
+  if (pageImageCache.size >= PAGE_IMAGE_CACHE_MAX) {
+    const oldest = pageImageCache.keys().next().value;
+    if (oldest) {
+      const oldUrl = pageImageCache.get(oldest);
+      pageImageCache.delete(oldest);
+      if (oldUrl && Platform.OS === 'web') {
+        try {
+          URL.revokeObjectURL(oldUrl);
+        } catch {
+          /* 旧 URL 已失效时忽略 */
+        }
+      }
+    }
+  }
+  pageImageCache.set(key, url);
+  return url;
+}
+
+async function loadPagePreviewImage(
+  taskId: string,
+  fileId: string,
+  options: { page: number; width: number; version?: string | null }
+): Promise<string> {
+  const key = `${taskId}:${fileId}:${options.version ?? ''}:${options.width}:${options.page}`;
+  const cached = pageImageCache.get(key);
+  if (cached) return cached;
+
+  if (Platform.OS === 'web') {
+    const blob = await fetchTaskOfficeFilePagePreviewImage(taskId, fileId, options);
+    return rememberPageImage(key, URL.createObjectURL(blob));
+  }
+  // 原生：页图接口同样要鉴权头，<Image> 的 source headers 在部分容器不可靠，
+  // 直接落到缓存文件再返回 file:// URI。
+  const version = options.version ? `-${options.version}` : '';
+  const destination = new File(
+    Paths.cache,
+    `office-preview-${fileId}${version}-${options.page}-${options.width}.png`
+  );
+  const downloaded = await File.downloadFileAsync(
+    `${API_BASE}${API_PATHS.agentTaskOfficeFilePagePreviewImage(
+      taskId,
+      fileId,
+      options.page,
+      options.width,
+      options.version ?? null
+    )}`,
+    destination,
+    { headers: { Authorization: `Bearer ${API_TOKEN}` }, idempotent: true }
+  );
+  return rememberPageImage(key, downloaded.uri);
 }
 
 /** 制作请求的载荷构造：幂等键由调用方持有，重试必须复用同一个值。 */
@@ -392,6 +498,25 @@ export function createOfficeTaskSource(): V9OfficeSource | undefined {
     },
     async preview(taskId, fileId) {
       return toOfficePreviewView(await previewTaskOfficeFile(taskId, fileId));
+    },
+    async pagePreview(taskId, fileId) {
+      return toPagePreviewView(await prepareTaskOfficeFilePagePreview(taskId, fileId));
+    },
+    async pagePreviewStatus(taskId, fileId) {
+      return toPagePreviewView(await getTaskOfficeFilePagePreview(taskId, fileId));
+    },
+    async pagePreviewImage(taskId, fileId, options) {
+      return loadPagePreviewImage(taskId, fileId, options);
+    },
+    async searchPagePreview(taskId, fileId, query, options = {}) {
+      const dto = await searchTaskOfficeFilePagePreview(taskId, fileId, query, options);
+      return {
+        version: dto.version ?? null,
+        results: Array.isArray(dto.results) ? dto.results : [],
+        nextCursor: dto.nextCursor ?? null,
+        truncated: dto.truncated === true,
+        searchable: dto.searchable !== false,
+      } satisfies V9OfficePagePreviewSearch;
     },
     async download(taskId, fileId, name, mime) {
       if (Platform.OS === 'web') {

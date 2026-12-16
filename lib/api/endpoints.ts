@@ -7,10 +7,23 @@
 //   - 测试与文档可以直接引用同一份常量
 
 export const API_PATHS = {
+  // 应用信息（根接口返回 name/status/version）
+  appInfo: '/',
+
   // 会话
   sessions: '/sessions',
   sessionDelete: (id: string) => `/sessions/${encodeURIComponent(id)}`,
   session: (id: string) => `/sessions/${encodeURIComponent(id)}`,
+  // 会话真实上下文用量（最近一轮构建快照）；模型参数只用于新会话解析窗口分母。
+  sessionContext: (id: string, model?: { providerId?: string; modelId?: string }) => {
+    const params = new URLSearchParams();
+    if (model?.providerId) params.set('providerId', model.providerId);
+    if (model?.modelId) params.set('modelId', model.modelId);
+    const query = params.toString();
+    return `/sessions/${encodeURIComponent(id)}/context${query ? `?${query}` : ''}`;
+  },
+  sessionContextLimit: (id: string) =>
+    `/sessions/${encodeURIComponent(id)}/context-limit`,
 
   // 历史
   history: (sessionId: string, limit = 200, before?: string | null) =>
@@ -104,6 +117,39 @@ export const API_PATHS = {
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/download`,
   agentTaskOfficeFileSave: (taskId: string, fileId: string) =>
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/save-to-workspace`,
+
+  // 办公文件分页预览（阶段 6B+2）：准备 / 状态 / 页图 / 搜索。
+  // 准备与状态分开：prepare 触发缓存或排版，status 供客户端轮询并续租。
+  agentTaskOfficeFilePagePreview: (taskId: string, fileId: string) =>
+    `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/page-preview`,
+  agentTaskOfficeFilePagePreviewImage: (
+    taskId: string,
+    fileId: string,
+    page: number,
+    width: number,
+    version?: string | null
+  ) => {
+    const params = new URLSearchParams({ width: String(width) });
+    if (version) params.set('version', version);
+    return (
+      `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}` +
+      `/page-preview/pages/${encodeURIComponent(String(page))}?${params.toString()}`
+    );
+  },
+  agentTaskOfficeFilePagePreviewSearch: (
+    taskId: string,
+    fileId: string,
+    q: string,
+    options: { cursor?: string | null; version?: string | null } = {}
+  ) => {
+    const params = new URLSearchParams({ q });
+    if (options.cursor) params.set('cursor', options.cursor);
+    if (options.version) params.set('version', options.version);
+    return (
+      `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}` +
+      `/page-preview/search?${params.toString()}`
+    );
+  },
 
   // 记忆
   memory: '/memory',

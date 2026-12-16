@@ -44,7 +44,6 @@
     { "id": "connections.system", "pageId": "connections", "label": "系统连接卡片", "testIDs": ["settings:connections:system-card"] },
     { "id": "profile.custom-card", "pageId": "profile", "label": "自定义人格卡片", "manifestElementId": "custom-card", "testIDs": ["settings:profile:custom-card"] },
     { "id": "devices.card", "pageId": "devices", "label": "设备卡片", "testIDs": ["settings:devices:card"] },
-    { "id": "wallpaper.options", "pageId": "wallpaper", "label": "三个壁纸选项卡片", "manifestElementId": "wallpaper-option", "testIDs": ["settings:wallpaper:default", "settings:wallpaper:deep", "settings:wallpaper:light"] },
     { "id": "avatar.custom-card", "pageId": "avatar", "label": "自定义头像卡片", "manifestElementId": "custom-avatar-card", "testIDs": ["settings:avatar:upload"] },
     { "id": "account.card", "pageId": "account", "label": "账号选项卡片", "testIDs": ["settings:account:card"] },
     { "id": "language.card", "pageId": "language", "label": "语言选项卡片", "testIDs": ["settings:language:card"] },
@@ -109,7 +108,7 @@
     { "id": "settings.theme", "pageId": "settings", "label": "主题切换", "handler": "settings.theme" },
     { "id": "settings.accent", "pageId": "settings", "label": "强调色切换", "handler": "settings.accent" },
     { "id": "settings.logout", "pageId": "settings", "label": "退出登录演示提示", "handler": "settings.logout" },
-    { "id": "settings.back-navigation", "pageId": "settings", "label": "14 个设置子页返回", "handler": "settings.back-navigation" },
+    { "id": "settings.back-navigation", "pageId": "settings", "label": "13 个设置子页返回", "handler": "settings.back-navigation" },
 
     { "id": "model.select", "pageId": "model", "label": "选择默认模型", "handler": "model.select" },
     { "id": "model.delete", "pageId": "model", "label": "删除指定模型", "handler": "model.delete", "overlayId": "model-menu" },
@@ -156,7 +155,6 @@
     { "id": "devices.menu", "pageId": "devices", "label": "设备操作菜单", "handler": "devices.menu", "overlayId": "device-menu" },
     { "id": "devices.logout-noop", "pageId": "devices", "label": "退出设备仅关闭菜单", "handler": "devices.logout-noop", "overlayId": "device-menu" },
 
-    { "id": "wallpaper.select", "pageId": "wallpaper", "label": "选择蓝色光晕壁纸", "handler": "wallpaper.select" },
     { "id": "avatar.preset", "pageId": "avatar", "label": "选择预设头像", "handler": "avatar.preset" },
     { "id": "avatar.upload", "pageId": "avatar", "label": "从本机选择图片", "handler": "avatar.upload" },
     { "id": "account.switch", "pageId": "account", "label": "切换工作区账号", "handler": "account.switch" },

@@ -4,6 +4,7 @@ import { memorySharedStyles } from './memorySharedStyles';
 
 import { V9Icon } from '../../assets/icons';
 import { SettingsCard, SettingsPage, SettingsRow, SettingsSegment } from '../../components/settings/SettingsPrimitives';
+import { createDarkStyleSheet, useLegacyStyles } from '../../components/settings/legacyStyles';
 import {
   V9_MEMORIES,
   V9_MEMORY_MANAGE_ORDER,
@@ -87,6 +88,7 @@ function formatMemoryDate(value: string) {
 }
 
 export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: () => void; memorySource?: V9MemorySource; profileSource?: V9ProfileSource }) {
+  const styles = useStyles();
   const { colors, showToast } = useV9();
   const [tab, setTab] = useState<(typeof MEMORY_TABS)[number]['id']>('overview');
   const [query, setQuery] = useState('');
@@ -371,7 +373,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
           <Pressable testID="settings:memory:detail-scrim" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={() => setSelected(null)} style={styles.scrim} />
           <View testID="settings:memory:detail" accessibilityRole="alert" style={styles.sheet}>
             <View style={styles.grab} />
-            <View style={styles.sheetHead}><Text style={styles.sheetTitle}>记忆详情</Text><Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={() => setSelected(null)} style={styles.close}><V9Icon name="close" size={16} color="#151715" /></Pressable></View>
+            <View style={styles.sheetHead}><Text style={styles.sheetTitle}>记忆详情</Text><Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={() => setSelected(null)} style={styles.close}><V9Icon name="close" size={16} color={colors.ink} /></Pressable></View>
             <ScrollView style={styles.sheetBody}>
               <Text style={styles.detailContent}>{selected.content}</Text>
               <View style={styles.badges}><Text style={styles.badge}>{selected.type}</Text><Text style={styles.badge}>{selectedStatus}</Text><Text style={styles.badge}>置信度 {Math.round(selected.confidence * 100)}%</Text></View>
@@ -401,7 +403,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
           <Pressable testID="settings:memory:confirm-scrim" accessibilityRole="button" accessibilityLabel="关闭弹层" onPress={() => setConfirmAction(null)} style={styles.scrim} />
           <View testID="settings:memory:confirm" accessibilityRole="alert" style={styles.sheet}>
             <View style={styles.grab} />
-            <View style={styles.sheetHead}><Text style={styles.sheetTitle}>确认操作</Text><Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={() => setConfirmAction(null)} style={styles.close}><V9Icon name="close" size={16} color="#151715" /></Pressable></View>
+            <View style={styles.sheetHead}><Text style={styles.sheetTitle}>确认操作</Text><Pressable accessibilityRole="button" accessibilityLabel="关闭" onPress={() => setConfirmAction(null)} style={styles.close}><V9Icon name="close" size={16} color={colors.ink} /></Pressable></View>
             <View style={styles.sheetBody}><Text style={styles.detailContent}>{MEMORY_CONFIRM_COPY[confirmAction].title}</Text><Text style={styles.cardText}>{MEMORY_CONFIRM_COPY[confirmAction].body}</Text><View style={styles.inlineActions}><Pressable testID="settings:memory:confirm-yes" accessibilityRole="button" onPress={confirmResolve} style={styles.smallPrimary}><Text style={styles.smallPrimaryText}>{MEMORY_CONFIRM_COPY[confirmAction].confirm}</Text></Pressable><Pressable accessibilityRole="button" onPress={() => setConfirmAction(null)} style={styles.smallButton}><Text style={styles.smallButtonText}>取消</Text></Pressable></View></View>
           </View>
         </>
@@ -410,7 +412,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
   );
 
   return (
-    <SettingsPage testID="settings:memory:screen" title="记忆" onBack={onBack} overlay={memoryOverlay}>
+    <SettingsPage testID="settings:memory:screen" title="记忆" subtitle="长期记忆、画像与写入记录" onBack={onBack} overlay={memoryOverlay}>
       <SettingsSegment testID="settings:memory:tabs" options={MEMORY_TABS} value={tab} onChange={setTab} />
       {tab === 'overview' && (
         <View style={styles.tabBody}>
@@ -558,7 +560,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
   );
 }
 
-const styles = { ...memorySharedStyles, ...StyleSheet.create({
+const lightStyles = { ...memorySharedStyles, ...StyleSheet.create({
   manageBody: { paddingTop: 14, gap: 9 },
   manageSectionHead: { marginTop: 9 },
   summarySection: { marginBottom: 14 },
@@ -606,3 +608,9 @@ const styles = { ...memorySharedStyles, ...StyleSheet.create({
   correctionWrap: { marginTop: 14 },
   correction: { minHeight: 44, paddingHorizontal: 12, borderWidth: 1, borderColor: 'rgba(16,40,68,0.08)', borderRadius: 10 },
 }) };
+
+// 旧样式是浅色字面量：深色下用桥接表换成主题 token，浅色保持原样。
+const darkStyles = createDarkStyleSheet(lightStyles);
+function useStyles() {
+  return useLegacyStyles(lightStyles, darkStyles);
+}

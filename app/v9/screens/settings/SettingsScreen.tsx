@@ -5,7 +5,7 @@ import { ConnectionDetailPage, ConnectionsPage } from './ConnectionPages';
 import { MemoryPage } from './MemoryPage';
 import { VoicePage } from './VoicePage';
 import { WechatClawBotPage } from './WechatPage';
-import type { V9DeviceSource, V9MemorySource, V9ModelSource, V9ProfileSource, V9VoiceSource, V9WechatSource, V9WechatStatus } from '../../backend/types';
+import type { V9AppInfoSource, V9DeviceSource, V9MemorySource, V9ModelSource, V9MonitoringSource, V9ProfileSource, V9UsageSource, V9VoiceSource, V9WechatSource, V9WechatStatus } from '../../backend/types';
 import { SystemPage } from './MemorySystemPages';
 import { CustomModelPage, ModelPage } from './ModelPages';
 import {
@@ -17,9 +17,13 @@ import {
   LanguagePage,
   ProfilePage,
   SkillsPage,
-  WallpaperPage,
 } from './PersonalPages';
 import { SettingsCard, SettingsPage, SettingsRow, SettingsSegment, SettingsToggle } from '../../components/settings/SettingsPrimitives';
+import { isV9DesktopLayout } from '../../desktop/detect';
+import { V9DesktopSettingsShell } from '../../desktop/settings/V9DesktopSettingsShell';
+import { V9DesktopAccountPage, V9DesktopAppearancePage } from '../../desktop/settings/V9DesktopSettingsPages';
+import { V9DesktopMemoryPage } from '../../desktop/settings/V9DesktopMemoryPage';
+import { V9DesktopUsagePage } from '../../desktop/settings/V9DesktopUsagePage';
 import { V9_CONNECTIONS, type V9Connection, type V9ConnectionId, type V9SettingsSection } from '../../data/settings-mock';
 import {
   DEVICE_KIND_BY_CONNECTION,
@@ -68,7 +72,7 @@ function applyDeviceState(list: V9Connection[], state: DeviceConnections): V9Con
   });
 }
 
-export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource, wechatSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource; wechatSource?: V9WechatSource }) {
+export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource, wechatSource, monitoringSource, usageSource, appInfoSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource; wechatSource?: V9WechatSource; monitoringSource?: V9MonitoringSource; usageSource?: V9UsageSource; appInfoSource?: V9AppInfoSource }) {
   const {
     colors,
     resolvedTheme,
@@ -79,12 +83,14 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     avatarUri,
     setAvatarUri,
     profileFromChat,
+    settingsSection,
     setProfileFromChat,
     setView,
     showToast,
   } = useV9();
-  // 从聊天头像进入时直接落在编辑页；否则从设置主页开始。
-  const [section, setSection] = useState<Section>(profileFromChat ? 'profile' : 'main');
+  // 从聊天头像进入时直接落在编辑页；桌面从账号页开始（已无「常规」聚合页），手机仍从设置主页开始。
+  // 桌面用户菜单可以直接指定分区（例如「外观」）。
+  const [section, setSection] = useState<Section>(settingsSection ?? (profileFromChat ? 'profile' : (isV9DesktopLayout() ? 'account' : 'main')));
   const [notify, setNotify] = useState(true);
   const [connections, setConnections] = useState<V9Connection[]>(V9_CONNECTIONS);
   const [connectionId, setConnectionId] = useState<V9ConnectionId | null>(null);
@@ -238,36 +244,72 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     }
   }
 
-  if (connectionId === 'wechat') {
+  // 连接详情与各设置子页：手机端直接铺满整页；桌面端嵌进全屏设置壳的内容区。
+  function renderSubPage(): React.ReactNode {
+    if (connectionId === 'wechat') {
+      return (
+        <WechatClawBotPage
+          onBack={back}
+          wechatSource={wechatSource}
+          onStatusChange={handleWechatStatus}
+        />
+      );
+    }
+    if (connectionId) {
+      const connection = connections.find((item) => item.id === connectionId)!;
+      return <ConnectionDetailPage connection={connection} onBack={back} onToggle={() => toggleConnection(connection.id)} onAdd={() => showToast('添加连接（演示）')} busy={connectingId === connection.id} />;
+    }
+    if (section === 'voice') return <VoicePage onBack={back} voiceSource={voiceSource} />;
+    if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} modelSource={modelSource} />;
+    if (section === 'custom-model') return <CustomModelPage onBack={back} modelSource={modelSource} />;
+    if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} profileSource={profileSource} />;
+    if (section === 'system') return <SystemPage onBack={back} notify={notify} onToggleNotify={() => setNotify((value) => !value)} monitoringSource={monitoringSource} />;
+    if (section === 'skills') return <SkillsPage onBack={back} />;
+    if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} busyId={connectingId} />;
+    if (section === 'profile') return <ProfilePage onBack={back} onOpenAvatar={() => openSection('avatar')} onSaved={() => { if (!isV9DesktopLayout()) setSection('main'); }} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;
+    if (section === 'devices') return <DevicesPage onBack={back} deviceSource={deviceSource} />;
+    if (section === 'avatar') return <AvatarPage onBack={back} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;
+    if (section === 'language') return <LanguagePage onBack={back} />;
+    if (section === 'font-size') return <FontSizePage onBack={back} />;
+    if (section === 'about') return <AboutPage onBack={back} appInfoSource={appInfoSource} />;
+    return null;
+  }
+
+  if (isV9DesktopLayout()) {
+    // 桌面：全屏设置壳。导航高亮跟随真实子页（自定义模型算模型、换头像算编辑）。
+    const active: V9SettingsSection = section === 'custom-model'
+      ? 'model'
+      : section === 'avatar'
+        ? 'profile'
+        : connectionId
+          ? 'connections'
+          : section === 'main'
+            ? 'account'
+            : section;
+    // 桌面没有独立壁纸页：section 'wallpaper' 落到「外观」页（主题 + 强调色）。
+    const content = section === 'wallpaper'
+      ? <V9DesktopAppearancePage />
+      : section === 'usage'
+        ? <V9DesktopUsagePage usageSource={usageSource} />
+        : section === 'memory'
+          ? <V9DesktopMemoryPage memorySource={memorySource} profileSource={profileSource} />
+          : renderSubPage() ?? <V9DesktopAccountPage />;
     return (
-      <WechatClawBotPage
-        onBack={back}
-        wechatSource={wechatSource}
-        onStatusChange={handleWechatStatus}
-      />
+      <V9DesktopSettingsShell
+        section={active}
+        onSelect={openSection}
+        onBackToApp={() => setView('chat')}
+      >
+        {content}
+      </V9DesktopSettingsShell>
     );
   }
 
-  if (connectionId) {
-    const connection = connections.find((item) => item.id === connectionId)!;
-    return <ConnectionDetailPage connection={connection} onBack={back} onToggle={() => toggleConnection(connection.id)} onAdd={() => showToast('添加连接（演示）')} busy={connectingId === connection.id} />;
-  }
-
-  if (section === 'voice') return <VoicePage onBack={back} voiceSource={voiceSource} />;
-  if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} modelSource={modelSource} />;
-  if (section === 'custom-model') return <CustomModelPage onBack={back} modelSource={modelSource} />;
-  if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} profileSource={profileSource} />;
-  if (section === 'system') return <SystemPage onBack={back} />;
-  if (section === 'skills') return <SkillsPage onBack={back} />;
-  if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} busyId={connectingId} />;
-  if (section === 'profile') return <ProfilePage onBack={back} onOpenAvatar={() => openSection('avatar')} onSaved={() => setSection('main')} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;
-  if (section === 'devices') return <DevicesPage onBack={back} deviceSource={deviceSource} />;
-  if (section === 'wallpaper') return <WallpaperPage onBack={back} />;
-  if (section === 'avatar') return <AvatarPage onBack={back} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;
+  // 手机端账号页保持原样；桌面端走新的账号页。
   if (section === 'account') return <AccountPage onBack={back} />;
-  if (section === 'language') return <LanguagePage onBack={back} />;
-  if (section === 'font-size') return <FontSizePage onBack={back} />;
-  if (section === 'about') return <AboutPage onBack={back} />;
+
+  const subPage = renderSubPage();
+  if (subPage) return subPage;
 
   return (
     <SettingsPage testID="settings:main-screen" title="设置">
@@ -293,12 +335,11 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
 
       <SettingsCard testID="settings:group-appearance" style={styles.groupCard}>
         <SettingsRow testID="settings:theme" label="主题" icon="moon" right={<SettingsSegment testID="settings:theme:segment" options={[{ id: 'light', label: '浅色' }, { id: 'dark', label: '深色' }, { id: 'system', label: '系统' }]} value={themePreference} onChange={setThemePreference} />} />
-        <View style={[styles.swatches, { borderBottomColor: colors.line }]}>
+        <View style={styles.swatches}>
           {V9_ACCENTS.map((item) => (
             <Pressable key={item.id} testID={`settings:accent-swatch:${item.id}`} accessibilityRole="button" accessibilityLabel={item.label} accessibilityState={{ selected: accent === item.id }} onPress={() => setAccent(item.id)} style={[styles.swatch, { backgroundColor: item.value }, accent === item.id && [styles.swatchActive, { borderColor: colors.ink }]]} />
           ))}
         </View>
-        <SettingsRow testID="settings:wallpaper" label="壁纸" icon="image" onPress={() => openSection('wallpaper')} />
       </SettingsCard>
 
       <SettingsCard testID="settings:group-personal" style={styles.groupCard}>
@@ -318,7 +359,7 @@ const styles = StyleSheet.create({
   profileAvatarText: { fontSize: 18, fontWeight: '700' },
   profileName: { fontSize: 16, fontWeight: '600' },
   groupCard: { marginBottom: 12 },
-  swatches: { flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 12, borderBottomWidth: 1 },
+  swatches: { flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
   swatch: { width: 24, height: 24, borderRadius: 12 },
   swatchActive: { borderWidth: 2 },
 });

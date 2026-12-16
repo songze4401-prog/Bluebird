@@ -1555,6 +1555,23 @@ async function runAgentTurn({
           .map(normalizeToolCall)
           .slice(0, Math.max(0, maxToolCalls - toolCallCount));
 
+        // 先登记 assistant.tool_calls 再追加 tool 回执：否则会话里会出现
+        // 「tool 消息没有对应 tool_calls」的悬空回执，服务商会直接 400 拒绝
+        // 之后的收尾补轮（DeepSeek 实测报错：Messages with role 'tool' must
+        // be a response to a preceding message with 'tool_calls'）。
+        if (executable.length) {
+          conversation.push(
+            tagModelMessage(
+              {
+                role: 'assistant',
+                content: textual.text || null,
+                tool_calls: executable,
+              },
+              `assistant-tool-call:${round}`
+            )
+          );
+        }
+
         for (const normalized of executable) {
           if (typeof isClientGone === 'function' && isClientGone()) break;
           if (Date.now() - startedAt > maxTotalMs) break;
@@ -1701,8 +1718,14 @@ async function runAgentTurn({
           typeof forcedMessage?.content === 'string' ? forcedMessage.content : ''
         ).trim();
         if (forcedText) rawReply = forcedText;
-      } catch {
-        // 补轮失败仍走工具回执兜底，但标记 conclusionFallback 由调用方拦截。
+      } catch (error) {
+        // 补轮失败仍走工具回执兜底，但必须留日志：这里静默吞错会让
+        // 「服务商拒收消息链」表现为用户看不懂的工具回执。
+        console.warn(
+          `[agent] 结论补轮失败，改用工具回执兜底：${
+            error && error.message ? error.message : error
+          }`
+        );
       }
     }
 

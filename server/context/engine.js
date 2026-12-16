@@ -116,6 +116,7 @@ async function runContextRuntime({
   currentMessage = null,
   model = {},
   toolsReserveTokens = 0,
+  windowCapTokens = null,
   injected = {},
   config = defaultConfig,
   plan: planOverride = null,
@@ -128,11 +129,18 @@ async function runContextRuntime({
   const trace = createTrace({ task, sessionId, requestId });
   const guard = effectiveConfig.inputGuard;
   // 预算按真实窗口收缩（只减不增）：窗口小的模型不该先按 24k 读历史再被
-  // input-guard 整段裁掉。
-  const windowForBudgets =
+  // input-guard 整段裁掉。会话级上限同样只压不抬。
+  const declaredWindow =
     Number.isFinite(model.contextWindow) && model.contextWindow > 0
       ? Math.floor(model.contextWindow)
-      : guard.unknownWindowGuardTokens;
+      : null;
+  const sessionCap =
+    Number.isFinite(windowCapTokens) && windowCapTokens > 0
+      ? Math.floor(windowCapTokens)
+      : null;
+  const windowForBudgets =
+    (declaredWindow && sessionCap ? Math.min(declaredWindow, sessionCap) : declaredWindow) ||
+    guard.unknownWindowGuardTokens;
   const budgetShape = deriveBudgets({
     windowTokens: windowForBudgets,
     history: effectiveConfig.history,
@@ -336,6 +344,7 @@ async function runContextRuntime({
     model,
     config: effectiveConfig,
     calibration,
+    windowCapTokens,
   });
 
   trace.recordStages({
