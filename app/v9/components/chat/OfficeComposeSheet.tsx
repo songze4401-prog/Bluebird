@@ -173,16 +173,19 @@ export function OfficeComposeSheet({
     );
     const fallback: OfficeFormat =
       rotation[(nextKeyRef.current - 3) % rotation.length] ?? options[0];
+    // 行 key 必须在入队前取定：setFiles 的更新函数在提交后才执行，
+    // 里面再读 nextKeyRef 会拿到已自增的值，导致行号跳号（同源 sourceId 也会跟着漂）。
+    const rowKey = nextKeyRef.current;
+    nextKeyRef.current += 1;
     setFiles((previous) => [
       ...previous,
       {
-        key: nextKeyRef.current,
+        key: rowKey,
         name: DEFAULT_NAMES[fallback],
         format: fallback,
-        ...(fallback === 'docx' ? { template: DEFAULT_TEMPLATE } : {}),
+        ...(fallback === 'docx' || fallback === 'pdf' ? { template: DEFAULT_TEMPLATE } : {}),
       },
     ]);
-    nextKeyRef.current += 1;
   }
 
   function removeFile(key: number) {
@@ -203,6 +206,9 @@ export function OfficeComposeSheet({
         // Word → Excel：清除 Word 模板及残留字段，绝不把模板带进 xlsx 请求。
         if (format === 'docx' || format === 'pdf') next.template = file.template || DEFAULT_TEMPLATE;
         else delete next.template;
+        // 6D2B P2：离开 docx 必须清掉同源勾选。否则用户改格式后切回来，
+        // 会隐式带出第 6 份交付物，等于没重新勾选就绑回来源。
+        if (format !== 'docx') delete next.withPdf;
         return next;
       })
     );
@@ -265,6 +271,12 @@ export function OfficeComposeSheet({
     }
     if (cleaned.length === 0) {
       showToast('至少保留一个文件');
+      return;
+    }
+    // 6D2B P2：提交前以「展开后的真实交付数量」为准做上限核验。
+    // 同源 PDF 会把一行展开成两份，不能只看面板上的行数。
+    if (cleaned.length > MAX_FILES) {
+      showToast(`一次最多生成 ${MAX_FILES} 个文件，请取消部分同源 PDF`);
       return;
     }
     const names = new Set<string>();
@@ -444,7 +456,6 @@ export function OfficeComposeSheet({
                   accessibilityRole="checkbox"
                   accessibilityLabel={`为 ${file.name} 同时生成同源 PDF`}
                   accessibilityState={{ checked: file.withPdf === true }}
-                  disabled={!file.withPdf && expandedCount >= MAX_FILES}
                   onPress={() => toggleWithPdf(file.key)}
                   style={styles.templateRow}
                 >

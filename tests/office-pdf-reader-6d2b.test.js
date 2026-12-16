@@ -66,6 +66,22 @@ function check(name, cond, extra = '') {
 }
 function sha256(buffer) { return crypto.createHash('sha256').update(buffer).digest('hex'); }
 
+/**
+ * 直接消费客户端真实载荷模块：转译 lib/adapters/office-task-payload.ts 后调用，
+ * 不在 HTTP fixture 里手抄字段，避免「测试自己补了 allowedTools」这类假绿。
+ */
+function loadClientPayloadModule() {
+  const ts = require('typescript');
+  const source = fs.readFileSync(path.join(ROOT, 'lib', 'adapters', 'office-task-payload.ts'), 'utf8');
+  const output = ts.transpileModule(source, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+  }).outputText;
+  const moduleRef = { exports: {} };
+  const factory = new Function('exports', 'require', 'module', '__filename', '__dirname', output);
+  factory(moduleRef.exports, require, moduleRef, 'office-task-payload.ts', path.join(ROOT, 'lib', 'adapters'));
+  return moduleRef.exports;
+}
+
 function makeRegistry() {
   const state = { calls: [], pdfFile: null };
   const bytesFor = format => format === 'docx' ? DOCX_SAMPLE : format === 'pdf' ? PDF_SAMPLE : format === 'xlsx' ? XLSX_SAMPLE : Buffer.from('文本\n');
@@ -99,6 +115,8 @@ function completion(content, toolCalls = null) {
 
 async function main() {
   const registry = makeRegistry();
+  const clientPayload = loadClientPayloadModule();
+  const seenToolCalls = [];
   const openaiTarget = require.resolve('openai', { paths: [SERVER] });
   require.cache[openaiTarget] = {
     id: openaiTarget, filename: openaiTarget, loaded: true,
@@ -109,14 +127,18 @@ async function main() {
           if (String(messages[0]?.content || '').includes('长期记忆提取器')) return completion('{}');
           const names = (args.tools || []).map(t => t.function && t.function.name).filter(Boolean);
           const hasResult = messages.some(m => m.role === 'tool');
+          seenToolCalls.push({ toolNames: names.slice() });
           if (!names.includes('office_generate')) return completion('已收到。');
           if (hasResult) return completion('已生成可领取的文件。');
           const taskText = messages.map(m => String(m.content || '')).join('\n');
-          const mixed = taskText.includes('三文件');
+          const mixed = taskText.includes('会议纪要.pdf');
+          const legacy = taskText.includes('旧格式.md');
           const files = mixed ? [
             { format: 'docx', name: '会议纪要.docx', sourceId: 'minutes', template: 'minutes' },
             { format: 'pdf', name: '会议纪要.pdf', sourceId: 'minutes', template: 'minutes' },
             { format: 'xlsx', name: '行动项.xlsx', workbook: WORKBOOK },
+          ] : legacy ? [
+            { format: 'md', name: '旧格式.md', text: '旧格式文本' },
           ] : [{ format: 'pdf', name: '单 PDF.pdf', document: DOCUMENT, template: 'minutes' }];
           return completion(null, [{
             id: 'call_generate', type: 'function', function: {
@@ -195,13 +217,22 @@ async function main() {
     }
     return null;
   }
-  async function createTask(key, goal, context, outputPlan) {
+  async function createTask(key, goal, files) {
     const session = await post('/sessions', { title: key });
-    const created = await post('/agent-tasks', {
-      agentId: 'executor', taskType: 'office.file.generate', goal, context,
-      parentSessionId: session.json.session.id, parentUserText: context,
-      idempotencyKey: key, allowedTools: ['office_generate'], outputPlan,
+    // 关键：请求体完全来自客户端真实载荷模块，测试不再手填 allowedTools。
+    const payload = clientPayload.buildOfficeTaskPayload({
+      sessionId: session.json.session.id,
+      parentMessageId: null,
+      goal,
+      files: files.map(file => ({
+        name: file.name,
+        format: file.format,
+        ...(file.template ? { template: file.template } : {}),
+        ...(file.sourceId ? { sourceId: file.sourceId } : {}),
+      })),
+      clientMessageId: key,
     });
+    const created = await post('/agent-tasks', payload);
     if (created.status !== 202) throw new Error(`${key}: ${created.text}`);
     return created.json.task.taskId;
   }
@@ -214,10 +245,14 @@ async function main() {
       caps.pagePreview.formats.includes('pdf') && !caps.pagePreview.formats.includes('docx') &&
       caps.pagePreview.formatsAvailability.docx.available === false, JSON.stringify(caps.pagePreview));
 
-    const singleId = await createTask('reader-single-pdf', '生成单 PDF', '单 PDF：会议纪要.pdf',
+    const singleId = await createTask('reader-single-pdf', '生成单 PDF',
       [{ name: '单 PDF.pdf', format: 'pdf', template: 'minutes' }]);
     const singleTask = await waitTask(singleId);
     check('单 PDF 任务 completed', singleTask && singleTask.status === 'completed', singleTask && singleTask.status);
+    check('执行任务收到专用工具白名单', Array.isArray(singleTask.allowedTools) &&
+      singleTask.allowedTools.includes('office_generate'), JSON.stringify(singleTask.allowedTools));
+    check('执行者请求确实带 office_generate 工具', seenToolCalls.some(call =>
+      Array.isArray(call.toolNames) && call.toolNames.includes('office_generate')), JSON.stringify(seenToolCalls.map(c => c.toolNames)));
     const singleList = await get(`/agent-tasks/${singleId}/office-files`);
     check('单 PDF 交付 ready 且 previewable=false', singleList.json.deliveryState === 'ready' &&
       singleList.json.files.length === 1 && singleList.json.files[0].format === 'pdf' &&
@@ -245,7 +280,7 @@ async function main() {
       check('无文本层时搜索明确降级', true, 'sample has no text layer');
     }
 
-    const mixedId = await createTask('reader-mixed-three', '三文件：会议纪要', '三文件：Word + 同源 PDF + Excel',
+    const mixedId = await createTask('reader-mixed-three', '三文件：Word + 同源 PDF + Excel',
       [
         { name: '会议纪要.docx', format: 'docx', sourceId: 'minutes', template: 'minutes' },
         { name: '会议纪要.pdf', format: 'pdf', sourceId: 'minutes', template: 'minutes' },
@@ -253,6 +288,8 @@ async function main() {
       ]);
     const mixedTask = await waitTask(mixedId);
     check('同源三文件任务 completed', mixedTask && mixedTask.status === 'completed', mixedTask && mixedTask.status);
+    check('三文件任务同样带专用工具白名单', Array.isArray(mixedTask.allowedTools) &&
+      mixedTask.allowedTools.includes('office_generate'), JSON.stringify(mixedTask.allowedTools));
     check('同源 DOCX 只渲染一次且 PDF 复用本次字节',
       registry.state.calls.filter(c => c.format === 'docx' && c.sourceId === 'minutes').length === 1 &&
       registry.state.pdfFile && registry.state.pdfFile.sourceId === 'minutes' &&
@@ -266,6 +303,19 @@ async function main() {
     check('任务中心入口可直接读 PDF', mixedReady && mixedReady.json.status === 'ready', JSON.stringify(mixedReady && mixedReady.json));
     const crossTask = await get(`/agent-tasks/${singleId}/office-files/${mixedPdf.fileId}/page-preview`);
     check('跨任务 PDF 阅读被拒绝', crossTask.status === 404, crossTask.status);
+
+    // 旧格式（md）必须仍然能建任务并完成：客户端载荷改造不能回退 5C 能力。
+    const legacyId = await createTask('reader-legacy-md', '旧格式：纯文本',
+      [{ name: '旧格式.md', format: 'md' }]);
+    const legacyTask = await waitTask(legacyId);
+    check('旧格式 md 任务 completed', legacyTask && legacyTask.status === 'completed', legacyTask && legacyTask.status);
+    const legacyList = await get(`/agent-tasks/${legacyId}/office-files`);
+    check('旧格式交付仍可预览与下载', legacyList.json.deliveryState === 'ready' &&
+      legacyList.json.files.length === 1 && legacyList.json.files[0].format === 'md' &&
+      legacyList.json.files[0].previewable === true, JSON.stringify(legacyList.json.files));
+    check('白名单只含办公生成工具，不扩权', Array.isArray(singleTask.allowedTools) &&
+      singleTask.allowedTools.length === 1 && singleTask.allowedTools[0] === 'office_generate',
+      JSON.stringify(singleTask.allowedTools));
 
     const stale = await get(`/agent-tasks/${singleId}/office-files/${singleFile.fileId}/page-preview/pages/1?width=960&version=pv1_${'0'.repeat(64)}`);
     check('旧版本 PDF 页请求 409', stale.status === 409 && stale.json.code === 'office_preview_version_stale', JSON.stringify(stale.json));

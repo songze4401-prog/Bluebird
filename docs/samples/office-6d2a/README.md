@@ -5,13 +5,13 @@
 
 | 文件 | 格式 | 字节 | SHA-256 | 校验 |
 | --- | --- | ---: | --- | --- |
-| 会议纪要.docx | docx | 12771 | 7ed315b0f5fa3e6ef81497b1d034ee0c70b725dfc817c3468fdbc76b93c90586 | 同步清单+异步深校验通过 |
-| 会议纪要.pdf | pdf | 136929 | c7c04a46ff08d8a5f3c7ef580337e9a58702bfafc7c031b426a6f778b15bd71d | 同步清单+异步深校验通过 |
+| 会议纪要.docx | docx | 12774 | b6b7f4d4f8960a4cb126cba26e83a472262e835ccf385981ee83fa1e6151aedb | 同步清单+异步深校验通过 |
+| 会议纪要.pdf | pdf | 136935 | 463e86415a8d537140673ecfb497688307ccb6d9162a5d419901b2d31dcd5d40 | 同步清单+异步深校验通过 |
 | 行动项.xlsx | xlsx | 4427 | 9fd9588ab576b8ba1f33a555ec0d4f1dbbf53a53abf985e98041623389d15aaa | 同步清单+异步深校验通过 |
 
 ## 实测
 
-- 端到端（规格校验 → DOCX Worker → 共享排版/PDF → XLSX → 发布 → 深校验）：20885 ms。
+- 端到端（规格校验 → DOCX Worker → 共享排版/PDF → XLSX → 发布 → 深校验）：31647 ms。
 - 转换队列：峰值 1 / 上限 2，本轮进入 1 次，结束 active=0、queued=0。
 - 排版资源：已创建共享排版资源；同源 DOCX 渲染一次，PDF 直接取本次已验证字节。
 - 引擎可执行文件与字体目录不写入交付说明；只读检查用 `node scripts/office-pdf-delivery-samples.js --check`。

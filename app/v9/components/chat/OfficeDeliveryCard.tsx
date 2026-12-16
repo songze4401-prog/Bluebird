@@ -64,11 +64,22 @@ export function OfficeDeliveryCard({
   // 轻量摘要弹层由卡片自持；分页阅读器统一挂在 V9Provider，卡片只传文件身份与动作。
   const [preview, setPreview] = useState<V9OfficePreviewView | null>(null);
   const [previewLoadingId, setPreviewLoadingId] = useState<string | null>(null);
+  // 摘要弹层内的分页能力（DOCX）：只服务「先看摘要再进阅读器」这条路径，
+  // 关闭摘要时清空是预期行为。
   const [pageCapability, setPageCapability] = useState<V9OfficePagePreviewCapabilities | null>(null);
+  // 6D2B：PDF 阅读入口的能力与摘要弹层解耦。打开/关闭任何摘要都不得清掉它，
+  // 否则同卡 PDF 的阅读按钮会在用户看完 Word 摘要后凭空消失。
+  // 记录能力对应的数据源与文件集合，换代后旧能力自动失效（不在 effect 里同步清状态）。
+  const [pdfCapabilityState, setPdfCapabilityState] = useState<{
+    capability: V9OfficePagePreviewCapabilities | null;
+    source: V9OfficeSource;
+    fileIds: string;
+  } | null>(null);
   const [workbookCapability, setWorkbookCapability] = useState<V9OfficeWorkbookCapabilities | null>(
     null
   );
   const previewSeqRef = useRef(0);
+  const pdfCapabilitySeqRef = useRef(0);
   const [busyFileId, setBusyFileId] = useState<string | null>(null);
   // 另存面板：用户可选择工作区目录和文件名；同名冲突时保留面板并给出改名建议，
   // 绝不静默覆盖。目录留空表示工作区根目录。
@@ -86,20 +97,31 @@ export function OfficeDeliveryCard({
   }, []);
 
   // 6D2B：PDF 不经过文本摘要前置。能力读取失败/旧服务缺字段时保持无阅读入口。
+  // 数据源换代或文件集合变化时重新取；迟到结果用序号作废，绝不写回旧能力。
   const pdfFileIds = delivery.files
     .filter((file) => file.format === 'pdf')
     .map((file) => file.fileId)
     .join(',');
   useEffect(() => {
-    if (!pdfFileIds || !officeSource.pagePreviewCapabilities) return;
+    const seq = pdfCapabilitySeqRef.current + 1;
+    pdfCapabilitySeqRef.current = seq;
+    if (!pdfFileIds || !officeSource.pagePreviewCapabilities) return undefined;
     let active = true;
     void officeSource.pagePreviewCapabilities().then((capability) => {
-      if (active && mountedRef.current) setPageCapability(capability ?? null);
+      if (!active || !mountedRef.current || seq !== pdfCapabilitySeqRef.current) return;
+      setPdfCapabilityState({ capability: capability ?? null, source: officeSource, fileIds: pdfFileIds });
     }).catch(() => {
-      if (active && mountedRef.current) setPageCapability(null);
+      if (!active || !mountedRef.current || seq !== pdfCapabilitySeqRef.current) return;
+      setPdfCapabilityState({ capability: null, source: officeSource, fileIds: pdfFileIds });
     });
     return () => { active = false; };
   }, [officeSource, pdfFileIds]);
+
+  // 只有与当前数据源、当前文件集合匹配的能力才算数；换代后旧能力自动作废。
+  const pdfCapability =
+    pdfCapabilityState && pdfCapabilityState.source === officeSource && pdfCapabilityState.fileIds === pdfFileIds
+      ? pdfCapabilityState.capability
+      : null;
 
   const isReady = delivery.state === 'ready';
 
@@ -175,13 +197,15 @@ export function OfficeDeliveryCard({
 
   async function openPdfReader(file: V9OfficeFileView) {
     if (file.format !== 'pdf' || !officeSource.pagePreviewCapabilities) return;
-    const capability = pageCapability ?? (await officeSource.pagePreviewCapabilities().catch(() => null));
+    const capability = pdfCapability ?? (await officeSource.pagePreviewCapabilities().catch(() => null));
     if (!mountedRef.current) return;
     if (!isOfficePdfPagePreviewUsable(capability)) {
       onToast('PDF 分页阅读不可用，请下载原件查看');
       return;
     }
-    setPageCapability(capability);
+    if (pdfCapability !== capability) {
+      setPdfCapabilityState({ capability, source: officeSource, fileIds: pdfFileIds });
+    }
     openOfficeReader({
       source: officeSource,
       taskId: delivery.taskId,
@@ -347,7 +371,7 @@ export function OfficeDeliveryCard({
                   </Text>
                 </Pressable>
               ) : null}
-              {file.format === 'pdf' && isOfficePdfPagePreviewUsable(pageCapability) ? (
+              {file.format === 'pdf' && isOfficePdfPagePreviewUsable(pdfCapability) ? (
                 <Pressable
                   testID={`office:pdf-reader:${file.fileId}`}
                   accessibilityRole="button"

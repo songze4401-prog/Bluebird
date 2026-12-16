@@ -1049,7 +1049,7 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
 - 客户端：`OfficeComposeSheet` 保持旧格式顺序，仅追加 PDF；`OfficeDeliveryCard` 对 PDF
   不取文本摘要、不以 `previewable` 早退，按 PDF 阅读能力直达统一阅读器；阅读器沿用
   页码、缩放、翻页、文本搜索跳转、下载与另存。旧服务缺少能力字段时不发页请求。
-- 专项：`tests/office-pdf-reader-6d2b.test.js` 18/18，真实 HTTP + 模拟模型 + 可控排版器，
+- 专项：`tests/office-pdf-reader-6d2b.test.js` 24/24，真实 HTTP + 模拟模型 + 可控排版器，
   在无 LibreOffice 路径验证单 PDF、同源三格式、两个入口、跨任务拒绝、旧版本、304、
   重启后缓存阅读和 `probe/layout` 次数为零；`office-preview-service` 169/169 与
   DOCX/Excel/旧文本客户端回归通过。
@@ -1063,3 +1063,30 @@ TRAE 独占 `D:/Bluebird-integration-20261216`、`desktop/`、`desktop-win/` 与
 `V9OfficeReaderOpenOptions { source, taskId, fileId, file, summary:null, capability, readerKind:'page' }`。
 桌面接线示例：先判断 PDF 阅读能力，再用同一 `officeSource` 调用统一阅读器宿主，
 下载与另存回调复用交付卡动作，不另写第二套 PDF 阅读器。
+
+### 20.2 PR #307 初审修复
+
+- **客户端真实带工具白名单**：制作载荷的构造独立到
+  `lib/adapters/office-task-payload.ts`（只有类型依赖，可被后端专项直接转译消费），
+  `buildOfficeTaskPayload()` 固定带 `allowedTools: ['office_generate']`。服务端仍按
+  「Agent 能力 ∩ 请求白名单」授权，不扩权；不带白名单时执行者拿不到办公工具，
+  任务会以 `office_delivery_missing` 失败。后端专项改为消费**真实客户端载荷**，
+  不在 HTTP fixture 里手填字段，并断言 executor 侧确实收到 `office_generate`、
+  单 PDF 与同源三格式均完成、旧格式 md 不回退。
+- **PDF 入口不再消失**：交付卡把「PDF 阅读能力」与「摘要弹层的临时状态」分成两份状态，
+  关闭任意摘要不再清掉 PDF 入口；数据源换代与文件集合变化时重新取能力，
+  迟到结果用序号作废，旧服务缺能力字段时不显示入口。
+- **同源勾选不残留**：格式切离 docx 时立即清除 `withPdf`，切回来不会隐式带出第 6 份交付物；
+  提交前按展开后的真实交付数量核验上限，超过即拦截并提示。
+- **阅读器按格式判定**：控制器原来硬编码只认 `docx`，PDF 点开会误进「不支持分页阅读」降级。
+  现按被阅读文件的格式（docx / pdf）判定能力可用性。该缺陷由真实浏览器验收发现，
+  单元测试当时未覆盖。
+
+### 20.3 真实浏览器验收
+
+用本机 Playwright 缓存 `D:/caches/ms-playwright`（不安装软件）导出 Expo Web 产物并驱动
+Chromium：任务中心领取 → PDF 阅读 → 翻页 → 缩放 → 搜索跳转 → 下载 → 另存 → 窄屏，
+再跑聊天入口同一路径。任务中心 15/15、聊天入口 5/5 通过，浏览器控制台无未处理错误；
+页图是后端 PNG、下载字节与原件哈希一致、另存写出真实文件。截图见
+`docs/samples/office-6d2b/screenshots/`，脚本与日志在
+`C:/Users/Administrator/WorkBuddy/2026-12-15-21-04-29/evidence-6d2b/`。

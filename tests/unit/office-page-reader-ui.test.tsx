@@ -326,7 +326,8 @@ describe('聊天入口与统一阅读器', () => {
       pages: [],
       pageRatios: [],
       searchable: false,
-      retryAfterMs: 15,
+      // 保留足够观察窗口：15ms 时轮询可能在断言前就进入 ready，导致用例偶发失败。
+      retryAfterMs: 500,
       leaseTtlMs: 10000,
       version: 'pv1',
     });
