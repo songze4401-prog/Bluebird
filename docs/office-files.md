@@ -896,3 +896,54 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
   只读派生，结果通过容器核验与 HTTP 断言）；6C3 V9 网格/UI 见 `docs/office-workbook-reader.md`；缓存是单进程内存，
   不跨多实例共享，进程重启后首次解析重新计费；任务提交/备份仍各执行既有同步 xlsx 容器
   校验（不在窗口路径重复）；超过 8 MiB 的大条目绕过缓存、每次按窗口解析。
+
+## 18. 阶段 6D1：标准 PDF 内部生成引擎（不开放格式）
+
+6D1 只交付内部能力：**同一份合法 DocumentSpec v1** 离线生成可搜索、可复制中文的真实 PDF；
+底层可接收本次生成且已校验的 DOCX 字节，供 6D2 双格式同源复用。没有 HTTP 路由、没有生产
+格式注册、没有新的客户端入口，不宣称已支持 PDF 制作或符合 PDF/A。
+
+- `server/office/pdf/service.js`：内部生成入口。只接受 `{document,template}` 或
+  `{docxBytes}`；拒绝路径、URL、外部命令、上传和"模型脚本"。从入口建立单一绝对截止时间，
+  `deadlineAt` / `timeoutMs` 的 0、负数、非法值在启动前拒绝，不回落到 DOCX 默认预算。
+  显式取消在每步前后检查；取消后等待会话释放，清理失败单独报 `office_pdf_cleanup_failed`，
+  不吞掉主错误。错误沿用 `OfficeError`，区分 `office_pdf_invalid_argument`、
+  `office_pdf_document_invalid`、`office_pdf_engine_missing`、`office_pdf_timeout`、
+  `office_pdf_cancelled`、`office_pdf_corrupt`、`office_pdf_limit_exceeded`、
+  `office_pdf_layout_failed`、`office_pdf_write_failed`、`office_pdf_cleanup_failed`。
+- DOCX 字节来自既有可终止 Worker（`docx/worker-client.js`），仍受字节上限、容器校验和
+  取消/超时隔离；传入本次已校验的 `docxBytes` 时不再渲染第二次。PDF 排版复用共享 runner 的
+  `runner.open` → `session.exportPdf()` → `finally await dispose()`，不读预览缓存、不发布
+  临时 DOCX，也不把预览缓存伪装成交付。
+- `server/office/preview/shared-layout.js` 持有生产默认的一份 `{engine, runner}`。
+  `page-service.js` 的 `ensureInit()` 不再私自 new 一个 `max=1` runner：生产默认与 PDF 生成
+  共用同一实例，合计只有一个重型排版槽；显式注入引擎/共享资源的隔离测试保持不变，
+  没有请求时不启动外部进程。PDF 生成不调用 page-service，避免已占槽时递归申请。
+- `server/office/pdf/validate.js` 用仓库已有的 PDF.js 回读：可解析、未加密、页数>0 且受
+  `maxPages` / 总页面面积 / `maxPdfBytes` 约束，逐页尺寸有效并与排版元数据一致；所有路径
+  释放 PDF.js 文档。校验通过后按 64 KiB 分块写入 sink，写入失败不发布半成品。
+  日志不记录交付字节、正文或文件路径。
+- 预算统一：`deadlineAt`（绝对时间）、`timeoutMs`（本轮总预算）和 `remainingMs`（上层剩余
+  预算）折算到同一时钟后取最早值；显式 0、负数、`null`、非有限值和非数字类型在 Worker 与
+  排队启动前拒绝，只有字段完全省略才使用内部默认 90000ms。内部渲染器原样透传 `ctx`，
+  不扩大线上既有格式预算。
+- 写后收口：每个 sink 块（含末块）同步或异步写完立即复核取消与绝对期限，会话释放后、
+  成功返回前再复核一次；失败保留原始原因、会话必定释放，已交给 sink 的字节不声明可撤销，
+  上层据此丢弃半成品而不发布。
+- `tests/office-pdf-6d1.test.js`：62/62，普通 CI 不依赖 LibreOffice。用可控引擎与 Promise
+  屏障锁定两模板、同源只渲染一次、空/截断/伪/加密 PDF、页数与面积超限、非法/过期预算、
+  排队与运行取消、导出/校验/写入/清理各阶段失败、失败后恢复；补充 `remainingMs=0` 入口
+  传参、零启动/零写入、多预算取最早值、末块写后取消、异步写入延迟过期与重试；预览与生成
+  混合并发断言共享槽峰值 1、结束无占用，并锁定 page-service 复用注入的 runner。
+- `scripts/office-pdf-samples.js` 复用 `docs/samples/office-6b/generate.js` 的 minutes/report
+  输入，串行重建同源 DOCX 与 PDF，检查关键中文、表格首尾和逐页页脚页码，并生成真实逐页
+  PNG 总览 `pages-overview.png`；`--check` 只读核验现有样例，不需要引擎。失败时只清理脚本
+  自己创建的 `.tmp-PID`，保留已有成品；重建对比语义与页数，不要求不同时间导出的哈希一致。
+- 真实样例：`docs/samples/office-pdf/{minutes,report}.pdf` 由本机离线 LibreOffice 串行生成，
+  3 页 / 4 页；`README.md` 记录 DOCX/PDF 哈希、串行耗时与引擎进程树峰值 RSS，
+  `pages-overview.md` 给出逐页文本索引，`pages-overview.png` 是真实页面缩略总览。
+  会议纪要第 2 页留白来自源文档显式分页；工作报告跨页表头正常。说明不含本机绝对路径。
+- 实测（Windows 本机、离线 `soffice.com`、串行）：首个样例含 DOCX Worker 与引擎首次排版
+  35357 ms，第二个 24132 ms；引擎进程树峰值 RSS 534348 / 541840 KB；Node RSS 基线
+  66696 KB、结束 199136 KB。不同机器与负载不可直接比较；6D2 接入正式任务交付前仍需在
+  部署环境复测，并明确超时如何收敛到任务终态。

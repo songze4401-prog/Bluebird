@@ -27,6 +27,7 @@ const {
 } = require('./libreoffice');
 const { isPidAlive } = require('./process-tree');
 const { createPreviewRunner } = require('./runner');
+const { getSharedLayoutResource } = require('./shared-layout');
 const {
   CACHE_SCHEMA_VERSION,
   versionForKey,
@@ -370,25 +371,44 @@ function createPagePreviewService(options = {}) {
     cache.init();
     // 启动时只做过期回收（纯文件系统操作），不启动 LibreOffice。
     cache.sweepExpired();
-    if (!engine) {
-      engine = createLibreOfficeEngine({
+    if (!engine && !runner) {
+      // 生产默认：预览与内部 PDF 生成共用同一 runner，合计只有一个重型排版槽。
+      // 这里绝不能先创建私有 engine，否则下面的 runner 分支会误判成测试注入。
+      const shared = options.sharedLayout || getSharedLayoutResource({
+        cacheDir,
         workRoot,
-        sofficePath: options.sofficePath,
-        fontsDir: options.fontsDir,
         timeoutMs: layoutTimeoutMs,
-        profileTemplateDir: options.profileTemplateDir || null,
-      });
-    }
-    if (!runner) {
-      runner = createPreviewRunner({
-        engine,
-        maxConcurrent: 1,
-        timeoutMs: layoutTimeoutMs,
-        workRoot,
         maxPixels,
         staleJobMs: options.staleJobMs,
         sweepOnStart: options.sweepOnStart !== false,
+        sofficePath: options.sofficePath,
+        fontsDir: options.fontsDir,
+        profileTemplateDir: options.profileTemplateDir || null,
       });
+      engine = shared.engine;
+      runner = shared.runner;
+    } else {
+      if (!engine) {
+        engine = createLibreOfficeEngine({
+          workRoot,
+          sofficePath: options.sofficePath,
+          fontsDir: options.fontsDir,
+          timeoutMs: layoutTimeoutMs,
+          profileTemplateDir: options.profileTemplateDir || null,
+        });
+      }
+      if (!runner) {
+        // 显式注入引擎的隔离测试沿用私有 runner，不碰生产共享槽。
+        runner = createPreviewRunner({
+          engine,
+          maxConcurrent: 1,
+          timeoutMs: layoutTimeoutMs,
+          workRoot,
+          maxPixels,
+          staleJobMs: options.staleJobMs,
+          sweepOnStart: options.sweepOnStart !== false,
+        });
+      }
     }
     initialized = true;
   }
