@@ -1529,7 +1529,7 @@ describe('看门狗告警链路', { concurrency: 1 }, () => {
     assert.ok(!fs.existsSync(alertsPath), '正常时不应写告警');
   });
 
-  test('--check 期间 checkStatus 抛异常时，CLI 显式返回退出码 1（而非崩溃）', () => {
+  test('--check 期间 checkStatus 抛异常时，CLI 显式返回退出码 1（而非崩溃）', async () => {
     const cli = require('../scripts/bluebird-backup.js');
     const backupMod = require('../server/backup');
     const orig = backupMod.checkStatus;
@@ -1549,7 +1549,7 @@ describe('看门狗告警链路', { concurrency: 1 }, () => {
         path.join(TMP_ROOT, 'cli-check-err'),
       ];
 
-      const code = cli.main();
+      const code = await cli.main();
 
       assert.strictEqual(code, 1, '异常路径必须显式返回退出码 1');
     } finally {

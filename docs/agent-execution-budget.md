@@ -174,3 +174,45 @@
 | 任务先失败 | `failed / office_delivery_missing` | `failed`，`resultPending=false`，`failedCodes=[office_delivery_missing]` | 不承诺稍后交付 |
 
 回归：`office-chat-dispatch` 35/35（修复前 27 项中固定 pending 断言失败 + 新增 8 项时序断言），`agent-pr304-review` 32/32（新增 6 项终态/恢复中/多派发断言），`agent-execution-budget` 50/50（含 #299）。无关派发与派发调用失败反例保留；全量 CI 交 GitHub Actions。
+
+## 11. 聊天办公交付意图修复（fix/chat-office-intent-trae）
+
+真实聊天里「总结一份内容大纲，以PDF的格式给我」只得到文字，任务书要求明确格式也必须进入派发与交付核验；同时真实记录出现「工具已成功但正文说未执行任何工具」。本节记录修复边界与验证，不改前端、不改桌面运行副本。
+
+### 11.1 意图识别
+
+- `agent-delivery-guard.js` 新增「以/用/按 PDF 格式」「整理成 PDF」「PDF 格式发我」三类格式交付表达，并提取 `officeFormats`（pdf / word / excel / slides / markdown）进入 `intent` 与派发计划。
+- 能力问句（「能生成 PDF 吗」「PDF 能导出吗」）判为 `ambiguous_capability_question`，只回答能力，不自动派发；否定交付（「不要生成 PDF 文件」「不生成附件」）与「只给我文字」判为 `draftOnly`，不触发纠偏。
+- 「总结这个 PDF」「这个 PDF 的格式是什么」仍判 `none`，检索不等于交付。
+
+### 11.2 办公纠偏
+
+- `agent-runtime.js` 的交付纠偏从 `workspaceFile` 扩展到 `officeAttachment`，但只在该回合能看到 `delegate_to_bot`（主控）且状态为 `missing`（本轮完全没有派发/生成回执）时触发；已派发、审批中、执行中不重复建任务。轮数与预算沿用 #304 的分档，不新增轮次。
+- `buildCorrectiveInstruction()` 的办公分支要求 `delegate_to_bot` + `taskType=office.file.generate`，goal 明确文件名与格式，context 必须带上本轮已取回的材料要点与来源，不允许空目标；主控不得越权直写，派发成功只能如实说明等待任务完成。
+- 明确格式进入交付核验：`inspectOfficeArtifact()` 只投影清单里的格式元数据；任务完成但产物格式与要求不符（例如要求 PDF、实际 docx）返回 `format_mismatch`，不判 `delivered`，并按真实格式改写回复。清单没有格式信息时不做格式否定。
+
+### 11.3 工具回执事实
+
+- 模型正文出现「未执行/没有调用……工具」的全盘否认，且本轮确有成功工具回执时，`applyToolReceiptFacts()` 在正文前追加一段服务端事实：实际工具名与次数、失败项、办公附件状态（未调用生成/未派发/已派发待完成/已完成/失败/格式不符）。不改写模型正文，也不做全局字符串替换。
+- `claim-guard.js` 识别到该服务端事实段且包含真实工具名时跳过二次改写，避免“模型否认 → 声称核对 → 仍无结论”的空转；没有回执的普通聊天不追加任何内容。
+
+### 11.4 跨会话历史检索接线
+
+- `tool-search-past-messages.js` 的 `purpose` 从自造值 `tool_search_past_messages` 改为检索执行器白名单内的 `agent_tool`，修复 `invalid_purpose` 导致的历史消息检索不可用；范围仍只限本用户、排除当前会话，不扩权限。
+
+### 11.5 验证与证据
+
+- `tests/agent-pr304-review.test.js`：49/49。新增格式交付正例 4 项、反例 4 项、能力问句/已有文档阅读与交付请求的边界、办公纠偏文案、格式不符/格式匹配、回执事实与正常聊天不受影响等 17 项断言。
+- `tests/office-chat-dispatch.test.js`：53/53。新增真实 `POST /chat` 的 PDF 场景：用户原句先 `knowledge_search`、模型只回文字 → 纠偏轮可见 `delegate_to_bot` → 唯一任务派发 → `completed` → `office-files` ready → 下载哈希一致 → PDF.js 深校验通过；另有「工具成功但正文否认」场景固定 `【工具回执】` 与未派发状态。本机无 LibreOffice，PDF 渲染字节由仓库样例 `docs/samples/office-pdf/minutes.pdf` 提供，清单校验、提交、下载与 PDF.js 解析均为真实实现。
+- `tests/retrieval-cross-session.test.js`：6/6。新增工具 handler 真实检索：可查本用户其它会话、排除当前会话与其他用户。
+- `tests/agent-execution-budget.test.js` 50/50、`claim-guard-file-write` 7/7、`claim-guard-read-reminder` 6/6 保持不变。
+- 未验证：没有付费模型调用；真实部署环境的 PDF 引擎渲染未在本机执行（无 soffice），以样例字节 + 真实解析替代并在 PR 中标注。
+
+## 12. 办公任务工具优先级修复（fix/office-task-tool-priority）
+
+真实桌面记录：主控派发 `office.file.generate` 时省略 `allowedTools`，任务按默认落库为 executor 全量白名单（10 个）；运行层 `buildPolicy()` 再按声明顺序 `slice(0, MAX_TASK_TOOLS=6)`，`office_generate`（第 9 位）被 workspace 工具挤掉。执行器只能用 `workspace_write` 写了一个 `.md`，任务终态以 `office_delivery_missing` 失败，界面显示「任务没有生成需要的文件就被判定完成，已被服务端拦截」。
+
+- `manifest.prioritizeTaskTools()`：按任务类型把必需工具（`office.file.generate → office_generate`）排到最前，再应用 6 个工具上限；其它任务保持原顺序。`agents/runtime.buildPolicy()` 改用它，任何入口创建的任务都不会再因截断丢失办公工具。
+- `delegate_to_bot`：省略 `allowedTools` 的办公任务默认申请 `office_generate + knowledge_search + workspace_list + workspace_read`，并与 **executor 运行配置 ∩ Manifest** 取交集（只启用 `office_generate` 时默认就只有它）；不含 `workspace_write`（避免触发写入审批），也不会被上限截断。显式请求按实际启用集合严格校验，不静默扩大或改写权限；显式收窄缺少 `office_generate` 时直接拒绝派发（fail-closed）。任务创建层（`tasks.createTask`）对 `office.file.generate` 同样校验必需工具，任何入口都无法创建缺 `office_generate` 的办公任务。
+- executor 系统提示明确禁止用 `workspace_write` 写 `.pdf/.docx/.xlsx/.pptx` 或伪造二进制内容冒充办公交付；办公工具不可用时如实说明。
+- 回归：`office-chat-dispatch` 62/62（主控省略 `allowedTools` 时按实际配置取交集、执行器收到禁止冒充的办公交付约束并交付 PDF；部分只读工具、只启用 `office_generate`、必需工具禁用、显式越权与缺工具收窄均有断言）、`agent-pr304-review` 59/59（6 个上限下保留 `office_generate`、非办公任务顺序不变、`buildPolicy` 生效）。

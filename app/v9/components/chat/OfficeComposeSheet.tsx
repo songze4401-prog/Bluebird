@@ -10,7 +10,7 @@ const FILL = { position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 } as c
 
 // 客户端支持的格式（顺序即 UI 顺序）；docx/xlsx 只在服务端声明时才出现。
 // 旧格式顺序保持 docx、md、csv、txt；Excel 仅在 officeTools 开启且交集含 xlsx 时展示。
-const CLIENT_FORMATS = ['docx', 'xlsx', 'md', 'csv', 'txt'] as const;
+const CLIENT_FORMATS = ['docx', 'pdf', 'xlsx', 'md', 'csv', 'txt'] as const;
 // 老服务没有 officeFormats 时只允许 5C 的三种。
 const LEGACY_FORMATS = ['md', 'csv', 'txt'] as const;
 export type OfficeFormat = (typeof CLIENT_FORMATS)[number];
@@ -18,6 +18,7 @@ type OfficeTemplate = 'minutes' | 'report';
 
 const FORMAT_LABEL: Record<OfficeFormat, string> = {
   docx: 'Word',
+  pdf: 'PDF',
   xlsx: 'Excel',
   md: 'Markdown',
   csv: 'CSV',
@@ -26,6 +27,7 @@ const FORMAT_LABEL: Record<OfficeFormat, string> = {
 
 const DEFAULT_NAMES: Record<OfficeFormat, string> = {
   docx: '文档.docx',
+  pdf: '文档.pdf',
   xlsx: '工作簿.xlsx',
   md: '文档.md',
   csv: '表格.csv',
@@ -35,6 +37,7 @@ const DEFAULT_NAMES: Record<OfficeFormat, string> = {
 /** 各格式 MIME（交付/阅读器展示与测试共用；生成仍只由服务端决定）。 */
 export const OFFICE_FORMAT_MIME: Record<OfficeFormat, string> = {
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  pdf: 'application/pdf',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
   md: 'text/markdown; charset=utf-8',
   csv: 'text/csv; charset=utf-8',
@@ -56,8 +59,10 @@ interface FileRow {
   key: number;
   name: string;
   format: OfficeFormat;
-  /** 仅 docx：用户选择的模板，随计划持久化。 */
+  /** docx/pdf：用户选择的模板，随计划持久化。 */
   template?: OfficeTemplate;
+  /** 仅 docx：明确勾选才同源生成 PDF；不按扩展名自动绑定。 */
+  withPdf?: boolean;
 }
 
 const MAX_FILES = 5;
@@ -79,7 +84,7 @@ export function officeFormatOptions(
   );
   const toolsOn = options.officeTools !== false;
   return CLIENT_FORMATS.filter((format) => {
-    if (format === 'xlsx' && !toolsOn) return false;
+    if ((format === 'xlsx' || format === 'pdf') && !toolsOn) return false;
     return allowed.has(format);
   });
 }
@@ -101,7 +106,7 @@ function defaultFiles(options: OfficeFormat[]): FileRow[] {
     key,
     name: DEFAULT_NAMES[format],
     format,
-    ...(format === 'docx' ? { template: DEFAULT_TEMPLATE } : {}),
+    ...(format === 'docx' || format === 'pdf' ? { template: DEFAULT_TEMPLATE } : {}),
   });
   return second ? [row(1, first), row(2, second)] : [row(1, first)];
 }
@@ -113,12 +118,19 @@ function defaultFiles(options: OfficeFormat[]): FileRow[] {
  */
 export function officeComposeSignature(
   goal: string,
-  files: { name: string; format: string; template?: string }[]
+  files: {
+    name: string;
+    format: string;
+    template?: string;
+    sourceId?: string;
+    withPdf?: boolean;
+  }[]
 ): string {
   return JSON.stringify({
     goal: goal.trim(),
     files: files.map(
-      (file) => `${file.name.trim()}|${file.format}|${file.template ?? ''}`
+      (file) =>
+        `${file.name.trim()}|${file.format}|${file.template ?? ''}|${file.sourceId ?? ''}|${file.withPdf === true ? '1' : ''}`
     ),
   });
 }
@@ -153,7 +165,7 @@ export function OfficeComposeSheet({
   const nextKeyRef = useRef(3);
 
   function addFile() {
-    if (files.length >= MAX_FILES || submitting) return;
+    if (expandedCount >= MAX_FILES || submitting) return;
     if (options.length === 0) return;
     // 新增行沿用旧格式循环偏好（docx → md → csv → txt），最后才落到 xlsx。
     const rotation = (['docx', 'md', 'csv', 'txt', 'xlsx'] as OfficeFormat[]).filter((format) =>
@@ -161,16 +173,19 @@ export function OfficeComposeSheet({
     );
     const fallback: OfficeFormat =
       rotation[(nextKeyRef.current - 3) % rotation.length] ?? options[0];
+    // 行 key 必须在入队前取定：setFiles 的更新函数在提交后才执行，
+    // 里面再读 nextKeyRef 会拿到已自增的值，导致行号跳号（同源 sourceId 也会跟着漂）。
+    const rowKey = nextKeyRef.current;
+    nextKeyRef.current += 1;
     setFiles((previous) => [
       ...previous,
       {
-        key: nextKeyRef.current,
+        key: rowKey,
         name: DEFAULT_NAMES[fallback],
         format: fallback,
-        ...(fallback === 'docx' ? { template: DEFAULT_TEMPLATE } : {}),
+        ...(fallback === 'docx' || fallback === 'pdf' ? { template: DEFAULT_TEMPLATE } : {}),
       },
     ]);
-    nextKeyRef.current += 1;
   }
 
   function removeFile(key: number) {
@@ -189,8 +204,11 @@ export function OfficeComposeSheet({
           name: withExtension(file.name.replace(/\.[a-zA-Z0-9]+$/, ''), format),
         };
         // Word → Excel：清除 Word 模板及残留字段，绝不把模板带进 xlsx 请求。
-        if (format === 'docx') next.template = file.template || DEFAULT_TEMPLATE;
+        if (format === 'docx' || format === 'pdf') next.template = file.template || DEFAULT_TEMPLATE;
         else delete next.template;
+        // 6D2B P2：离开 docx 必须清掉同源勾选。否则用户改格式后切回来，
+        // 会隐式带出第 6 份交付物，等于没重新勾选就绑回来源。
+        if (format !== 'docx') delete next.withPdf;
         return next;
       })
     );
@@ -206,6 +224,14 @@ export function OfficeComposeSheet({
     );
   }
 
+  function toggleWithPdf(key: number) {
+    setFiles((previous) => previous.map((file) =>
+      file.key === key ? { ...file, withPdf: !file.withPdf } : file
+    ));
+  }
+
+  const expandedCount = files.length + files.filter((file) => file.format === 'docx' && file.withPdf).length;
+
   async function submit() {
     const trimmedGoal = goal.trim();
     if (submitting) return;
@@ -213,18 +239,44 @@ export function OfficeComposeSheet({
       showToast('请先描述制作需求');
       return;
     }
-    const cleaned = files
-      .map((file) => {
-        const name = sanitizeFileName(file.name, file.format);
-        // 提交前的归一结果：非 docx 不带 template 字段；xlsx 只提交名称与格式。
-        if (file.format === 'docx') {
-          return { key: file.key, name, format: file.format, template: file.template || DEFAULT_TEMPLATE };
-        }
-        return { key: file.key, name, format: file.format };
-      })
-      .filter((file) => file.name.length > 0);
+    type SubmittedFile = {
+      key: number;
+      name: string;
+      format: OfficeFormat;
+      template?: OfficeTemplate;
+      sourceId?: string;
+    };
+    const cleaned: SubmittedFile[] = [];
+    for (const file of files) {
+      const name = sanitizeFileName(file.name, file.format);
+      if (!name) continue;
+      if (file.format === 'docx' && file.withPdf) {
+        // 明确勾选的同源关系：稳定 sourceId + 同模板，关系变化参与幂等签名。
+        const sourceId = `src_${file.key}`;
+        const template = file.template || DEFAULT_TEMPLATE;
+        cleaned.push({ key: file.key, name, format: 'docx', template, sourceId });
+        const pdfName = sanitizeFileName(name.replace(/\.docx$/i, '.pdf'), 'pdf');
+        if (!pdfName) continue;
+        cleaned.push({ key: file.key + 1000, name: pdfName, format: 'pdf', template, sourceId });
+      } else if (file.format === 'docx' || file.format === 'pdf') {
+        cleaned.push({
+          key: file.key,
+          name,
+          format: file.format,
+          template: file.template || DEFAULT_TEMPLATE,
+        });
+      } else {
+        cleaned.push({ key: file.key, name, format: file.format });
+      }
+    }
     if (cleaned.length === 0) {
       showToast('至少保留一个文件');
+      return;
+    }
+    // 6D2B P2：提交前以「展开后的真实交付数量」为准做上限核验。
+    // 同源 PDF 会把一行展开成两份，不能只看面板上的行数。
+    if (cleaned.length > MAX_FILES) {
+      showToast(`一次最多生成 ${MAX_FILES} 个文件，请取消部分同源 PDF`);
       return;
     }
     const names = new Set<string>();
@@ -252,9 +304,10 @@ export function OfficeComposeSheet({
         files: cleaned.map((file) => ({
           name: file.name,
           format: file.format,
-          ...(file.format === 'docx'
+          ...(file.format === 'docx' || file.format === 'pdf'
             ? { template: file.template || DEFAULT_TEMPLATE }
             : {}),
+          ...(file.sourceId ? { sourceId: file.sourceId } : {}),
         })),
         clientMessageId: (submissionRef.current as { clientMessageId: string }).clientMessageId,
       });
@@ -309,13 +362,13 @@ export function OfficeComposeSheet({
             style={[styles.goalInput, { color: colors.ink, borderColor: colors.line, backgroundColor: glass.wash }]}
           />
           <View style={styles.fileHead}>
-            <Text style={[styles.label, { color: colors.mut }]}>交付文件（{files.length}/{MAX_FILES}）</Text>
+            <Text style={[styles.label, { color: colors.mut }]}>交付文件（{expandedCount}/{MAX_FILES}）</Text>
             <Pressable
               testID="office:add-file"
               accessibilityRole="button"
               accessibilityLabel="添加一个文件"
               onPress={addFile}
-              disabled={files.length >= MAX_FILES}
+              disabled={expandedCount >= MAX_FILES}
               style={[styles.addRow, { backgroundColor: glass.wash }]}
             >
               <V9Icon name="plus" size={13} strokeWidth={2} color={colors.ink} />
@@ -396,6 +449,23 @@ export function OfficeComposeSheet({
                     );
                   })}
                 </View>
+              ) : null}
+              {file.format === 'docx' && options.includes('pdf') ? (
+                <Pressable
+                  testID={`office:with-pdf:${file.key}`}
+                  accessibilityRole="checkbox"
+                  accessibilityLabel={`为 ${file.name} 同时生成同源 PDF`}
+                  accessibilityState={{ checked: file.withPdf === true }}
+                  onPress={() => toggleWithPdf(file.key)}
+                  style={styles.templateRow}
+                >
+                  <Text style={[styles.templateLabel, { color: colors.mut }]}>
+                    同源 PDF
+                  </Text>
+                  <Text style={[styles.templateText, { color: file.withPdf ? colors.ink : colors.mut }]}>
+                    {file.withPdf ? '已选择（同模板、一次输入）' : '未选择（独立制作需单独添加）'}
+                  </Text>
+                </Pressable>
               ) : null}
             </View>
           ))}

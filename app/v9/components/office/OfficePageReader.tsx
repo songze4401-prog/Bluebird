@@ -115,6 +115,8 @@ export function OfficePageReader({
         fileId: request.fileId,
         summary: request.summary,
         capability: request.capability,
+        // 6D2B：按文件格式（docx / pdf）判定分页能力可用性。
+        format: request.file?.format,
         lowMemory: request.lowMemory ?? detectLowMemoryDevice(),
       }),
     [request]

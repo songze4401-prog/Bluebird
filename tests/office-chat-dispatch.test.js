@@ -28,6 +28,14 @@ process.env.MEMORY_ENABLED = 'false';
 process.env.BLUEBIRD_CORE_MEMORY = '0';
 process.env.BLUEBIRD_AGENT_TOOLS = '1';
 process.env.BLUEBIRD_OFFICE_TOOLS = '1';
+// PDF 交付专项：开关与引擎路径按 6D2A 的测试约定启用；渲染字节由样例渲染器
+// 提供（本机无 LibreOffice），但提交/下载/深校验仍走真实 PDF.js 解析。
+const FAKE_SOFFICE = path.join(TMP, 'soffice.com');
+fs.writeFileSync(FAKE_SOFFICE, '');
+fs.mkdirSync(path.join(TMP, 'fonts'), { recursive: true });
+process.env.BLUEBIRD_OFFICE_PDF = '1';
+process.env.BLUEBIRD_OFFICE_SOFFICE = FAKE_SOFFICE;
+process.env.BLUEBIRD_OFFICE_PREVIEW_FONTS = path.join(TMP, 'fonts');
 process.env.BLUEBIRD_MONITORING = '0';
 process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL = '1';
 process.env.BLUEBIRD_TURN_RECEIPTS = '0';
@@ -39,6 +47,15 @@ let stubMode = 'office';
 let mainReplyGate = null;
 let executorGate = null;
 let mainFileName = '会议纪要.md';
+// P1/P3 场景状态：lazy_pdf 用于「先检索、只回文字 → 纠偏后派发 PDF」；
+// deny_tools 用于「工具已成功但正文全盘否认」。
+let lazyDispatched = false;
+let lazyFinalGate = null;
+let lastDelegateArgs = null;
+let knowledgeSearchUsed = false;
+const PDF_SAMPLE = fs.readFileSync(
+  path.join(__dirname, '..', 'docs', 'samples', 'office-pdf', 'minutes.pdf')
+);
 
 function barrier() {
   let markEntered, allowRelease;
@@ -85,6 +102,75 @@ require.cache[openaiTarget] = {
               .filter(Boolean);
             const hasToolResult = messages.some(message => message.role === 'tool');
 
+            if (stubMode === 'lazy_pdf' && toolNames.includes('delegate_to_bot')) {
+              const corrected = messages.some(
+                message =>
+                  message.role === 'user' && String(message.content || '').includes('【交付检查】')
+              );
+              if (lazyDispatched) {
+                if (lazyFinalGate) {
+                  const gate = lazyFinalGate;
+                  lazyFinalGate = null;
+                  gate.mark();
+                  await gate.released;
+                }
+                return completion(
+                  '大纲已经整理好：蓝鸟项目按调研、联调、验收三阶段推进，关键结论已写入 PDF。'
+                );
+              }
+              if (corrected) {
+                lazyDispatched = true;
+                lastDelegateArgs = {
+                  botId: 'executor',
+                  taskType: 'office.file.generate',
+                  goal: '生成《内容大纲.pdf》：以 PDF 格式交付蓝鸟项目内容大纲',
+                  context:
+                    '材料要点：蓝鸟项目分调研、联调、验收三阶段推进；关键结论来自本轮 knowledge_search。',
+                };
+                return completion(null, [
+                  {
+                    id: 'call_lazy_delegate',
+                    type: 'function',
+                    function: {
+                      name: 'delegate_to_bot',
+                      arguments: JSON.stringify(lastDelegateArgs),
+                    },
+                  },
+                ]);
+              }
+              if (!hasToolResult) {
+                knowledgeSearchUsed = true;
+                return completion(null, [
+                  {
+                    id: 'call_lazy_search',
+                    type: 'function',
+                    function: {
+                      name: 'knowledge_search',
+                      arguments: JSON.stringify({ query: '蓝鸟项目 内容大纲' }),
+                    },
+                  },
+                ]);
+              }
+              return completion('已整理大纲要点：蓝鸟项目分三个阶段推进。先给你文字版。');
+            }
+
+            if (stubMode === 'deny_tools' && toolNames.includes('delegate_to_bot')) {
+              if (!hasToolResult) {
+                knowledgeSearchUsed = true;
+                return completion(null, [
+                  {
+                    id: 'call_deny_search',
+                    type: 'function',
+                    function: {
+                      name: 'knowledge_search',
+                      arguments: JSON.stringify({ query: '内容大纲' }),
+                    },
+                  },
+                ]);
+              }
+              return completion('本轮没有执行任何工具，也未生成任何文件。');
+            }
+
             if (toolNames.includes('office_generate')) {
               // executor（Action Bot）的工具轮次
               if (!hasToolResult) {
@@ -93,6 +179,37 @@ require.cache[openaiTarget] = {
                   executorGate = null;
                   gate.mark();
                   await gate.released;
+                }
+                if (stubMode === 'lazy_pdf') {
+                  return completion(null, [
+                    {
+                      id: 'call_lazy_pdf',
+                      type: 'function',
+                      function: {
+                        name: 'office_generate',
+                        arguments: JSON.stringify({
+                          files: [
+                            {
+                              format: 'pdf',
+                              name: '内容大纲.pdf',
+                              template: 'minutes',
+                              document: {
+                                version: 1,
+                                title: '内容大纲',
+                                blocks: [
+                                  { type: 'heading', level: 1, text: '内容大纲' },
+                                  {
+                                    type: 'paragraph',
+                                    runs: [{ text: '蓝鸟项目分调研、联调、验收三阶段推进。' }],
+                                  },
+                                ],
+                              },
+                            },
+                          ],
+                        }),
+                      },
+                    },
+                  ]);
                 }
                 return completion(null, [
                   {
@@ -195,6 +312,16 @@ const tasks = require(path.join(SERVER, 'agents/tasks'));
 const sessions = require(path.join(SERVER, 'sessions'));
 const officeService = require(path.join(SERVER, 'office/service'));
 const blobStore = require(path.join(SERVER, 'office/blob-store'));
+const officeRenderers = require(path.join(SERVER, 'office/renderers'));
+
+// 本机没有 LibreOffice：只把 PDF 渲染字节换成仓库样例；清单校验、提交、
+// 下载与 PDF.js 深解析仍走真实实现，报告中会注明这一替换。
+const renderSamplePdf = (file, sink) => {
+  sink.write(PDF_SAMPLE);
+  return { bytes: PDF_SAMPLE.length };
+};
+officeRenderers.IMPLEMENTATIONS.pdf.render = renderSamplePdf;
+officeRenderers.IMPLEMENTATIONS.pdf.renderAsync = async (file, sink) => renderSamplePdf(file, sink);
 
 // 桩模型不联网：随便给一个本地 baseUrl，openai 已被替换。
 const added = apiConfigs.addModelProvider({
@@ -331,7 +458,7 @@ async function waitForTerminalByBarrier(id, timeoutMs = 15000) {
  * 真实 /chat 时序场景。timing=main-first 时先放主控回复、任务仍未终态；
  * timing=task-first 时先放执行器工具调用，等任务终态后再放主控回复。
  */
-async function runChatScenario({ label, mode = 'office', fileName = '会议纪要.md', timing }) {
+async function runChatScenario({ label, mode = 'office', fileName = '会议纪要.md', timing, message = '请生成办公文件附件：会议纪要.md 和 行动项.csv' }) {
   stubMode = mode;
   mainFileName = fileName;
   const replyGate = barrier();
@@ -343,7 +470,7 @@ async function runChatScenario({ label, mode = 'office', fileName = '会议纪�
   const scenarioSessionId = created.json && created.json.session ? created.json.session.id : null;
   const chatPromise = post('/chat', {
     sessionId: scenarioSessionId,
-    message: '请生成办公文件附件：会议纪要.md 和 行动项.csv',
+    message,
   });
   await replyGate.entered;
   const scoped = tasks.listTasksScoped({ parentSessionId: scenarioSessionId });
@@ -617,6 +744,284 @@ async function main() {
       Array.isArray(failedScenario.delivery.failedCodes) &&
       failedScenario.delivery.failedCodes.includes('invalid_params'),
     JSON.stringify(failedScenario.delivery)
+  );
+
+  // ---- 5b. 办公派发工具收窄 fail-closed ----
+  const dispatchTool = require(path.join(SERVER, 'tool-dispatch-bot.js'));
+  const restrictedDelegate = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+    allowedTools: ['workspace_write'],
+  });
+  check(
+    '显式收窄丢失 office_generate 的办公派发被拒绝',
+    restrictedDelegate.ok === false && /office_generate/.test(restrictedDelegate.error || ''),
+    JSON.stringify(restrictedDelegate)
+  );
+  const unrestrictedDelegate = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+  });
+  check(
+    '未显式收窄的办公派发仍被接受（服务端优先保留工具）',
+    unrestrictedDelegate.ok === true &&
+      Array.isArray(unrestrictedDelegate.args.allowedTools) &&
+      unrestrictedDelegate.args.allowedTools.includes('office_generate') &&
+      !unrestrictedDelegate.args.allowedTools.includes('workspace_write'),
+    JSON.stringify(unrestrictedDelegate)
+  );
+
+  // ---- 5c. 默认工具按 Agent 实际配置与 Manifest 取交集（架构复核 P1） ----
+  agentConfig.updateConfig('executor', { toolAllowlist: ['office_generate', 'workspace_read'] });
+  const partialDefault = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+  });
+  check(
+    '部分只读工具启用时默认只申请交集工具',
+    partialDefault.ok === true &&
+      JSON.stringify(partialDefault.args.allowedTools) ===
+        JSON.stringify(['office_generate', 'workspace_read']),
+    JSON.stringify(partialDefault)
+  );
+
+  agentConfig.updateConfig('executor', { toolAllowlist: ['office_generate'] });
+  const onlyOfficeDefault = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+  });
+  check(
+    '只启用 office_generate 时默认派发仅含该工具',
+    onlyOfficeDefault.ok === true &&
+      JSON.stringify(onlyOfficeDefault.args.allowedTools) === JSON.stringify(['office_generate']),
+    JSON.stringify(onlyOfficeDefault)
+  );
+  const escalatedDelegate = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+    allowedTools: ['office_generate', 'workspace_write'],
+  });
+  check(
+    '显式申请未启用工具（越权）被拒绝',
+    escalatedDelegate.ok === false && /能力范围/.test(escalatedDelegate.error || ''),
+    JSON.stringify(escalatedDelegate)
+  );
+
+  agentConfig.updateConfig('executor', { toolAllowlist: ['workspace_read'] });
+  const missingOfficeDelegate = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+  });
+  check(
+    '必需工具未启用时清楚拒绝派发',
+    missingOfficeDelegate.ok === false &&
+      /office_generate/.test(missingOfficeDelegate.error || ''),
+    JSON.stringify(missingOfficeDelegate)
+  );
+
+  // 后续 PDF 场景在「只启用 office_generate」的真实配置下执行，
+  // 验证默认派发仍能完成任务并领取 PDF。
+  agentConfig.updateConfig('executor', { toolAllowlist: ['office_generate'] });
+
+  // ---- 6. P1：格式交付识别 + 「先检索、只回文字」纠偏后派发 PDF ----
+  stubMode = 'lazy_pdf';
+  lazyDispatched = false;
+  lastDelegateArgs = null;
+  knowledgeSearchUsed = false;
+  const lazyGate = barrier();
+  lazyFinalGate = lazyGate;
+  const lazySession = await post('/sessions', { title: 'office-chat-lazy-pdf' });
+  const lazySessionId = lazySession.json && lazySession.json.session ? lazySession.json.session.id : null;
+  const lazyStartIndex = stubCalls.length;
+  const lazyChatPromise = post('/chat', {
+    sessionId: lazySessionId,
+    message: '总结一份内容大纲，以PDF的格式给我',
+  });
+  await lazyGate.entered;
+  const lazyScoped = tasks.listTasksScoped({ parentSessionId: lazySessionId });
+  check(
+    '纠偏后只创建一个办公任务（不重复派发）',
+    lazyScoped.length === 1 && lazyScoped[0].taskType === 'office.file.generate',
+    JSON.stringify(lazyScoped.map(item => item.taskType))
+  );
+  const lazyTask = lazyScoped.length ? await waitForTerminal(lazyScoped[0].taskId) : null;
+  check(
+    '纠偏派发的任务最终 completed（任务 ready）',
+    !!lazyTask && lazyTask.status === 'completed',
+    JSON.stringify({ status: lazyTask && lazyTask.status, errorCode: lazyTask && lazyTask.errorCode })
+  );
+  lazyGate.release();
+  const lazyChat = await lazyChatPromise;
+  stubMode = 'office';
+  check('原句先检索：本轮确实调用了 knowledge_search', knowledgeSearchUsed === true);
+  const lazyCalls = stubCalls.slice(lazyStartIndex);
+  const correctionCall = lazyCalls.find(call =>
+    (call.messages || []).some(
+      message =>
+        message.role === 'user' && String(message.content || '').includes('【交付检查】')
+    )
+  );
+  check(
+    '纠偏轮向模型暴露 delegate_to_bot（工具可见）',
+    !!correctionCall &&
+      (correctionCall.tools || []).some(
+        tool => tool.function && tool.function.name === 'delegate_to_bot'
+      )
+  );
+  const correctionText = String(
+    (correctionCall && (correctionCall.messages || []).find(
+      message =>
+        message.role === 'user' && String(message.content || '').includes('【交付检查】')
+    ) || {}).content || ''
+  );
+  check(
+    '纠偏指令包含用户原话、PDF 格式与执行器派发要求',
+    correctionText.includes('总结一份内容大纲') &&
+      correctionText.includes('PDF') &&
+      correctionText.includes('delegate_to_bot') &&
+      correctionText.includes('office.file.generate'),
+    correctionText.slice(0, 160)
+  );
+  check(
+    '派发 goal/context 带格式与材料要点（非空目标）',
+    !!lastDelegateArgs &&
+      lastDelegateArgs.goal.includes('PDF') &&
+      String(lastDelegateArgs.context || '').includes('蓝鸟项目') &&
+      String(lastDelegateArgs.context || '').includes('knowledge_search'),
+    JSON.stringify(lastDelegateArgs)
+  );
+  const executorOfficeCall = lazyCalls.find(call =>
+    (call.tools || []).some(tool => tool.function && tool.function.name === 'office_generate')
+  );
+  check(
+    '执行器收到办公交付约束（禁止 workspace_write 冒充）',
+    !!executorOfficeCall &&
+      (executorOfficeCall.messages || []).some(
+        message =>
+          message.role === 'system' &&
+          String(message.content || '').includes('禁止用 workspace_write')
+      ),
+    JSON.stringify((executorOfficeCall && executorOfficeCall.messages || []).map(m => m.role))
+  );
+  const lazyDelivery = lazyChat.json && lazyChat.json.delivery ? lazyChat.json.delivery : null;
+  check(
+    'PDF 交付状态 delivered 并钉住任务与版本',
+    !!lazyDelivery &&
+      lazyDelivery.kind === 'officeAttachment' &&
+      lazyDelivery.state === 'delivered' &&
+      lazyDelivery.delivered === true &&
+      !!lazyDelivery.office &&
+      lazyDelivery.office.taskId === (lazyTask && lazyTask.taskId) &&
+      Number.isInteger(lazyDelivery.office.version),
+    JSON.stringify(lazyDelivery)
+  );
+  check(
+    '最终正文包含材料特有内容',
+    String(lazyChat.json && lazyChat.json.reply).includes('蓝鸟项目'),
+    String(lazyChat.json && lazyChat.json.reply).slice(0, 160)
+  );
+  if (lazyTask) {
+    const pdfList = await get(`/agent-tasks/${lazyTask.taskId}/office-files`);
+    check(
+      'PDF 列表 ready 且只有一个文件',
+      pdfList.status === 200 &&
+        pdfList.json &&
+        pdfList.json.deliveryState === 'ready' &&
+        pdfList.json.fileCount === 1,
+      JSON.stringify(pdfList.json)
+    );
+    const pdfManifest = officeService.manifestForTask(lazyTask.taskId);
+    const pdfFile = pdfManifest && pdfManifest.files && pdfManifest.files[0] ? pdfManifest.files[0] : null;
+    check('清单格式为 PDF', !!pdfFile && pdfFile.format === 'pdf', pdfFile && pdfFile.format);
+    if (pdfFile) {
+      const pdfDownload = await get(
+        `/agent-tasks/${lazyTask.taskId}/office-files/${pdfFile.fileId}/download`
+      );
+      check(
+        'PDF 下载 200 且字节哈希与清单一致',
+        pdfDownload.status === 200 &&
+          blobStore.sha256Hex(pdfDownload.buffer) === pdfFile.sha256,
+        String(pdfDownload.status)
+      );
+      check(
+        'PDF 文件头有效',
+        pdfDownload.buffer.subarray(0, 5).toString('ascii') === '%PDF-'
+      );
+      let pdfParsed = false;
+      try {
+        await officeRenderers.verifyDeep('pdf', pdfDownload.buffer);
+        pdfParsed = true;
+      } catch (_) {
+        pdfParsed = false;
+      }
+      check('PDF 通过真实 PDF.js 深校验（可解析）', pdfParsed === true);
+    } else {
+      check('PDF 下载 200 且字节哈希与清单一致', false, 'no pdf file');
+      check('PDF 文件头有效', false, 'no pdf file');
+      check('PDF 通过真实 PDF.js 深校验（可解析）', false, 'no pdf file');
+    }
+  } else {
+    for (const name of [
+      'PDF 列表 ready 且只有一个文件',
+      '清单格式为 PDF',
+      'PDF 下载 200 且字节哈希与清单一致',
+      'PDF 文件头有效',
+      'PDF 通过真实 PDF.js 深校验（可解析）',
+    ]) {
+      check(name, false, 'no task');
+    }
+  }
+
+  const wrongFormat = await runChatScenario({
+    label: 'wrong-format-after-dispatch',
+    timing: 'main-first',
+    message: '读取 Word 文件，整理成 PDF 发我，不要生成 Word',
+  });
+  check('聊天先返回时任务已派发', wrongFormat.chat.json?.delivery?.state === 'dispatched_pending');
+  const wrongFiles = await get(`/agent-tasks/${wrongFormat.taskId}/office-files`);
+  check('派发后生成了错误格式也不能完成交付',
+    wrongFormat.finalTask?.status === 'failed' &&
+    wrongFormat.finalTask?.errorCode === 'office_format_mismatch' &&
+    wrongFiles.json?.deliveryState === 'empty',
+    JSON.stringify({ status: wrongFormat.finalTask?.status, code: wrongFormat.finalTask?.errorCode })
+  );
+
+  // ---- 7. P3：真实 /chat 有成功工具但正文全盘否认 ----
+  stubMode = 'deny_tools';
+  const denySession = await post('/sessions', { title: 'office-chat-deny-tools' });
+  const denySessionId = denySession.json && denySession.json.session ? denySession.json.session.id : null;
+  const denyChat = await post('/chat', {
+    sessionId: denySessionId,
+    message: '整理一份内容大纲，用 PDF 格式给我',
+  });
+  stubMode = 'office';
+  const denyReply = String(denyChat.json && denyChat.json.reply ? denyChat.json.reply : '');
+  check('正文否认工具时原文保留（不做全局替换）', denyReply.includes('没有执行任何工具'));
+  check(
+    '回复前置【工具回执】并列出真实工具名',
+    denyReply.includes('【工具回执】') && denyReply.includes('knowledge_search'),
+    denyReply.slice(0, 160)
+  );
+  check(
+    '回执事实说明办公附件尚未生成/未派发',
+    denyReply.includes('未派发') || denyReply.includes('尚未生成'),
+    denyReply.slice(0, 160)
+  );
+  check(
+    '否认场景不会凭空创建任务',
+    tasks.listTasksScoped({ parentSessionId: denySessionId }).length === 0
+  );
+  const denyDelivery = denyChat.json && denyChat.json.delivery ? denyChat.json.delivery : null;
+  check(
+    '否认场景交付状态为未完成',
+    !!denyDelivery && denyDelivery.state === 'missing' && denyDelivery.delivered === false,
+    JSON.stringify(denyDelivery)
   );
 
   // P2：退出顺序必须是「断开连接 → 服务关闭 → 等异步状态写盘落定 → 清理临时

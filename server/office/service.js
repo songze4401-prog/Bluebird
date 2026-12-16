@@ -157,6 +157,12 @@ function prepareBundle({ taskId, spec: input, signal = null, now = Date.now() } 
   }
 }
 
+function rankOf(file) {
+  if (file && file.format === 'docx') return 0;
+  if (file && file.format === 'pdf') return 1;
+  return 2;
+}
+
 /**
  * 阶段 6A：异步准备一组交付文件。
  *
@@ -173,11 +179,28 @@ async function prepareBundleAsync({
   spec: input,
   signal = null,
   now = Date.now(),
-  timeoutMs = spec.LIMITS.conversionTimeoutMs,
+  // 省略时按是否含 PDF 选 20s / 90s；调用方显式给出的预算不再被放宽。
+  timeoutMs = null,
+  // 可控时钟：专项用假时钟证明「超过 20s 但未过硬截止」与「短任务按时停止」。
+  clock = Date.now,
   // 任务截止时间（epoch ms）：与 timeoutMs 取较小值，排队/启动/生成/验证共用。
   deadlineAt = null,
+  // 测试隔离：可控渲染器注册表；生产路径永远使用默认 renderers。
+  rendererRegistry = renderers,
 } = {}) {
   const normalized = spec.normalizeSpec(input);
+  const hasPdf = normalized.files.some(file => file.format === 'pdf');
+  if (timeoutMs !== null) {
+    if (typeof timeoutMs !== 'number' || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+      throw new OfficeError('office_spec_invalid', '转换预算必须是正数', 400, { timeoutMs });
+    }
+  }
+  const baseTimeout =
+    timeoutMs === null
+      ? hasPdf
+        ? spec.LIMITS.pdfConversionTimeoutMs
+        : spec.LIMITS.conversionTimeoutMs
+      : timeoutMs;
   const groupKey = blobStore.groupKeyFor(taskId);
 
   const existing = blobStore.readPrepared(groupKey);
@@ -185,8 +208,13 @@ async function prepareBundleAsync({
     if (!isSamePreparedRequest(existing, normalized)) {
       throw conflict('同一任务的交付文件已存在且内容不同，请新建任务重做', { groupKey });
     }
+    assertLive(signal);
+    if (Number.isFinite(deadlineAt) && deadlineAt <= clock()) throw timedOut();
     const reusedManifest = manifest.validateManifest(manifest.buildManifest(existing));
-    const verified = verifyBundle(reusedManifest);
+    const verified = await verifyBundleDeep(reusedManifest, { rendererRegistry });
+    // 深校验完成后再复核一次：复用也不能在取消/过期后回报成功。
+    assertLive(signal);
+    if (Number.isFinite(deadlineAt) && deadlineAt <= clock()) throw timedOut();
     return {
       groupKey,
       manifest: reusedManifest,
@@ -198,14 +226,14 @@ async function prepareBundleAsync({
 
   // 渲染前二次校验（格式实现自己的 validate）：不占并发槽，也不落任何字节。
   for (const file of normalized.files) {
-    renderers.validate(file);
+    rendererRegistry.validate(file);
   }
 
-  const startedAt = Date.now();
+  const startedAt = clock();
   const deadlineBudget = Number.isFinite(deadlineAt)
     ? Math.max(0, deadlineAt - startedAt)
     : Number.POSITIVE_INFINITY;
-  const budgetMs = Math.max(1, Math.min(timeoutMs, deadlineBudget));
+  const budgetMs = Math.max(1, Math.min(baseTimeout, deadlineBudget));
   // 排队时间计入转换预算；排队期间取消/超时都会立刻退出。
   const release = await queue.acquire({ signal, timeoutMs: budgetMs });
   const controller = new AbortController();
@@ -220,7 +248,7 @@ async function prepareBundleAsync({
     }
     signal.addEventListener('abort', onAbort, { once: true });
   }
-  const remaining = Math.max(0, budgetMs - (Date.now() - startedAt));
+  const remaining = Math.max(0, budgetMs - (clock() - startedAt));
   timer = setTimeout(() => {
     timedOutFlag = true;
     controller.abort();
@@ -236,24 +264,59 @@ async function prepareBundleAsync({
       now,
     });
     let totalBytes = 0;
-    for (const file of normalized.files) {
+    // 同源 DOCX 先渲染一次，PDF 直接取本次已验证的字节；渲染顺序不影响清单匹配。
+    const renderOrder = normalized.files.slice().sort((a, b) => rankOf(a) - rankOf(b));
+    const docxBytesBySource = new Map();
+    const assertTime = () => {
+      if (timedOutFlag || clock() - startedAt >= budgetMs) throw timedOut();
+    };
+
+    for (const file of renderOrder) {
       assertLive(controller.signal);
+      assertTime();
       const sink = writer.createSink({
         name: file.name,
         format: file.format,
         mime: spec.mimeFor(file.format),
         maxBytes: spec.LIMITS.maxFileBytes,
       });
-      const bounded = createTotalBudgetSink(sink, {
-        name: file.name,
-        used: () => totalBytes,
-        maxTotalBytes: spec.LIMITS.maxTotalBytes,
-      });
-      // 只渲染一次：实际写入多少字节就计多少，不再先 measure 一遍。
-      const rendered = await renderers.renderAsync(file, bounded, {
+      const capture = [];
+      const bounded = createTotalBudgetSink(
+        {
+          write(buffer) {
+            if (file.format === 'docx') capture.push(Buffer.from(buffer));
+            return sink.write(buffer);
+          },
+        },
+        {
+          name: file.name,
+          used: () => totalBytes,
+          maxTotalBytes: spec.LIMITS.maxTotalBytes,
+        }
+      );
+      // 6D2A P1：只有显式 sourceId 相同、模板相同、DocumentSpec 相同的
+      // docx/pdf 才能复用本次已验证字节；无 ID 内联文件一律各自渲染。
+      const sourceKey = file.sourceId || null;
+      let renderFile = file;
+      if (file.format === 'pdf' && sourceKey && docxBytesBySource.has(sourceKey)) {
+        const source = docxBytesBySource.get(sourceKey);
+        if (
+          source.template !== file.template ||
+          spec.stableStringify(source.document) !== spec.stableStringify(file.document)
+        ) {
+          throw new OfficeError(
+            'office_source_conflict',
+            '同源文件的模板或内容不一致，不能复用 DOCX 字节',
+            409,
+            { sourceId: sourceKey, name: file.name }
+          );
+        }
+        renderFile = { ...file, document: null, docxBytes: source.bytes };
+      }
+      const rendered = await rendererRegistry.renderAsync(renderFile, bounded, {
         signal: controller.signal,
-        // 剩余预算：Worker 必须在它之内完成，父线程留出清理余量。
-        remainingMs: Math.max(0, budgetMs - (Date.now() - startedAt)),
+        // 统一绝对剩余预算；PDF 引擎再与自己的 deadlineAt/timeoutMs 取最早值。
+        remainingMs: Math.max(0, budgetMs - (clock() - startedAt)),
       });
       const written = sink.close();
       if (rendered.bytes !== written.bytes) {
@@ -264,6 +327,15 @@ async function prepareBundleAsync({
         });
       }
       totalBytes += written.bytes;
+      if (file.format === 'docx' && sourceKey) {
+        docxBytesBySource.set(sourceKey, {
+          bytes: Buffer.concat(capture),
+          document: file.document,
+          template: file.template,
+        });
+      }
+      assertLive(controller.signal);
+      assertTime();
     }
     if (totalBytes > spec.LIMITS.maxTotalBytes) {
       throw new OfficeError('office_limit_exceeded', '整组文件超过总大小上限', 413, {
@@ -271,11 +343,23 @@ async function prepareBundleAsync({
         maxBytes: spec.LIMITS.maxTotalBytes,
       });
     }
-    const { prepared, reused } = writer.commit({
-      verifyPart: (buffer, part) => renderers.verify(part.format, buffer),
+    assertTime();
+    const { prepared, reused } = await writer.commitAsync({
+      // 同步清单/长度/哈希仍在 commitAsync 内；PDF.js 深校验在这里显式 await。
+      verifyPart: async (buffer, part) => rendererRegistry.verifyDeep(part.format, buffer),
+      // 深校验完成后、目录 rename 前最后一道闸门：取消/过期不得发布。
+      assertBeforePublish: async () => {
+        assertLive(controller.signal);
+        assertTime();
+      },
     });
+    // 发布动作已完成：这里不再删除正式组，但取消/过期不能回报成功。
+    assertLive(controller.signal);
+    assertTime();
     const builtManifest = manifest.validateManifest(manifest.buildManifest(prepared));
-    const verified = verifyBundle(builtManifest);
+    const verified = await verifyBundleDeep(builtManifest, { rendererRegistry });
+    assertLive(controller.signal);
+    assertTime();
     return { groupKey, manifest: builtManifest, prepared, reused, bytes: verified.bytes };
   } catch (error) {
     if (writer) writer.abort();
@@ -378,6 +462,56 @@ function resolveVerifiedFile(value, fileId, { skipFormats = [] } = {}) {
 }
 
 /**
+ * 6D2A：异步深校验。清单、归属、逐文件长度与 SHA-256 与同步版完全一致；
+ * 对 PDF 等格式显式 await verifyDeep，Promise 不再被当作 true 静默忽略。
+ */
+async function verifyBundleDeep(value, { skipFormats = [], rendererRegistry = renderers } = {}) {
+  const validated = manifest.validateManifest(value);
+  const skip = new Set(Array.isArray(skipFormats) ? skipFormats : []);
+  let bytes = 0;
+  for (const file of validated.files) {
+    const buffer = blobStore.readBlob(file.blobKey, {
+      sha256: file.sha256,
+      sizeBytes: file.sizeBytes,
+    });
+    if (!skip.has(file.format)) await rendererRegistry.verifyDeep(file.format, buffer);
+    bytes += file.sizeBytes;
+  }
+  return { groupKey: validated.groupKey, files: validated.files.length, bytes };
+}
+
+/** 6D2A：下载/另存路径的异步深校验版本（保留整组哈希核对）。 */
+async function resolveVerifiedFileDeep(value, fileId, { skipFormats = [], rendererRegistry = renderers } = {}) {
+  const validated = manifest.validateManifest(value);
+  const skip = new Set(Array.isArray(skipFormats) ? skipFormats : []);
+  const key = String(fileId || '');
+  let target = null;
+  let bytes = 0;
+  for (const file of validated.files) {
+    const buffer = blobStore.readBlob(file.blobKey, {
+      sha256: file.sha256,
+      sizeBytes: file.sizeBytes,
+    });
+    if (!skip.has(file.format)) await rendererRegistry.verifyDeep(file.format, buffer);
+    bytes += file.sizeBytes;
+    if (file.fileId === key) {
+      target = {
+        fileId: file.fileId,
+        name: file.name,
+        format: file.format,
+        mime: file.mime,
+        sizeBytes: file.sizeBytes,
+        bytes: buffer,
+      };
+    }
+  }
+  if (!target) {
+    throw new OfficeError('office_file_not_found', '任务里没有这个交付文件', 404, { fileId: key });
+  }
+  return { file: target, bytes };
+}
+
+/**
  * 按 fileId 取文件字节。归属校验由调用方（5B 路由）先用任务已提交的清单
  * 确认 fileId 属于该任务——文件 ID 本身不授予访问权。
  */
@@ -442,7 +576,9 @@ module.exports = {
   prepareBundle,
   prepareBundleAsync,
   verifyBundle,
+  verifyBundleDeep,
   resolveVerifiedFile,
+  resolveVerifiedFileDeep,
   resolveFile,
   summarize,
   readBundle,

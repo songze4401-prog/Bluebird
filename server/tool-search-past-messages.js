@@ -90,7 +90,7 @@ const definition = Object.freeze({
         excludeSessionId: context && context.sessionId ? context.sessionId : '',
         sources: ['conversation'],
         limit: checked.args.limit,
-        purpose: 'tool_search_past_messages',
+        purpose: 'agent_tool',
       });
     } catch (error) {
       return {

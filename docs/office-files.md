@@ -947,3 +947,155 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
   35357 ms，第二个 24132 ms；引擎进程树峰值 RSS 534348 / 541840 KB；Node RSS 基线
   66696 KB、结束 199136 KB。不同机器与负载不可直接比较；6D2 接入正式任务交付前仍需在
   部署环境复测，并明确超时如何收敛到任务终态。
+
+## 19. 阶段 6D2A：PDF 后端接入与同源三格式交付
+
+本轮只做后端：真实 `POST /agent-tasks` 可在一次 `office_generate` 中交付
+`会议纪要.docx`、同源 `会议纪要.pdf` 与 `行动项.xlsx`，沿用 `office.bundle.v1`、
+既有领取接口和 5A 的整组原子发布。PDF 阅读器、制作面板、聊天与任务中心入口
+留到 6D2B；本轮不宣称分页阅读或 PDF/A，不修改客户端与桌面端。
+
+- 开关与能力：`BLUEBIRD_OFFICE_PDF=1` 默认关闭，且还要 `BLUEBIRD_OFFICE_TOOLS=1`
+  与本机存在引擎可执行文件才出现在 `capabilities.officeFormats`。能力探测只做静态文件
+  检查，不在启动或 `GET /` 时启动 LibreOffice；关闭生成不影响历史 PDF 的读取、下载、
+  另存、备份与恢复。PDF 登记为 `preview:"none"`，旧客户端按普通可下载文件降级。
+- 输出契约：`outputPlan` 支持 docx/pdf 的可选 `sourceId` 与模板；工具接受
+  `sources:[{sourceId,document}]`，文件用 `sourceId` 引用，引用与内联互斥；
+  重复、悬空、未使用、路径/URL/原始字节/自定义超时均拒绝。单 PDF 可内联 DocumentSpec。
+  DOCX/PDF 同源时服务端只渲染 DOCX 一次，PDF 取本次已验证字节，与文件顺序无关；
+  单 PDF 不发布中间件。请求指纹仅在含 PDF 时纳入 PDF 渲染版本，旧输入哈希不变。
+- 预算：非 PDF 仍为 20s；只有校验通过且包含 PDF 的计划/调用把转换上限设为 90s、
+  工具外层设为 95s，并以调用、任务、模型策略与全局预算中最早的绝对截止为准。
+  模型不能提供超时字段；Worker、排队、排版、深校验与发布共用同一截止时间，
+  过期不启动，取消后等待清理且不发布。
+- 异步深校验：保留同步 `verify` 的清单/长度/哈希/文件头/尾标记检查；
+  `verifyDeep()` 由发布前、任务提交/恢复、下载与另存、备份验收与恢复成功前显式 `await`。
+  同步路径遇到异步校验 Promise 会显式拒绝；结构损坏但重算哈希的 PDF 不能通过深校验，
+  失败时整组回滚，没有半组发布或未处理 rejection。
+- 复用：直接复用 6D1 的 `server/office/pdf/`、`renderers/pdf.js` 与共享排版 runner，
+  沿袭 MiniMax 本地 `docx_to_pdf.py` 的隔离 profile 思路但未移植其脚本；
+  HTML 模板与 PDF Skill 留到 6D3，没有第二套转换器、浏览器或 Python。
+- 专项与样例：`tests/office-pdf-delivery-6d2a.test.js` 79/79，真实 HTTP + 模拟模型 +
+  可控排版器覆盖两模板同源、乱序三格式、失败回滚、幂等、预算/取消、sources 校验、
+  损坏重算哈希与下载/另存；`scripts/office-pdf-delivery-samples.js` 用真实离线引擎串行
+  生成三格式样例到 `docs/samples/office-6d2a/`，`--check` 只读核验。
+- 实测（Windows 本机、离线 `soffice.com`、一次串行三格式）：端到端 31647 ms，
+  转换队列峰值 1 / 上限 2、本轮进入 1 次、结束 active=0、queued=0；
+  同源 DOCX 渲染一次。HTTP 链路证据来自模拟模型与可控排版器，不是真实付费模型调用；
+  真实浏览器阅读验收、6D2B 入口与 6D3 模板均不在本轮范围。
+
+### 19.1 PR #306 初审 P1 修复
+
+- 同源关系：`outputPlan` 的 `sourceId` 与模板按规范化文件名逐项对齐；模型把 PDF 引到
+  `different` 时任务失败且不产生文件组。缺失来源只按同名计划项继承，多来源与独立文件不再
+  全局推断。服务端删除唯一 DOCX 回退与 `__inline__` 哨兵；只有显式同一 `sourceId`、
+  相同模板且规范化 DocumentSpec 一致才复用本次 DOCX 字节。独立内联 A.docx / B.pdf
+  各自渲染，B 的标题、模板和字节不再被 A 覆盖；同 ID 内容冲突显式拒绝。
+- 写后收口：`commitAsync()` 在所有深校验 `await` 之后、目录改名之前执行取消/绝对期限复核；
+  `prepareBundleAsync()` 在复用路径、发布完成后和最终返回前再次复核。深校验期间取消
+  返回 `office_pdf_cancelled`、超时返回 `office_timeout`，staging 清理且不留正式组；
+  已发布的组不被回滚误删，但绝不回报成功。
+- 备份与恢复：`createBackupVerified()` 在轮转前完成 PDF 深校验，失败把坏快照改名
+  `.incomplete` 且不执行 `applyRetention`，保留上次好快照；`verifySnapshotVerified()`
+  与 `restoreSnapshotVerified()` 分别在恢复前和恢复后复核，恢复前失败不写目标目录。
+  同步旧接口仍保留清单/长度/哈希语义，不静默放行未深校验的 PDF。
+- 待提交产物：同步 `scanPendingCommits()` 不再确认含 PDF 的 `office.bundle.v1`；
+  新增异步 `scanPendingCommitsVerified()`，在启动恢复中显式深校验通过后才确认引用，
+  失败保持 pending，不确认也不交付。
+
+### 19.2 PR #306 二审修复
+
+- 旧同步备份 API 不再绕过深校验：非 PDF 快照仍按旧语义工作；含 PDF 的
+  `createBackup()` / `verifySnapshot()` / `restoreSnapshot()` 明确返回
+  `office_pdf_deep_verify_required` 并引导 Verified 接口。同步恢复在写目标之前拒绝，
+  同步备份在轮转之前拒绝，不会把候选快照暴露为最新可恢复版本。
+  `.incomplete` 目录与 `INCOMPLETE` 标记从 `listSnapshots()` 排除，坏快照隔离后
+  上一份好备份仍可恢复；Verified 入口保持轮转前深校验与恢复前验收。
+- 待提交扫描补上真实 owner：专项现在构造有任务引用且版本匹配的 pending-commit，
+  正常 PDF 进入 `reconciled` 并变为 `committed`，结构损坏但哈希链重算的 PDF 进入
+  `unverified` 且不能按已提交引用领取；同步扫描对两者都不确认。重复扫描幂等，
+  无引用反例继续保留。
+
+### 19.3 PR #306 三审修复
+
+- 备份构建拆成私有 staged 路径与公开同步入口。公开 `createBackup()` 对含 PDF 的数据目录
+  无条件拒绝，`deferRetention:true` 等公开参数不能绕过；非 PDF 旧语义保持兼容。
+- `createBackupVerified()` 先在同盘、非 `data-` 前缀的 `.staging-*` 暂存目录完成复制与
+  清单，再显式 `await` PDF 深校验；只有成功后才原子 `rename` 为正式 `data-*` 目录，
+  随后写运行日志、成功状态和轮转。失败或进程中断不会把候选暴露为可恢复快照，也不会
+  轮转掉上一份好备份；失败候选隔离为 `.staging-*.incomplete`。
+- Promise 屏障专项证明：深校验暂停期间 `listSnapshots()` 为 0 且只存在 `.staging-*`；
+  放行后才出现一份 `data-*` 正式快照。公开 `deferRetention:true`、遗留暂存、深验失败、
+  旧快照保留与恢复均有反例覆盖。
+
+## 20. 阶段 6D2B：PDF 制作、分页阅读与三格式联调
+
+本轮只做公共后端阅读能力与 V9 公共客户端，不修改 `desktop/` / `desktop-win/` 或 TRAE 的
+集成副本；不提供编辑、上传 PDF 阅读、OCR、HTML 模板、PPT 或打包，不进入 6D3。
+
+- 制作：V9「制作文件」面板新增 PDF 选项。用户可单选 PDF，也可在 Word 行勾选
+  「同源 PDF」后再添加独立 Excel；同源是明确选择，不按扩展名自动绑定。稳定
+  `sourceId` 与模板写入 `outputPlan` 并参与幂等签名；同源关系变化会换键，
+  原样重试继续复用。未关联文件不传 `sourceId`，旧请求指纹不变。
+- 阅读：`page-preview` 四接口继续先做鉴权、任务归属、提交版本和原件深校验。
+  PDF 走 6D1 校验层读取真实页数/尺寸，再交给共享 `runner.openFromPdf` 逐页渲染和搜索；
+  全程 `probe=0`、`layout=0`，不让 PDF 经过 LibreOffice 重排或版本探测。缓存键包含
+  格式、原件字节哈希、PDF 解析/渲染版本和参数，不与 DOCX 私有中间件混用；缓存命中、
+  304 与搜索都不能绕过 `requireReadyFile`。
+- 能力：`GET /` 的 `pagePreview` 改为按格式声明。`formats` 只列当前可用格式，
+  `formatsAvailability` 与 `pdfReader` 明确区分；无 LibreOffice 时 DOCX 分页不可用而
+  PDF 仍可读，旧客户端不会误报 Word。生成仍看 `officeTools ∩ officeFormats`；
+  关闭生成不影响历史 PDF 阅读、下载与另存。分页关闭时原件操作不受影响。
+- 客户端：`OfficeComposeSheet` 保持旧格式顺序，仅追加 PDF；`OfficeDeliveryCard` 对 PDF
+  不取文本摘要、不以 `previewable` 早退，按 PDF 阅读能力直达统一阅读器；阅读器沿用
+  页码、缩放、翻页、文本搜索跳转、下载与另存。旧服务缺少能力字段时不发页请求。
+- 专项：`tests/office-pdf-reader-6d2b.test.js` 24/24，真实 HTTP + 模拟模型 + 可控排版器，
+  在无 LibreOffice 路径验证单 PDF、同源三格式、两个入口、跨任务拒绝、旧版本、304、
+  重启后缓存阅读和 `probe/layout` 次数为零；`office-preview-service` 169/169 与
+  DOCX/Excel/旧文本客户端回归通过。
+
+### 20.1 并行边界与桌面接入
+
+TRAE 独占 `D:/Bluebird-integration-20261216`、`desktop/`、`desktop-win/` 与桌面右栏；
+本轮未访问或修改这些副本。桌面端可直接复用公共层函数/类型：
+`isOfficePdfPagePreviewUsable()`、`V9OfficePagePreviewCapabilities.formatsAvailability/pdfReader`
+和 `GET /` 的 `capabilities.pdfReader`；打开请求沿用
+`V9OfficeReaderOpenOptions { source, taskId, fileId, file, summary:null, capability, readerKind:'page' }`。
+桌面接线示例：先判断 PDF 阅读能力，再用同一 `officeSource` 调用统一阅读器宿主，
+下载与另存回调复用交付卡动作，不另写第二套 PDF 阅读器。
+
+### 20.2 PR #307 初审修复
+
+- **客户端真实带工具白名单**：制作载荷的构造独立到
+  `lib/adapters/office-task-payload.ts`（只有类型依赖，可被后端专项直接转译消费），
+  `buildOfficeTaskPayload()` 固定带 `allowedTools: ['office_generate']`。服务端仍按
+  「Agent 能力 ∩ 请求白名单」授权，不扩权；不带白名单时执行者拿不到办公工具，
+  任务会以 `office_delivery_missing` 失败。后端专项改为消费**真实客户端载荷**，
+  不在 HTTP fixture 里手填字段，并断言 executor 侧确实收到 `office_generate`、
+  单 PDF 与同源三格式均完成、旧格式 md 不回退。
+- **PDF 入口不再消失**：交付卡把「PDF 阅读能力」与「摘要弹层的临时状态」分成两份状态，
+  关闭任意摘要不再清掉 PDF 入口；数据源换代与文件集合变化时重新取能力，
+  迟到结果用序号作废，旧服务缺能力字段时不显示入口。
+- **同源勾选不残留**：格式切离 docx 时立即清除 `withPdf`，切回来不会隐式带出第 6 份交付物；
+  提交前按展开后的真实交付数量核验上限，超过即拦截并提示。
+- **阅读器按格式判定**：控制器原来硬编码只认 `docx`，PDF 点开会误进「不支持分页阅读」降级。
+  现按被阅读文件的格式（docx / pdf）判定能力可用性。该缺陷由真实浏览器验收发现，
+  单元测试当时未覆盖。
+
+### 20.3 真实浏览器验收
+
+用本机 Playwright 缓存 `D:/caches/ms-playwright`（不安装软件）导出 Expo Web 产物并驱动
+Chromium：任务中心领取 → PDF 阅读 → 翻页 → 缩放 → 搜索跳转 → 下载 → 另存 → 窄屏，
+再跑聊天入口同一路径。任务中心 15/15、聊天入口 5/5 通过，浏览器控制台无未处理错误；
+页图是后端 PNG、下载字节与原件哈希一致、另存写出真实文件。截图见
+`docs/samples/office-6d2b/screenshots/`，脚本与日志在
+`C:/Users/Administrator/WorkBuddy/2026-12-15-21-04-29/evidence-6d2b/`。
+
+### 20.4 PDF 预览状态 format 修复
+
+分页状态里的 `format` 必须来自已鉴权原件对象的格式，不从文件名猜测。PDF 分支发布缓存时
+显式写 `format: 'pdf'`，DOCX 分支同样显式写 `format: 'docx'`，不再依赖缓存层的默认值。
+旧版本误写成 `docx` 的 PDF 缓存命中时，只按当前已鉴权原件的格式纠正这一条缓存 meta；
+若无法安全纠正则只失效当前 key，交由下一次显式 POST 选择性重建，不清全局缓存、不改变
+版本和缓存键。单 PDF、同源 PDF、DOCX、旧缓存、重启与重复 POST/GET 均有 format 断言；
+PDF 路径仍保持 `probe=0`、`layout=0`。

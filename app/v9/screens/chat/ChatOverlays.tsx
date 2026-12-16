@@ -108,7 +108,7 @@ export function ChatOverlays({
     goal: string;
     files: {
       name: string;
-      format: 'md' | 'csv' | 'txt' | 'docx' | 'xlsx';
+      format: 'md' | 'csv' | 'txt' | 'docx' | 'xlsx' | 'pdf';
       template?: 'minutes' | 'report';
     }[];
     clientMessageId: string;

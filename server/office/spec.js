@@ -26,7 +26,13 @@ const workbookSpec = require('./workbook-spec');
 const RENDERER_VERSION = '1';
 // XLSX 独立引擎版本：只进入 xlsx 文件指纹，不改旧格式的 requestHash / rendererVersion。
 const XLSX_RENDERER_VERSION = '1';
+// 6D2A：PDF 渲染语义独立版本；只在含 PDF 的请求指纹中出现，旧输入哈希不变。
+const PDF_RENDERER_VERSION = '1';
 const XLSX_FILE_KEYS = new Set(['format', 'name', 'workbook']);
+// 归一化结果要能二次输入（tool.validate → handler 会各规范化一次）。
+const PDF_FILE_KEYS = new Set([
+  'format', 'name', 'document', 'template', 'sourceId', 'templateExplicit', 'binary',
+]);
 
 /**
  * 格式描述表（阶段 6A）。
@@ -73,6 +79,17 @@ const BASE_FORMATS = Object.freeze({
     generatable: true,
     persistent: true,
     flag: 'docx',
+  }),
+  // 阶段 6D2A：PDF 归档输出。独立开关默认关闭；关闭后历史 PDF 仍可读取/下载/备份。
+  // preview:none 表示本轮不做分页阅读器，未知旧客户端至少按普通可下载文件处理。
+  pdf: Object.freeze({
+    ext: '.pdf',
+    mime: 'application/pdf',
+    binary: true,
+    preview: 'none',
+    generatable: true,
+    persistent: true,
+    flag: 'pdf',
   }),
   // 阶段 6C2：可编辑 Excel（WorkbookSpec v1）。独立开关默认关闭；
   // 关闭后仍保留历史/已交付文件的读取、校验、下载、另存、备份与恢复。
@@ -137,6 +154,13 @@ const LIMITS = Object.freeze({
   // 每实例最多 2 个并发转换；排队时间计入任务期限（由调用方的 signal 截止）。
   maxConcurrentConversions: 2,
   conversionTimeoutMs: 20000,
+  // 6D2A：仅对校验通过且包含 PDF 的整组计划放宽；非 PDF 仍用上面的 20s。
+  // 95s 是工具外层上限，90s 是转换/发布上限，5s 预留取消与清理；都不是模型可改字段。
+  pdfConversionTimeoutMs: 90000,
+  pdfToolTimeoutMs: 95000,
+  // sources 的规模上限：防止模型借同源引用放大输入总量。
+  maxSources: 5,
+  maxSourceChars: 200000,
 });
 
 const FORMAT_KEYS = Object.freeze(Object.keys(FORMATS));
@@ -145,6 +169,7 @@ const FORMAT_KEYS = Object.freeze(Object.keys(FORMATS));
 /** 生成开关：DOCX 由独立环境变量控制，默认关闭（历史读取不受影响）。 */
 function generationFlagEnabled(flag) {
   if (flag === 'docx') return String(process.env.BLUEBIRD_OFFICE_DOCX || '').trim() === '1';
+  if (flag === 'pdf') return String(process.env.BLUEBIRD_OFFICE_PDF || '').trim() === '1';
   if (flag === 'xlsx') return String(process.env.BLUEBIRD_OFFICE_XLSX || '').trim() === '1';
   return true;
 }
@@ -396,10 +421,75 @@ function normalizeFile(raw, index, { limits, seenNames }) {
       typeof raw.templateExplicit === 'boolean'
         ? raw.templateExplicit
         : raw.template !== undefined && raw.template !== null && String(raw.template).trim() !== '';
-    const file = { format, name, binary: true, document, template, templateExplicit };
+    let sourceId = null;
+    if (raw.sourceId !== undefined && raw.sourceId !== null && raw.sourceId !== '') {
+      const value = String(raw.sourceId).trim();
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
+        throw invalid('sourceId 必须是 1–64 位字母、数字、下划线或短横线', {
+          index,
+          sourceId: value,
+        });
+      }
+      sourceId = value;
+    }
+    // 6D2A：docx 保留 sourceId，供同源 PDF 在本次准备中复用已渲染字节。
+    const file = {
+      format,
+      name,
+      binary: true,
+      document,
+      template,
+      templateExplicit,
+      ...(sourceId ? { sourceId } : {}),
+    };
     const workerTest = normalizeWorkerTest(raw.workerTest);
     if (workerTest) file.workerTest = workerTest;
     return file;
+  }
+  // 阶段 6D2A：PDF 与 DOCX 共用 DocumentSpec；同源引用只允许安全 sourceId。
+  // 模型不能直接给字节、路径或自定义预算，内联 document 必须是结构化内容。
+  if (format === 'pdf') {
+    if (!isGeneratable(format)) {
+      throw new OfficeError('office_format_unavailable', '该格式当前不可生成', 409, {
+        index,
+        format,
+      });
+    }
+    for (const key of Object.keys(raw)) {
+      if (!PDF_FILE_KEYS.has(key)) {
+        throw invalid('pdf 文件只接受 format/name/document/template/sourceId 字段', {
+          index,
+          field: key,
+          path: `files[${index}].${key}`,
+        });
+      }
+    }
+    const document = documentSpec.normalizeDocumentSpec(raw.document);
+    const template = docxTemplates.normalizeTemplate(raw.template, `files[${index}].template`);
+    const templateExplicit =
+      typeof raw.templateExplicit === 'boolean'
+        ? raw.templateExplicit
+        : raw.template !== undefined && raw.template !== null && String(raw.template).trim() !== '';
+    let sourceId = null;
+    if (raw.sourceId !== undefined && raw.sourceId !== null && raw.sourceId !== '') {
+      const value = String(raw.sourceId).trim();
+      if (!/^[A-Za-z0-9_-]{1,64}$/.test(value)) {
+        throw invalid('sourceId 必须是 1–64 位字母、数字、下划线或短横线', {
+          index,
+          sourceId: value,
+        });
+      }
+      sourceId = value;
+    }
+    return {
+      format,
+      name,
+      binary: true,
+      document,
+      template,
+      templateExplicit,
+      ...(sourceId ? { sourceId } : {}),
+    };
   }
   if (meta.binary) {
     return normalizeBinaryFile(raw, { format, name, limits, meta, index });
@@ -516,6 +606,8 @@ function fileForRequestHash(file) {
       name: file.name,
       template: file.template,
       document: file.document,
+      ...(file.format === 'pdf' ? { pdfRendererVersion: PDF_RENDERER_VERSION } : {}),
+      ...(file.sourceId ? { sourceId: file.sourceId } : {}),
     };
   }
   if (!file || file.binary !== true) return file;
@@ -577,6 +669,7 @@ function normalizeSpec(input, { limits = LIMITS } = {}) {
 module.exports = {
   RENDERER_VERSION,
   XLSX_RENDERER_VERSION,
+  PDF_RENDERER_VERSION,
   FORMATS,
   FORMAT_KEYS,
   BASE_FORMATS,

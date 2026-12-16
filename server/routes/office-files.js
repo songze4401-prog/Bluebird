@@ -153,7 +153,7 @@ async function requireReadyFile(
   }
   let resolved;
   try {
-    resolved = office.resolveVerifiedFile(delivery.manifest, fileId, {
+    resolved = await office.resolveVerifiedFileDeep(delivery.manifest, fileId, {
       skipFormats: ['xlsx'],
     });
   } catch (error) {
@@ -172,7 +172,7 @@ async function loadDeliveryForList(taskId, workbookService) {
   const delivery = loadDelivery(taskId, { verify: false });
   if (delivery.state !== 'ready') return delivery;
   try {
-    office.verifyBundle(delivery.manifest, { skipFormats: ['xlsx'] });
+    await office.verifyBundleDeep(delivery.manifest, { skipFormats: ['xlsx'] });
     for (const listed of delivery.manifest.files) {
       if (listed.format !== 'xlsx') continue;
       const resolved = office.resolveFile(delivery.manifest, listed.fileId);
@@ -192,6 +192,12 @@ function publicFile(taskId, file) {
     mime: file.mime,
     sizeBytes: file.sizeBytes,
     previewable: officeManifest.PREVIEWABLE_FORMATS.includes(file.format),
+    // 6D2B：PDF 摘要接口仍不可用（previewable=false），但可直达分页阅读。
+    // 实际能否阅读由客户端按 pagePreview 能力判断，旧客户端忽略该字段。
+    pagePreviewUrl:
+      file.format === 'docx' || file.format === 'pdf'
+        ? `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${file.fileId}/page-preview`
+        : null,
     previewUrl: `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${file.fileId}/preview`,
     downloadUrl: `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${file.fileId}/download`,
   };

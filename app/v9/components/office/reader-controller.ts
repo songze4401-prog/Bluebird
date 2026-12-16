@@ -98,6 +98,12 @@ export interface ReaderControllerOptions {
   summary: V9OfficePreviewView | null;
   capability: V9OfficePagePreviewCapabilities | null;
   lowMemory?: boolean;
+  /**
+   * 6D2B：被阅读文件的格式。服务端按格式声明分页能力（docx / pdf），
+   * 控制器必须按本文件的格式判定可用性，不能一律只看 docx。
+   * 缺省按 docx 处理，旧调用方行为不变。
+   */
+  format?: string;
 }
 
 interface HeldResource {
@@ -352,6 +358,7 @@ export class OfficePageReaderController {
   readonly taskId: string;
   readonly fileId: string;
   readonly summary: V9OfficePreviewView | null;
+  readonly format: string;
   private readonly source: V9OfficeSource;
   private readonly capability: V9OfficePagePreviewCapabilities | null;
   private readonly listeners = new Set<() => void>();
@@ -396,6 +403,7 @@ export class OfficePageReaderController {
     this.taskId = options.taskId;
     this.fileId = options.fileId;
     this.summary = options.summary;
+    this.format = String(options.format || 'docx').toLowerCase();
     this.capability = options.capability;
     this.lowMemoryValue = options.lowMemory === true;
     this.snapshot = initialSnapshot(this.lowMemoryValue);
@@ -462,11 +470,16 @@ export class OfficePageReaderController {
     if (this.started || this.disposed) return;
     this.started = true;
     const cap = this.capability;
+    // 6D2B：按被阅读文件的格式判定能力（docx / pdf），不能一律只看 docx，
+    // 否则 PDF 入口点开后会误进"不支持分页阅读"降级。
+    const formatAvailable = !cap || !Array.isArray(cap.formats)
+      ? false
+      : cap.formats.includes(this.format);
     if (
       !cap ||
       cap.usable !== true ||
       !Array.isArray(cap.formats) ||
-      !cap.formats.includes('docx') ||
+      !formatAvailable ||
       !Array.isArray(cap.widths) ||
       cap.widths.length === 0
     ) {

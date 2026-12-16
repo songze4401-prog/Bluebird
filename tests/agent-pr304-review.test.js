@@ -432,6 +432,208 @@ async function main() {
   check('旧策略不自动升级到分档', Boolean(captured && captured.policy && captured.policy.budgets && !captured.policy.budgets.tiers), JSON.stringify(captured && captured.policy && captured.policy.budgets));
   check('读取回验：旧策略仍为 3 轮', Boolean(captured && captured.policy.budgets.maxRounds === 3), captured && captured.policy.budgets.maxRounds);
 
+  ORIG_LOG('\nD. 聊天交付意图、格式核验与工具回执事实');
+  const formatCases = [
+    { text: '总结一份内容大纲，以PDF的格式给我', format: 'pdf' },
+    { text: '把这份大纲整理成 PDF 发我', format: 'pdf' },
+    { text: '用 Word 格式给我一份交付稿', format: 'word' },
+    { text: '做成 Excel 表格发我', format: 'excel' },
+  ];
+  for (const item of formatCases) {
+    const detected = guard.detectDeliveryIntent(item.text);
+    check(
+      `格式交付被识别：${item.text}`,
+      detected.kind === 'officeAttachment' &&
+        detected.required === true &&
+        detected.officeFormats.includes(item.format),
+      JSON.stringify({ kind: detected.kind, formats: detected.officeFormats, reason: detected.reason })
+    );
+  }
+  const exactFormatCases = [
+    ['把这份 PDF 总结成 Word 发我', ['word']],
+    ['读取 Word 文件，整理成 PDF 发我', ['pdf']],
+    ['请比较 Word 和 Excel，生成 PDF 报告', ['pdf']],
+    ['请生成 PDF，不要生成 Word', ['pdf']],
+    ['请生成 PDF 不要生成 Word', ['pdf']],
+    ['请把这份材料整理成 PDF，别发 Word', ['pdf']],
+    ['请生成 Word 和 PDF', ['word', 'pdf']],
+  ];
+  for (const [message, formats] of exactFormatCases) {
+    const intent = guard.detectDeliveryIntent(message);
+    check(
+      `只要求目标格式：${message}`,
+      intent.required && JSON.stringify(intent.officeFormats) === JSON.stringify(formats),
+      JSON.stringify(intent.officeFormats)
+    );
+  }
+  const nonDeliveryCases = [
+    { text: '总结这个 PDF', expected: 'none' },
+    { text: '不要生成 PDF 文件', expected: 'draftOnly' },
+    { text: '能生成 PDF 吗', expected: 'none' },
+    { text: '只给我文字', expected: 'draftOnly' },
+  ];
+  for (const item of nonDeliveryCases) {
+    const detected = guard.detectDeliveryIntent(item.text);
+    check(
+      `反例不触发交付：${item.text}`,
+      detected.required === false && detected.kind === item.expected,
+      JSON.stringify({ kind: detected.kind, reason: detected.reason })
+    );
+  }
+  const politeRequest = guard.detectDeliveryIntent('能否把这份大纲生成 PDF 后发我');
+  check(
+    '带能力词的交付请求不被误判为能力问句',
+    politeRequest.kind === 'officeAttachment' && politeRequest.officeFormats.includes('pdf'),
+    JSON.stringify({ kind: politeRequest.kind, reason: politeRequest.reason })
+  );
+  const existingDoc = guard.detectDeliveryIntent('帮我总结这个 PDF 文件');
+  check(
+    '已有文档的阅读请求不触发办公纠偏',
+    existingDoc.kind === 'officeAttachment' && existingDoc.officeDeliveryRequested === false,
+    JSON.stringify({
+      kind: existingDoc.kind,
+      officeDeliveryRequested: existingDoc.officeDeliveryRequested,
+    })
+  );
+  evidence.push({
+    case: '以 PDF 格式交付',
+    before: 'none / required=false / no_file_request',
+    after: `${guard.detectDeliveryIntent('总结一份内容大纲，以PDF的格式给我').kind} / officeFormats=pdf`,
+  });
+  evidence.push({
+    case: '能力问句与否定句',
+    before: '能生成 PDF 吗 → officeAttachment；不要生成 PDF 文件 → officeAttachment',
+    after: 'ambiguous_capability_question / draft_only_or_refused_save',
+  });
+
+  const pdfIntent = guard.detectDeliveryIntent('总结一份内容大纲，以PDF的格式给我');
+  const officeCorrection = guard.buildCorrectiveInstruction({
+    intent: pdfIntent,
+    verification: { state: 'missing', failedCodes: [] },
+    remainingRounds: 4,
+    userText: '总结一份内容大纲，以PDF的格式给我',
+  });
+  check(
+    '办公纠偏要求走 delegate_to_bot + office.file.generate 且带格式与原话',
+    officeCorrection.includes('delegate_to_bot') &&
+      officeCorrection.includes('office.file.generate') &&
+      officeCorrection.includes('PDF') &&
+      officeCorrection.includes('总结一份内容大纲') &&
+      officeCorrection.includes('context') &&
+      officeCorrection.includes('不能留空') &&
+      officeCorrection.includes('不要自己直接生成文件'),
+    officeCorrection.slice(0, 120)
+  );
+
+  const formatMismatch = guard.verifyDelivery({
+    intent: pdfIntent,
+    receipts: [{ name: 'office_generate', ok: true, prepared: true, taskId: 'task-format-1', groupKey: 'gf' }],
+    getTask: () => ({ taskId: 'task-format-1', taskType: 'office.file.generate', status: 'completed' }),
+    artifacts: [{ kind: guard.OFFICE_KIND, id: 'artifact-format-1', version: 1 }],
+    inspectOfficeArtifact: (ref, ownerTaskId) => ({
+      verified: true,
+      taskId: ownerTaskId,
+      version: ref.version,
+      fileCount: 1,
+      fileFormats: ['docx'],
+    }),
+  });
+  check(
+    '明确要求 PDF 但产物是 docx 时不算交付',
+    formatMismatch.state === 'format_mismatch' &&
+      formatMismatch.delivered === false &&
+      formatMismatch.missingFormats.includes('pdf') &&
+      formatMismatch.actualFormats.includes('docx'),
+    JSON.stringify({ state: formatMismatch.state, missing: formatMismatch.missingFormats, actual: formatMismatch.actualFormats })
+  );
+  const mismatchReply = guard.applyDeliveryToReply('附件已经生成好了。', {
+    intent: pdfIntent,
+    delivery: formatMismatch,
+  });
+  check(
+    '格式不符的回复改写为如实说明',
+    mismatchReply.patched === true && mismatchReply.reply.includes('格式') && mismatchReply.reply.includes('PDF'),
+    mismatchReply.reply
+  );
+
+  const formatMatched = guard.verifyDelivery({
+    intent: pdfIntent,
+    receipts: [{ name: 'office_generate', ok: true, prepared: true, taskId: 'task-format-2', groupKey: 'gp' }],
+    getTask: () => ({ taskId: 'task-format-2', taskType: 'office.file.generate', status: 'completed' }),
+    artifacts: [{ kind: guard.OFFICE_KIND, id: 'artifact-format-2', version: 2 }],
+    inspectOfficeArtifact: (ref, ownerTaskId) => ({
+      verified: true,
+      taskId: ownerTaskId,
+      version: ref.version,
+      fileCount: 1,
+      fileFormats: ['pdf'],
+    }),
+  });
+  check('格式覆盖要求时正常交付', formatMatched.state === 'delivered' && formatMatched.delivered === true, formatMatched.state);
+
+  const denial = '本轮未执行任何工具，无法确认附件。';
+  const denialFacts = guard.applyToolReceiptFacts(denial, {
+    receipts: [
+      { name: 'knowledge_search', ok: true },
+      { name: 'knowledge_search', ok: true },
+      { name: 'workspace_list', ok: true },
+      { name: 'knowledge_search', ok: false, code: 'retrieval_failed' },
+    ],
+    delivery: { required: true, kind: 'officeAttachment', state: 'missing' },
+  });
+  check(
+    '正文否认工具但回执成功时追加真实回执事实',
+    denialFacts.patched === true &&
+      denialFacts.reply.startsWith('【工具回执】') &&
+      denialFacts.reply.includes('knowledge_search') &&
+      denialFacts.reply.includes('workspace_list') &&
+      denialFacts.reply.includes('失败 1 次') &&
+      denialFacts.reply.includes('未派发') &&
+      denialFacts.reply.endsWith(denial),
+    denialFacts.reply
+  );
+  const noReceipts = guard.applyToolReceiptFacts(denial, { receipts: [], delivery: { required: true, kind: 'officeAttachment', state: 'missing' } });
+  check('没有成功回执时不改正常聊天', noReceipts.patched === false && noReceipts.reply === denial);
+  const normalReply = guard.applyToolReceiptFacts('已经帮你查到三条记录。', {
+    receipts: [{ name: 'knowledge_search', ok: true }],
+    delivery: { required: false, state: 'not_required' },
+  });
+  check('正常回复不被追加回执段', normalReply.patched === false && normalReply.reply === '已经帮你查到三条记录。');
+
+  ORIG_LOG('\nE. 办公任务工具优先级');
+  const manifestModule = require(path.join(SERVER, 'agents', 'manifest.js'));
+  const executorVisible = manifestModule
+    .getManifest('executor')
+    .toolAllowlist.filter(name => name !== 'memory_remember');
+  const officeTools = manifestModule.prioritizeTaskTools(
+    executorVisible,
+    'office.file.generate',
+    6
+  );
+  check(
+    '6 个工具上限内仍保留 office_generate',
+    officeTools.length === 6 && officeTools.includes('office_generate'),
+    officeTools.join(',')
+  );
+  const workspaceTools = manifestModule.prioritizeTaskTools(executorVisible, 'workspace.file', 6);
+  check(
+    '非办公任务保持原顺序',
+    workspaceTools.join(',') === executorVisible.slice(0, 6).join(','),
+    workspaceTools.join(',')
+  );
+  const officePolicy = agentsRuntime.buildPolicy({
+    config: { toolAllowlist: executorVisible, modelProfile: { timeoutMs: 60000 } },
+    allowedTools: executorVisible,
+    toolsSupported: true,
+    budget: null,
+    taskType: 'office.file.generate',
+  });
+  check(
+    'buildPolicy 在办公任务下保留 office_generate',
+    officePolicy.tools.allowedTools.includes('office_generate'),
+    officePolicy.tools.allowedTools.join(',')
+  );
+
   ORIG_LOG(`\n[agent-pr304-evidence] ${JSON.stringify(evidence)}`);
   ORIG_LOG(`\n结果：${passed} 通过，${failed} 失败`);
   if (failures.length) {

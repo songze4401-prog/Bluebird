@@ -18,6 +18,7 @@ const textRenderer = require('./text');
 const csvRenderer = require('./csv');
 const docxRenderer = require('./docx');
 const xlsxRenderer = require('./xlsx');
+const pdfRenderer = require('./pdf');
 
 // 测试格式只在显式开关下注册；生产进程拿不到 testbin 实现，也就生成不了。
 const IMPLEMENTATIONS = Object.freeze({
@@ -28,6 +29,8 @@ const IMPLEMENTATIONS = Object.freeze({
   docx: docxRenderer,
   // XLSX 始终注册：历史文件校验/读取/备份不依赖生成开关。
   xlsx: xlsxRenderer,
+  // PDF 始终注册：历史文件读取/下载/备份不依赖 BLUEBIRD_OFFICE_PDF 生成开关。
+  pdf: pdfRenderer,
   ...(spec.testFormatsEnabled() ? { testbin: require('./test-binary') } : {}),
 });
 
@@ -76,6 +79,16 @@ function verify(format, buffer) {
 }
 
 /** 只计数不落盘的 sink：用于「渲染前」的精确字节预算检查。 */
+/**
+ * 异步深校验：同步实现直接返回布尔值；PDF 等异步实现由调用方显式 await。
+ * 绝不在这里把 Promise 当成 true，也不改变同步 verify 的既有契约。
+ */
+async function verifyDeep(format, buffer, ctx = {}) {
+  const impl = rendererFor(format);
+  if (typeof impl.verifyDeep === 'function') return impl.verifyDeep(buffer, ctx);
+  return verify(format, buffer);
+}
+
 function createCountingSink() {
   let bytes = 0;
   return {
@@ -96,5 +109,6 @@ module.exports = {
   render,
   renderAsync,
   verify,
+  verifyDeep,
   createCountingSink,
 };

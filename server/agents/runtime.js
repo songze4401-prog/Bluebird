@@ -14,7 +14,7 @@ function getAgentRuntime() {
   return require('../agent-runtime');
 }
 const { classifyError } = require('../model-adapter');
-const { getManifest } = require('./manifest');
+const { getManifest, prioritizeTaskTools } = require('./manifest');
 const { assertRunnable } = require('./registry');
 const { getCredentialKey } = require('./credentials');
 const sessions = require('./sessions');
@@ -37,6 +37,7 @@ const { createSideEffectGuard } = require('./side-effect-guard');
 const officeService = require('../office/service');
 // 阶段 6A：输出计划与清单的一一匹配（提交前第二道闸）。
 const officePlan = require('../office/plan');
+const { detectDeliveryIntent, checkOfficeFormats } = require('../agent-delivery-guard');
 const crashHook = require('./crash-hook');
 const opLedger = require('./op-ledger');
 const workflowStore = require('./workflow-store');
@@ -554,8 +555,13 @@ function allowedToolsFor(config, manifest, taskTools, agentId = null, taskContex
   return configTools.filter(name => taskSet.has(name));
 }
 
-function buildPolicy({ config, allowedTools, toolsSupported, budget = null }) {
+function buildPolicy({ config, allowedTools, toolsSupported, budget = null, taskType = null }) {
   const planned = budget && Number.isInteger(budget.maxRounds) ? budget : null;
+  // 按任务类型优先保留必需工具（office.file.generate → office_generate），
+  // 再应用 6 个工具上限；禁止直接按声明顺序截断导致办公工具被挤掉。
+  const taskTools = toolsSupported
+    ? prioritizeTaskTools(allowedTools, taskType, MAX_TASK_TOOLS)
+    : [];
   const policy = {
     schemaVersion: 1,
     mode: 'bounded_autonomy',
@@ -565,7 +571,7 @@ function buildPolicy({ config, allowedTools, toolsSupported, budget = null }) {
       resultSummary: false,
     },
     tools: {
-      allowedTools: toolsSupported ? allowedTools.slice(0, MAX_TASK_TOOLS) : [],
+      allowedTools: taskTools,
       maxToolCalls: toolsSupported
         ? planned
           ? planned.maxToolCalls
@@ -751,7 +757,7 @@ async function execute({
     taskType,
     goal,
   });
-  const policy = buildPolicy({ config, allowedTools, toolsSupported, budget });
+  const policy = buildPolicy({ config, allowedTools, toolsSupported, budget, taskType });
   const collector = partialCollector || { toolSteps: [], evidence: [], changes: [], writes: [] };
   const evidence = [];
   const changes = [];
@@ -1570,9 +1576,28 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
     tasks.reserveTaskBudget(task.taskId, { amount: budgetRemaining });
     reservation = { amount: budgetRemaining, settled: false };
 
+    // 办公交付任务在系统消息里再次明确交付边界：已有安装的 agents.json
+    // 会保留旧 prompt，不能只依赖 manifest 默认提示。这里每次都注入，
+    // 防止执行器用 workspace_write 写文本/二进制文件冒充办公交付。
+    const taskMessages = projection.messages.slice();
+    if (task.taskType === 'office.file.generate') {
+      const guardMessage = {
+        role: 'system',
+        content:
+          '本任务是办公文件交付：必须调用 office_generate 生成真实文件，不能只用文本回复。' +
+          '禁止用 workspace_write 写 .pdf/.docx/.xlsx/.pptx，或用文本文件冒充办公交付。' +
+          'office_generate 不可用或被拒绝时，如实说明无法生成，不得改交其它格式冒充。',
+      };
+      if (taskMessages[0] && taskMessages[0].role === 'system') {
+        taskMessages.splice(1, 0, guardMessage);
+      } else {
+        taskMessages.unshift(guardMessage);
+      }
+    }
+
     const result = await execute({
       botId: task.botId,
-      messages: projection.messages,
+      messages: taskMessages,
       sessionId: task.sessionId,
       // 委派任务：Bot 会话只承载执行轨迹，记忆读写归属父主控会话。
       memoryScopeSessionId: projection.memoryScopeSessionId,
@@ -1698,10 +1723,14 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
     // 阶段 5B：交付文件在落盘前重新核对可读性（清单点名的每个字节必须还在，
     // 长度与哈希一致）。校验失败不进入 completed：宁可走既有重试/恢复，
     // 也不交一份「任务成功但文件打不开」的结果。
+    const requiredOfficeFormats =
+      task.taskType === 'office.file.generate' && !task.outputPlan?.length
+        ? detectDeliveryIntent(task.parentUserText).officeFormats
+        : [];
     for (const item of produced) {
       if (!item || item.kind !== officeService.KIND) continue;
       try {
-        officeService.verifyBundle(item.content);
+        await officeService.verifyBundleDeep(item.content);
       } catch (error) {
         throw new AgentError(
           'office_bundle_unavailable',
@@ -1709,6 +1738,14 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
           409,
           { reason: (error && error.code) || 'unreadable' }
         );
+      }
+      const fileFormats = item.content.files.map(file => file.format);
+      const coverage = checkOfficeFormats(requiredOfficeFormats, fileFormats);
+      if (!coverage.ok) {
+        throw new AgentError('office_format_mismatch', '生成的文件缺少用户要求的格式', 409, {
+          missingFormats: coverage.missing,
+          actualFormats: fileFormats,
+        });
       }
       // 阶段 6A：任务带输出计划时，清单必须与计划逐项匹配（名称/格式/数量）。
       // 工具准备阶段已核对一次；这里是提交前的第二道闸，防止计划在运行中被绕过。

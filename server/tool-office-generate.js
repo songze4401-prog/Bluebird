@@ -19,10 +19,17 @@ const service = require('./office/service');
 const { OfficeError } = require('./office/errors');
 const spec = require('./office/spec');
 const plan = require('./office/plan');
+const documentSpec = require('./office/document-spec');
+const { resolveSoffice } = require('./office/preview/libreoffice');
 
 const MAX_FILES = spec.LIMITS.maxFiles;
-// 当前可生成的格式（排除测试格式）：工具参数枚举与服务端能力声明共用同一份。
-const GENERATABLE_FORMATS = Object.freeze(spec.capabilityFormats());
+// 当前可生成的格式（排除测试格式）：PDF 额外要求本机存在引擎路径。
+// resolveSoffice 只做静态文件探测，不启动 LibreOffice，也不触碰预览缓存。
+const GENERATABLE_FORMATS = Object.freeze(
+  spec.capabilityFormats().filter(format =>
+    format !== 'pdf' || Boolean(resolveSoffice({}))
+  )
+);
 const XLSX_ENABLED = GENERATABLE_FORMATS.includes('xlsx');
 
 /**
@@ -33,9 +40,111 @@ function isEnabled() {
   return String(process.env.BLUEBIRD_OFFICE_TOOLS || '').trim() === '1';
 }
 
+/**
+ * 6D2A：同源 sources 解析。只接受安全 sourceId + 结构化 DocumentSpec；
+ * 文档字节、路径、URL、自定义超时和额外字段都在入口拒绝。
+ */
+function normalizeSources(rawSources) {
+  if (rawSources === undefined || rawSources === null) return new Map();
+  if (!Array.isArray(rawSources)) {
+    return { error: 'sources 必须是数组', code: 'office_source_invalid' };
+  }
+  if (rawSources.length > spec.LIMITS.maxSources) {
+    return { error: `sources 最多 ${spec.LIMITS.maxSources} 项`, code: 'office_spec_limit_exceeded' };
+  }
+  const map = new Map();
+  let chars = 0;
+  for (const item of rawSources) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      return { error: 'sources 的每一项必须是对象', code: 'office_source_invalid' };
+    }
+    const keys = Object.keys(item);
+    if (keys.some(key => key !== 'sourceId' && key !== 'document')) {
+      return { error: 'sources 只接受 sourceId/document', code: 'office_source_invalid' };
+    }
+    const sourceId = String(item.sourceId || '').trim();
+    if (!plan.SOURCE_ID_RE.test(sourceId)) {
+      return { error: 'sourceId 必须是 1–64 位字母、数字、下划线或短横线', code: 'office_source_invalid' };
+    }
+    if (map.has(sourceId)) {
+      return { error: `sourceId 重复：${sourceId}`, code: 'office_source_invalid' };
+    }
+    let document;
+    try {
+      document = documentSpec.normalizeDocumentSpec(item.document);
+    } catch (error) {
+      return { error: error.message, code: error.code || 'office_document_invalid' };
+    }
+    chars += JSON.stringify(document).length;
+    if (chars > spec.LIMITS.maxSourceChars) {
+      return { error: 'sources 总量超过上限', code: 'office_spec_limit_exceeded' };
+    }
+    map.set(sourceId, document);
+  }
+  return map;
+}
+
+function resolveSourceFiles(files, sources, taskPlan = null) {
+  const used = new Set();
+  const plannedSources = new Set(
+    (Array.isArray(taskPlan) ? taskPlan : [])
+      .map(item => (item && item.sourceId) || null)
+      .filter(Boolean)
+  );
+  const onlyPlannedSource = plannedSources.size === 1 ? Array.from(plannedSources)[0] : null;
+  const resolved = (Array.isArray(files) ? files : []).map(file => {
+    if (!file || !['docx', 'pdf'].includes(file.format)) return file;
+    const hasInline = file.document !== undefined && file.document !== null;
+    const hasRef = file.sourceId !== undefined && file.sourceId !== null && file.sourceId !== '';
+    if (hasInline && hasRef) {
+      throw new OfficeError('office_source_conflict', 'sourceId 与内联 document 不能同时使用', 400);
+    }
+    let sourceId = hasRef ? String(file.sourceId).trim() : null;
+    if (!sourceId && onlyPlannedSource) sourceId = onlyPlannedSource;
+    if (!sourceId) return file;
+    if (!sources.has(sourceId)) {
+      throw new OfficeError('office_source_missing', `找不到 sourceId：${sourceId}`, 400, { sourceId });
+    }
+    used.add(sourceId);
+    return { ...file, sourceId, document: sources.get(sourceId) };
+  });
+  for (const sourceId of sources.keys()) {
+    if (!used.has(sourceId)) {
+      throw new OfficeError('office_source_unused', `sources 里的 ${sourceId} 未被任何文件使用`, 400, { sourceId });
+    }
+  }
+  return resolved;
+}
+
+/** 只有校验通过且确实包含 PDF 的计划/调用才放宽外层工具预算。 */
+function timeoutMsFor(args = {}, context = {}) {
+  try {
+    const normalized = spec.normalizeSpec({ files: args.files });
+    const hasPdf = normalized.files.some(file => file.format === 'pdf');
+    return hasPdf ? spec.LIMITS.pdfToolTimeoutMs : spec.LIMITS.conversionTimeoutMs;
+  } catch (_) {
+    return spec.LIMITS.conversionTimeoutMs;
+  }
+}
+
 const parameters = Object.freeze({
   type: 'object',
   properties: Object.freeze({
+    sources: Object.freeze({
+      type: 'array',
+      maxItems: 5,
+      description:
+        '可选的同源 DocumentSpec 列表：[{sourceId,document}]。仅供 docx/pdf 的 sourceId 引用；' +
+        '不接受路径、URL、字节或超时字段。',
+      items: Object.freeze({
+        type: 'object',
+        properties: Object.freeze({
+          sourceId: Object.freeze({ type: 'string' }),
+          document: Object.freeze({ type: 'object' }),
+        }),
+        required: Object.freeze(['sourceId', 'document']),
+      }),
+    }),
     files: Object.freeze({
       type: 'array',
       minItems: 1,
@@ -68,11 +177,17 @@ const parameters = Object.freeze({
               '{"type":"paragraph","runs":[{"text":"周五前完成联调","bold":true}]},' +
               '{"type":"table","columns":["事项","负责人"],"rows":[["联调","小王"]]}]}',
           }),
+          sourceId: Object.freeze({
+            type: 'string',
+            description:
+              'docx/pdf 可选的同源内容键，引用顶层 sources；与内联 document 互斥。' +
+              '同一 sourceId 可同时用于 Docx 与 PDF，服务端只渲染一次文档。',
+          }),
           template: Object.freeze({
             type: 'string',
             enum: Object.freeze(['minutes', 'report']),
             description:
-              'format=docx 的模板；省略时自动继承任务计划里的模板（推荐省略）。' +
+              'format=docx/pdf 的模板；省略时自动继承任务计划里的模板（推荐省略）。' +
               '显式提供时必须与计划一致，模型不能覆盖用户选择。',
           }),
           columns: Object.freeze({
@@ -113,16 +228,21 @@ function validate(args) {
   if (!args || typeof args !== 'object' || Array.isArray(args)) {
     return { ok: false, error: '参数必须是对象' };
   }
-  // 工具参数只接受 files；模型不能把预算/开关/路径/测试钩子等顶层字段透传。
+  // 工具参数只接受 files/sources；模型不能把预算/开关/路径/测试钩子等顶层字段透传。
   for (const key of Object.keys(args)) {
-    if (key !== 'files') {
+    if (key !== 'files' && key !== 'sources') {
       return { ok: false, error: '不支持的参数字段', code: 'office_spec_invalid' };
     }
   }
   try {
+    const sources = normalizeSources(args.sources);
+    if (sources instanceof Map === false) {
+      return { ok: false, error: sources.error, code: sources.code };
+    }
+    const resolvedFiles = resolveSourceFiles(args.files, sources);
     // 直接复用 5A 的规格校验：白名单、文件名、行列与限额都在这里一次说清，
     // 归一化结果同时作为去重键与账本键的输入（同一份内容 = 同一个键）。
-    const normalized = spec.normalizeSpec({ files: args.files });
+    const normalized = spec.normalizeSpec({ files: resolvedFiles });
     return { ok: true, args: { files: normalized.files } };
   } catch (error) {
     if (error instanceof OfficeError) {
@@ -148,8 +268,9 @@ const definition = Object.freeze({
       ? 'format=xlsx 时提供结构化 workbook（WorkbookSpec v1：{version:1,sheets:[...]}），不得用纯文本/模板字段伪装表格或透传内部参数。'
       : ''),
   parameters,
-  // 渲染 5 MiB / 10k 行 CSV 的上限场景留足余量；运行层仍有硬超时与取消。
+  // 非 PDF 保持 20s；PDF 计划/调用经校验后才放宽到 95s，再由运行层取最早硬截止。
   timeoutMs: 20000,
+  timeoutMsFor,
   readOnly: false,
   risk: 'reversible_write',
   // 只在任务策略显式列出时才对模型可见：主控直聊 allowedTools=null，看不到它。
@@ -174,9 +295,25 @@ const definition = Object.freeze({
           ? context.outputPlan
           : null;
       if (taskPlan) plan.assertFilesMatchPlan(taskPlan, normalized.files);
+      // 6D2A P1：缺失来源按"同名计划项"继承，绝不按全局唯一 ID 推断；
+      // 多来源或独立文件保持无 sourceId，各自独立渲染。
+      let resolvedWithSource = normalized.files;
+      if (taskPlan) {
+        const plannedByName = new Map(
+          taskPlan.map(item => [String(item.name).toLowerCase(), item])
+        );
+        resolvedWithSource = normalized.files.map(file => {
+          const item = plannedByName.get(String(file.name).toLowerCase());
+          if (!file.sourceId && item && item.sourceId) {
+            return { ...file, sourceId: item.sourceId };
+          }
+          return file;
+        });
+        plan.assertSourcesMatchPlan(taskPlan, resolvedWithSource);
+      }
       // 阶段 6B P1：模板以用户计划为权威来源。模型省略 template 时按规范化
       // 文件名继承计划里的模板；显式冲突才拒绝；无计划才回落到模型值/默认。
-      const resolvedFiles = plan.applyPlanTemplates(taskPlan, normalized.files);
+      const resolvedFiles = plan.applyPlanTemplates(taskPlan, resolvedWithSource);
       if (taskPlan) plan.assertTemplatesMatchPlan(taskPlan, resolvedFiles);
       // 异步路径：单次渲染 + 实际字节计量；同步 prepareBundle 保留给旧调用方。
       const bundle = await service.prepareBundleAsync({

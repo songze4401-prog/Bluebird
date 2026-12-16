@@ -133,7 +133,7 @@ describe('capabilities.pagePreview 交集解析', () => {
     expect(cap).toEqual({
       enabled: true,
       available: true,
-      formats: ['docx'],
+      formats: ['docx', 'pdf'],
       widths: [960, 1600],
       search: true,
       leaseTtlMs: 10000,
@@ -150,7 +150,8 @@ describe('capabilities.pagePreview 交集解析', () => {
     expect(parsePagePreviewCapabilities({ enabled: true })).toBeNull();
     expect(parsePagePreviewCapabilities({ enabled: false, available: true, formats: ['docx'], widths: [960] })?.usable).toBe(false);
     expect(parsePagePreviewCapabilities({ enabled: true, available: false, formats: ['docx'], widths: [960] })?.usable).toBe(false);
-    expect(parsePagePreviewCapabilities({ enabled: true, available: true, formats: ['pdf'], widths: [960] })?.usable).toBe(false);
+    expect(parsePagePreviewCapabilities({ enabled: true, available: true, formats: ['pdf'], widths: [960] })?.usable).toBe(true);
+    expect(parsePagePreviewCapabilities({ enabled: true, available: true, formats: ['pptx'], widths: [960] })?.usable).toBe(false);
     expect(parsePagePreviewCapabilities({ enabled: true, available: true, formats: ['docx'], widths: [3200] })?.usable).toBe(false);
     const badNumbers = parsePagePreviewCapabilities({
       enabled: true,

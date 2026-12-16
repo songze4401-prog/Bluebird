@@ -701,7 +701,16 @@ async function main() {
   const missingService = makeService(missingEngine);
   useService(missingService);
   const missingCaps = missingService.capabilities();
-  check('缺引擎能力声明 available=false + reason', missingCaps.available === false && missingCaps.reason === 'office_preview_engine_missing');
+  check(
+    '缺引擎时 PDF 仍可读，DOCX 按格式声明不可用',
+    missingCaps.available === true &&
+      missingCaps.formats.includes('pdf') &&
+      !missingCaps.formats.includes('docx') &&
+      missingCaps.formatsAvailability.docx.available === false &&
+      missingCaps.formatsAvailability.docx.reason === 'office_preview_engine_missing' &&
+      missingCaps.formatsAvailability.pdf.available === true,
+    JSON.stringify(missingCaps)
+  );
   const missingStatus = await get(`${fileBase(taskB.taskId, taskB.fileId)}/page-preview`);
   check(
     '缺引擎 GET 状态 → unsupported + engine_missing',
@@ -783,6 +792,7 @@ async function main() {
       readyA.body.searchable === true &&
       readyA.body.version === versionA
   );
+  check('DOCX ready 明确返回 format=docx', readyA.body.format === 'docx', JSON.stringify(readyA.body.format));
   check('ready 响应不泄露本地路径/内部键', !JSON.stringify(readyA.body).includes(TMP) && !JSON.stringify(readyA.body).includes('document.pdf'));
   check('冷路径：probe=1、layout=1', mainEngine.state.probes === 1 && mainEngine.state.layouts === 1);
   check(
@@ -795,6 +805,8 @@ async function main() {
   );
 
   const cacheKeyA = cacheStoreModule.keyFromVersion(versionA);
+  check('DOCX 私有缓存 meta 明确写入 format=docx',
+    serviceMain.cache.readMeta(cacheKeyA) && serviceMain.cache.readMeta(cacheKeyA).format === 'docx');
   const entryDirA = serviceMain.cache.entryDir(cacheKeyA);
   check(
     '私有缓存包含 PDF/meta/文本索引（页图按需生成）',

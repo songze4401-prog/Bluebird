@@ -87,7 +87,7 @@ function normalizeOutputPlan(raw, { limits = spec.LIMITS } = {}) {
     }
     // 阶段 6B：Word 模板随计划持久化；缺省取默认模板，非法值显式拒绝。
     const template =
-      format === 'docx'
+      format === 'docx' || format === 'pdf'
         ? docxTemplates.normalizeTemplate(item.template, `outputPlan[${index}].template`)
         : null;
     return { name, format, sourceId, ...(template ? { template } : {}) };
@@ -168,6 +168,42 @@ function assertFilesMatchPlan(plan, files) {
   return true;
 }
 
+/**
+ * 6D2A P1：来源也必须按规范化名称逐项对齐。
+ *
+ * 名称/格式匹配只证明"交付的是计划点的那份文件"，不证明内容来自计划指定的源。
+ * 模型把 PDF 引到另一个 sourceId 时，即使名称和模板都对，也必须拒绝。
+ * 计划没写 sourceId 的独立文件不能从其它文件或全局唯一 ID 推断同源。
+ */
+function assertSourcesMatchPlan(plan, files) {
+  if (!Array.isArray(plan) || plan.length === 0) return true;
+  const byName = new Map(plan.map(item => [String(item.name).toLowerCase(), item]));
+  const problems = [];
+  for (const file of Array.isArray(files) ? files : []) {
+    const item = byName.get(String((file && file.name) || '').toLowerCase());
+    if (!item) continue; // 名称/格式不符已由 assertFilesMatchPlan 拒绝
+    const expected = item.sourceId || null;
+    const actual = file && file.sourceId ? String(file.sourceId) : null;
+    if (expected !== actual) {
+      problems.push({
+        name: file.name,
+        field: 'sourceId',
+        expected,
+        actual,
+      });
+    }
+  }
+  if (problems.length) {
+    throw new OfficeError(
+      'office_source_conflict',
+      '交付文件的同源引用与制作计划不一致',
+      409,
+      problems
+    );
+  }
+  return true;
+}
+
 /** 清单条目与计划同样一一匹配（提交前第二道闸）。 */
 function assertManifestMatchesPlan(plan, manifestFiles) {
   return assertFilesMatchPlan(plan, manifestFiles);
@@ -184,7 +220,7 @@ function applyPlanTemplates(plan, files) {
     (Array.isArray(plan) ? plan : []).map(item => [String(item.name).toLowerCase(), item])
   );
   return (Array.isArray(files) ? files : []).map(file => {
-    if (!file || file.format !== 'docx') return file;
+    if (!file || (file.format !== 'docx' && file.format !== 'pdf')) return file;
     const item = byName.get(String(file.name).toLowerCase());
     if (!item) {
       return { ...file, template: file.template || docxTemplates.DEFAULT_TEMPLATE };
@@ -229,6 +265,7 @@ module.exports = {
   SOURCE_ID_RE,
   normalizeOutputPlan,
   assertFilesMatchPlan,
+  assertSourcesMatchPlan,
   assertManifestMatchesPlan,
   applyPlanTemplates,
   assertTemplatesMatchPlan,
