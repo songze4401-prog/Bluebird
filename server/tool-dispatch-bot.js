@@ -14,6 +14,15 @@ const { textLength } = require('./text-utils');
 const officeGenerate = require('./tool-office-generate');
 const OFFICE_ENABLED = officeGenerate.isEnabled();
 const OFFICE_TASK_TYPE = 'office.file.generate';
+// 不传 allowedTools 时，办公任务默认只申请生成与只读检索工具：
+// 不包含 workspace_write（避免触发写入审批），也避免全量白名单被工具上限
+// 截断后丢掉 office_generate。
+const OFFICE_DEFAULT_TOOLS = Object.freeze([
+  'office_generate',
+  'knowledge_search',
+  'workspace_list',
+  'workspace_read',
+]);
 const { REQUIRED_DELIVERABLES } = require('./agents/manifest');
 const OFFICE_KIND = 'office.bundle.v1';
 const DELIVERABLES_MAX = 8;
@@ -152,6 +161,28 @@ function validate(args) {
     }
     allowedTools = [...new Set(args.allowedTools)];
   }
+  if (args.taskType === OFFICE_TASK_TYPE && allowedTools === null) {
+    allowedTools = OFFICE_DEFAULT_TOOLS.filter(name => manifest.toolAllowlist.includes(name));
+    if (!allowedTools.includes('office_generate')) {
+      return {
+        ok: false,
+        error: 'executor 的 Agent 工具白名单未启用 office_generate，无法派发办公交付任务',
+      };
+    }
+  }
+  // 办公交付任务必须保留 office_generate。显式收窄把它排除时直接拒绝，
+  // 避免创建一个注定以 office_delivery_missing 失败的任务。
+  // 不传 allowedTools 时由运行层按任务类型优先保留（manifest.prioritizeTaskTools）。
+  if (
+    args.taskType === OFFICE_TASK_TYPE &&
+    Array.isArray(allowedTools) &&
+    !allowedTools.includes('office_generate')
+  ) {
+    return {
+      ok: false,
+      error: 'office.file.generate 任务必须保留 office_generate 工具；请从 allowedTools 中移除该收窄，或显式包含 office_generate',
+    };
+  }
   return {
     ok: true,
     args: {
@@ -224,7 +255,7 @@ const definition = Object.freeze({
         description:
           '可选：进一步收窄本任务可用的工具（须在目标 Agent 白名单内）。' +
           (OFFICE_ENABLED
-            ? '收窄后目标 Agent 只能用列出的工具：office.file.generate 任务必须包含 office_generate，否则它看不到该工具。'
+            ? '省略时办公任务默认使用 office_generate + 只读检索工具；收窄后目标 Agent 只能用列出的工具，office.file.generate 任务必须包含 office_generate。'
             : ''),
       }),
     }),

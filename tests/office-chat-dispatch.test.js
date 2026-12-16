@@ -126,7 +126,6 @@ require.cache[openaiTarget] = {
                   goal: '生成《内容大纲.pdf》：以 PDF 格式交付蓝鸟项目内容大纲',
                   context:
                     '材料要点：蓝鸟项目分调研、联调、验收三阶段推进；关键结论来自本轮 knowledge_search。',
-                  allowedTools: ['office_generate'],
                 };
                 return completion(null, [
                   {
@@ -747,6 +746,33 @@ async function main() {
     JSON.stringify(failedScenario.delivery)
   );
 
+  // ---- 5b. 办公派发工具收窄 fail-closed ----
+  const dispatchTool = require(path.join(SERVER, 'tool-dispatch-bot.js'));
+  const restrictedDelegate = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+    allowedTools: ['workspace_write'],
+  });
+  check(
+    '显式收窄丢失 office_generate 的办公派发被拒绝',
+    restrictedDelegate.ok === false && /office_generate/.test(restrictedDelegate.error || ''),
+    JSON.stringify(restrictedDelegate)
+  );
+  const unrestrictedDelegate = dispatchTool.validate({
+    botId: 'executor',
+    taskType: 'office.file.generate',
+    goal: '生成 PDF 大纲',
+  });
+  check(
+    '未显式收窄的办公派发仍被接受（服务端优先保留工具）',
+    unrestrictedDelegate.ok === true &&
+      Array.isArray(unrestrictedDelegate.args.allowedTools) &&
+      unrestrictedDelegate.args.allowedTools.includes('office_generate') &&
+      !unrestrictedDelegate.args.allowedTools.includes('workspace_write'),
+    JSON.stringify(unrestrictedDelegate)
+  );
+
   // ---- 6. P1：格式交付识别 + 「先检索、只回文字」纠偏后派发 PDF ----
   stubMode = 'lazy_pdf';
   lazyDispatched = false;
@@ -813,6 +839,19 @@ async function main() {
       String(lastDelegateArgs.context || '').includes('蓝鸟项目') &&
       String(lastDelegateArgs.context || '').includes('knowledge_search'),
     JSON.stringify(lastDelegateArgs)
+  );
+  const executorOfficeCall = lazyCalls.find(call =>
+    (call.tools || []).some(tool => tool.function && tool.function.name === 'office_generate')
+  );
+  check(
+    '执行器收到办公交付约束（禁止 workspace_write 冒充）',
+    !!executorOfficeCall &&
+      (executorOfficeCall.messages || []).some(
+        message =>
+          message.role === 'system' &&
+          String(message.content || '').includes('禁止用 workspace_write')
+      ),
+    JSON.stringify((executorOfficeCall && executorOfficeCall.messages || []).map(m => m.role))
   );
   const lazyDelivery = lazyChat.json && lazyChat.json.delivery ? lazyChat.json.delivery : null;
   check(

@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { writeFileAtomicSync } = require('../atomic-write');
-const { getManifest, isKnownBot, REQUIRED_DELIVERABLES } = require('./manifest');
+const { getManifest, isKnownBot, REQUIRED_DELIVERABLES, REQUIRED_TASK_TOOLS } = require('./manifest');
 const { AgentError, conflictError, budgetExceededError } = require('./errors');
 const taskStore = require('./task-store');
 const stateMachine = require('./state-machine');
@@ -1337,6 +1337,16 @@ function createTask({
       }
       if (!tools.includes(name)) tools.push(name);
     }
+  }
+  // 任务类型必需的工具在创建时就 fail-closed：office.file.generate 没有
+  // office_generate 必然无法交付，不能等到运行完再以 office_delivery_missing 失败。
+  const requiredTools = REQUIRED_TASK_TOOLS[taskType] || [];
+  const missingTools = requiredTools.filter(name => !tools.includes(name));
+  if (missingTools.length) {
+    throw new AgentError(
+      'invalid_task',
+      `任务类型 ${taskType} 缺少必需工具：${missingTools.join('、')}`
+    );
   }
 
   const cleanPriority = priority === null || priority === undefined ? 'normal' : String(priority);

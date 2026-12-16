@@ -600,6 +600,40 @@ async function main() {
   });
   check('正常回复不被追加回执段', normalReply.patched === false && normalReply.reply === '已经帮你查到三条记录。');
 
+  ORIG_LOG('\nE. 办公任务工具优先级');
+  const manifestModule = require(path.join(SERVER, 'agents', 'manifest.js'));
+  const executorVisible = manifestModule
+    .getManifest('executor')
+    .toolAllowlist.filter(name => name !== 'memory_remember');
+  const officeTools = manifestModule.prioritizeTaskTools(
+    executorVisible,
+    'office.file.generate',
+    6
+  );
+  check(
+    '6 个工具上限内仍保留 office_generate',
+    officeTools.length === 6 && officeTools.includes('office_generate'),
+    officeTools.join(',')
+  );
+  const workspaceTools = manifestModule.prioritizeTaskTools(executorVisible, 'workspace.file', 6);
+  check(
+    '非办公任务保持原顺序',
+    workspaceTools.join(',') === executorVisible.slice(0, 6).join(','),
+    workspaceTools.join(',')
+  );
+  const officePolicy = agentsRuntime.buildPolicy({
+    config: { toolAllowlist: executorVisible, modelProfile: { timeoutMs: 60000 } },
+    allowedTools: executorVisible,
+    toolsSupported: true,
+    budget: null,
+    taskType: 'office.file.generate',
+  });
+  check(
+    'buildPolicy 在办公任务下保留 office_generate',
+    officePolicy.tools.allowedTools.includes('office_generate'),
+    officePolicy.tools.allowedTools.join(',')
+  );
+
   ORIG_LOG(`\n[agent-pr304-evidence] ${JSON.stringify(evidence)}`);
   ORIG_LOG(`\n结果：${passed} 通过，${failed} 失败`);
   if (failures.length) {
