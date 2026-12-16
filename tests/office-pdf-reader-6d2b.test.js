@@ -265,6 +265,7 @@ async function main() {
     check('PDF POST page-preview 成功', prepare.status === 200 || prepare.status === 202, prepare.text);
     const ready = await waitReady(singleId, singleFile.fileId);
     check('PDF 状态 ready 并给出真实页数', ready && ready.json.status === 'ready' && ready.json.pageCount >= 1, JSON.stringify(ready && ready.json));
+    check('单 PDF ready 明确返回 format=pdf', ready && ready.json.format === 'pdf', JSON.stringify(ready && ready.json && ready.json.format));
     const version = ready.json.version;
     const page = await get(`/agent-tasks/${singleId}/office-files/${singleFile.fileId}/page-preview/pages/1?width=960&version=${encodeURIComponent(version)}`);
     check('PDF 首页返回 PNG', page.status === 200 && page.buffer.subarray(1, 4).toString() === 'PNG', page.status);
@@ -301,8 +302,29 @@ async function main() {
     await post(`/agent-tasks/${mixedId}/office-files/${mixedPdf.fileId}/page-preview`, {});
     const mixedReady = await waitReady(mixedId, mixedPdf.fileId);
     check('任务中心入口可直接读 PDF', mixedReady && mixedReady.json.status === 'ready', JSON.stringify(mixedReady && mixedReady.json));
+    check('同源 PDF ready 明确返回 format=pdf', mixedReady && mixedReady.json.format === 'pdf', JSON.stringify(mixedReady && mixedReady.json && mixedReady.json.format));
     const crossTask = await get(`/agent-tasks/${singleId}/office-files/${mixedPdf.fileId}/page-preview`);
     check('跨任务 PDF 阅读被拒绝', crossTask.status === 404, crossTask.status);
+
+    // 旧错误缓存：只把这条 PDF 缓存 meta 写回 docx，验证按已鉴权原件格式就地纠正。
+    const pdfSha = sha256(PDF_SAMPLE);
+    const pdfCacheKey = pageService.cache.listKeys().find((key) => {
+      const cachedMeta = pageService.cache.readMeta(key);
+      return cachedMeta && cachedMeta.sourceSha256 === pdfSha;
+    });
+    check('PDF 私有缓存可定位', Boolean(pdfCacheKey), String(pdfCacheKey));
+    const brokenMeta = pdfCacheKey
+      ? pageService.cache.updateMeta(pdfCacheKey, { format: 'docx' })
+      : null;
+    check('构造旧错误格式缓存 docx', brokenMeta && brokenMeta.format === 'docx', JSON.stringify(brokenMeta && brokenMeta.format));
+    const repairedStatus = await get(`/agent-tasks/${singleId}/office-files/${singleFile.fileId}/page-preview`);
+    check('旧错误缓存 GET 按已鉴权原件纠正为 PDF', repairedStatus.json.status === 'ready' &&
+      repairedStatus.json.format === 'pdf', JSON.stringify(repairedStatus.json && repairedStatus.json.format));
+    const repairedMeta = pdfCacheKey ? pageService.cache.readMeta(pdfCacheKey) : null;
+    check('旧错误缓存 meta 已就地纠正', repairedMeta && repairedMeta.format === 'pdf', JSON.stringify(repairedMeta && repairedMeta.format));
+    check('旧缓存纠正未触发 LO 探测或排版', pageService.stats().probeCalls === 0 &&
+      pageService.stats().runner.opened === 0 && pageService.stats().runner.peakLayouts === 0,
+      JSON.stringify(pageService.stats()));
 
     // 旧格式（md）必须仍然能建任务并完成：客户端载荷改造不能回退 5C 能力。
     const legacyId = await createTask('reader-legacy-md', '旧格式：纯文本',
@@ -325,8 +347,11 @@ async function main() {
     const cachedStart = Date.now();
     const repeat = await post(`/agent-tasks/${singleId}/office-files/${singleFile.fileId}/page-preview`, {});
     check('重复打开 PDF 命中缓存', repeat.status === 200 && repeat.json.status === 'ready', repeat.text);
+    check('重复 POST 仍返回 format=pdf', repeat.json.format === 'pdf', JSON.stringify(repeat.json && repeat.json.format));
     console.log(`READ_TIMING cached=${Date.now() - cachedStart}ms`);
     check('缓存命中不重渲染', pageService.stats().runner.pagesRendered === before, JSON.stringify(pageService.stats().runner));
+    const repeatGet = await get(`/agent-tasks/${singleId}/office-files/${singleFile.fileId}/page-preview`);
+    check('重复 GET 仍返回 format=pdf', repeatGet.json.status === 'ready' && repeatGet.json.format === 'pdf', JSON.stringify(repeatGet.json && repeatGet.json.format));
 
     try {
       if (server && typeof server.closeAllConnections === 'function') server.closeAllConnections();
@@ -337,14 +362,31 @@ async function main() {
     const childScript = `
       const http = require('http');
       const { app } = require(process.env.SERVER_DIR + '/index.js');
-      const server = app.listen(0, () => {
-        const req = http.request({ host: '127.0.0.1', port: server.address().port,
-          path: '/agent-tasks/' + process.env.TASK_ID + '/office-files/' + process.env.FILE_ID + '/page-preview/pages/1?width=960&version=' + encodeURIComponent(process.env.VERSION),
-          headers: { Authorization: 'Bearer ' + process.env.BLUEBIRD_API_TOKEN } }, res => {
-          const chunks = []; res.on('data', c => chunks.push(c));
-          res.on('end', () => { console.log(JSON.stringify({ status: res.statusCode, bytes: Buffer.concat(chunks).length })); server.close(); process.exit(0); });
+      const server = app.listen(0, async () => {
+        const basePath = '/agent-tasks/' + process.env.TASK_ID + '/office-files/' + process.env.FILE_ID + '/page-preview';
+        const request = (requestPath) => new Promise((resolve, reject) => {
+          const req = http.request({ host: '127.0.0.1', port: server.address().port,
+            path: requestPath,
+            headers: { Authorization: 'Bearer ' + process.env.BLUEBIRD_API_TOKEN } }, res => {
+            const chunks = []; res.on('data', c => chunks.push(c));
+            res.on('end', () => resolve({ status: res.statusCode, body: Buffer.concat(chunks) }));
+          });
+          req.on('error', reject);
+          req.end();
         });
-        req.end();
+        try {
+          const statusResponse = await request(basePath);
+          const statusJson = JSON.parse(statusResponse.body.toString('utf8'));
+          const pageResponse = await request(basePath + '/pages/1?width=960&version=' + encodeURIComponent(process.env.VERSION));
+          console.log(JSON.stringify({ status: pageResponse.status,
+            format: statusJson.format, statusName: statusJson.status, bytes: pageResponse.body.length }));
+          server.close();
+          process.exit(0);
+        } catch (error) {
+          console.log(JSON.stringify({ error: String(error) }));
+          server.close();
+          process.exit(1);
+        }
       });
     `;
     const { execFileSync } = require('node:child_process');
@@ -352,6 +394,7 @@ async function main() {
     const childOut = execFileSync(process.execPath, ['-e', childScript], { env, encoding: 'utf8', timeout: 30000 });
     const childResult = JSON.parse(childOut.trim().split(/\r?\n/).pop());
     check('重启后 PDF 页图仍可读取', childResult.status === 200 && childResult.bytes > 0, childOut);
+    check('重启后状态仍返回 format=pdf', childResult.format === 'pdf' && childResult.statusName === 'ready', childOut);
 
     console.log(`\n结果：${passed} 通过，${failed} 失败`);
     for (const item of failures) console.log(`  ✖ ${item}`);

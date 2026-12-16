@@ -792,6 +792,7 @@ async function main() {
       readyA.body.searchable === true &&
       readyA.body.version === versionA
   );
+  check('DOCX ready 明确返回 format=docx', readyA.body.format === 'docx', JSON.stringify(readyA.body.format));
   check('ready 响应不泄露本地路径/内部键', !JSON.stringify(readyA.body).includes(TMP) && !JSON.stringify(readyA.body).includes('document.pdf'));
   check('冷路径：probe=1、layout=1', mainEngine.state.probes === 1 && mainEngine.state.layouts === 1);
   check(
@@ -804,6 +805,8 @@ async function main() {
   );
 
   const cacheKeyA = cacheStoreModule.keyFromVersion(versionA);
+  check('DOCX 私有缓存 meta 明确写入 format=docx',
+    serviceMain.cache.readMeta(cacheKeyA) && serviceMain.cache.readMeta(cacheKeyA).format === 'docx');
   const entryDirA = serviceMain.cache.entryDir(cacheKeyA);
   check(
     '私有缓存包含 PDF/meta/文本索引（页图按需生成）',
