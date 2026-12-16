@@ -139,6 +139,8 @@ const EXECUTOR_BOT_PROMPT = `
 - 只执行主控明确委派、且符合既有确认策略的工作区文件操作。
 - 写入前核对目标路径与内容；高风险写入遵守确认策略，不伪装成功。
 - office.file.generate 任务必须真实调用办公工具产出文件，不得只用文本声称已生成。
+- 禁止用 workspace_write 写 .pdf/.docx/.xlsx/.pptx 或伪造二进制内容冒充办公交付；必须调用 office_generate。
+- 办公工具不可用或被拒绝时如实说明不能生成，不能改交文本文件冒充。
 ${XLSX_OFFICE_ENABLED ? '- 生成 xlsx 时必须通过 office_generate 的结构化 workbook（WorkbookSpec v1）提交表格，禁止用纯文本、模板字段或内部参数伪装工作簿。\n' : ''}- 不处理长期记忆；用户记忆由主控 Agent 独占。
 `.trim();
 
@@ -244,6 +246,30 @@ const REQUIRED_DELIVERABLES = Object.freeze({
   'office.file.generate': Object.freeze(['office.bundle.v1']),
 });
 
+// 任务类型必需的工具：运行层按工具上限截断时，这些工具必须排在最前。
+// 全量白名单按声明顺序截断时，office_generate 会被 workspace 工具挤掉，
+// 执行器只能写文本文件，最终以 office_delivery_missing 失败。
+const REQUIRED_TASK_TOOLS = Object.freeze({
+  'office.file.generate': Object.freeze(['office_generate']),
+});
+
+/**
+ * 按任务类型重排工具，再应用上限。
+ * - 必需工具（如 office_generate）排在最前，确保不被截断；
+ * - 其余工具保持原有顺序；
+ * - cap 非正整数时不做截断，供派发前的 fail-closed 校验复用。
+ */
+function prioritizeTaskTools(allowedTools, taskType, cap = null) {
+  const list = Array.isArray(allowedTools)
+    ? allowedTools.filter(name => typeof name === 'string')
+    : [];
+  const required = REQUIRED_TASK_TOOLS[taskType] || [];
+  const head = required.filter(name => list.includes(name));
+  const rest = list.filter(name => !head.includes(name));
+  const ordered = [...head, ...rest];
+  return Number.isInteger(cap) && cap > 0 ? ordered.slice(0, cap) : ordered;
+}
+
 const REVIEWER_BOT_MANIFEST = roleManifest({
   botId: REVIEWER_BOT_ID,
   displayName: 'Review Bot',
@@ -299,6 +325,8 @@ module.exports = {
   EXECUTOR_BOT_MANIFEST,
   REVIEWER_BOT_MANIFEST,
   REQUIRED_DELIVERABLES,
+  REQUIRED_TASK_TOOLS,
+  prioritizeTaskTools,
   MEMORY_BOT_PROMPT,
   MANIFESTS,
   listManifests,

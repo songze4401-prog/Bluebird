@@ -6,6 +6,10 @@
  * 也不允许主控直接调用记忆维护接口。
  */
 const { getManifest, isKnownBot, listManifests } = require('./agents/manifest');
+// 默认工具必须按「Agent 实际启用配置 ∩ Manifest」取交集：Router 用实际配置
+// 校验 allowedTools，只用静态 Manifest 生成默认值会把已禁用的可选工具带进去，
+// 导致整个派发被 task_not_allowed 拒绝。
+const { publicConfig } = require('./agents/config');
 // Phase 1 交付物 1：创建/排队统一走唯一编排入口（内部复用 Router，不另起一套）。
 const orchestrator = require('./agents/orchestrator');
 const mainSessions = require('./sessions');
@@ -14,6 +18,15 @@ const { textLength } = require('./text-utils');
 const officeGenerate = require('./tool-office-generate');
 const OFFICE_ENABLED = officeGenerate.isEnabled();
 const OFFICE_TASK_TYPE = 'office.file.generate';
+// 不传 allowedTools 时，办公任务默认只申请生成与只读检索工具：
+// 不包含 workspace_write（避免触发写入审批），也避免全量白名单被工具上限
+// 截断后丢掉 office_generate。
+const OFFICE_DEFAULT_TOOLS = Object.freeze([
+  'office_generate',
+  'knowledge_search',
+  'workspace_list',
+  'workspace_read',
+]);
 const { REQUIRED_DELIVERABLES } = require('./agents/manifest');
 const OFFICE_KIND = 'office.bundle.v1';
 const DELIVERABLES_MAX = 8;
@@ -36,6 +49,20 @@ const TOOL_ERROR_CODES = Object.freeze({
 // 直接处理记忆：不得再通过 delegate_to_bot 创建。
 function isLegacyMemoryTaskType(taskType) {
   return typeof taskType === 'string' && taskType.startsWith('memory.');
+}
+
+/**
+ * 目标 Agent 实际可用的工具 = 运行配置的白名单 ∩ Manifest。
+ * 读取失败返回 null，由调用方对办公任务 fail-closed。
+ */
+function effectiveAgentTools(botId, manifest) {
+  try {
+    const config = publicConfig(botId);
+    const configured = Array.isArray(config.toolAllowlist) ? config.toolAllowlist : [];
+    return manifest.toolAllowlist.filter(name => configured.includes(name));
+  } catch (_) {
+    return null;
+  }
 }
 
 function delegatableTaskTypes() {
@@ -72,6 +99,7 @@ function validate(args) {
     return { ok: false, error: `未知的 Agent：${botId}` };
   }
   const manifest = getManifest(botId);
+  const agentTools = effectiveAgentTools(botId, manifest);
   if (isLegacyMemoryTaskType(args.taskType)) {
     return {
       ok: false,
@@ -144,13 +172,43 @@ function validate(args) {
     if (args.allowedTools.length > ALLOWED_TOOLS_MAX) {
       return { ok: false, error: 'allowedTools 数量超限' };
     }
-    const allowed = new Set(manifest.toolAllowlist);
+    // 显式请求严格校验：只允许实际启用（配置 ∩ Manifest）的工具，
+    // 不静默扩大或改写权限；Router 也会按同一集合复核。
+    const allowed = new Set(agentTools || manifest.toolAllowlist);
     for (const name of args.allowedTools) {
       if (typeof name !== 'string' || !allowed.has(name)) {
-        return { ok: false, error: `allowedTools 超出 ${botId} 能力范围` };
+        return { ok: false, error: `allowedTools 超出 ${botId} 当前启用的能力范围` };
       }
     }
     allowedTools = [...new Set(args.allowedTools)];
+  }
+  if (args.taskType === OFFICE_TASK_TYPE && allowedTools === null) {
+    if (!Array.isArray(agentTools)) {
+      return {
+        ok: false,
+        error: '无法读取 executor 的 Agent 工具配置，不能安全派发办公交付任务',
+      };
+    }
+    allowedTools = OFFICE_DEFAULT_TOOLS.filter(name => agentTools.includes(name));
+    if (!allowedTools.includes('office_generate')) {
+      return {
+        ok: false,
+        error: 'executor 的 Agent 配置未启用 office_generate，无法派发办公交付任务',
+      };
+    }
+  }
+  // 办公交付任务必须保留 office_generate。显式收窄把它排除时直接拒绝，
+  // 避免创建一个注定以 office_delivery_missing 失败的任务。
+  // 不传 allowedTools 时由运行层按任务类型优先保留（manifest.prioritizeTaskTools）。
+  if (
+    args.taskType === OFFICE_TASK_TYPE &&
+    Array.isArray(allowedTools) &&
+    !allowedTools.includes('office_generate')
+  ) {
+    return {
+      ok: false,
+      error: 'office.file.generate 任务必须保留 office_generate 工具；请从 allowedTools 中移除该收窄，或显式包含 office_generate',
+    };
   }
   return {
     ok: true,
@@ -224,7 +282,7 @@ const definition = Object.freeze({
         description:
           '可选：进一步收窄本任务可用的工具（须在目标 Agent 白名单内）。' +
           (OFFICE_ENABLED
-            ? '收窄后目标 Agent 只能用列出的工具：office.file.generate 任务必须包含 office_generate，否则它看不到该工具。'
+            ? '省略时办公任务默认使用 office_generate + 只读检索工具；收窄后目标 Agent 只能用列出的工具，office.file.generate 任务必须包含 office_generate。'
             : ''),
       }),
     }),

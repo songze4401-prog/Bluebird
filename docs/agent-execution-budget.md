@@ -207,3 +207,12 @@
 - `tests/retrieval-cross-session.test.js`：6/6。新增工具 handler 真实检索：可查本用户其它会话、排除当前会话与其他用户。
 - `tests/agent-execution-budget.test.js` 50/50、`claim-guard-file-write` 7/7、`claim-guard-read-reminder` 6/6 保持不变。
 - 未验证：没有付费模型调用；真实部署环境的 PDF 引擎渲染未在本机执行（无 soffice），以样例字节 + 真实解析替代并在 PR 中标注。
+
+## 12. 办公任务工具优先级修复（fix/office-task-tool-priority）
+
+真实桌面记录：主控派发 `office.file.generate` 时省略 `allowedTools`，任务按默认落库为 executor 全量白名单（10 个）；运行层 `buildPolicy()` 再按声明顺序 `slice(0, MAX_TASK_TOOLS=6)`，`office_generate`（第 9 位）被 workspace 工具挤掉。执行器只能用 `workspace_write` 写了一个 `.md`，任务终态以 `office_delivery_missing` 失败，界面显示「任务没有生成需要的文件就被判定完成，已被服务端拦截」。
+
+- `manifest.prioritizeTaskTools()`：按任务类型把必需工具（`office.file.generate → office_generate`）排到最前，再应用 6 个工具上限；其它任务保持原顺序。`agents/runtime.buildPolicy()` 改用它，任何入口创建的任务都不会再因截断丢失办公工具。
+- `delegate_to_bot`：省略 `allowedTools` 的办公任务默认申请 `office_generate + knowledge_search + workspace_list + workspace_read`，并与 **executor 运行配置 ∩ Manifest** 取交集（只启用 `office_generate` 时默认就只有它）；不含 `workspace_write`（避免触发写入审批），也不会被上限截断。显式请求按实际启用集合严格校验，不静默扩大或改写权限；显式收窄缺少 `office_generate` 时直接拒绝派发（fail-closed）。任务创建层（`tasks.createTask`）对 `office.file.generate` 同样校验必需工具，任何入口都无法创建缺 `office_generate` 的办公任务。
+- executor 系统提示明确禁止用 `workspace_write` 写 `.pdf/.docx/.xlsx/.pptx` 或伪造二进制内容冒充办公交付；办公工具不可用时如实说明。
+- 回归：`office-chat-dispatch` 62/62（主控省略 `allowedTools` 时按实际配置取交集、执行器收到禁止冒充的办公交付约束并交付 PDF；部分只读工具、只启用 `office_generate`、必需工具禁用、显式越权与缺工具收窄均有断言）、`agent-pr304-review` 59/59（6 个上限下保留 `office_generate`、非办公任务顺序不变、`buildPolicy` 生效）。
