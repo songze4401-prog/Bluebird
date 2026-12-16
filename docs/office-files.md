@@ -1090,3 +1090,12 @@ Chromium：任务中心领取 → PDF 阅读 → 翻页 → 缩放 → 搜索跳
 页图是后端 PNG、下载字节与原件哈希一致、另存写出真实文件。截图见
 `docs/samples/office-6d2b/screenshots/`，脚本与日志在
 `C:/Users/Administrator/WorkBuddy/2026-12-15-21-04-29/evidence-6d2b/`。
+
+### 20.4 PDF 预览状态 format 修复
+
+分页状态里的 `format` 必须来自已鉴权原件对象的格式，不从文件名猜测。PDF 分支发布缓存时
+显式写 `format: 'pdf'`，DOCX 分支同样显式写 `format: 'docx'`，不再依赖缓存层的默认值。
+旧版本误写成 `docx` 的 PDF 缓存命中时，只按当前已鉴权原件的格式纠正这一条缓存 meta；
+若无法安全纠正则只失效当前 key，交由下一次显式 POST 选择性重建，不清全局缓存、不改变
+版本和缓存键。单 PDF、同源 PDF、DOCX、旧缓存、重启与重复 POST/GET 均有 format 断言；
+PDF 路径仍保持 `probe=0`、`layout=0`。
