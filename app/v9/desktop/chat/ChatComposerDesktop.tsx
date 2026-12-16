@@ -51,32 +51,27 @@ export function ChatComposerDesktop({
   const effectiveInputHeight = value ? inputHeight : 36;
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
   const dockRef = useRef<ComponentRef<typeof View>>(null);
-  // Enter 发送需要读到最新的发送态与输入内容，但监听只挂一次，这里用 ref 兜住。
-  const sendStateRef = useRef({ sending, attachOpen, value, attachments, onSend });
-  useEffect(() => {
-    sendStateRef.current = { sending, attachOpen, value, attachments, onSend };
-  });
 
   // 桌面端回车发送：Enter 直接发，Shift+Enter 换行；输入法组合期间的 Enter 不拦。
-  useEffect(() => {
+  // 走 TextInput 的 onKeyPress（RN Web 内部就是 keydown），不用一次性 DOM 监听：
+  // textarea 会随主题/附件布局重挂载，挂一次的 addEventListener 会静默丢失。
+  type ComposerKeyPressEvent = Parameters<
+    NonNullable<React.ComponentProps<typeof TextInput>['onKeyPress']>
+  >[0];
+  const handleInputKeyPress = (event: ComposerKeyPressEvent) => {
     if (Platform.OS !== 'web') return;
-    const node = inputRef.current as unknown as HTMLTextAreaElement | null;
-    if (!node || typeof node.addEventListener !== 'function') return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== 'Enter') return;
-      if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) return;
-      // 中文/日文输入法用 Enter 选词，组合期间不能当成发送。
-      if (event.isComposing || event.keyCode === 229) return;
-      const state = sendStateRef.current;
-      // 生成中、附件面板展开、或没有可发送内容时保持默认行为。
-      if (state.sending || state.attachOpen) return;
-      if (!state.value.trim() && state.attachments.length === 0) return;
-      event.preventDefault();
-      state.onSend();
-    };
-    node.addEventListener('keydown', handleKeyDown);
-    return () => node.removeEventListener('keydown', handleKeyDown);
-  }, []);
+    // RN Web 把原生键盘事件透传进来：key/shiftKey/isComposing/keyCode 都在这里。
+    const native = event.nativeEvent as unknown as KeyboardEvent & { keyCode?: number };
+    if (!native || native.key !== 'Enter') return;
+    if (native.shiftKey || native.altKey || native.ctrlKey || native.metaKey) return;
+    // 中文/日文输入法用 Enter 选词，组合期间不能当成发送。
+    if (native.isComposing || native.keyCode === 229) return;
+    // 生成中、附件面板展开、或没有可发送内容时保持默认行为。
+    if (sending || attachOpen) return;
+    if (!value.trim() && attachments.length === 0) return;
+    (event as unknown as { preventDefault?: () => void }).preventDefault?.();
+    onSend();
+  };
 
   // 方形卡：工具行和卡片留白也是点击区，点哪都能把光标放进输入框。
   useEffect(() => {
@@ -122,6 +117,7 @@ export function ChatComposerDesktop({
         if (!nextValue) setInputHeight(36);
         onChangeText(nextValue);
       }}
+      onKeyPress={handleInputKeyPress}
       onContentSizeChange={(event) => {
         // 只在不带附件的长条里按内容长高；长方形模式由卡片高度决定。
         if (!value || hasAttachments) return;
