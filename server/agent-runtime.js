@@ -1448,6 +1448,10 @@ async function runAgentTurn({
         taskId: stored.taskId,
         version: stored.version,
         fileCount: record.content.files.length,
+        // 明确格式要求的交付核验：只暴露清单里的格式元数据，不返回文件正文。
+        fileFormats: record.content.files
+          .map(item => (item && typeof item.format === 'string' ? item.format : null))
+          .filter(Boolean),
       };
     } catch (error) {
       return {
@@ -2073,11 +2077,23 @@ async function runAgentTurn({
       const deliverySnapshot = verifyCurrentDelivery();
       // 明确要求文件但只检索 / 声称成功：预算允许时做一次有工具的纠偏，
       // 纠偏轮之后还保留至少一轮结论机会；待确认写入不触发纠偏（不许绕过审批）。
+      // 办公附件只在「本轮完全没有派发/生成回执」时纠偏一次；已派发（含等待
+      // 审批/执行中）不重复建任务，由最终回复如实说明当前阶段。
+      const correctableDeliveryState =
+        intent.kind === 'officeAttachment'
+          ? deliverySnapshot.state === 'missing'
+          : deliverySnapshot.state === 'missing' || deliverySnapshot.state === 'partial';
+      // 只有主控（能看到 delegate_to_bot）才做办公纠偏；子 Agent 的
+      // research/executor 回合没有派发能力，不能被办公意图拖着重复派发。
+      const officeCorrectionAvailable =
+        intent.kind === 'officeAttachment' &&
+        intent.officeDeliveryRequested === true &&
+        requestSpecs.some(spec => spec && spec.function && spec.function.name === 'delegate_to_bot');
       const canCorrectDelivery =
         deliveryRequired &&
-        intent.kind === 'workspaceFile' &&
+        (intent.kind === 'workspaceFile' || officeCorrectionAvailable) &&
         deliverySnapshot.required &&
-        (deliverySnapshot.state === 'missing' || deliverySnapshot.state === 'partial') &&
+        correctableDeliveryState &&
         !deliverySnapshot.pending &&
         !toolBudgetReached &&
         tier === 'fileDelivery' &&
@@ -2106,6 +2122,7 @@ async function runAgentTurn({
                 intent,
                 verification: deliverySnapshot,
                 remainingRounds: maxRounds - round - 1,
+                userText,
               }),
             },
             `delivery-correction:${round}`
@@ -2353,6 +2370,16 @@ async function runAgentTurn({
       // 未落盘的交付不允许被当成成功结果：停止原因显式标记，供调用方如实反馈。
       if (!stopReason) stopReason = 'delivery_unverified';
     }
+  }
+
+  // P3：模型正文如果全盘否认本轮工具，按真实回执追加事实段（不改写正文）。
+  const receiptApplied = deliveryGuard.applyToolReceiptFacts(rawReply, {
+    receipts,
+    delivery: finalDelivery,
+  });
+  if (receiptApplied.patched) {
+    rawReply = receiptApplied.reply;
+    console.log('[agent-delivery] receipt-facts applied（正文否认工具但本轮有成功回执）');
   }
 
   const modelRounds = rounds + (conclusionRetry ? 1 : 0);
