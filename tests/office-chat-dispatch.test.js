@@ -33,6 +33,19 @@ process.env.BLUEBIRD_ALLOW_PRIVATE_BASE_URL = '1';
 process.env.BLUEBIRD_TURN_RECEIPTS = '0';
 
 const stubCalls = [];
+// 主场景为 office；反例场景由测试主体切换，验证真实 /chat 的 delivery 不冒认。
+let stubMode = 'office';
+// 三审时序屏障：用 Promise 精确控制“主控回复”与“任务终态”的先后，禁止 sleep。
+let mainReplyGate = null;
+let executorGate = null;
+let mainFileName = '会议纪要.md';
+
+function barrier() {
+  let markEntered, allowRelease;
+  const entered = new Promise(resolve => { markEntered = resolve; });
+  const released = new Promise(resolve => { allowRelease = resolve; });
+  return { entered, released, mark: () => markEntered(), release: () => allowRelease() };
+}
 
 function completion(content, toolCalls = null) {
   return {
@@ -75,6 +88,12 @@ require.cache[openaiTarget] = {
             if (toolNames.includes('office_generate')) {
               // executor（Action Bot）的工具轮次
               if (!hasToolResult) {
+                if (executorGate) {
+                  const gate = executorGate;
+                  executorGate = null;
+                  gate.mark();
+                  await gate.released;
+                }
                 return completion(null, [
                   {
                     id: 'call_chat_office',
@@ -83,7 +102,7 @@ require.cache[openaiTarget] = {
                       name: 'office_generate',
                       arguments: JSON.stringify({
                         files: [
-                          { format: 'md', name: '会议纪要.md', text: '# 会议纪要\n聊天入口派发。\n' },
+                          { format: 'md', name: mainFileName, text: '# 会议纪要\n聊天入口派发。\n' },
                           {
                             format: 'csv',
                             name: '行动项.csv',
@@ -102,6 +121,38 @@ require.cache[openaiTarget] = {
             if (toolNames.includes('delegate_to_bot')) {
               // 主控轮次：必须先派发，不能自己生成文件
               if (!hasToolResult) {
+                if (stubMode === 'unrelated_delegate') {
+                  return completion(null, [
+                    {
+                      id: 'call_chat_delegate_unrelated',
+                      type: 'function',
+                      function: {
+                        name: 'delegate_to_bot',
+                        arguments: JSON.stringify({
+                          botId: 'researcher',
+                          taskType: 'research.analyze',
+                          goal: '只做资料总结，不生成附件',
+                        }),
+                      },
+                    },
+                  ]);
+                }
+                if (stubMode === 'failed_delegate') {
+                  return completion(null, [
+                    {
+                      id: 'call_chat_delegate_invalid',
+                      type: 'function',
+                      function: {
+                        name: 'delegate_to_bot',
+                        arguments: JSON.stringify({
+                          botId: 'executor',
+                          taskType: 'not.a.supported.task',
+                          goal: '派发一个会被服务端拒绝的任务',
+                        }),
+                      },
+                    },
+                  ]);
+                }
                 return completion(null, [
                   {
                     id: 'call_chat_delegate',
@@ -119,6 +170,12 @@ require.cache[openaiTarget] = {
                     },
                   },
                 ]);
+              }
+              if (mainReplyGate) {
+                const gate = mainReplyGate;
+                mainReplyGate = null;
+                gate.mark();
+                await gate.released;
               }
               return completion('已经派发给执行 Agent，任务完成后会把结果发回本会话。');
             }
@@ -169,6 +226,23 @@ const credential = credentials.putCredential({
   apiKey: 'chat-stub-key',
 });
 agentConfig.setCredentialId('executor', credential.credentialId);
+// 无关派发反例用真实 researcher 任务，避免“因为 stub 未配置而失败”误判成无关派发。
+agentConfig.updateConfig('researcher', {
+  enabled: true,
+  modelProfile: {
+    providerId: added.provider.id,
+    modelId: 'office-chat-model',
+    temperature: 0.2,
+    maxTokens: 256,
+    timeoutMs: 20000,
+  },
+});
+const researcherCredential = credentials.putCredential({
+  botId: 'researcher',
+  providerId: added.provider.id,
+  apiKey: 'chat-stub-key',
+});
+agentConfig.setCredentialId('researcher', researcherCredential.credentialId);
 
 let server;
 let base;
@@ -243,6 +317,64 @@ async function waitForTerminal(id, timeoutMs = 15000) {
   return tasks.getTask(id);
 }
 
+async function waitForTerminalByBarrier(id, timeoutMs = 15000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const task = tasks.getTask(id);
+    if (task && tasks.isTerminalStatus(task.status)) return task;
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  return tasks.getTask(id);
+}
+
+/**
+ * 真实 /chat 时序场景。timing=main-first 时先放主控回复、任务仍未终态；
+ * timing=task-first 时先放执行器工具调用，等任务终态后再放主控回复。
+ */
+async function runChatScenario({ label, mode = 'office', fileName = '会议纪要.md', timing }) {
+  stubMode = mode;
+  mainFileName = fileName;
+  const replyGate = barrier();
+  const executeGate = barrier();
+  mainReplyGate = replyGate;
+  executorGate = executeGate;
+
+  const created = await post('/sessions', { title: `office-chat-${label}` });
+  const scenarioSessionId = created.json && created.json.session ? created.json.session.id : null;
+  const chatPromise = post('/chat', {
+    sessionId: scenarioSessionId,
+    message: '请生成办公文件附件：会议纪要.md 和 行动项.csv',
+  });
+  await replyGate.entered;
+  const scoped = tasks.listTasksScoped({ parentSessionId: scenarioSessionId });
+  const scenarioTaskId = scoped.length ? scoped[0].taskId : null;
+  let statusBeforeReply = scenarioTaskId ? tasks.getTask(scenarioTaskId) : null;
+
+  if (timing === 'main-first') {
+    statusBeforeReply = scenarioTaskId ? tasks.getTask(scenarioTaskId) : null;
+    replyGate.release();
+    executeGate.release();
+  } else {
+    await executeGate.entered;
+    executeGate.release();
+    if (scenarioTaskId) statusBeforeReply = await waitForTerminalByBarrier(scenarioTaskId);
+    replyGate.release();
+  }
+
+  const chat = await chatPromise;
+  const finalTask = scenarioTaskId ? await waitForTerminalByBarrier(scenarioTaskId) : null;
+  stubMode = 'office';
+  mainFileName = '会议纪要.md';
+  return {
+    chat,
+    sessionId: scenarioSessionId,
+    taskId: scenarioTaskId,
+    scopedTasks: scoped,
+    statusBeforeReply,
+    finalTask,
+  };
+}
+
 async function main() {
   const { app } = require(path.join(SERVER, 'index.js'));
   server = await new Promise(resolve => {
@@ -256,17 +388,23 @@ async function main() {
   check('officeTools 开关为 true（BLUEBIRD_OFFICE_TOOLS=1）', meta?.capabilities?.officeTools === true);
 
   // ---- 1. /chat 真实入口：主控调用派发工具，任务与原会话/原消息绑定 ----
-  const created = await post('/sessions', { title: 'office-chat-e2e' });
-  check('创建原会话', created.status === 201 || created.status === 200, created.text.slice(0, 200));
-  sessionId = created.json && created.json.session ? created.json.session.id : null;
+  // 三审时序 A：任务先完成后主控回复，HTTP 必须如实报告 delivered。
+  const mainScenario = await runChatScenario({ label: 'e2e', timing: 'task-first' });
+  const chat = mainScenario.chat;
+  sessionId = mainScenario.sessionId;
+  const scoped = mainScenario.scopedTasks;
+  const createdTask = scoped[0];
+  taskId = mainScenario.taskId;
+  check('创建原会话', !!sessionId);
   check('拿到 sessionId', !!sessionId);
-
-  const chat = await post('/chat', {
-    sessionId,
-    message: '整理成会议纪要，再给我一份行动项表',
-  });
   check('/chat 返回 200', chat.status === 200, chat.text.slice(0, 300));
+  check(
+    '任务先完成时序：回复前任务已 completed',
+    !!mainScenario.statusBeforeReply && mainScenario.statusBeforeReply.status === 'completed',
+    mainScenario.statusBeforeReply && mainScenario.statusBeforeReply.status
+  );
   check('回复为字符串', !!chat.json && typeof chat.json.reply === 'string');
+  const chatDelivery = chat.json && chat.json.delivery ? chat.json.delivery : null;
 
   const delegateCalls = stubCalls.filter(call =>
     (call.tools || []).some(tool => tool.function && tool.function.name === 'delegate_to_bot')
@@ -279,15 +417,30 @@ async function main() {
     )
   );
 
-  const scoped = tasks.listTasksScoped({ parentSessionId: sessionId });
   check('任务带原会话归属', scoped.length >= 1);
-  const createdTask = scoped[0];
-  taskId = createdTask ? createdTask.taskId : null;
   check(
     '任务类型为办公交付（office.file.generate）',
     !!createdTask && createdTask.taskType === 'office.file.generate'
   );
   check('任务 parentSessionId = 原会话', !!createdTask && createdTask.parentSessionId === sessionId);
+  console.log(`[office-chat-delivery] ${JSON.stringify({
+    kind: chatDelivery && chatDelivery.kind,
+    state: chatDelivery && chatDelivery.state,
+    delivered: chatDelivery && chatDelivery.delivered,
+    office: chatDelivery && chatDelivery.office,
+    actualTaskId: taskId,
+  })}`);
+  check(
+    '任务先完成后回复：HTTP delivered 且钉住真实任务 ID 与版本',
+    !!chatDelivery &&
+      chatDelivery.kind === 'officeAttachment' &&
+      chatDelivery.state === 'delivered' &&
+      chatDelivery.delivered === true &&
+      !!chatDelivery.office &&
+      chatDelivery.office.taskId === taskId &&
+      Number.isInteger(chatDelivery.office.version),
+    JSON.stringify(chatDelivery)
+  );
   check(
     '交付契约由服务端按任务类型注入并持久化（模型未声明）',
     !!createdTask &&
@@ -303,7 +456,7 @@ async function main() {
   check('任务 parentMessageId = 原消息 ID', !!createdTask && createdTask.parentMessageId === userMessageId);
 
   // ---- 2. executor 完成任务，清单以唯一产物进入既有提交协议 ----
-  const task = taskId ? await waitForTerminal(taskId) : null;
+  const task = mainScenario.finalTask;
   check('任务 completed', !!task && task.status === 'completed', task ? String(task.errorCode) : 'no task');
   check(
     '交付契约在终态仍保留',
@@ -347,6 +500,123 @@ async function main() {
     finalHistory.some(
       message => message.role === 'assistant' && String(message.content).includes(String(taskId))
     )
+  );
+
+  // ---- 4b. 三审时序对照：主控先回 / 任务先失败 ----
+  const mainFirst = await runChatScenario({ label: 'main-first', timing: 'main-first' });
+  const mainFirstDelivery = mainFirst.chat.json && mainFirst.chat.json.delivery;
+  console.log(`[office-chat-main-first] ${JSON.stringify({
+    statusBeforeReply: mainFirst.statusBeforeReply && mainFirst.statusBeforeReply.status,
+    state: mainFirstDelivery && mainFirstDelivery.state,
+    office: mainFirstDelivery && mainFirstDelivery.office,
+  })}`);
+  check(
+    '主控先回复时任务仍未终态',
+    !!mainFirst.statusBeforeReply && !tasks.isTerminalStatus(mainFirst.statusBeforeReply.status),
+    mainFirst.statusBeforeReply && mainFirst.statusBeforeReply.status
+  );
+  check(
+    '主控先回复只算 dispatched_pending',
+    !!mainFirstDelivery &&
+      mainFirstDelivery.state === 'dispatched_pending' &&
+      mainFirstDelivery.delivered === false &&
+      !!mainFirstDelivery.office &&
+      mainFirstDelivery.office.taskId === mainFirst.taskId &&
+      mainFirstDelivery.office.resultPending === true,
+    JSON.stringify(mainFirstDelivery)
+  );
+  check(
+    '主控先回复的文案不声称附件已生成',
+    !String(mainFirst.chat.json.reply).includes('已经生成') &&
+      String(mainFirst.chat.json.reply).includes('任务完成后会把结果发回本会话'),
+    mainFirst.chat.json.reply
+  );
+
+  const failedFirst = await runChatScenario({
+    label: 'task-failed',
+    timing: 'task-first',
+    fileName: '会议纪要.invalid',
+  });
+  const failedDelivery = failedFirst.chat.json && failedFirst.chat.json.delivery;
+  console.log(`[office-chat-failed-first] ${JSON.stringify({
+    statusBeforeReply: failedFirst.statusBeforeReply && failedFirst.statusBeforeReply.status,
+    errorCode: failedFirst.statusBeforeReply && failedFirst.statusBeforeReply.errorCode,
+    state: failedDelivery && failedDelivery.state,
+    office: failedDelivery && failedDelivery.office,
+    failedCodes: failedDelivery && failedDelivery.failedCodes,
+  })}`);
+  check(
+    '任务先失败时序：回复前任务已 failed',
+    !!failedFirst.statusBeforeReply &&
+      failedFirst.statusBeforeReply.status === 'failed' &&
+      failedFirst.statusBeforeReply.errorCode === 'office_delivery_missing',
+    JSON.stringify(failedFirst.statusBeforeReply && failedFirst.statusBeforeReply.errorCode)
+  );
+  check(
+    '任务终态失败不再报告等待交付',
+    !!failedDelivery &&
+      failedDelivery.state === 'failed' &&
+      failedDelivery.delivered === false &&
+      !!failedDelivery.office &&
+      failedDelivery.office.taskId === failedFirst.taskId &&
+      failedDelivery.office.resultPending === false,
+    JSON.stringify(failedDelivery)
+  );
+  check(
+    '任务失败给出正确失败码',
+    Array.isArray(failedDelivery.failedCodes) &&
+      failedDelivery.failedCodes.includes('office_delivery_missing'),
+    JSON.stringify(failedDelivery && failedDelivery.failedCodes)
+  );
+  check(
+    '任务失败回复不承诺稍后交付',
+    !String(failedFirst.chat.json.reply).includes('任务完成后会把结果发回本会话') &&
+      !String(failedFirst.chat.json.reply).includes('已经生成'),
+    failedFirst.chat.json.reply
+  );
+
+  // ---- 5. 真实 /chat 反例：无关派发与失败派发都不能冒认办公交付 ----
+  async function runDeliveryScenario(label, mode) {
+    stubMode = mode;
+    const scenarioSession = await post('/sessions', { title: `office-chat-${label}` });
+    const scenarioSessionId =
+      scenarioSession.json && scenarioSession.json.session ? scenarioSession.json.session.id : null;
+    const scenarioChat = await post('/chat', {
+      sessionId: scenarioSessionId,
+      message: '请生成办公文件附件：会议纪要.md 和 行动项.csv',
+    });
+    const scopedTasks = tasks.listTasksScoped({ parentSessionId: scenarioSessionId });
+    if (scopedTasks.length) await waitForTerminal(scopedTasks[0].taskId);
+    stubMode = 'office';
+    return {
+      delivery: scenarioChat.json && scenarioChat.json.delivery ? scenarioChat.json.delivery : null,
+      scopedTasks,
+    };
+  }
+
+  const unrelatedScenario = await runDeliveryScenario('unrelated', 'unrelated_delegate');
+  check(
+    '真实 /chat 无关派发仍判无关',
+    !!unrelatedScenario.delivery &&
+      unrelatedScenario.delivery.state === 'dispatched_unrelated' &&
+      unrelatedScenario.delivery.delivered === false &&
+      !unrelatedScenario.delivery.office &&
+      unrelatedScenario.scopedTasks.length === 1 &&
+      unrelatedScenario.scopedTasks[0].taskType === 'research.analyze',
+    JSON.stringify(unrelatedScenario.delivery)
+  );
+
+  const failedScenario = await runDeliveryScenario('failed', 'failed_delegate');
+  check(
+    '真实 /chat 失败派发不算等待交付',
+    !!failedScenario.delivery &&
+      failedScenario.delivery.state === 'failed' &&
+      failedScenario.delivery.delivered === false &&
+      !failedScenario.delivery.office &&
+      failedScenario.scopedTasks.length === 0 &&
+      Array.isArray(failedScenario.delivery.failedCodes) &&
+      failedScenario.delivery.failedCodes.includes('invalid_params'),
+    JSON.stringify(failedScenario.delivery)
   );
 
   // P2：退出顺序必须是「断开连接 → 服务关闭 → 等异步状态写盘落定 → 清理临时

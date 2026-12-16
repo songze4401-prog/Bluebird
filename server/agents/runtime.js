@@ -556,7 +556,7 @@ function allowedToolsFor(config, manifest, taskTools, agentId = null, taskContex
 
 function buildPolicy({ config, allowedTools, toolsSupported, budget = null }) {
   const planned = budget && Number.isInteger(budget.maxRounds) ? budget : null;
-  return {
+  const policy = {
     schemaVersion: 1,
     mode: 'bounded_autonomy',
     planning: {
@@ -582,6 +582,38 @@ function buildPolicy({ config, allowedTools, toolsSupported, budget = null }) {
       maxTotalMs: config.modelProfile.timeoutMs,
     },
   };
+
+  // PR #304：委派链路过去只带 base 预算、没有 tiers，taskType 也没下发，
+  // 所以结构化文件任务仍按 standard 跑。这里只做最小增量桥接：
+  // 旧共享策略没有 tiers 时不补、不自动升级；已启用分档时才投影过来，
+  // 且显式任务预算/模型 profile 超时/工具白名单仍是更低优先的硬上限。
+  if (toolsSupported) {
+    try {
+      const budgetModule = require('../agent-execution-budget');
+      const tiers = getAgentRuntime().getSharedBudgetTiers();
+      if (tiers) {
+        const roundCap = planned ? planned.maxRounds : budgetModule.TIER_DEFAULTS.fileDelivery.maxRounds;
+        const toolCap = policy.tools.maxToolCalls;
+        const totalCap = config.modelProfile.timeoutMs;
+        policy.budgets.tiers = {
+          fileDelivery: {
+            maxRounds: Math.max(2, Math.min(tiers.fileDelivery.maxRounds, roundCap)),
+            maxToolCalls: Math.max(1, Math.min(tiers.fileDelivery.maxToolCalls, toolCap)),
+            maxTotalMs: Math.min(tiers.fileDelivery.maxTotalMs, totalCap),
+          },
+          complex: {
+            enabled: tiers.complex.enabled === true,
+            maxRounds: Math.max(2, Math.min(tiers.complex.maxRounds, roundCap)),
+            maxToolCalls: Math.max(1, Math.min(tiers.complex.maxToolCalls, toolCap)),
+            maxTotalMs: Math.min(tiers.complex.maxTotalMs, totalCap),
+          },
+        };
+      }
+    } catch (_) {
+      // 共享策略读取失败时保持旧行为：不带 tiers，按显式任务预算运行。
+    }
+  }
+  return policy;
 }
 
 function normalizeHistory(messages) {
@@ -751,6 +783,9 @@ async function execute({
       userText,
       taskId,
       runId,
+      // PR #304 二次复核：运行时按成功派发回执回查任务身份与提交产物；
+      // 只读查询由任务层提供，模型不能直接构造 getTask 结果。
+      getTask: id => tasks.getTask(id),
       // 阶段 6A：只把当前任务的输出计划投影给工具，模型不能跨任务读取。
       outputPlan: Array.isArray(outputPlan) ? outputPlan : null,
       deadlineAt: Number.isFinite(deadlineAt) ? deadlineAt : null,
@@ -774,6 +809,9 @@ async function execute({
       onDelta,
       // 委派任务必须有正文结论；主控直聊不要求，避免改变普通对话行为。
       requireConclusion: mode === 'delegated_task',
+      // 结构化任务类型是预算分档的权威来源：即使 goal 完全不含文件关键词，
+      // 文件类任务也按对应档位运行；显式低预算仍由 policy 与 deadline 收紧。
+      taskType: taskType || null,
       onRequest: ({ round }) => {
         lastRound = round;
         safeEvent(
@@ -975,6 +1013,9 @@ async function execute({
     // B-06：供应商真实 usage（多轮累计）；缺失时为 null，绝不估算。
     usage: outcome.usage || null,
     runId,
+    // 预算可观测：委派任务是否真的按结构化 taskType 命中分档，可由任务结果回验。
+    tier: outcome.tier || null,
+    budget: outcome.budget || null,
   };
 }
 

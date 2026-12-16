@@ -92,7 +92,13 @@ function evaluateAgentGate({
 const AGENT_STOP_MESSAGES = Object.freeze({
   tool_call_budget: 'Agent 已达到工具调用预算，已停止；请缩小任务范围或调整策略后重试。',
   total_time_budget: 'Agent 已达到执行时间预算，已停止；请缩小任务范围或调整策略后重试。',
+  token_budget: 'Agent 已达到累计 Token 预算，已停止；请缩小任务范围或调整策略后重试。',
   repeated_tool_failure: 'Agent 连续工具失败，已停止；请检查工具状态或换个方式重试。',
+  no_progress_repeat: 'Agent 连续重复相同且无进展的操作，已停止；请换一个明确的目标或方式重试。',
+  param_error_exhausted: 'Agent 的工具参数纠错机会已用完，已停止；请检查工具参数要求后重试。',
+  final_round_write_blocked:
+    '本轮已是最后一轮，服务端没有执行正文封装里的新写入；交付尚未完成，请重新发起任务以完成保存。',
+  delivery_unverified: '文件交付未完成或未通过核验；没有可确认的本轮写入结果。',
   client_gone: 'Agent 已停止。',
 });
 function agentStopReply(reason) {

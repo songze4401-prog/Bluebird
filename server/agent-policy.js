@@ -43,9 +43,26 @@ const DEFAULTS = Object.freeze({
     maxToolCalls: 12,
     maxReadOnlyRetries: 0,
   }),
+  // 专项整改：分档预算。standard 即原 budgets.maxRounds/maxTotalMs；
+  // fileDelivery 用于明确多步文件交付；complex 仅显式启用后允许 9-12 轮。
+  // 旧持久化策略没有 tiers 字段时保持旧上限，不被自动提高（见 agent-execution-budget.js）。
   budgets: Object.freeze({
     maxRounds: 3,
     maxTotalMs: 90000,
+    tiers: Object.freeze({
+      fileDelivery: Object.freeze({
+        maxRounds: 8,
+        maxToolCalls: 12,
+        maxTotalMs: 120000,
+      }),
+      complex: Object.freeze({
+        enabled: false,
+        // 未启用时保存安全上限 8；显式 enabled:true 且未给 maxRounds 时归一为 12。
+        maxRounds: 8,
+        maxToolCalls: 12,
+        maxTotalMs: 120000,
+      }),
+    }),
   }),
   // 轮 4（Orchestrator 立项书）：主聊天编排开关。默认关闭 = 直答路径零行为差异；
   // 开启后模型可在回复中携带 ```bluebird-plan 计划块，服务端剥块 → 编译 → 编排，
@@ -57,17 +74,29 @@ const DEFAULTS = Object.freeze({
 });
 
 const LIMITS = Object.freeze({
-  maxRounds: { min: 2, max: 5 },
+  // 专项整改：policy 范围与运行时环境变量上限同步放开到 12 轮；
+  // 普通请求仍由默认 standard=3 / fileDelivery=8 控制，只有显式 complex 才能用到 12。
+  maxRounds: { min: 2, max: 12 },
   maxToolCalls: { min: 1, max: 12 },
   maxTotalMs: { min: 5000, max: 120000 },
   maxReadOnlyRetries: { min: 0, max: 1 },
   maxAllowedTools: MAX_ALLOWED_TOOLS,
 });
 
+const TIER_LIMITS = Object.freeze({
+  fileDeliveryRounds: { min: 2, max: 8 },
+  complexRounds: { min: 2, max: 12 },
+  toolCalls: { min: 1, max: 12 },
+  totalMs: { min: 5000, max: 120000 },
+});
+const TIER_KEYS = new Set(['fileDelivery', 'complex']);
+const FILE_TIER_KEYS = new Set(['maxRounds', 'maxToolCalls', 'maxTotalMs']);
+const COMPLEX_TIER_KEYS = new Set(['enabled', 'maxRounds', 'maxToolCalls', 'maxTotalMs']);
+
 const TOP_KEYS = new Set(['schemaVersion', 'mode', 'planning', 'tools', 'budgets', 'orchestration']);
 const PLANNING_KEYS = new Set(['generatePlan', 'stagedExecution', 'resultSummary']);
 const TOOL_KEYS = new Set(['allowedTools', 'maxToolCalls', 'maxReadOnlyRetries']);
-const BUDGET_KEYS = new Set(['maxRounds', 'maxTotalMs']);
+const BUDGET_KEYS = new Set(['maxRounds', 'maxTotalMs', 'tiers']);
 const ORCHESTRATION_KEYS = new Set(['enabled', 'maxNodes']);
 
 let cache = null;
@@ -108,6 +137,119 @@ function validateAllowedTools(value) {
     if (!result.includes(name)) result.push(name);
   }
   return { ok: true, value: result };
+}
+
+function inRange(value, range) {
+  return Number.isInteger(value) && value >= range.min && value <= range.max;
+}
+
+/**
+ * 校验 budgets.tiers。undefined/null 表示「旧策略/旧客户端」保持旧上限（分档关闭）；
+ * 提供对象时补齐默认字段并严格校验范围；complex 超过 8 轮必须显式 enabled:true。
+ */
+function validateBudgetTiers(raw, errors) {
+  if (raw === undefined || raw === null) return null;
+  if (!isPlainObject(raw)) {
+    errors.push('budgets.tiers 必须是对象或 null');
+    return null;
+  }
+  for (const key of unknownKeys(raw, TIER_KEYS)) {
+    errors.push(`未知字段：budgets.tiers.${key}`);
+  }
+  const result = {
+    fileDelivery: {
+      maxRounds: DEFAULTS.budgets.tiers.fileDelivery.maxRounds,
+      maxToolCalls: DEFAULTS.budgets.tiers.fileDelivery.maxToolCalls,
+      maxTotalMs: DEFAULTS.budgets.tiers.fileDelivery.maxTotalMs,
+    },
+    complex: {
+      enabled: DEFAULTS.budgets.tiers.complex.enabled,
+      maxRounds: DEFAULTS.budgets.tiers.complex.maxRounds,
+      maxToolCalls: DEFAULTS.budgets.tiers.complex.maxToolCalls,
+      maxTotalMs: DEFAULTS.budgets.tiers.complex.maxTotalMs,
+    },
+  };
+
+  if (raw.fileDelivery !== undefined) {
+    if (!isPlainObject(raw.fileDelivery)) {
+      errors.push('budgets.tiers.fileDelivery 必须是对象');
+    } else {
+      for (const key of unknownKeys(raw.fileDelivery, FILE_TIER_KEYS)) {
+        errors.push(`未知字段：budgets.tiers.fileDelivery.${key}`);
+      }
+      const source = raw.fileDelivery;
+      if (source.maxRounds !== undefined) {
+        if (!inRange(source.maxRounds, TIER_LIMITS.fileDeliveryRounds)) {
+          errors.push(
+            `budgets.tiers.fileDelivery.maxRounds 必须是 ${TIER_LIMITS.fileDeliveryRounds.min}-${TIER_LIMITS.fileDeliveryRounds.max} 的整数`
+          );
+        } else result.fileDelivery.maxRounds = source.maxRounds;
+      }
+      if (source.maxToolCalls !== undefined) {
+        if (!inRange(source.maxToolCalls, TIER_LIMITS.toolCalls)) {
+          errors.push(
+            `budgets.tiers.fileDelivery.maxToolCalls 必须是 ${TIER_LIMITS.toolCalls.min}-${TIER_LIMITS.toolCalls.max} 的整数`
+          );
+        } else result.fileDelivery.maxToolCalls = source.maxToolCalls;
+      }
+      if (source.maxTotalMs !== undefined) {
+        if (!inRange(source.maxTotalMs, TIER_LIMITS.totalMs)) {
+          errors.push(
+            `budgets.tiers.fileDelivery.maxTotalMs 必须是 ${TIER_LIMITS.totalMs.min}-${TIER_LIMITS.totalMs.max} 的整数`
+          );
+        } else result.fileDelivery.maxTotalMs = source.maxTotalMs;
+      }
+    }
+  }
+
+  if (raw.complex !== undefined) {
+    if (!isPlainObject(raw.complex)) {
+      errors.push('budgets.tiers.complex 必须是对象');
+    } else {
+      for (const key of unknownKeys(raw.complex, COMPLEX_TIER_KEYS)) {
+        errors.push(`未知字段：budgets.tiers.complex.${key}`);
+      }
+      const source = raw.complex;
+      if (source.enabled !== undefined) {
+        if (typeof source.enabled !== 'boolean') {
+          errors.push('budgets.tiers.complex.enabled 必须是布尔值');
+        } else {
+          result.complex.enabled = source.enabled;
+          // 显式启用且未配置轮数：默认放开到 12 轮（需要 enabled:true 这个显式动作）。
+          if (source.enabled === true && source.maxRounds === undefined) {
+            result.complex.maxRounds = TIER_LIMITS.complexRounds.max;
+          }
+        }
+      }
+      if (source.maxRounds !== undefined) {
+        if (!inRange(source.maxRounds, TIER_LIMITS.complexRounds)) {
+          errors.push(
+            `budgets.tiers.complex.maxRounds 必须是 ${TIER_LIMITS.complexRounds.min}-${TIER_LIMITS.complexRounds.max} 的整数`
+          );
+        } else if (source.maxRounds > 8 && source.enabled !== true) {
+          errors.push('budgets.tiers.complex.maxRounds 超过 8 必须显式设置 complex.enabled=true');
+        } else result.complex.maxRounds = source.maxRounds;
+      }
+      if (source.maxToolCalls !== undefined) {
+        if (!inRange(source.maxToolCalls, TIER_LIMITS.toolCalls)) {
+          errors.push(
+            `budgets.tiers.complex.maxToolCalls 必须是 ${TIER_LIMITS.toolCalls.min}-${TIER_LIMITS.toolCalls.max} 的整数`
+          );
+        } else result.complex.maxToolCalls = source.maxToolCalls;
+      }
+      if (source.maxTotalMs !== undefined) {
+        if (!inRange(source.maxTotalMs, TIER_LIMITS.totalMs)) {
+          errors.push(
+            `budgets.tiers.complex.maxTotalMs 必须是 ${TIER_LIMITS.totalMs.min}-${TIER_LIMITS.totalMs.max} 的整数`
+          );
+        } else result.complex.maxTotalMs = source.maxTotalMs;
+      }
+      if (result.complex.maxRounds > 8 && result.complex.enabled !== true && source.maxRounds === undefined) {
+        // 默认 complex.maxRounds=12 但 enabled=false 是合法状态（未启用即可）。
+      }
+    }
+  }
+  return result;
 }
 
 function validatePolicy(input) {
@@ -177,6 +319,7 @@ function validatePolicy(input) {
     }
   }
 
+  let budgetTiers = null;
   if (!isPlainObject(input.budgets)) {
     errors.push('budgets 必须是对象');
   } else {
@@ -201,6 +344,7 @@ function validatePolicy(input) {
         `budgets.maxTotalMs 必须是 ${LIMITS.maxTotalMs.min}-${LIMITS.maxTotalMs.max} 的整数`
       );
     }
+    budgetTiers = validateBudgetTiers(input.budgets.tiers, errors);
   }
 
   // 轮 4：orchestration 为可选块（缺省 = 默认关闭），旧客户端 PUT 旧形状不受影响。
@@ -251,6 +395,9 @@ function validatePolicy(input) {
       budgets: {
         maxRounds: input.budgets.maxRounds,
         maxTotalMs: input.budgets.maxTotalMs,
+        // 旧形状（未提供 tiers 或显式为 null）以 null 持久化，保留旧上限语义；
+        // 显式提供 tiers 时写入补齐默认值后的完整分档配置。
+        tiers: budgetTiers,
       },
       orchestration,
     },
@@ -469,6 +616,7 @@ module.exports = {
   MODES,
   DEFAULTS,
   LIMITS,
+  TIER_LIMITS,
   validatePolicy,
   getPolicy,
   getMeta,

@@ -1393,21 +1393,55 @@ function recordAgentRun({
   maxRounds = 0,
   reachedMaxRounds = false,
   clientGone = false,
+  // 专项整改：分档/停止原因/实际请求/交付状态/计费口径（只含元数据，不含正文）。
+  tier = null,
+  stopReason = null,
+  modelCalls = null,
+  modelRounds = null,
+  deliveryRequired = false,
+  deliveryState = null,
+  billedTokens = null,
+  tokenBudget = null,
 } = {}) {
   if (!ACTIVE) return;
   try {
     metrics.observe('agent_rounds', { status }, rounds);
+    const attributes = {
+      rounds,
+      tool_count: toolCount,
+      max_rounds: maxRounds,
+      reached_max_rounds: reachedMaxRounds === true,
+      client_gone: clientGone === true,
+    };
+    const safeTier =
+      typeof tier === 'string' && /^[a-z]+$/i.test(tier) && tier.length <= 24 ? tier : null;
+    const safeReason =
+      typeof stopReason === 'string' && /^[a-z_]+$/i.test(stopReason) && stopReason.length <= 40
+        ? stopReason
+        : null;
+    const safeState =
+      typeof deliveryState === 'string' &&
+      /^[a-z_]+$/i.test(deliveryState) &&
+      deliveryState.length <= 40
+        ? deliveryState
+        : null;
+    if (safeTier) attributes.tier = safeTier;
+    if (safeReason) attributes.stop_reason = safeReason;
+    if (Number.isInteger(modelCalls) && modelCalls >= 0) attributes.model_calls = modelCalls;
+    if (Number.isInteger(modelRounds) && modelRounds >= 0) attributes.model_rounds = modelRounds;
+    if (deliveryRequired === true) attributes.delivery_required = true;
+    if (safeState) attributes.delivery_state = safeState;
+    if (Number.isFinite(billedTokens) && billedTokens >= 0) {
+      attributes.billed_tokens = Math.floor(billedTokens);
+    }
+    if (Number.isFinite(tokenBudget) && tokenBudget > 0) {
+      attributes.token_budget = Math.floor(tokenBudget);
+    }
     recordEvent({
       event_name: EVENTS.AGENT_RUN_COMPLETED,
       component: 'agent',
       status,
-      attributes: {
-        rounds,
-        tool_count: toolCount,
-        max_rounds: maxRounds,
-        reached_max_rounds: reachedMaxRounds === true,
-        client_gone: clientGone === true,
-      },
+      attributes,
     });
   } catch (_) {
     INTERNAL_ERRORS += 1;

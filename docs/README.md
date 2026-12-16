@@ -17,7 +17,7 @@
 
 ## 现行文档（顶层）
 
-`agent-policy.md`、`agent-runtime-stage1..4.md`、`architecture-map.md`、
+`agent-execution-budget.md`（执行预算/任务分档/交付核验）、`agent-policy.md`、`agent-runtime-stage1..4.md`、`architecture-map.md`、
 `memory-*.md`（semantic / audit / bot / link-audit / round2 / confidence-candidates）、
 `observability.md`、`p0..p6`、`persona-custom-prompt.md`、`phase5a-eval-tiers-and-comparators.md`、
 `unified-retrieval.md`、`notion-proposal-phase-mapping.md`、`notion-delivery-ledger-2026-11-04.md`、

@@ -177,6 +177,23 @@ export type AgentPolicyConfig = {
   budgets: {
     maxRounds: number;
     maxTotalMs: number;
+    /**
+     * 阶段整改：任务分档。旧策略为 null（保持旧上限，不自动提高）；
+     * 显式配置时 fileDelivery 默认 8 轮 / 120s，complex 需 enabled=true 才能到 12 轮。
+     */
+    tiers: {
+      fileDelivery: {
+        maxRounds: number;
+        maxToolCalls: number;
+        maxTotalMs: number;
+      };
+      complex: {
+        enabled: boolean;
+        maxRounds: number;
+        maxToolCalls: number;
+        maxTotalMs: number;
+      };
+    } | null;
   };
 };
 

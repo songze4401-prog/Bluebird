@@ -120,14 +120,45 @@ export type AgentPolicyResponse = {
     maxReadOnlyRetries: { min: number; max: number };
     maxAllowedTools: number;
   };
-  runtimeLimits: { maxRounds: number };
+  runtimeLimits: {
+    maxRounds: number;
+    maxRoundsCeiling?: number;
+    maxTotalMs?: number;
+    maxToolCalls?: number;
+  };
   // 服务端只读运行状态：全局开关由环境变量控制，前端不得伪造可写开关。
   runtime?: {
     switchOn: boolean;
     maxRounds: number;
+    maxRoundsCeiling?: number;
     toolTimeoutDefaultMs: number;
     imageRequestsDisableTools: boolean;
   };
+  /** 服务端只读分档展示（含旧策略启用路径）；老服务可缺省。 */
+  budgetTiers?: {
+    enabled: boolean;
+    legacyPolicy: boolean;
+    source: string;
+    enableHint: string | null;
+    active: Record<string, {
+      configured: boolean;
+      enabled: boolean;
+      maxRounds: number | null;
+      maxToolCalls: number | null;
+      maxTotalMs: number | null;
+      maxOutputTokens: number;
+      maxTotalTokens: number;
+      effectiveTier: string;
+      note: string;
+    }>;
+    ceilings: {
+      maxRounds: number;
+      maxToolCalls: number;
+      maxTotalMs: number;
+      maxOutputTokens: number;
+      maxTotalTokens: number;
+    };
+  } | null;
   availableTools: AgentPolicyTool[];
 };
 

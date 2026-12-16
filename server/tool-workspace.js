@@ -426,10 +426,12 @@ const workspaceListDefinition = Object.freeze({
     if (args !== undefined && args !== null && (typeof args !== 'object' || Array.isArray(args))) {
       return { ok: false, error: '参数必须是 JSON 对象' };
     }
-    const relPath = args && typeof args.path === 'string' ? args.path : '.';
+    // 专项整改：仅 workspace_list 把空字符串（含纯空白）按省略 path 处理，复用根目录约束；
+    // 其它工具的路径规则保持不变（workspace_read / workspace_write 的空路径仍拒绝）。
     if (typeof args?.path === 'string' && !args.path.trim()) {
-      return { ok: false, error: 'path 不能是空字符串（省略即列根目录）' };
+      return { ok: true, args: { path: '.' } };
     }
+    const relPath = args && typeof args.path === 'string' ? args.path : '.';
     if (typeof args?.path === 'string' && args.path.length > LIMITS.pathMax) {
       return { ok: false, error: `path 超过 ${LIMITS.pathMax} 字符上限` };
     }

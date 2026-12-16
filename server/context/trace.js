@@ -348,6 +348,24 @@ function createTrace({ task, sessionId, ts, requestId } = {}) {
           : 0,
         stopReason: outcome.stopReason ? sanitizeId(outcome.stopReason) : null,
       };
+      // 专项整改：分档与实际请求数进入 trace（只含计数/短码，不含正文或参数）。
+      if (typeof outcome.tier === 'string') trace.agent.tier = sanitizeId(outcome.tier);
+      if (Number.isInteger(outcome.modelCalls)) trace.agent.modelCalls = outcome.modelCalls;
+      if (Number.isInteger(outcome.modelRounds)) trace.agent.modelRounds = outcome.modelRounds;
+      if (outcome.delivery && typeof outcome.delivery === 'object') {
+        trace.agent.deliveryState = sanitizeId(outcome.delivery.state) || null;
+        trace.agent.deliveryRequired = outcome.delivery.required === true;
+      }
+      if (outcome.usageMeta && typeof outcome.usageMeta === 'object') {
+        trace.agent.billedTokens = Number.isFinite(outcome.usageMeta.billableTokens)
+          ? Math.floor(outcome.usageMeta.billableTokens)
+          : 0;
+        trace.agent.unknownUsageRequests = Number.isInteger(
+          outcome.usageMeta.unknownUsageRequests
+        )
+          ? outcome.usageMeta.unknownUsageRequests
+          : 0;
+      }
     },
 
     recordBuild(build, inputFit) {
