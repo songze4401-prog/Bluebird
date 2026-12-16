@@ -3248,7 +3248,8 @@ console.log(
     `prunedAsks=${videoRecovery.prunedAsks} prunedSources=${videoRecovery.prunedSources}`
 );
 
-const server = app.listen(PORT, '0.0.0.0', () => {
+const bindHost = process.env.BLUEBIRD_BIND_HOST === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0';
+const server = app.listen(PORT, bindHost, () => {
   // PORT 为 0 时由操作系统分配空闲端口，日志回显真实端口
   console.log(`Bluebird API running on port ${server.address().port}`);
 

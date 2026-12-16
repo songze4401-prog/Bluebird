@@ -1,0 +1,78 @@
+const { fork } = require('node:child_process');
+const { randomBytes } = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
+
+function startBackend({ resourcesPath, userData }) {
+  const executable = path.join(resourcesPath, 'node', 'node.exe');
+  const backend = path.join(resourcesPath, 'backend');
+  const soffice = path.join(resourcesPath, 'office', 'program', 'soffice.com');
+  const fonts = path.join(resourcesPath, 'fonts');
+  for (const required of [executable, path.join(backend, 'server', 'index.js'), soffice, fonts]) {
+    if (!fs.existsSync(required)) throw new Error(`安装资源缺失：${path.basename(required)}`);
+  }
+
+  const token = randomBytes(32).toString('hex');
+  // Packaged instances must not pick up development settings from the parent shell.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+    !/^(?:BLUEBIRD_|NODE_|ELECTRON_)/i.test(key)
+  ));
+  Object.assign(env, {
+    NODE_ENV: 'production',
+    PORT: '0',
+    BLUEBIRD_BIND_HOST: '127.0.0.1',
+    BLUEBIRD_DATA_DIR: path.join(userData, 'backend-data'),
+    BLUEBIRD_WORKSPACE_DIR: path.join(userData, 'workspace'),
+    BLUEBIRD_API_TOKEN: token,
+    BLUEBIRD_AGENT_TOOLS: '1',
+    BLUEBIRD_OFFICE_TOOLS: '1',
+    BLUEBIRD_OFFICE_DOCX: '1',
+    BLUEBIRD_OFFICE_XLSX: '1',
+    BLUEBIRD_OFFICE_PDF: '1',
+    BLUEBIRD_OFFICE_PAGE_PREVIEW: '1',
+    BLUEBIRD_OFFICE_SOFFICE: soffice,
+    BLUEBIRD_OFFICE_PREVIEW_FONTS: fonts,
+  });
+
+  const child = fork(path.join(backend, 'backend-entry.js'), [backend], {
+    execPath: executable,
+    execArgv: [],
+    cwd: backend,
+    env,
+    stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
+    windowsHide: true,
+  });
+  const exited = new Promise(resolve => child.once('close', resolve));
+  const ready = new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(new Error('本地后端启动超时')), 30000);
+    const finish = (error, port) => {
+      clearTimeout(timeout);
+      child.removeListener('message', onMessage);
+      if (error) reject(error);
+      else resolve({ token, url: `http://127.0.0.1:${port}` });
+    };
+    function onMessage(message) {
+      const port = message?.port;
+      if (message?.type === 'ready' && Number.isInteger(port) && port > 0 && port <= 65535) {
+        finish(null, port);
+      }
+    }
+    child.on('message', onMessage);
+    child.on('error', () => finish(new Error('无法启动本地后端进程')));
+    child.once('exit', code => finish(new Error(`本地后端已退出（${code ?? '信号终止'}）`)));
+  });
+
+  async function stop() {
+    if (child.exitCode !== null || child.signalCode !== null) return;
+    if (child.connected) child.disconnect();
+    const timeout = setTimeout(() => child.kill(), 3000);
+    try {
+      await exited;
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
+  return { ready, stop };
+}
+
+module.exports = { startBackend };

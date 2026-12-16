@@ -8,10 +8,11 @@
     "dev": "electron . --dev",
     "start": "electron .",
     "build:web": "node build-web.js",
-    "pack": "npm run build:web && electron-builder",
-    "dist": "npm run build:web && electron-builder --win"
+    "pack": "npm run dist",
+    "dist": "node stage-windows.js"
   },
   "devDependencies": {
-    "electron": "^45.7.0"
+    "electron": "^45.7.0",
+    "electron-builder": "26.18.0"
   }
 }
