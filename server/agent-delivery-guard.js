@@ -358,13 +358,15 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
   const wantsSize = SIZE_RE.test(text);
   const officeFormats = officeOutput.formats;
   const officeText = officeOutput.positive.join('\n');
+  // Markdown 单独保存沿用工作区交付；与办公附件一起请求时仍参与格式校验。
+  const hasOfficeFormat = officeFormats.some(format => format !== 'markdown');
   const officeRequested =
-    officeFormats.length > 0 || OFFICE_ATTACHMENT_RE.test(officeText) ||
+    hasOfficeFormat || OFFICE_ATTACHMENT_RE.test(officeText) ||
     OFFICE_FORMAT_RE.test(officeText) ||
     OFFICE_CONVERT_RE.test(officeText) ||
     OFFICE_FORMAT_GIVE_RE.test(officeText);
   const officeDeliveryRequested =
-    officeFormats.length > 0 || OFFICE_CREATE_RE.test(officeText) ||
+    hasOfficeFormat || OFFICE_CREATE_RE.test(officeText) ||
     OFFICE_FORMAT_RE.test(officeText) ||
     OFFICE_CONVERT_RE.test(officeText) ||
     OFFICE_FORMAT_GIVE_RE.test(officeText) ||
