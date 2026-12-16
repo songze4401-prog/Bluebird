@@ -96,11 +96,13 @@ function makeRunner(overrides = {}) {
     active: 0,
     peak: 0,
     writeAttempts: 0,
+    lastTimeoutMs: null,
   };
   const runner = {
     state,
     async open(bytes, options = {}) {
       state.opens += 1;
+      state.lastTimeoutMs = options.timeoutMs;
       state.active += 1;
       state.peak = Math.max(state.peak, state.active);
       try {
@@ -240,6 +242,47 @@ async function main() {
   }
   check('非法预算不启动排版', guardRunner.state.opens === 0, JSON.stringify(guardRunner.state));
 
+  // 三审 P1-1：上层 service.js 传的是 ctx.remainingMs，过去被静默忽略。
+  const remainingRunner = makeRunner();
+  const remainingGenerator = createPdfGenerator({ runner: remainingRunner });
+  const remainingSink = makeSink();
+  check(
+    'remainingMs=0 在 Worker 前拒绝',
+    Boolean(await expectCode(remainingGenerator.render(doc(), remainingSink, { remainingMs: 0 }), 'office_pdf_invalid_argument'))
+  );
+  check('remainingMs=0 不启动排版、不写入', remainingRunner.state.opens === 0 && remainingSink.chunks.length === 0, JSON.stringify(remainingRunner.state));
+  for (const [name, ctx] of [
+    ['remainingMs=-1', { remainingMs: -1 }],
+    ['remainingMs=null', { remainingMs: null }],
+    ['remainingMs=NaN', { remainingMs: Number.NaN }],
+    ['remainingMs=字符串', { remainingMs: '10' }],
+    ['timeoutMs=null', { timeoutMs: null }],
+    ['deadlineAt=null', { deadlineAt: null }],
+  ]) {
+    check(`${name} 启动前拒绝`, Boolean(await expectCode(remainingGenerator.render(doc(), makeSink(), ctx), 'office_pdf_invalid_argument')));
+  }
+  check('全部显式非法预算都未启动排版', remainingRunner.state.opens === 0, JSON.stringify(remainingRunner.state));
+
+  const renderer = require(path.join(SERVER, 'office', 'renderers', 'pdf.js'));
+  check(
+    '内部渲染器入口保留 remainingMs 校验',
+    Boolean(await expectCode(renderer.renderAsync(doc(), makeSink(), { remainingMs: 0 }), 'office_pdf_invalid_argument'))
+  );
+
+  const combinedGate = barrier();
+  const combinedRunner = makeRunner({ openGate: combinedGate });
+  const combinedGenerator = createPdfGenerator({ runner: combinedRunner });
+  const combinedPromise = combinedGenerator.render(
+    { template: 'minutes', docxBytes: Buffer.from(DOCX) },
+    makeSink(),
+    { deadlineAt: Date.now() + 100000, timeoutMs: 1000, remainingMs: 30 }
+  );
+  await combinedGate.entered;
+  const combinedError = await expectCode(combinedPromise, 'office_pdf_timeout');
+  combinedGate.release();
+  check('多预算字段仍按最早上限超时', Boolean(combinedError));
+  check('传给排队的预算取最小上限', combinedRunner.state.lastTimeoutMs <= 30, String(combinedRunner.state.lastTimeoutMs));
+
   const expiredRunner = makeRunner();
   const expiredGenerator = createPdfGenerator({ runner: expiredRunner });
   check(
@@ -277,6 +320,53 @@ async function main() {
   const queuedError = await expectCode(queuedPromise, 'office_pdf_timeout');
   queuedGate.release();
   check('排队超过绝对截止时间按超时退出', Boolean(queuedError), JSON.stringify(queuedError));
+
+  // 三审 P1-2：sink 写完后才取消/过期，过去仍返回成功。
+  const lastChunkAc = new AbortController();
+  const lastChunkRunner = makeRunner();
+  const lastChunkSink = makeSink();
+  lastChunkSink.write = buffer => {
+    lastChunkSink.chunks.push(Buffer.from(buffer));
+    lastChunkAc.abort();
+  };
+  const lastChunkError = await expectCode(
+    createPdfGenerator({ runner: lastChunkRunner }).render(
+      { template: 'minutes', docxBytes: Buffer.from(DOCX) },
+      lastChunkSink,
+      { signal: lastChunkAc.signal, timeoutMs: 20000 }
+    ),
+    'office_pdf_cancelled'
+  );
+  check('末块写后取消不再报成功', Boolean(lastChunkError), JSON.stringify(lastChunkError));
+  check('已交给 sink 的字节不假称可撤销', lastChunkSink.chunks.length === 1 && Buffer.concat(lastChunkSink.chunks).equals(MINI_PDF), String(lastChunkSink.chunks.length));
+  check('末块取消后会话仍释放', lastChunkRunner.state.disposed === 1, JSON.stringify(lastChunkRunner.state));
+
+  const asyncGate = barrier();
+  const asyncRunner = makeRunner();
+  const asyncSink = {
+    chunks: [],
+    write(buffer) {
+      asyncSink.chunks.push(Buffer.from(buffer));
+      asyncGate.mark();
+      return asyncGate.released;
+    },
+  };
+  const asyncDeadline = Date.now() + 60;
+  const asyncPromise = createPdfGenerator({ runner: asyncRunner }).render(
+    { template: 'minutes', docxBytes: Buffer.from(DOCX) },
+    asyncSink,
+    { deadlineAt: asyncDeadline }
+  );
+  await asyncGate.entered;
+  while (Date.now() <= asyncDeadline) await new Promise(resolve => setImmediate(resolve));
+  asyncGate.release();
+  check('异步 sink 延迟到过期后写完成被拒绝', Boolean(await expectCode(asyncPromise, 'office_pdf_timeout')));
+  check('异步写入超时后会话仍释放', asyncRunner.state.disposed === 1, JSON.stringify(asyncRunner.state));
+
+  const retryRunner = makeRunner();
+  const retryGenerator = createPdfGenerator({ runner: retryRunner });
+  const retrySink = makeSink();
+  check('取消/超时后重试可成功', (await retryGenerator.render({ template: 'minutes', docxBytes: Buffer.from(DOCX) }, retrySink, { timeoutMs: 20000 })).bytes === MINI_PDF.length);
 
   console.log('\nC. 阶段失败、清理与恢复');
   const missing = createPdfGenerator({});

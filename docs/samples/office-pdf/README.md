@@ -1,23 +1,25 @@
 # 阶段 6D1 样例（PDF）
 
-本目录记录内部 PDF 引擎的离线重建结果。**当前环境未验收 PDF 产物**：
+引擎：soffice.com；字体：ok / noto-cjk-2.004。
+本目录仅作为内部引擎验收样例；本轮不开放 PDF 制作格式，不宣称 PDF/A。
+验收说明：会议纪要第 2 页留白来自源文档显式分页，不是新增缺陷；工作报告跨页表头正常。
 
-- 引擎检查：soffice_missing（soffice: 未找到）
-- 未生成任何 PDF 字节；未把预览缓存、占位文件或文本摘要冒充 PDF。
-- 同源 DOCX 输入仍保留，可在装有 LibreOffice 的机器上重跑 `node scripts/office-pdf-samples.js`。
-
-| 样例 | 同源 DOCX | SHA-256 | 源文件显式分页 | PDF |
-| --- | --- | --- | ---: | --- |
-| 项目周会纪要 | minutes.docx | fb14ed7ac80fc4ae5a6c5144ffdf27dede487f9ab7349bd2849373dbbbffaa7a | 1 | 未验收（无引擎） |
-| 2026 年第四季度交付工作报告 | report.docx | b4efcb4ea91132c2098a3a2f4981e4d6622c024bc30a2f6df615ab53cd98fd23 | 1 | 未验收（无引擎） |
-
-## 验收范围
-
-- 本轮仅内部引擎；不对用户开放 PDF 制作，不宣称 PDF/A。
-- 真实跨页、中文回读、页脚页码与表头重复需在可用引擎上按脚本输出复核。
+| 样例 | 同源 DOCX | DOCX SHA-256 | PDF | PDF 字节 | PDF SHA-256 | 页数 | 源文件显式分页 | 串行耗时(ms) | 引擎进程树峰值RSS(KB) | 文本回读 |
+| --- | --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 项目周会纪要 | minutes.docx | 9f6ac372592ac36945dd6487914d1a421b2865886edeed18cb69d1d0c8a4ed08 | minutes.pdf | 136938 | 46935edfd3bf5e34e40e6cc02a6dc724f1e74a5fc1b9a1e26e3604766241d619 | 3 | 1 | 35357 | 534348 | 关键文本/表格首尾/逐页页脚页码均命中；首次生成，无上一版可比较 |
+| 2026 年第四季度交付工作报告 | report.docx | 8ed348f30660ebc6ce3fbecf5c6f5168b93534b0f46bcad8e08bdc4ce4782a9b | report.pdf | 183629 | 366c6b46c209806744df0e77e0bc347bea20e62aecc7087173069215e488d20f | 4 | 1 | 24132 | 541840 | 关键文本/表格首尾/逐页页脚页码均命中；首次生成，无上一版可比较 |
 
 ## 性能实测
 
-- 内部独立预算为 90000ms（仅内部调用，不扩大线上既有格式预算）；显式 0/负数/非法预算在启动前拒绝。
-- 当前环境没有 LibreOffice，冷启动、排队、转换、PDF.js 校验耗时与进程树峰值 RSS 均未实测；专项中的耗时来自可控桩，不代表真实引擎。
-- 模拟专项 `node tests/office-pdf-6d1.test.js` 44/44，覆盖共享槽峰值 1、清理与恢复；这是模拟证据，不是真实排版性能证据。
+- 串行冷启动（首个样例，含 DOCX Worker 与引擎首次排版）：35357 ms。
+- Node 进程 RSS：基线 66696 KB / 结束 199136 KB；引擎进程树峰值 RSS 见上表（未采集时如实标注）。
+- 所有数字均为本机本次串行重建实测；不同机器与负载下不可直接比较。
+
+## 重建与只读检查
+
+```bash
+node scripts/office-pdf-samples.js
+node scripts/office-pdf-samples.js --check
+```
+
+只读检查不需要 LibreOffice；重建比较语义与页数，不要求不同时间导出的哈希一致。

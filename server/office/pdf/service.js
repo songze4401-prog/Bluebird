@@ -44,19 +44,38 @@ function assertBudget(deadlineAt) {
   }
 }
 
-function resolveDeadline({ deadlineAt, timeoutMs } = {}) {
-  if (deadlineAt !== undefined && deadlineAt !== null) {
-    if (!Number.isFinite(deadlineAt) || deadlineAt <= 0) {
-      throw pdfError('office_pdf_invalid_argument', '截止时间必须是正数', { deadlineAt });
+/**
+ * 统一所有预算字段：deadlineAt（绝对）/ timeoutMs（本轮总预算）/
+ * remainingMs（上层传入的剩余预算）都折算成绝对截止时间，取最早的一个。
+ * 显式给出的字段必须合法；只有完全省略时才使用内部默认预算。
+ */
+function resolveDeadline(ctx = {}) {
+  const { deadlineAt, timeoutMs, remainingMs } = ctx;
+  const now = Date.now();
+  const candidates = [];
+
+  if (deadlineAt !== undefined) {
+    if (typeof deadlineAt !== 'number' || !Number.isFinite(deadlineAt) || deadlineAt <= 0) {
+      throw pdfError('office_pdf_invalid_argument', '截止时间必须是正数', {
+        field: 'deadlineAt',
+        value: deadlineAt === null ? 'null' : String(deadlineAt),
+      });
     }
+    candidates.push(deadlineAt);
   }
-  if (timeoutMs !== undefined && timeoutMs !== null) {
-    if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
-      throw pdfError('office_pdf_invalid_argument', '预算必须是正数', { timeoutMs });
+  for (const [field, value] of [['timeoutMs', timeoutMs], ['remainingMs', remainingMs]]) {
+    if (value === undefined) continue;
+    if (typeof value !== 'number' || !Number.isFinite(value) || value <= 0) {
+      throw pdfError('office_pdf_invalid_argument', '预算必须是正数', {
+        field,
+        value: value === null ? 'null' : String(value),
+      });
     }
+    candidates.push(now + value);
   }
-  if (deadlineAt !== undefined && deadlineAt !== null) return deadlineAt;
-  return Date.now() + (timeoutMs === undefined || timeoutMs === null ? DEFAULT_TIMEOUT_MS : timeoutMs);
+
+  if (!candidates.length) candidates.push(now + DEFAULT_TIMEOUT_MS);
+  return Math.min(...candidates);
 }
 
 function validateInput(file) {
@@ -198,6 +217,7 @@ function createPdfGenerator(options = {}) {
     const runner = resolveRunner();
     let session = null;
     let primaryError = null;
+    let output = null;
     try {
       assertLive(signal);
       assertBudget(deadlineAt);
@@ -249,10 +269,15 @@ function createPdfGenerator(options = {}) {
           });
         }
         written += Math.min(CHUNK_BYTES, pdfBuffer.length - offset);
+        // 同步/异步写入完成后立即复核，末块同样覆盖；已交给 sink 的字节不声明可撤销。
+        assertLive(signal);
+        assertBudget(deadlineAt);
       }
-      return {
+      output = {
         bytes: written,
         pageCount: verified.pageCount,
+        // 只透传排版元数据（页数/尺寸/引擎 RSS），不含字节或正文。
+        layoutMeta: session.meta || null,
         sha256: null, // 由上层 blob-store 统一计算，避免重复持有正文摘要。
       };
     } catch (error) {
@@ -277,6 +302,10 @@ function createPdfGenerator(options = {}) {
         }
       }
     }
+    // 会话释放完成、成功返回之前最后复核一次：写后取消/过期不能报成功。
+    assertLive(signal);
+    assertBudget(deadlineAt);
+    return output;
   }
 
   return {
