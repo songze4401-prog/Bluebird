@@ -363,7 +363,7 @@ if (!app.requestSingleInstanceLock()) {
     if (backendStopping) return;
     backendStopping = true;
     const processToStop = backendProcess;
-    processToStop.stop().finally(() => {
+    processToStop.stop().catch(error => console.error(error.message)).finally(() => {
       backendProcess = null;
       app.quit();
     });

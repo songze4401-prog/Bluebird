@@ -42,7 +42,12 @@ function startBackend({ resourcesPath, userData }) {
     stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     windowsHide: true,
   });
-  const exited = new Promise(resolve => child.once('close', resolve));
+  // There are no stdio streams to drain. The Windows IPC channel may already
+  // be disconnected by stop(), so wait for process exit directly.
+  const exited = new Promise(resolve => {
+    child.once('exit', resolve);
+    child.once('error', resolve);
+  });
   const ready = new Promise((resolve, reject) => {
     const timeout = setTimeout(() => reject(new Error('本地后端启动超时')), 30000);
     const finish = (error, port) => {
@@ -66,10 +71,14 @@ function startBackend({ resourcesPath, userData }) {
     if (child.exitCode !== null || child.signalCode !== null) return;
     if (child.connected) child.disconnect();
     const timeout = setTimeout(() => child.kill(), 3000);
+    let shutdownDeadline;
     try {
-      await exited;
+      await Promise.race([exited, new Promise((_, reject) => {
+        shutdownDeadline = setTimeout(() => reject(new Error('本地后端退出超时')), 5000);
+      })]);
     } finally {
       clearTimeout(timeout);
+      clearTimeout(shutdownDeadline);
     }
   }
   return { ready, stop };
