@@ -19,6 +19,7 @@ import {
   officeFormatOptions,
 } from '../../app/v9/components/chat/OfficeComposeSheet';
 import { TasksScreen } from '../../app/v9/screens/TasksScreen';
+import { isOfficePdfPagePreviewUsable } from '../../app/v9/components/office/page-preview-utils';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { V9Provider } from '../../app/v9/V9Provider';
 import type { V9OfficeDeliveryView, V9OfficeSource } from '../../app/v9/backend/types';
@@ -597,8 +598,9 @@ describe('阶段 6A：格式能力与输出计划', () => {
     expect(officeFormatOptions(undefined)).toEqual(['md', 'csv', 'txt']);
     expect(officeFormatOptions(null)).toEqual(['md', 'csv', 'txt']);
     expect(officeFormatOptions(['txt', 'md'])).toEqual(['md', 'txt']);
-    // 服务端声明了客户端不认识的格式：交集为空，不硬编码放行。
-    expect(officeFormatOptions(['pdf', 'pptx'])).toEqual([]);
+    // 6D2B：PDF 已是客户端支持的格式；仍不硬编码放行未知格式。
+    expect(officeFormatOptions(['pdf', 'pptx'])).toEqual(['pdf']);
+    expect(officeFormatOptions(['pdf'], { officeTools: false })).toEqual([]);
     expect(officeFormatOptions([])).toEqual([]);
   });
 
@@ -711,5 +713,34 @@ describe('阶段 6B：Word 入口与模板', () => {
     });
     expect(view.note).toBe('内容摘要，排版以下载文件为准');
     expect(view.format).toBe('docx');
+  });
+});
+
+describe('阶段 6D2B：PDF 阅读能力判断', () => {
+  const base = {
+    enabled: true,
+    available: true,
+    formats: ['pdf'],
+    widths: [960, 1600],
+    search: true,
+    leaseTtlMs: 10000,
+    retryAfterMs: 800,
+    reason: null,
+    usable: true,
+  };
+
+  it('PDF 能力独立可用：无 DOCX/LO 能力时不误伤', () => {
+    expect(isOfficePdfPagePreviewUsable({
+      ...base,
+      formatsAvailability: { docx: { available: false, reason: 'office_preview_engine_missing' }, pdf: { available: true, reason: null } },
+      pdfReader: { available: true, reason: null },
+    })).toBe(true);
+    expect(isOfficePdfPagePreviewUsable({ ...base, formats: ['docx'] })).toBe(false);
+  });
+
+  it('旧服务缺能力或显式 pdfReader 不可用时保守隐藏入口', () => {
+    expect(isOfficePdfPagePreviewUsable(null)).toBe(false);
+    expect(isOfficePdfPagePreviewUsable({ ...base, pdfReader: { available: false, reason: 'office_preview_disabled' } })).toBe(false);
+    expect(isOfficePdfPagePreviewUsable({ ...base, formatsAvailability: { pdf: { available: false, reason: 'x' } } })).toBe(false);
   });
 });

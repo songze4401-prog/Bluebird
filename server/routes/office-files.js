@@ -192,6 +192,12 @@ function publicFile(taskId, file) {
     mime: file.mime,
     sizeBytes: file.sizeBytes,
     previewable: officeManifest.PREVIEWABLE_FORMATS.includes(file.format),
+    // 6D2B：PDF 摘要接口仍不可用（previewable=false），但可直达分页阅读。
+    // 实际能否阅读由客户端按 pagePreview 能力判断，旧客户端忽略该字段。
+    pagePreviewUrl:
+      file.format === 'docx' || file.format === 'pdf'
+        ? `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${file.fileId}/page-preview`
+        : null,
     previewUrl: `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${file.fileId}/preview`,
     downloadUrl: `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${file.fileId}/download`,
   };

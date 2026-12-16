@@ -277,7 +277,12 @@ export interface OfficeComposeInput {
   parentMessageId: string | null;
   goal: string;
   /** 每个期望文件一行：名称与格式写进任务上下文，一次可生成多个文件。 */
-  files: { name: string; format: V9OfficeFileFormat; template?: V9OfficeTemplate }[];
+  files: {
+    name: string;
+    format: V9OfficeFileFormat;
+    template?: V9OfficeTemplate;
+    sourceId?: string;
+  }[];
   clientMessageId: string;
 }
 
@@ -304,11 +309,12 @@ export function buildOfficeTaskPayload(input: OfficeComposeInput): {
   parentMessageId: string | null;
   parentUserText: string;
   idempotencyKey: string;
-  outputPlan: { name: string; format: string; template?: string }[];
+  outputPlan: { name: string; format: string; template?: string; sourceId?: string }[];
 } {
   const list = input.files.map((file, index) => {
     const template = file.template ? `，模板 ${file.template}` : '';
-    return `${index + 1}. ${file.name}（${file.format}${template}）`;
+    const source = file.sourceId ? `，同源 ${file.sourceId}` : '';
+    return `${index + 1}. ${file.name}（${file.format}${template}${source}）`;
   });
   return {
     agentId: 'executor',
@@ -329,6 +335,7 @@ export function buildOfficeTaskPayload(input: OfficeComposeInput): {
       name: file.name,
       format: file.format,
       ...(file.template ? { template: file.template } : {}),
+      ...(file.sourceId ? { sourceId: file.sourceId } : {}),
     })),
   };
 }
@@ -437,6 +444,8 @@ function normalizePagePreviewCapabilities(
     retryAfterMs: raw.retryAfterMs ?? null,
     reason: raw.reason ?? null,
     usable: raw.usable === true,
+    ...(raw.formatsAvailability ? { formatsAvailability: raw.formatsAvailability } : {}),
+    ...(raw.pdfReader ? { pdfReader: raw.pdfReader } : {}),
   };
 }
 

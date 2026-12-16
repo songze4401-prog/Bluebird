@@ -333,7 +333,7 @@ export async function fetchTaskOfficeFileSheetWindow(
 /** 客户端支持的页图宽度（与服务端 ALLOWED_WIDTHS 对齐）。 */
 export const CLIENT_OFFICE_PAGE_WIDTHS = [960, 1600] as const;
 /** 客户端支持分页阅读的格式。 */
-export const CLIENT_OFFICE_PAGE_FORMATS = ['docx'] as const;
+export const CLIENT_OFFICE_PAGE_FORMATS = ['docx', 'pdf'] as const;
 
 export interface OfficePagePreviewCapabilities {
   enabled: boolean;
@@ -346,6 +346,8 @@ export interface OfficePagePreviewCapabilities {
   reason: string | null;
   /** 服务端声明与客户端支持的最终交集是否可用。 */
   usable: boolean;
+  formatsAvailability?: Record<string, { available: boolean; reason: string | null }>;
+  pdfReader?: { available: boolean; reason: string | null };
 }
 
 function positiveFiniteNumber(value: unknown): number | null {
@@ -376,6 +378,28 @@ export function parsePagePreviewCapabilities(raw: unknown): OfficePagePreviewCap
   const enabled = source.enabled === true;
   const available = source.available === true;
   const search = source.search === true;
+  const formatsAvailability: Record<string, { available: boolean; reason: string | null }> = {};
+  if (source.formatsAvailability && typeof source.formatsAvailability === 'object') {
+    for (const [key, value] of Object.entries(source.formatsAvailability as Record<string, unknown>)) {
+      if (!value || typeof value !== 'object') continue;
+      const item = value as Record<string, unknown>;
+      formatsAvailability[key] = {
+        available: item.available === true,
+        reason: typeof item.reason === 'string' && item.reason ? item.reason : null,
+      };
+    }
+  }
+  const sourcePdfReader = source.pdfReader as Record<string, unknown> | undefined;
+  const pdfReader =
+    sourcePdfReader && typeof sourcePdfReader === 'object'
+      ? {
+          available: sourcePdfReader.available === true,
+          reason:
+            typeof sourcePdfReader.reason === 'string' && sourcePdfReader.reason
+              ? sourcePdfReader.reason
+              : null,
+        }
+      : undefined;
   return {
     enabled,
     available,
@@ -386,6 +410,8 @@ export function parsePagePreviewCapabilities(raw: unknown): OfficePagePreviewCap
     retryAfterMs: positiveFiniteNumber(source.retryAfterMs),
     reason: typeof source.reason === 'string' && source.reason ? source.reason : null,
     usable: enabled && available && formats.length > 0 && widths.length > 0,
+    ...(Object.keys(formatsAvailability).length ? { formatsAvailability } : {}),
+    ...(pdfReader ? { pdfReader } : {}),
   };
 }
 

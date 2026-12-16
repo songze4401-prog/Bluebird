@@ -124,4 +124,21 @@ describe('阶段 6B：DOCX 模板参与幂等签名', () => {
       officeComposeSignature('整理纪要', [{ name: '纪要.md', format: 'md', template: '' }])
     );
   });
+
+  it('6D2B：同源关系与模板变化参与签名，旧无来源请求保持兼容', () => {
+    const linked = officeComposeSignature('整理纪要', [
+      { name: '纪要.docx', format: 'docx', template: 'minutes', sourceId: 'src_1', withPdf: true },
+    ]);
+    const independent = officeComposeSignature('整理纪要', [
+      { name: '纪要.docx', format: 'docx', template: 'minutes' },
+      { name: '纪要.pdf', format: 'pdf', template: 'minutes' },
+    ]);
+    expect(linked).not.toBe(independent);
+    expect(officeComposeSignature('整理纪要', [
+      { name: '纪要.docx', format: 'docx', template: 'minutes', sourceId: 'src_1', withPdf: true },
+    ])).toBe(linked);
+    expect(officeComposeSignature('整理纪要', [
+      { name: '纪要.docx', format: 'docx', template: 'minutes', sourceId: 'src_1', withPdf: false },
+    ])).not.toBe(linked);
+  });
 });

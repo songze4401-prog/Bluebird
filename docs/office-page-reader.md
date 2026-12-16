@@ -1,4 +1,7 @@
-# 6B+3 · V9 内置 Word 阅读器
+# 6B+3 · V9 内置 Word / PDF 阅读器
+
+6D2B 起同一阅读器宿主也承接 PDF：PDF 不取 Word 摘要，按
+`pagePreview.formatsAvailability.pdf` / `pdfReader` 直接打开；没有 LibreOffice 仍可阅读历史 PDF。
 
 聊天交付卡和任务中心的「领取文件」共用 OfficeDeliveryCard。DOCX 先展示可滚动的摘要，点「分页阅读」才准备排版。摘要可能被截断。更多菜单支持返回摘要、下载原件、另存和切换低内存模式。搜索按页定位，有可靠坐标时显示命中框。键盘使用 PageUp、PageDown、Home、End 和 Esc，输入框编辑时保留文本操作。
 

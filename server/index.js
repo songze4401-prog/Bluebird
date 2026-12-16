@@ -794,6 +794,8 @@ app.get('/', (req, res) => {
       // 阶段 6B+2：分页预览能力。与生成开关独立；老客户端忽略该字段，
       // 6B+3 据此决定是否显示分页阅读入口（不读服务端环境变量）。
       pagePreview: pagePreviewService.getSharedPagePreviewService().capabilities(),
+      // 6D2B：PDF 只读原件，不依赖 LibreOffice/字体；与生成开关和历史 DOCX 语义独立。
+      pdfReader: pagePreviewService.getSharedPagePreviewService().capabilities().pdfReader,
       // 阶段 6C2：只读工作簿摘要/窗口能力。与 BLUEBIRD_OFFICE_XLSX 生成开关独立：
       // 关闭生成后历史/已交付 XLSX 仍可摘要和按窗口读取；老服务缺字段时客户端可退回下载。
       workbookPreview: {

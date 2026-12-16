@@ -12,7 +12,10 @@ import type {
 } from '../../backend/types';
 import { V9_GLASS, V9_RADII } from '../../theme';
 import { V9GlassSurface } from '../primitives/GlassSurface';
-import { isOfficePagePreviewUsable } from '../office/page-preview-utils';
+import {
+  isOfficePagePreviewUsable,
+  isOfficePdfPagePreviewUsable,
+} from '../office/page-preview-utils';
 import { isOfficeWorkbookPreviewUsable } from '../office/workbook-preview-utils';
 import { useV9 } from '../../V9Provider';
 
@@ -27,6 +30,7 @@ const STATE_ICON: Record<string, 'file' | 'check' | 'alert' | 'refresh' | 'close
 
 const FORMAT_LABEL: Record<string, string> = {
   docx: 'Word',
+  pdf: 'PDF',
   xlsx: 'Excel',
   md: 'Markdown',
   csv: 'CSV',
@@ -80,6 +84,22 @@ export function OfficeDeliveryCard({
       mountedRef.current = false;
     };
   }, []);
+
+  // 6D2B：PDF 不经过文本摘要前置。能力读取失败/旧服务缺字段时保持无阅读入口。
+  const pdfFileIds = delivery.files
+    .filter((file) => file.format === 'pdf')
+    .map((file) => file.fileId)
+    .join(',');
+  useEffect(() => {
+    if (!pdfFileIds || !officeSource.pagePreviewCapabilities) return;
+    let active = true;
+    void officeSource.pagePreviewCapabilities().then((capability) => {
+      if (active && mountedRef.current) setPageCapability(capability ?? null);
+    }).catch(() => {
+      if (active && mountedRef.current) setPageCapability(null);
+    });
+    return () => { active = false; };
+  }, [officeSource, pdfFileIds]);
 
   const isReady = delivery.state === 'ready';
 
@@ -150,6 +170,28 @@ export function OfficeDeliveryCard({
         closePreview();
         setSaveTarget({ file, directory: '', name: file.name });
       },
+    });
+  }
+
+  async function openPdfReader(file: V9OfficeFileView) {
+    if (file.format !== 'pdf' || !officeSource.pagePreviewCapabilities) return;
+    const capability = pageCapability ?? (await officeSource.pagePreviewCapabilities().catch(() => null));
+    if (!mountedRef.current) return;
+    if (!isOfficePdfPagePreviewUsable(capability)) {
+      onToast('PDF 分页阅读不可用，请下载原件查看');
+      return;
+    }
+    setPageCapability(capability);
+    openOfficeReader({
+      source: officeSource,
+      taskId: delivery.taskId,
+      fileId: file.fileId,
+      file,
+      summary: null,
+      capability,
+      readerKind: 'page',
+      onDownload: () => runDownload(file),
+      onRequestSave: () => setSaveTarget({ file, directory: '', name: file.name }),
     });
   }
 
@@ -303,6 +345,17 @@ export function OfficeDeliveryCard({
                   <Text style={[styles.fileActionText, { color: colors.ink }]}>
                     {previewLoadingId === file.fileId ? '…' : '预览'}
                   </Text>
+                </Pressable>
+              ) : null}
+              {file.format === 'pdf' && isOfficePdfPagePreviewUsable(pageCapability) ? (
+                <Pressable
+                  testID={`office:pdf-reader:${file.fileId}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`阅读 ${file.name}`}
+                  onPress={() => void openPdfReader(file)}
+                  style={[styles.fileAction, { backgroundColor: glass.wash }]}
+                >
+                  <Text style={[styles.fileActionText, { color: colors.ink }]}>阅读</Text>
                 </Pressable>
               ) : null}
               <Pressable

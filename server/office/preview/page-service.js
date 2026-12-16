@@ -28,6 +28,8 @@ const {
 const { isPidAlive } = require('./process-tree');
 const { createPreviewRunner } = require('./runner');
 const { getSharedLayoutResource } = require('./shared-layout');
+const officeSpec = require('../spec');
+const { verifyPdf } = require('../pdf/validate');
 const {
   CACHE_SCHEMA_VERSION,
   versionForKey,
@@ -35,7 +37,7 @@ const {
   createPreviewCache,
 } = require('./cache-store');
 
-const SUPPORTED_FORMATS = Object.freeze(['docx']);
+const SUPPORTED_FORMATS = Object.freeze(['docx', 'pdf']);
 const ALLOWED_WIDTHS = Object.freeze([960, 1600]);
 const DEFAULT_MAX_PIXELS = 6000000;
 const DEFAULT_LEASE_TTL_MS = 10000;
@@ -53,6 +55,17 @@ const CONVERSION_PARAMS = Object.freeze({
   exporter: 'writer_pdf_Export',
   argsVersion: 1,
 });
+// PDF 走 6D1 校验层直接读原件：不探测/启动 LibreOffice，不依赖字体包。
+const PDF_CONVERSION_PARAMS = Object.freeze({
+  format: 'pdf',
+  reader: 'pdfjs',
+  parserVersion: officeSpec.PDF_RENDERER_VERSION,
+  argsVersion: 1,
+});
+
+function isPdfFile(file) {
+  return Boolean(file && file.format === 'pdf');
+}
 
 function sha256Hex(value) {
   return crypto.createHash('sha256').update(value).digest('hex');
@@ -282,6 +295,7 @@ function createPagePreviewService(options = {}) {
     pageRequests: 0,
     searchRequests: 0,
     probeCalls: 0,
+    pdfVerifications: 0,
     layoutStarts: 0,
     layoutSuccess: 0,
     layoutFailed: 0,
@@ -327,15 +341,28 @@ function createPagePreviewService(options = {}) {
   function capabilities() {
     const info = staticEngineInfo();
     const markerPresent = fs.existsSync(rootQuarantinePath(workRoot));
-    let reason = null;
-    if (!enabled) reason = 'office_preview_disabled';
-    else if (!info.enginePresent) reason = 'office_preview_engine_missing';
-    else if (info.fontsStatus !== 'ok') reason = 'office_preview_fonts_missing';
-    else if (markerPresent) reason = 'office_preview_engine_unhealthy';
+    let docxReason = null;
+    if (!enabled) docxReason = 'office_preview_disabled';
+    else if (!info.enginePresent) docxReason = 'office_preview_engine_missing';
+    else if (info.fontsStatus !== 'ok') docxReason = 'office_preview_fonts_missing';
+    else if (markerPresent) docxReason = 'office_preview_engine_unhealthy';
+    // 6D2B：按格式声明能力。PDF 只读原件，不依赖 LO/字体，因此无 LO 时仍可读；
+    // formats 只列"当前可用"格式，老客户端不会把不可分页的 DOCX 误报为可用。
+    const pdfReason = enabled ? null : 'office_preview_disabled';
+    const availableFormats = [];
+    if (docxReason === null) availableFormats.push('docx');
+    if (pdfReason === null) availableFormats.push('pdf');
+    const reason = availableFormats.length ? null : docxReason;
     return {
       enabled,
-      available: reason === null,
-      formats: SUPPORTED_FORMATS.slice(),
+      available: availableFormats.length > 0,
+      formats: availableFormats,
+      supportedFormats: SUPPORTED_FORMATS.slice(),
+      formatsAvailability: Object.freeze({
+        docx: Object.freeze({ available: docxReason === null, reason: docxReason }),
+        pdf: Object.freeze({ available: pdfReason === null, reason: pdfReason }),
+      }),
+      pdfReader: Object.freeze({ available: pdfReason === null, reason: pdfReason }),
       search: true,
       widths: ALLOWED_WIDTHS.slice(),
       engine: {
@@ -450,6 +477,18 @@ function createPagePreviewService(options = {}) {
       return stored;
     }
     return null;
+  }
+
+  function identityFor(file) {
+    if (isPdfFile(file)) {
+      return {
+        engine: 'pdfjs',
+        engineVersion: officeSpec.PDF_RENDERER_VERSION,
+        fontVersion: 'pdf-embedded',
+        fonts: null,
+      };
+    }
+    return resolveIdentityCached();
   }
 
   async function resolveIdentity({ allowProbe = false } = {}) {
@@ -574,15 +613,16 @@ function createPagePreviewService(options = {}) {
     return promise;
   }
 
-  function buildKey(sourceSha256, identity) {
+  function buildKey(sourceSha256, identity, format = 'docx') {
+    const pdf = format === 'pdf';
     const payload = {
       schemaVersion: CACHE_SCHEMA_VERSION,
-      format: 'docx',
+      format,
       sourceSha256,
       engine: identity.engine,
       engineVersion: identity.engineVersion,
       fontVersion: identity.fontVersion,
-      conversionParams: CONVERSION_PARAMS,
+      conversionParams: pdf ? PDF_CONVERSION_PARAMS : CONVERSION_PARAMS,
       renderConfig: { widths: ALLOWED_WIDTHS.slice(), maxPixels },
     };
     return sha256Hex(JSON.stringify(payload));
@@ -632,6 +672,7 @@ function createPagePreviewService(options = {}) {
     return {
       status: 'ready',
       version: meta.version,
+      format: meta.format || 'docx',
       pageCount: meta.pageCount,
       pages,
       pageRatios: pages.map(page => page.aspectRatio),
@@ -750,17 +791,38 @@ function createPagePreviewService(options = {}) {
         if (validation.ok && entryStillCurrent(resumeMeta)) publishedMeta = resumeMeta;
       }
       if (!publishedMeta) {
-        stats.layoutStarts += 1;
-        session = await runner.open(file.bytes, {
-          signal: job.controller.signal,
-          timeoutMs: layoutTimeoutMs,
-        });
-        const meta = {
-          ...session.meta,
-          sourceSha256: sourceSha,
-          sourceBytes: file.bytes.length,
-        };
-        let pdfCopy = session.exportPdf();
+        let meta;
+        let pdfCopy;
+        if (isPdfFile(file)) {
+          // PDF 原件就是私有副本：只读页数/尺寸，绝不让 LibreOffice 重排或探测。
+          const verified = await renderLimiter.run(1, {}, async () => {
+            if (!isCurrentJob()) throw previewError('office_preview_cancelled', '预览已取消');
+            return verifyPdf(file.bytes, {
+              signal: job.controller.signal,
+              deadlineAt: clock() + layoutTimeoutMs,
+            });
+          });
+          stats.pdfVerifications += 1;
+          meta = {
+            engine: 'pdfjs',
+            engineVersion: officeSpec.PDF_RENDERER_VERSION,
+            fontVersion: 'pdf-embedded',
+            fonts: null,
+            pageCount: verified.pageCount,
+            pages: verified.pages,
+          };
+          pdfCopy = file.bytes;
+        } else {
+          stats.layoutStarts += 1;
+          session = await runner.open(file.bytes, {
+            signal: job.controller.signal,
+            timeoutMs: layoutTimeoutMs,
+          });
+          meta = { ...session.meta };
+          pdfCopy = session.exportPdf();
+        }
+        meta.sourceSha256 = sourceSha;
+        meta.sourceBytes = file.bytes.length;
         if (!isCurrentJob()) throw previewError('office_preview_cancelled', '预览已取消');
         // 先把独立 PDF 副本发布到缓存（fsync + rename），再释放排版句柄/临时目录。
         const published = await cache.publishEntry({
@@ -900,18 +962,23 @@ function createPagePreviewService(options = {}) {
     if (!enabled) {
       throw previewError('office_preview_disabled', '分页预览未开启');
     }
-    if (!file || file.format !== 'docx') {
+    if (!file || !SUPPORTED_FORMATS.includes(file.format)) {
       throw previewError('office_preview_unsupported', '该格式暂不支持分页预览', {
         format: file && file.format ? file.format : null,
       });
     }
     ensureInit();
-    // 重启后内存 quarantine 已丢失：先检查工作根目录持久化标记，再探测/排版。
-    assertWorkRootHealthy();
-    if (typeof engine.assertHealthy === 'function') engine.assertHealthy();
-    const identity = await resolveIdentity({ allowProbe: true });
+    let identity;
+    if (isPdfFile(file)) {
+      identity = identityFor(file);
+    } else {
+      // DOCX 才需要重启隔离、引擎健康与探测；PDF 不碰 LO。
+      assertWorkRootHealthy();
+      if (typeof engine.assertHealthy === 'function') engine.assertHealthy();
+      identity = await resolveIdentity({ allowProbe: true });
+    }
     const sourceSha = sha256Hex(file.bytes);
-    const key = buildKey(sourceSha, identity);
+    const key = buildKey(sourceSha, identity, file.format);
     const version = versionForKey(key);
 
     let startJob = false;
@@ -989,18 +1056,20 @@ function createPagePreviewService(options = {}) {
   async function status({ file }) {
     stats.statusRequests += 1;
     if (!enabled) return { httpStatus: 200, body: unsupportedBody(file, 'office_preview_disabled') };
-    if (!file || file.format !== 'docx') {
+    if (!file || !SUPPORTED_FORMATS.includes(file.format)) {
       return { httpStatus: 200, body: unsupportedBody(file, 'office_preview_unsupported') };
     }
     ensureInit();
-    const info = staticEngineInfo();
-    if (!info.enginePresent) {
-      return { httpStatus: 200, body: unsupportedBody(file, 'office_preview_engine_missing') };
+    if (!isPdfFile(file)) {
+      const info = staticEngineInfo();
+      if (!info.enginePresent) {
+        return { httpStatus: 200, body: unsupportedBody(file, 'office_preview_engine_missing') };
+      }
+      if (info.fontsStatus !== 'ok') {
+        return { httpStatus: 200, body: unsupportedBody(file, 'office_preview_fonts_missing') };
+      }
     }
-    if (info.fontsStatus !== 'ok') {
-      return { httpStatus: 200, body: unsupportedBody(file, 'office_preview_fonts_missing') };
-    }
-    if (fs.existsSync(rootQuarantinePath(workRoot))) {
+    if (!isPdfFile(file) && fs.existsSync(rootQuarantinePath(workRoot))) {
       // 仅做文件系统层面的恢复判定；仍存活/无法确认时返回降级，不触发 LibreOffice。
       const recovered = recoverWorkRoot(workRoot, {
         isAlive: typeof options.isAlive === 'function' ? options.isAlive : isPidAlive,
@@ -1009,7 +1078,7 @@ function createPagePreviewService(options = {}) {
         return { httpStatus: 200, body: unsupportedBody(file, 'office_preview_engine_unhealthy') };
       }
     }
-    const identity = resolveIdentityCached();
+    const identity = identityFor(file);
     if (!identity) {
       return {
         httpStatus: 200,
@@ -1017,7 +1086,7 @@ function createPagePreviewService(options = {}) {
       };
     }
     const sourceSha = sha256Hex(file.bytes);
-    const key = buildKey(sourceSha, identity);
+    const key = buildKey(sourceSha, identity, file.format);
     const version = versionForKey(key);
     const state = inspectState(key, { verifyPdf: true, touch: true });
     if (state.state === 'preparing') {
@@ -1048,14 +1117,14 @@ function createPagePreviewService(options = {}) {
     if (!isVersion(version)) {
       throw previewError('office_preview_version_invalid', '预览版本无效');
     }
-    const identity = resolveIdentityCached();
+    const identity = identityFor(file);
     const sourceSha = sha256Hex(file.bytes);
     if (!identity) {
       throw previewError('office_preview_version_stale', '预览版本已过期，请重新打开', {
         currentVersion: null,
       });
     }
-    const key = buildKey(sourceSha, identity);
+    const key = buildKey(sourceSha, identity, file.format);
     const expected = versionForKey(key);
     if (version !== expected) {
       throw previewError('office_preview_version_stale', '预览版本已过期，请重新打开', {
@@ -1065,9 +1134,9 @@ function createPagePreviewService(options = {}) {
     return { key, version: expected, sourceSha, identity };
   }
 
-  function assertDocxEnabled(file) {
+  function assertFormatEnabled(file) {
     if (!enabled) throw previewError('office_preview_disabled', '分页预览未开启');
-    if (!file || file.format !== 'docx') {
+    if (!file || !SUPPORTED_FORMATS.includes(file.format)) {
       throw previewError('office_preview_unsupported', '该格式暂不支持分页预览', {
         format: file && file.format ? file.format : null,
       });
@@ -1101,7 +1170,7 @@ function createPagePreviewService(options = {}) {
    */
   async function page({ file, page: pageInput, width = 960, version, ifNoneMatch = null, signal = null }) {
     stats.pageRequests += 1;
-    assertDocxEnabled(file);
+    assertFormatEnabled(file);
     const pageNumber = Number(pageInput);
     if (!Number.isInteger(pageNumber) || pageNumber < 1) {
       throw previewError('office_preview_page_invalid', '页码无效', { page: pageInput });
@@ -1303,7 +1372,7 @@ function createPagePreviewService(options = {}) {
    */
   async function search({ file, q, cursor = null, version }) {
     stats.searchRequests += 1;
-    assertDocxEnabled(file);
+    assertFormatEnabled(file);
     const query = normalizeQuery(q);
     if (!query || query.length > SEARCH_MAX_QUERY_LENGTH) {
       throw previewError(

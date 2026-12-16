@@ -1027,3 +1027,39 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
 - Promise 屏障专项证明：深校验暂停期间 `listSnapshots()` 为 0 且只存在 `.staging-*`；
   放行后才出现一份 `data-*` 正式快照。公开 `deferRetention:true`、遗留暂存、深验失败、
   旧快照保留与恢复均有反例覆盖。
+
+## 20. 阶段 6D2B：PDF 制作、分页阅读与三格式联调
+
+本轮只做公共后端阅读能力与 V9 公共客户端，不修改 `desktop/` / `desktop-win/` 或 TRAE 的
+集成副本；不提供编辑、上传 PDF 阅读、OCR、HTML 模板、PPT 或打包，不进入 6D3。
+
+- 制作：V9「制作文件」面板新增 PDF 选项。用户可单选 PDF，也可在 Word 行勾选
+  「同源 PDF」后再添加独立 Excel；同源是明确选择，不按扩展名自动绑定。稳定
+  `sourceId` 与模板写入 `outputPlan` 并参与幂等签名；同源关系变化会换键，
+  原样重试继续复用。未关联文件不传 `sourceId`，旧请求指纹不变。
+- 阅读：`page-preview` 四接口继续先做鉴权、任务归属、提交版本和原件深校验。
+  PDF 走 6D1 校验层读取真实页数/尺寸，再交给共享 `runner.openFromPdf` 逐页渲染和搜索；
+  全程 `probe=0`、`layout=0`，不让 PDF 经过 LibreOffice 重排或版本探测。缓存键包含
+  格式、原件字节哈希、PDF 解析/渲染版本和参数，不与 DOCX 私有中间件混用；缓存命中、
+  304 与搜索都不能绕过 `requireReadyFile`。
+- 能力：`GET /` 的 `pagePreview` 改为按格式声明。`formats` 只列当前可用格式，
+  `formatsAvailability` 与 `pdfReader` 明确区分；无 LibreOffice 时 DOCX 分页不可用而
+  PDF 仍可读，旧客户端不会误报 Word。生成仍看 `officeTools ∩ officeFormats`；
+  关闭生成不影响历史 PDF 阅读、下载与另存。分页关闭时原件操作不受影响。
+- 客户端：`OfficeComposeSheet` 保持旧格式顺序，仅追加 PDF；`OfficeDeliveryCard` 对 PDF
+  不取文本摘要、不以 `previewable` 早退，按 PDF 阅读能力直达统一阅读器；阅读器沿用
+  页码、缩放、翻页、文本搜索跳转、下载与另存。旧服务缺少能力字段时不发页请求。
+- 专项：`tests/office-pdf-reader-6d2b.test.js` 18/18，真实 HTTP + 模拟模型 + 可控排版器，
+  在无 LibreOffice 路径验证单 PDF、同源三格式、两个入口、跨任务拒绝、旧版本、304、
+  重启后缓存阅读和 `probe/layout` 次数为零；`office-preview-service` 169/169 与
+  DOCX/Excel/旧文本客户端回归通过。
+
+### 20.1 并行边界与桌面接入
+
+TRAE 独占 `D:/Bluebird-integration-20261216`、`desktop/`、`desktop-win/` 与桌面右栏；
+本轮未访问或修改这些副本。桌面端可直接复用公共层函数/类型：
+`isOfficePdfPagePreviewUsable()`、`V9OfficePagePreviewCapabilities.formatsAvailability/pdfReader`
+和 `GET /` 的 `capabilities.pdfReader`；打开请求沿用
+`V9OfficeReaderOpenOptions { source, taskId, fileId, file, summary:null, capability, readerKind:'page' }`。
+桌面接线示例：先判断 PDF 阅读能力，再用同一 `officeSource` 调用统一阅读器宿主，
+下载与另存回调复用交付卡动作，不另写第二套 PDF 阅读器。
