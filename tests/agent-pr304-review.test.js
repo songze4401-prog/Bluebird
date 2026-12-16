@@ -449,6 +449,23 @@ async function main() {
       JSON.stringify({ kind: detected.kind, formats: detected.officeFormats, reason: detected.reason })
     );
   }
+  const exactFormatCases = [
+    ['把这份 PDF 总结成 Word 发我', ['word']],
+    ['读取 Word 文件，整理成 PDF 发我', ['pdf']],
+    ['请比较 Word 和 Excel，生成 PDF 报告', ['pdf']],
+    ['请生成 PDF，不要生成 Word', ['pdf']],
+    ['请生成 PDF 不要生成 Word', ['pdf']],
+    ['请把这份材料整理成 PDF，别发 Word', ['pdf']],
+    ['请生成 Word 和 PDF', ['word', 'pdf']],
+  ];
+  for (const [message, formats] of exactFormatCases) {
+    const intent = guard.detectDeliveryIntent(message);
+    check(
+      `只要求目标格式：${message}`,
+      intent.required && JSON.stringify(intent.officeFormats) === JSON.stringify(formats),
+      JSON.stringify(intent.officeFormats)
+    );
+  }
   const nonDeliveryCases = [
     { text: '总结这个 PDF', expected: 'none' },
     { text: '不要生成 PDF 文件', expected: 'draftOnly' },

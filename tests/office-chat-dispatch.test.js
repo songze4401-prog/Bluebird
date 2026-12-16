@@ -459,7 +459,7 @@ async function waitForTerminalByBarrier(id, timeoutMs = 15000) {
  * 真实 /chat 时序场景。timing=main-first 时先放主控回复、任务仍未终态；
  * timing=task-first 时先放执行器工具调用，等任务终态后再放主控回复。
  */
-async function runChatScenario({ label, mode = 'office', fileName = '会议纪要.md', timing }) {
+async function runChatScenario({ label, mode = 'office', fileName = '会议纪要.md', timing, message = '请生成办公文件附件：会议纪要.md 和 行动项.csv' }) {
   stubMode = mode;
   mainFileName = fileName;
   const replyGate = barrier();
@@ -471,7 +471,7 @@ async function runChatScenario({ label, mode = 'office', fileName = '会议纪�
   const scenarioSessionId = created.json && created.json.session ? created.json.session.id : null;
   const chatPromise = post('/chat', {
     sessionId: scenarioSessionId,
-    message: '请生成办公文件附件：会议纪要.md 和 行动项.csv',
+    message,
   });
   await replyGate.entered;
   const scoped = tasks.listTasksScoped({ parentSessionId: scenarioSessionId });
@@ -882,6 +882,20 @@ async function main() {
       check(name, false, 'no task');
     }
   }
+
+  const wrongFormat = await runChatScenario({
+    label: 'wrong-format-after-dispatch',
+    timing: 'main-first',
+    message: '读取 Word 文件，整理成 PDF 发我，不要生成 Word',
+  });
+  check('聊天先返回时任务已派发', wrongFormat.chat.json?.delivery?.state === 'dispatched_pending');
+  const wrongFiles = await get(`/agent-tasks/${wrongFormat.taskId}/office-files`);
+  check('派发后生成了错误格式也不能完成交付',
+    wrongFormat.finalTask?.status === 'failed' &&
+    wrongFormat.finalTask?.errorCode === 'office_format_mismatch' &&
+    wrongFiles.json?.deliveryState === 'empty',
+    JSON.stringify({ status: wrongFormat.finalTask?.status, code: wrongFormat.finalTask?.errorCode })
+  );
 
   // ---- 7. P3：真实 /chat 有成功工具但正文全盘否认 ----
   stubMode = 'deny_tools';

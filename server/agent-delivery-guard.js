@@ -142,19 +142,58 @@ function normalizeOfficeFormat(raw) {
   return value;
 }
 
-/** 从用户原话里提取明确要求的办公格式，顺序稳定、去重。 */
-function detectOfficeFormats(text) {
-  const source = normalizeText(text).toLowerCase();
-  const formats = [];
-  const push = format => {
-    if (!formats.includes(format)) formats.push(format);
+const OUTPUT_FORMAT_TOKEN = '(?:pdf|docx|word|xlsx|excel|pptx?|markdown|md)(?![a-z0-9_])';
+const OUTPUT_FORMAT_LIST =
+  `(${OUTPUT_FORMAT_TOKEN}(?:\\s*(?:、|和|及|与|以及|加上|\\+|/)\\s*${OUTPUT_FORMAT_TOKEN})*)`;
+const NAMED_FORMAT_REFUSAL_RE = new RegExp(
+  `^(?:(?:请)?(?:不要|不用|无需|不需要|不必|别|切勿|不))\\s*(?:生成|制作|导出|创建|做成|输出|发|给|保存为)?\\s*${OUTPUT_FORMAT_LIST}`,
+  'i'
+);
+const OUTPUT_FORMAT_PATTERNS = [
+  new RegExp(`(?:以|用|按|按照|依照|采用)\\s*${OUTPUT_FORMAT_LIST}\\s*(?:的)?\\s*(?:格式|形式|版式)`, 'gi'),
+  new RegExp(`${OUTPUT_FORMAT_LIST}\\s*(?:的)?\\s*格式\\s*(?:发|传|给)`, 'gi'),
+  new RegExp(
+    `(?:生成|制作|导出|创建|准备|输出|整理成|汇总成|总结成|转换成|转换为|转成|转为|做成|弄成|写成|排版成)\\s*(?:(?:一份|一个|一张|为|成|可编辑的|可下载的|标准的)\\s*)*${OUTPUT_FORMAT_LIST}`,
+    'gi'
+  ),
+  new RegExp(
+    `(?:文件名(?:为|是|叫)|命名为|保存为|另存为|生成|制作|导出)\\s*[《「"']?[^，,。！？；;<>]{0,60}?\\.(${OUTPUT_FORMAT_TOKEN})`,
+    'gi'
+  ),
+];
+
+function formatNames(value) {
+  return [...value.matchAll(new RegExp(OUTPUT_FORMAT_TOKEN, 'gi'))]
+    .map(match => normalizeOfficeFormat(match[0]));
+}
+
+/** 只在输出短语中提取格式。具体格式的否定单独处理，保留同句的其他交付。 */
+function parseOfficeOutput(text) {
+  const positive = [];
+  const excluded = new Set();
+  const requested = new Set();
+  const clauses = text.replace(/\s+(?=(?:不要|不用|无需|不需要|不必|别|切勿)\s*(?:生成|制作|导出|创建|做成|输出|发|给|保存为))/g, '，');
+  for (const clause of clauses.split(/[，,。！？；;\n]+/)) {
+    const part = clause.trim();
+    const refused = NAMED_FORMAT_REFUSAL_RE.exec(part);
+    if (refused) {
+      for (const format of formatNames(refused[1])) excluded.add(format);
+      continue;
+    }
+    positive.push(part);
+    for (const pattern of OUTPUT_FORMAT_PATTERNS) {
+      for (const match of part.matchAll(pattern)) {
+        for (const format of formatNames(match[1])) requested.add(format);
+      }
+    }
+  }
+  const formats = [...requested].filter(format => !excluded.has(format));
+  return {
+    formats,
+    draftOnly: DRAFT_ONLY_RE.test(positive.join('，')) ||
+      (!formats.length && (excluded.size > 0 || requested.size > 0)),
+    positive,
   };
-  if (/pdf/.test(source)) push('pdf');
-  if (/word|docx/.test(source)) push('word');
-  if (/excel|xlsx/.test(source)) push('excel');
-  if (/pptx|ppt|演示文稿|幻灯片/.test(source)) push('slides');
-  if (/markdown|md\b/.test(source)) push('markdown');
-  return formats;
 }
 
 function officeFormatLabel(format) {
@@ -272,6 +311,8 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
     needsConfirmation: false,
   };
 
+  const officeOutput = parseOfficeOutput(text);
+
   if (normalizedTaskType === 'office.file.generate') {
     return withTargets({
       kind: 'officeAttachment',
@@ -281,7 +322,7 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
       multiFile: false,
       wantsSize: false,
       officeRequested: true,
-      officeFormats: text ? detectOfficeFormats(text) : [],
+      officeFormats: officeOutput.formats,
       officeDeliveryRequested: true,
       reason: 'task_type_office_file_generate',
     }, { ...targets, pathHints: [], outputTargets: [] });
@@ -293,7 +334,7 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
     return { ...emptyIntent(), reason: 'ambiguous_how_to_question' };
   }
 
-  if (DRAFT_ONLY_RE.test(text)) {
+  if (officeOutput.draftOnly) {
     return withTargets({
       kind: 'draftOnly',
       required: false,
@@ -315,17 +356,18 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
 
   const pathHints = targets.pathHints;
   const wantsSize = SIZE_RE.test(text);
-  const officeFormats = detectOfficeFormats(text);
+  const officeFormats = officeOutput.formats;
+  const officeText = officeOutput.positive.join('\n');
   const officeRequested =
-    OFFICE_ATTACHMENT_RE.test(text) ||
-    OFFICE_FORMAT_RE.test(text) ||
-    OFFICE_CONVERT_RE.test(text) ||
-    OFFICE_FORMAT_GIVE_RE.test(text);
+    officeFormats.length > 0 || OFFICE_ATTACHMENT_RE.test(officeText) ||
+    OFFICE_FORMAT_RE.test(officeText) ||
+    OFFICE_CONVERT_RE.test(officeText) ||
+    OFFICE_FORMAT_GIVE_RE.test(officeText);
   const officeDeliveryRequested =
-    OFFICE_CREATE_RE.test(text) ||
-    OFFICE_FORMAT_RE.test(text) ||
-    OFFICE_CONVERT_RE.test(text) ||
-    OFFICE_FORMAT_GIVE_RE.test(text) ||
+    officeFormats.length > 0 || OFFICE_CREATE_RE.test(officeText) ||
+    OFFICE_FORMAT_RE.test(officeText) ||
+    OFFICE_CONVERT_RE.test(officeText) ||
+    OFFICE_FORMAT_GIVE_RE.test(officeText) ||
     /office\.file\.generate/i.test(text);
 
   if (officeRequested && normalizedTaskType !== 'workspace.file') {
@@ -1389,5 +1431,6 @@ module.exports = {
   hintMatchesReceipt,
   normalizePath,
   normalizeOfficeFormat,
+  checkOfficeFormats,
   officeFormatLabel,
 };
