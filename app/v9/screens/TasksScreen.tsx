@@ -6,6 +6,7 @@ import type { V9ApprovalSource, V9ApprovalView, V9OfficeDeliveryView, V9OfficeSo
 import { TaskDetailSheet } from '../components/tasks/TaskDetailSheet';
 import { OfficeDeliveryCard } from '../components/chat/OfficeDeliveryCard';
 import { V9GlassSurface } from '../components/primitives/GlassSurface';
+import { isV9DesktopLayout } from '../desktop/detect';
 import {
   V9_COMPLETED_TASK,
   V9_RUNNING_TASK,
@@ -32,6 +33,8 @@ export function TasksScreen({
   officeSource?: V9OfficeSource;
 }) {
   const { colors, fontScale, resolvedTheme, showToast, setOverlayOpen, closeOfficeReader } = useV9();
+  // 桌面任务页右上角不再留新建任务圆圈：入口和标题抢位置，且尚未接真实创建流程。
+  const desktop = isV9DesktopLayout();
   // 卡片材质：和导航胶囊同一块玻璃（内部铺壁纸虚化 + 洗色），
   // 不再铺实心白、不画描边、不加 Android elevation。
   const glass = V9_GLASS[resolvedTheme];
@@ -220,16 +223,18 @@ export function TasksScreen({
         <View style={styles.head}>
           <Text style={[styles.title, { color: colors.ink }]}>任务</Text>
           <View style={styles.spacer} />
-          <Pressable
-            testID="tasks:create"
-            accessibilityRole="button"
-            accessibilityLabel="新建任务"
-            onPress={() => showToast('已打开添加定时任务入口')}
-            style={[styles.iconButton, cardShadow]}
-          >
-            <V9GlassSurface mode={resolvedTheme} radius={17} style={StyleSheet.absoluteFill} />
-            <V9Icon name="plus" size={20} color={colors.ink} />
-          </Pressable>
+          {!desktop && (
+            <Pressable
+              testID="tasks:create"
+              accessibilityRole="button"
+              accessibilityLabel="新建任务"
+              onPress={() => showToast('已打开添加定时任务入口')}
+              style={[styles.iconButton, cardShadow]}
+            >
+              <V9GlassSurface mode={resolvedTheme} radius={17} style={StyleSheet.absoluteFill} />
+              <V9Icon name="plus" size={20} color={colors.ink} />
+            </Pressable>
+          )}
         </View>
 
         {approvals.length > 0 && (

@@ -242,8 +242,10 @@ export function ChatMessageBubble({
             styles.bubble,
             message.role === 'user' ? styles.userBubble : styles.assistantBubble,
             {
-              backgroundColor: message.role === 'user' ? colors.card : material.card,
-              shadowColor: colors.ink,
+              backgroundColor: message.role === 'user' ? colors.card : material.bubble,
+              // 模型回复是实色气泡：不带发丝描边和阴影，避免玻璃质感。
+              borderWidth: 0,
+              ...(message.role === 'user' ? { shadowColor: colors.ink } : null),
             },
           ]}
         >
@@ -353,9 +355,6 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 16,
     borderBottomLeftRadius: 16,
     borderBottomRightRadius: 16,
-    shadowOpacity: 0.04,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 7 },
   },
   text: {},
   sentImage: {

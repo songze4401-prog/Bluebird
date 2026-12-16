@@ -33,8 +33,8 @@ function FileTypeBadge({ type }: { type: V9WorkspaceFile['type'] }) {
 export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource }) {
   const { colors, fontScale, resolvedTheme, showToast } = useV9();
   const glass = V9_GLASS[resolvedTheme];
-  // 卡片和导航胶囊用同一块玻璃：内部铺一层壁纸虚化 + 洗色，外面只留一点软影。
-  // 不再给卡片铺实心白，也不再画描边 / elevation，避免又出现灰框。
+  // 卡片用同一块玻璃，外面留一层软影；壁纸提亮后白卡与底几乎同色，
+  // 文件卡额外补一条 outline 描边，保证边界清晰（任务行仍靠间距区分）。
   const cardShadow = { shadowColor: colors.ink };
   const [files, setFiles] = useState<V9WorkspaceFile[]>([]);
   // 注入数据源时首帧既不显示 mock 也不显示空态，等真实列表回来再渲染。
@@ -193,26 +193,42 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
       <ScrollView style={styles.scroll} contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.head}>
           <Text style={[styles.title, { color: colors.ink }]}>文件</Text>
-          <View style={styles.spacer} />
+        </View>
+        <View testID="files:file-grid" style={styles.grid}>
+          {/* 上传入口固定第一格：和文件卡同尺寸，文件再多也不会被挤走。 */}
           <Pressable
             testID="files:upload"
             accessibilityRole="button"
+            accessibilityLabel="上传文件"
             onPress={() => void uploadFile()}
-            style={[styles.upload, cardShadow]}
+            style={({ pressed }) => [
+              styles.fileCard,
+              cardShadow,
+              { borderColor: glass.outline },
+              pressed && styles.fileCardPressed,
+            ]}
           >
-            <V9GlassSurface mode={resolvedTheme} radius={17} style={StyleSheet.absoluteFill} />
-            <V9Icon name="upload" size={16} color={colors.ink} />
-            <Text style={[styles.uploadText, { color: colors.ink }]}>上传</Text>
+            <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
+            <View style={styles.uploadBody}>
+              <View style={[styles.uploadIcon, { backgroundColor: colors.soft, borderColor: glass.hairline }]}>
+                <V9Icon name="upload" size={17} color={colors.ink} />
+              </View>
+              <Text style={[styles.uploadTitle, { color: colors.ink }]}>上传文件</Text>
+              <Text style={[styles.uploadHint, { color: colors.mut }]}>最大 10 MB</Text>
+            </View>
           </Pressable>
-        </View>
-        <View testID="files:file-grid" style={styles.grid}>
           {visibleFiles.map((file) => (
             <Pressable
               key={file.id}
               testID={`files:file-card:${file.id}`}
               accessibilityRole="button"
               onPress={() => void openFile(file)}
-              style={({ pressed }) => [styles.fileCard, cardShadow, pressed && styles.fileCardPressed]}
+              style={({ pressed }) => [
+                styles.fileCard,
+                cardShadow,
+                { borderColor: glass.outline },
+                pressed && styles.fileCardPressed,
+              ]}
             >
               <V9GlassSurface mode={resolvedTheme} radius={20} style={StyleSheet.absoluteFill} />
               <FileTypeBadge type={file.type} />
@@ -377,14 +393,12 @@ const styles = StyleSheet.create({
   content: { paddingTop: 26, paddingHorizontal: 18, paddingBottom: 92 },
   head: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2, marginBottom: 18 },
   title: { fontSize: 24, lineHeight: 28.8, fontWeight: '600', letterSpacing: -0.96 },
-  spacer: { flex: 1 },
-  upload: {
-    minHeight: 34, flexDirection: 'row', alignItems: 'center', gap: 6,
-    paddingHorizontal: 12, borderRadius: 17,
-  },
-  uploadText: { fontSize: 12, fontWeight: '600' },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
-  fileCard: { width: '47%', minHeight: 132, padding: 14, borderRadius: 20, overflow: 'hidden', shadowOpacity: 0.04, shadowRadius: 18, shadowOffset: { width: 0, height: 7 } },
+  fileCard: { width: '47%', minHeight: 132, padding: 14, borderWidth: 1, borderRadius: 20, overflow: 'hidden', shadowOpacity: 0.04, shadowRadius: 18, shadowOffset: { width: 0, height: 7 } },
+  uploadBody: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 8 },
+  uploadIcon: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12, borderWidth: 1 },
+  uploadTitle: { fontSize: 12.5, fontWeight: '600' },
+  uploadHint: { fontSize: 10 },
   fileCardPressed: { opacity: 0.72 },
   fileType: { alignSelf: 'flex-start', minWidth: 34, paddingHorizontal: 7, paddingVertical: 4, borderRadius: 8 },
   fileTypeText: { fontSize: 9, fontWeight: '700', letterSpacing: 0.18 },

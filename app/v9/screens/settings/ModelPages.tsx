@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
 import { SettingsCard, SettingsPage, SettingsSheet } from '../../components/settings/SettingsPrimitives';
+import { isV9DesktopLayout } from '../../desktop/detect';
 import { V9_MODELS, type V9Model } from '../../data/settings-mock';
 import { useV9 } from '../../V9Provider';
 import type { V9ModelSource } from '../../backend/types';
@@ -34,6 +35,8 @@ function SelectRing({ selected, colors }: { selected: boolean; colors: { ink: st
 
 export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => void; onCustom: () => void; modelSource?: V9ModelSource }) {
   const { colors, showToast } = useV9();
+  // 分组标签的弱化色只在桌面生效，手机端保持原来的默认字色。
+  const desktop = isV9DesktopLayout();
   // 注入真实数据源时从空数组开始：空列表是真实状态，不能拿示例模型冒充。
   const [models, setModels] = useState<V9Model[]>(modelSource ? [] : V9_MODELS);
   const [modelState, setModelState] = useState<ModelViewState>(modelSource ? 'loading' : 'demo');
@@ -199,6 +202,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
     <SettingsPage
       testID="settings:model:screen"
       title="模型"
+      subtitle="默认模型与自定义供应商"
       onBack={onBack}
       overlay={
         <SettingsSheet visible={!!sheetModel} title="管理模型" onClose={() => setSheetModel(null)}>
@@ -242,7 +246,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
         </SettingsSheet>
       }
     >
-      <Text style={styles.sectionLabel}>自定义模型</Text>
+      <Text style={[styles.sectionLabel, desktop && { color: colors.mut }]}>自定义模型</Text>
       <SettingsCard testID="settings:model:custom-card" style={styles.customCard}>
         <Pressable
           testID="settings:custom-model-card"
@@ -261,7 +265,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
         </Pressable>
       </SettingsCard>
 
-      <Text style={styles.sectionLabel}>我的模型</Text>
+      <Text style={[styles.sectionLabel, desktop && { color: colors.mut }]}>我的模型</Text>
       <SettingsCard testID="settings:my-models-group">
         {groups.map((group, groupIndex) => {
           const expanded = expandedProvider === group.key;
@@ -383,6 +387,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
 
 export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; modelSource?: V9ModelSource }) {
   const { colors, showToast } = useV9();
+  const desktop = isV9DesktopLayout();
   // 产品收敛：自定义模型只保留 OpenAI 兼容接口一种，供应商选择收进弹层。
   const [supplierOpen, setSupplierOpen] = useState(false);
   const [customModelId, setCustomModelId] = useState('');
@@ -500,6 +505,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
     <SettingsPage
       testID="settings:custom-model:screen"
       title="自定义模型"
+      subtitle="接入 OpenAI 兼容接口"
       onBack={onBack}
       overlay={
         <SettingsSheet visible={supplierOpen} title="选择接口" onClose={() => setSupplierOpen(false)}>
@@ -521,7 +527,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
         </SettingsSheet>
       }
     >
-      <Text style={styles.fieldLabel}>接口</Text>
+      <Text style={[styles.fieldLabel, desktop && { color: colors.mut }]}>接口</Text>
       <SettingsCard testID="settings:supplier-card" style={styles.fieldCard}>
         <View style={styles.fieldRow}>
           <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>接口</Text>
@@ -539,7 +545,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
         </View>
       </SettingsCard>
 
-      <Text style={styles.fieldLabel}>接口地址</Text>
+      <Text style={[styles.fieldLabel, desktop && { color: colors.mut }]}>接口地址</Text>
       <SettingsCard testID="settings:base-url-card" style={styles.fieldCard}>
         <View style={styles.fieldRow}>
           <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>地址</Text>
@@ -555,12 +561,22 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             keyboardType="url"
             placeholder="输入地址"
             placeholderTextColor={colors.mut}
-            style={[styles.rowInput, { color: colors.ink }]}
+            // RN Web 的 TextInput 聚焦时走浏览器默认的金色焦点环，和这套卡不搭；
+            // 显式改成 solid + 0 宽（auto 会忽略宽度），只保留 keyBox 的焦点描边。
+            style={[
+              styles.rowInput,
+              {
+                color: colors.ink,
+                ...(Platform.OS === 'web'
+                  ? { outlineStyle: 'solid' as const, outlineWidth: 0 }
+                  : null),
+              },
+            ]}
           />
         </View>
       </SettingsCard>
 
-      <Text style={styles.fieldLabel}>模型选择</Text>
+      <Text style={[styles.fieldLabel, desktop && { color: colors.mut }]}>模型选择</Text>
       <SettingsCard testID="settings:model-selection" style={styles.fieldCard}>
         <View style={[styles.keyBox, { backgroundColor: colors.soft, borderColor: focusBorder('customModelId') }]}>
           <TextInput
@@ -574,13 +590,22 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             autoCorrect={false}
             placeholder="输入模型"
             placeholderTextColor={colors.mut}
-            style={[styles.modelInputTall, { color: colors.ink }]}
+            // 同接口地址：关掉浏览器默认焦点环（solid + 0 宽）。
+            style={[
+              styles.modelInputTall,
+              {
+                color: colors.ink,
+                ...(Platform.OS === 'web'
+                  ? { outlineStyle: 'solid' as const, outlineWidth: 0 }
+                  : null),
+              },
+            ]}
           />
         </View>
         <Text style={[styles.fieldHint, { color: colors.mut }]}>支持字母数字与 . _ : - /（聚合供应商命名）</Text>
       </SettingsCard>
 
-      <Text style={styles.fieldLabel}>API Key</Text>
+      <Text style={[styles.fieldLabel, desktop && { color: colors.mut }]}>API Key</Text>
       <SettingsCard testID="settings:api-key-card" style={styles.fieldCard}>
         <View style={styles.keyHead}>
           <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>API Key</Text>
@@ -606,12 +631,21 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             autoCorrect={false}
             placeholder="输入API key"
             placeholderTextColor={colors.mut}
-            style={[styles.modelInputTall, { color: colors.ink }]}
+            // 同接口地址：关掉浏览器默认焦点环（solid + 0 宽）。
+            style={[
+              styles.modelInputTall,
+              {
+                color: colors.ink,
+                ...(Platform.OS === 'web'
+                  ? { outlineStyle: 'solid' as const, outlineWidth: 0 }
+                  : null),
+              },
+            ]}
           />
         </View>
       </SettingsCard>
 
-      <Text style={styles.fieldLabel}>连接测试</Text>
+      <Text style={[styles.fieldLabel, desktop && { color: colors.mut }]}>连接测试</Text>
       <SettingsCard testID="settings:test-card" style={styles.fieldCard}>
         <View style={styles.modelTestRow}>
           <View style={[styles.statusDot, { backgroundColor: statusDotColor }]} />

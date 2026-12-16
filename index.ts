@@ -28,6 +28,7 @@ function renderPage(id: V9MainPageId, sources: LiveSources) {
       voiceSource: sources.voiceSource,
       callSource: sources.callSource,
       officeSource: sources.officeSource,
+      modelSource: sources.modelSource,
     });
   }
   if (id === 'tasks') {
@@ -44,10 +45,14 @@ function renderPage(id: V9MainPageId, sources: LiveSources) {
     return React.createElement(SettingsScreen, {
       memorySource: sources.memorySource,
       modelSource: sources.modelSource,
+      monitoringSource: sources.monitoringSource,
+      usageSource: sources.usageSource,
       profileSource: sources.profileSource,
       voiceSource: sources.voiceSource,
       deviceSource: sources.deviceSource,
       wechatSource: sources.wechatSource,
+      // 关于页的版本号取后端根接口，和左栏版本号同源。
+      appInfoSource: sources.appInfoSource,
     });
   }
   return null;
@@ -69,6 +74,12 @@ function Root() {
         // 有真实聊天数据源时从空列表起步：首帧不要闪模板演示对话，
         // 历史加载完成后直接落到真实会话。
         initialMessages: sources.chatSource ? [] : undefined,
+        // 桌面左栏常驻最近会话，复用聊天页同一个数据源。
+        historySource: sources.historySource,
+        // 左栏品牌头部的小版本号来自后端根接口。
+        appInfoSource: sources.appInfoSource,
+        // 桌面右侧文档预览面板复用同一份办公交付数据源。
+        officeSource: sources.officeSource,
       })
     )
   );

@@ -16,6 +16,9 @@ import { V9_INITIAL_MESSAGES, type V9ChatMessage } from './data/chat-mock';
 import { OfficePageReader } from './components/office/OfficePageReader';
 import { OfficeWorkbookReader } from './components/office/OfficeWorkbookReader';
 import type { V9OfficeReaderOpenOptions, V9OfficeReaderRequest } from './backend/types';
+import type { V9SettingsSection } from './data/settings-mock';
+import { closeDocumentPreview, requestDocumentPreview } from './desktop/document-preview-bus';
+import { isV9DesktopLayout } from './desktop/detect';
 import {
   V9_DURATIONS,
   V9_FONT_SCALES,
@@ -29,6 +32,16 @@ import {
   type V9ThemePreference,
   type V9WallpaperId,
 } from './theme';
+
+/**
+ * 桌面左栏发出的聊天指令：新建对话 / 打开指定会话。
+ * ChatScreen 只在桌面布局下消费；nonce 用来区分两次相同内容的请求。
+ */
+export interface V9DesktopAction {
+  kind: 'new' | 'open';
+  sessionId?: string;
+  nonce: number;
+}
 
 export interface V9UiSnapshot {
   view: V9MainPageId;
@@ -48,7 +61,10 @@ export interface V9UiSnapshot {
   overlayOpen: boolean;
   historyDrawerOpen: boolean;
   profileFromChat: boolean;
+  /** 打开设置页时要落到的分区；null 表示按默认分区。 */
+  settingsSection: V9SettingsSection | null;
   toast: string | null;
+  desktopAction: V9DesktopAction | null;
 }
 
 export interface V9UiStore extends V9UiSnapshot {
@@ -60,7 +76,6 @@ export interface V9UiStore extends V9UiSnapshot {
   setThemePreference: (theme: V9ThemePreference) => void;
   setAccent: (accent: V9AccentId) => void;
   setFontSize: (fontSize: V9FontSize) => void;
-  setWallpaper: (wallpaper: V9WallpaperId, customWallpaperUri?: string) => void;
   setAvatarUri: (uri: string | null) => void;
   setPageTransition: (transition: V9PageTransitionMode) => void;
   finishTransition: () => void;
@@ -68,6 +83,8 @@ export interface V9UiStore extends V9UiSnapshot {
   setOverlayOpen: (open: boolean) => void;
   setHistoryDrawerOpen: (open: boolean) => void;
   setProfileFromChat: (fromChat: boolean) => void;
+  /** 打开设置页；传入分区可直接落到外观等子页（桌面用户菜单用）。 */
+  openSettings: (section?: V9SettingsSection) => void;
   historyDrawerProgress: Animated.Value;
   showToast: (message: string) => void;
   hideToast: () => void;
@@ -81,6 +98,12 @@ export interface V9UiStore extends V9UiSnapshot {
   officeReader: V9OfficeReaderRequest | null;
   openOfficeReader: (options: V9OfficeReaderOpenOptions) => void;
   closeOfficeReader: () => void;
+  /** 对话框里选中的请求级模型；null 表示跟随服务端默认模型。 */
+  chatModel: { providerId?: string; modelId: string } | null;
+  setChatModel: Dispatch<SetStateAction<{ providerId?: string; modelId: string } | null>>;
+  /** 桌面左栏 → 聊天页的单向指令（新建/打开会话）。 */
+  requestDesktopAction: (action: { kind: 'new' | 'open'; sessionId?: string }) => void;
+  consumeDesktopAction: () => void;
 }
 
 const INITIAL_STATE: V9UiSnapshot = {
@@ -88,7 +111,8 @@ const INITIAL_STATE: V9UiSnapshot = {
   themePreference: 'light',
   accent: 'black',
   fontSize: 'standard',
-  wallpaper: 'light',
+  // 壁纸不再可切换：深浅模式各自使用原生壁纸（default 按主题自动换深/浅变体）。
+  wallpaper: 'default',
   customWallpaperUri: null,
   avatarUri: null,
   pageTransition: 'default',
@@ -99,7 +123,9 @@ const INITIAL_STATE: V9UiSnapshot = {
   overlayOpen: false,
   historyDrawerOpen: false,
   profileFromChat: false,
+  settingsSection: null,
   toast: null,
+  desktopAction: null,
 };
 
 const V9UiContext = createContext<V9UiStore | null>(null);
@@ -131,6 +157,8 @@ export function V9Provider({
     initialMessages ?? V9_INITIAL_MESSAGES
   );
   const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
+  // 模型选择放在 provider 里：切到设置/文件页再回聊天时选择不丢。
+  const [chatModel, setChatModel] = useState<{ providerId?: string; modelId: string } | null>(null);
   const historyDrawerAnimation = useRef<Animated.CompositeAnimation | null>(null);
   const [officeReader, setOfficeReader] = useState<V9OfficeReaderRequest | null>(null);
   const officeReaderOpenId = useRef(0);
@@ -172,6 +200,13 @@ export function V9Provider({
   }, []);
 
   const openOfficeReader = useCallback((options: V9OfficeReaderOpenOptions) => {
+    officeReaderOpenId.current += 1;
+    const request = { ...options, openId: officeReaderOpenId.current };
+    // 桌面：文档阅读统一进右侧常驻面板（document-preview-bus），不叠全屏阅读器。
+    if (isV9DesktopLayout()) {
+      requestDocumentPreview(request);
+      return;
+    }
     if (typeof document !== 'undefined') {
       const active = document.activeElement as unknown as {
         focus?: () => void;
@@ -196,11 +231,14 @@ export function V9Provider({
     } else {
       officeReaderReturnScroll.current = null;
     }
-    officeReaderOpenId.current += 1;
-    setOfficeReader({ ...options, openId: officeReaderOpenId.current });
+    setOfficeReader(request);
   }, []);
 
   const closeOfficeReader = useCallback(() => {
+    if (isV9DesktopLayout()) {
+      closeDocumentPreview();
+      return;
+    }
     const target = officeReaderReturnFocus.current;
     const scroll = officeReaderReturnScroll.current;
     officeReaderReturnFocus.current = null;
@@ -240,6 +278,8 @@ export function V9Provider({
         historyDrawerOpen: false,
         // 离开设置页时清掉"从聊天头像进入"的标记，避免下次进设置串页。
         profileFromChat: view === 'settings' ? previous.profileFromChat : false,
+        // 直接切页时不保留上一次的定向分区，设置页回到默认入口。
+        settingsSection: null,
         transitionFrom: slide ? previous.view : null,
         transitionDirection: slide
           ? V9_MAIN_PAGE_IDS.indexOf(view) > V9_MAIN_PAGE_IDS.indexOf(previous.view)
@@ -249,6 +289,13 @@ export function V9Provider({
       };
     });
   }, [closeOfficeReader, historyDrawerProgress]);
+
+  // 打开设置并定向分区：先走 setView 的转场/清理逻辑，再写入目标分区
+  // （setView 会清空 settingsSection，所以顺序不能反）。
+  const openSettings = useCallback((section: V9SettingsSection = 'account') => {
+    setView('settings');
+    setState((previous) => ({ ...previous, settingsSection: section }));
+  }, [setView]);
 
   const finishTransition = useCallback(() => {
     setState((previous) => ({
@@ -268,14 +315,6 @@ export function V9Provider({
 
   const setFontSize = useCallback((fontSize: V9FontSize) => {
     setState((previous) => ({ ...previous, fontSize }));
-  }, []);
-
-  const setWallpaper = useCallback((wallpaper: V9WallpaperId, customWallpaperUri?: string) => {
-    setState((previous) => ({
-      ...previous,
-      wallpaper,
-      customWallpaperUri: customWallpaperUri ?? previous.customWallpaperUri,
-    }));
   }, []);
 
   const setAvatarUri = useCallback((uri: string | null) => {
@@ -315,6 +354,20 @@ export function V9Provider({
     });
   }, [historyDrawerProgress]);
 
+  // 桌面左栏的指令队列：只保留最后一条，nonce 自增保证重复点同一会话也会触发。
+  const desktopActionNonce = useRef(0);
+  const requestDesktopAction = useCallback((action: { kind: 'new' | 'open'; sessionId?: string }) => {
+    desktopActionNonce.current += 1;
+    setState((previous) => ({
+      ...previous,
+      desktopAction: { ...action, nonce: desktopActionNonce.current },
+    }));
+  }, []);
+
+  const consumeDesktopAction = useCallback(() => {
+    setState((previous) => (previous.desktopAction ? { ...previous, desktopAction: null } : previous));
+  }, []);
+
   const store = useMemo<V9UiStore>(() => {
     const resolvedTheme: V9ThemeMode =
       state.themePreference === 'system'
@@ -333,7 +386,6 @@ export function V9Provider({
       setThemePreference,
       setAccent,
       setFontSize,
-      setWallpaper,
       setAvatarUri,
       setPageTransition,
       finishTransition,
@@ -341,6 +393,7 @@ export function V9Provider({
       setOverlayOpen,
       setHistoryDrawerOpen,
       setProfileFromChat,
+      openSettings,
       historyDrawerProgress,
       showToast,
       hideToast,
@@ -351,10 +404,15 @@ export function V9Provider({
       officeReader,
       openOfficeReader,
       closeOfficeReader,
+      chatModel,
+      setChatModel,
+      requestDesktopAction,
+      consumeDesktopAction,
     };
   }, [
     chatMessages,
     colorScheme,
+    chatModel,
     loadedSessionId,
     finishTransition,
     officeReader,
@@ -369,12 +427,14 @@ export function V9Provider({
     setOverlayOpen,
     setHistoryDrawerOpen,
     setProfileFromChat,
+    openSettings,
     setPageTransition,
     setThemePreference,
     setView,
-    setWallpaper,
     showToast,
     state,
+    requestDesktopAction,
+    consumeDesktopAction,
   ]);
 
   return (
