@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
@@ -76,6 +76,24 @@ export function DocumentPreviewPanel({
   const saveTarget = saveDraft && saveDraft.openId === request.openId ? saveDraft : null;
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState<'download' | 'save' | null>(null);
+  // 上下文代次守卫：面板卸载或换文件后，旧请求的迟到回调不得改状态/弹提示。
+  const mountedRef = useRef(true);
+  const openIdRef = useRef(request.openId);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+  useEffect(() => {
+    openIdRef.current = request.openId;
+    // 换文件由壳按 openId 重新挂载面板，保存草稿/错误/忙碌态随实例一起重置；
+    // 这里只更新代次，供在途动作判断自己是否仍属于当前文件。
+  }, [request.openId]);
+  const isCurrent = useCallback(
+    (openId: number) => mountedRef.current && openIdRef.current === openId,
+    []
+  );
 
   const openSaveBar = useCallback(() => {
     setSaveError(null);
@@ -84,19 +102,21 @@ export function DocumentPreviewPanel({
 
   const runDownload = useCallback(async () => {
     if (busy) return;
+    const openId = request.openId;
     setBusy('download');
     try {
       await request.source.download(request.taskId, request.fileId, request.file.name, request.file.mime);
-      showToast(`已下载 ${request.file.name}`);
+      if (isCurrent(openId)) showToast(`已下载 ${request.file.name}`);
     } catch {
-      showToast('下载失败，请重试');
+      if (isCurrent(openId)) showToast('下载失败，请重试');
     } finally {
-      setBusy(null);
+      if (isCurrent(openId)) setBusy(null);
     }
-  }, [busy, request, showToast]);
+  }, [busy, isCurrent, request, showToast]);
 
   const runSave = useCallback(async () => {
     if (busy || !saveTarget) return;
+    const openId = request.openId;
     setBusy('save');
     setSaveError(null);
     try {
@@ -104,6 +124,7 @@ export function DocumentPreviewPanel({
         directory: saveTarget.directory.trim() || '.',
         name: saveTarget.name.trim() || request.file.name,
       });
+      if (!isCurrent(openId)) return;
       setSaveDraft(null);
       showToast(
         result.idempotent
@@ -111,6 +132,8 @@ export function DocumentPreviewPanel({
           : `已另存到工作区：${result.path}`
       );
     } catch (error) {
+      // 旧文件的冲突提示不能落到新文件的保存条上。
+      if (!isCurrent(openId)) return;
       const code = (error as { code?: string })?.code;
       const existingPath = (error as { existingPath?: string })?.existingPath;
       if (code === 'office_save_conflict') {
@@ -125,9 +148,9 @@ export function DocumentPreviewPanel({
         setSaveError('另存失败，请重试');
       }
     } finally {
-      setBusy(null);
+      if (isCurrent(openId)) setBusy(null);
     }
-  }, [busy, request, saveTarget, showToast]);
+  }, [busy, isCurrent, request, saveTarget, showToast]);
 
   // 宿主选择与主线阅读器保持一致：readerKind 优先，其次按摘要类型/扩展名推导。
   const kind =

@@ -32,7 +32,7 @@ export function TasksScreen({
   approvalSource?: V9ApprovalSource;
   officeSource?: V9OfficeSource;
 }) {
-  const { colors, fontScale, resolvedTheme, showToast, setOverlayOpen, closeOfficeReader } = useV9();
+  const { colors, fontScale, resolvedTheme, showToast, setOverlayOpen, invalidateOfficeReader } = useV9();
   // 桌面任务页右上角不再留新建任务圆圈：入口和标题抢位置，且尚未接真实创建流程。
   const desktop = isV9DesktopLayout();
   // 卡片材质：和导航胶囊同一块玻璃（内部铺壁纸虚化 + 洗色），
@@ -155,14 +155,15 @@ export function TasksScreen({
   }
 
   function closeOfficeDetail() {
-    closeOfficeReader();
+    // 关闭任务详情 = 结束该任务上下文：右栏与重开历史一起清，避免下次跨任务重开。
+    invalidateOfficeReader();
     setOfficeDetailId(null);
     setOfficeDetail(null);
     setOverlayOpen(false);
   }
 
-  // 关闭交付详情或离开任务页：关闭统一阅读器，释放页图与定时器。
-  useEffect(() => () => { closeOfficeReader(); }, [officeDetailId, closeOfficeReader]);
+  // 切换任务详情或离开任务页：上下文失效，释放页图、窗口与重开历史。
+  useEffect(() => () => { invalidateOfficeReader(); }, [officeDetailId, invalidateOfficeReader]);
 
   useEffect(() => {
     setOverlayOpen(detailOpen || officeDetailId !== null);

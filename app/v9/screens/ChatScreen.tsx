@@ -32,7 +32,7 @@ import { useChatSessionFlow } from './chat/useChatSessionFlow';
 import { useChatVideoAnalysis } from './chat/useChatVideoAnalysis';
 
 export function ChatScreen({ historySource, chatSource, voiceSource, callSource, officeSource, modelSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource; officeSource?: V9OfficeSource; modelSource?: V9ModelSource }) {
-  const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId, chatModel, setChatModel, desktopAction, consumeDesktopAction, closeOfficeReader } = useV9();
+  const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId, chatModel, setChatModel, desktopAction, consumeDesktopAction, invalidateOfficeReader } = useV9();
   // 桌面布局：隐藏手机壳（顶部胶囊、历史抽屉、假键盘），内容列居中。
   const desktop = isV9DesktopLayout();
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
@@ -47,8 +47,18 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
   useEffect(() => {
     loadedSessionIdRef.current = loadedSessionId;
   }, [loadedSessionId]);
-  // 切会话或离开聊天页：关闭统一阅读器（桌面端由 provider 路由到右侧面板）。
-  useEffect(() => () => { closeOfficeReader(); }, [loadedSessionId, closeOfficeReader]);
+  // 切会话或离开聊天页：上下文失效，桌面右栏连「最近一次」一起清，
+  // 折叠后也不能跨会话重开旧文件。
+  useEffect(
+    () => () => {
+      invalidateOfficeReader();
+    },
+    [loadedSessionId, invalidateOfficeReader]
+  );
+  // 数据源变化同样是上下文失效：旧数据源的文件身份与动作不得在新数据源里重开。
+  useEffect(() => {
+    invalidateOfficeReader();
+  }, [officeSource, invalidateOfficeReader]);
   const setMessages = setChatMessages;
   const [input, setInput] = useState('');
   // 桌面加号弹层里的权限档位：纯 UI，放在这里是为了关掉弹层后不丢选择。

@@ -6,7 +6,7 @@ import { V9Icon } from '../assets/icons';
 import { V9_CHROME, V9_GLASS } from '../theme';
 import { useV9 } from '../V9Provider';
 import {
-  closeDocumentPreview,
+  collapseDocumentPreview,
   reopenDocumentPreview,
   subscribeDocumentPreview,
   type V9DocumentPreviewRequest,
@@ -147,10 +147,16 @@ export function V9DesktopTitlebar({
 
   const toggleDocumentPreview = useCallback(() => {
     if (docPreview) {
-      closeDocumentPreview();
+      // 标题栏关闭与面板关闭同义：用户折叠，保留最近文件供再次展开。
+      collapseDocumentPreview();
       return;
     }
-    if (!reopenDocumentPreview()) showToast('先从文件交付卡打开一个文档');
+    void (async () => {
+      const result = await reopenDocumentPreview();
+      if (result === 'none') showToast('先从文件交付卡打开一个文档');
+      else if (result === 'invalid') showToast('该文件已不可用，请重新制作');
+      else if (result === 'error') showToast('暂时无法打开，请稍后重试');
+    })();
   }, [docPreview, showToast]);
 
   const runWindowAction = useCallback((action: V9DesktopWindowAction) => {

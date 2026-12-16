@@ -17,7 +17,11 @@ import { OfficePageReader } from './components/office/OfficePageReader';
 import { OfficeWorkbookReader } from './components/office/OfficeWorkbookReader';
 import type { V9OfficeReaderOpenOptions, V9OfficeReaderRequest } from './backend/types';
 import type { V9SettingsSection } from './data/settings-mock';
-import { closeDocumentPreview, requestDocumentPreview } from './desktop/document-preview-bus';
+import {
+  collapseDocumentPreview,
+  invalidateDocumentPreview,
+  requestDocumentPreview,
+} from './desktop/document-preview-bus';
 import { isV9DesktopLayout } from './desktop/detect';
 import {
   V9_DURATIONS,
@@ -97,7 +101,10 @@ export interface V9UiStore extends V9UiSnapshot {
   /** 阶段 6B+3：全应用唯一的文档分页阅读器（卡片只传身份与动作，不各自挂载）。 */
   officeReader: V9OfficeReaderRequest | null;
   openOfficeReader: (options: V9OfficeReaderOpenOptions) => void;
+  /** 用户折叠：桌面保留最近文件供右上角重开，移动端直接关闭。 */
   closeOfficeReader: () => void;
+  /** 上下文失效：会话/任务详情/视图/数据源/授权/宿主变化，清空重开历史。 */
+  invalidateOfficeReader: () => void;
   /** 对话框里选中的请求级模型；null 表示跟随服务端默认模型。 */
   chatModel: { providerId?: string; modelId: string } | null;
   setChatModel: Dispatch<SetStateAction<{ providerId?: string; modelId: string } | null>>;
@@ -236,7 +243,8 @@ export function V9Provider({
 
   const closeOfficeReader = useCallback(() => {
     if (isV9DesktopLayout()) {
-      closeDocumentPreview();
+      // 用户折叠：保留最近一次请求，右上角可重新展开（重开前会重新核验文件）。
+      collapseDocumentPreview();
       return;
     }
     const target = officeReaderReturnFocus.current;
@@ -261,8 +269,23 @@ export function V9Provider({
     }
   }, []);
 
+  /**
+   * 上下文失效：与用户折叠不同，这里连「最近一次」也清掉。
+   * 会话切换、任务详情变化、视图切换、数据源变化、授权失效与宿主卸载都走这里，
+   * 折叠状态下的右上角重开因此不会跨上下文恢复旧文件。
+   */
+  const invalidateOfficeReader = useCallback(() => {
+    officeReaderReturnFocus.current = null;
+    officeReaderReturnScroll.current = null;
+    if (isV9DesktopLayout()) {
+      invalidateDocumentPreview();
+      return;
+    }
+    setOfficeReader(null);
+  }, []);
+
   const setView = useCallback((view: V9MainPageId) => {
-    closeOfficeReader();
+    invalidateOfficeReader();
     setState((previous) => {
       if (previous.view === view) return previous;
       if (previous.historyDrawerOpen) {
@@ -288,7 +311,7 @@ export function V9Provider({
           : null,
       };
     });
-  }, [closeOfficeReader, historyDrawerProgress]);
+  }, [invalidateOfficeReader, historyDrawerProgress]);
 
   // 打开设置并定向分区：先走 setView 的转场/清理逻辑，再写入目标分区
   // （setView 会清空 settingsSection，所以顺序不能反）。
@@ -404,6 +427,7 @@ export function V9Provider({
       officeReader,
       openOfficeReader,
       closeOfficeReader,
+      invalidateOfficeReader,
       chatModel,
       setChatModel,
       requestDesktopAction,
@@ -418,6 +442,7 @@ export function V9Provider({
     officeReader,
     openOfficeReader,
     closeOfficeReader,
+    invalidateOfficeReader,
     hideToast,
     historyDrawerProgress,
     setAccent,

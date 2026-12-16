@@ -21,7 +21,8 @@ import type { V9AppInfoSource, V9HistorySource } from '../backend/types';
 import { DesktopDropOverlay } from './chat/DesktopDropOverlay';
 import { emitDroppedFiles, hasDropListeners, toDroppedFiles } from './chat/file-drop-bus';
 import {
-  closeDocumentPreview,
+  collapseDocumentPreview,
+  invalidateDocumentPreview,
   reopenDocumentPreview,
   subscribeDocumentPreview,
   type V9DocumentPreviewRequest,
@@ -60,6 +61,22 @@ export function V9DesktopShell({
   // 右侧文档预览面板：卡片只发请求（含数据源与文件身份），由壳统一渲染。
   const [previewRequest, setPreviewRequest] = useState<V9DocumentPreviewRequest | null>(null);
   useEffect(() => subscribeDocumentPreview(setPreviewRequest), []);
+  // 壳卸载即宿主失效：当前预览与重开历史一起清，避免下一次挂载恢复旧文件。
+  useEffect(() => () => invalidateDocumentPreview(), []);
+  // 重开前先核验文件仍有效；核验期间按钮保持禁用，避免重复请求叠加。
+  const [reopening, setReopening] = useState(false);
+  const reopenPreview = useCallback(async () => {
+    if (reopening) return;
+    setReopening(true);
+    try {
+      const result = await reopenDocumentPreview();
+      if (result === 'none') showToast('先从文件交付卡打开一个文档');
+      else if (result === 'invalid') showToast('该文件已不可用，请重新制作');
+      else if (result === 'error') showToast('暂时无法打开，请稍后重试');
+    } finally {
+      setReopening(false);
+    }
+  }, [reopening, showToast]);
   // 设置是全屏页：像参考的设置面板那样让应用左栏让位，由设置自己的导航接管。
   const settingsOpen = view === 'settings';
   // 预览面板只属于带交付卡片的对话页/任务页；文件页与设置页不挂面板，
@@ -164,8 +181,9 @@ export function V9DesktopShell({
           {/* 面板只挂在对话页/任务页：文件、设置页既不挂面板，也不留右上角开关。 */}
           {previewRequest && previewHost ? (
             <DocumentPreviewPanel
+              key={previewRequest.openId}
               request={previewRequest}
-              onClose={closeDocumentPreview}
+              onClose={collapseDocumentPreview}
               width={previewPanelWidth}
             />
           ) : null}
@@ -178,11 +196,9 @@ export function V9DesktopShell({
             testID="desktop:doc-preview-fab"
             accessibilityRole="button"
             accessibilityLabel="打开预览面板"
-            accessibilityState={{ disabled: overlayOpen }}
-            disabled={overlayOpen}
-            onPress={() => {
-              if (!reopenDocumentPreview()) showToast('先从文件交付卡打开一个文档');
-            }}
+            accessibilityState={{ disabled: overlayOpen || reopening }}
+            disabled={overlayOpen || reopening}
+            onPress={() => void reopenPreview()}
             style={({ pressed }) => [
               styles.previewFab,
               {
