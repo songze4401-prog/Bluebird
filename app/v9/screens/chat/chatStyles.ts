@@ -69,6 +69,26 @@ export const chatStyles = StyleSheet.create({
     paddingTop: 6,
     paddingBottom: 4,
   },
+  // 办公任务完成后模型单独发的消息：文字气泡 + 文件气泡，靠左排列。
+  officeMessageRow: {
+    alignItems: 'flex-start',
+    gap: 6,
+    paddingTop: 8,
+    paddingBottom: 4,
+  },
+  officeMessageBubble: {
+    maxWidth: '86%',
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 16,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  officeMessageText: {
+    fontSize: 14,
+    lineHeight: 21,
+  },
   officeLoadMore: {
     alignSelf: 'center',
     paddingHorizontal: 12,

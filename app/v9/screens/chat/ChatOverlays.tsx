@@ -168,11 +168,6 @@ export function ChatOverlays({
           }
           onRefreshContext={onRefreshContext}
           onSetContextLimit={onSetContextLimit}
-          showOffice={officeEnabled && officeFormats.length > 0}
-          onOffice={() => {
-            setOverlay(null);
-            setOfficeComposeOpen(true);
-          }}
         />
       ) : (
         <ChatAttachmentSheet

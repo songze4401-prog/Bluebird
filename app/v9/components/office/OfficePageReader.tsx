@@ -98,6 +98,7 @@ export function OfficePageReader({
   onClose,
   onToast,
   embedded = false,
+  containerWidth,
 }: {
   request: V9OfficeReaderRequest;
   colors: V9Colors;
@@ -106,6 +107,12 @@ export function OfficePageReader({
   onToast?: (message: string) => void;
   /** 嵌入桌面右侧面板：不再占满窗口、不出返回按钮，由宿主头部负责关闭。 */
   embedded?: boolean;
+  /**
+   * 宿主给定的可用宽度（桌面面板实际只有几百像素，比窗口窄很多）。
+   * onLayout 首帧不一定送达，窄容器下会退回窗口宽度，页面按 880 渲染后只能看到左侧一角；
+   * 有值时以宿主宽度为准。
+   */
+  containerWidth?: number;
 }) {
   const controller = useMemo(
     () =>
@@ -230,7 +237,9 @@ export function OfficePageReader({
   } | null>(null);
   const measured = bodySize?.windowWidth === windowWidth && bodySize.windowHeight === windowHeight
     ? bodySize : null;
-  const viewportWidth = measured?.width || windowWidth || 390;
+  const viewportWidth = containerWidth && containerWidth > 0
+    ? containerWidth
+    : measured?.width || windowWidth || 390;
   const viewportHeight = measured?.height || windowHeight || 640;
   const narrow = viewportWidth < 560;
   const dark = resolvedTheme === 'dark';
@@ -830,7 +839,7 @@ export function OfficePageReader({
         >
           <Text style={[styles.navButtonText, { color: colors.ink }]}>下一页</Text>
         </Pressable>
-        {!narrow ? (
+        {!narrow || embedded ? (
           <View testID="office:reader:zoom-controls" style={styles.zoomGroup}>
             <Pressable
               testID="office:reader:fit"

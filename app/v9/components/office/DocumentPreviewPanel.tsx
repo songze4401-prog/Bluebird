@@ -344,6 +344,7 @@ export function DocumentPreviewPanel({
           <OfficePageReader
             key={`page-${request.openId}`}
             embedded
+            containerWidth={Math.max(0, width - 1)}
             request={readerRequest}
             colors={colors}
             resolvedTheme={resolvedTheme}

@@ -56,14 +56,9 @@ export function ChatAttachPopover({
   contextModelWindow,
   onRefreshContext,
   onSetContextLimit,
-  showOffice = false,
-  onOffice,
 }: {
   onClose: () => void;
   onAttach: (value: '拍照' | '相册' | '文件') => void;
-  /** 阶段 5C：制作文件入口。显隐由服务端能力开关决定，默认隐藏。 */
-  showOffice?: boolean;
-  onOffice?: () => void;
   stickers?: V9Sticker[];
   showStickers?: boolean;
   onSticker?: () => void;
@@ -291,29 +286,6 @@ export function ChatAttachPopover({
                     </Text>
                   </View>
                 </Pressable>
-                {/* 阶段 5C：与手机端附件面板同口径的制作文件入口；服务端能力关闭时隐藏。 */}
-                {showOffice && onOffice ? (
-                  <Pressable
-                    testID="chat:attach-action:office"
-                    accessibilityRole="button"
-                    accessibilityLabel="制作文件"
-                    onPress={onOffice}
-                    style={({ pressed }) => [
-                      styles.row,
-                      pressed && { backgroundColor: glass.washStrong },
-                    ]}
-                  >
-                    <V9Icon name="file" size={16} color={colors.sec} />
-                    <View style={styles.rowMain}>
-                      <Text numberOfLines={1} style={[styles.rowName, { color: colors.ink }]}>
-                        制作文件
-                      </Text>
-                      <Text numberOfLines={1} style={[styles.rowMeta, { color: colors.mut }]}>
-                        Word / Excel / Markdown / CSV / TXT
-                      </Text>
-                    </View>
-                  </Pressable>
-                ) : null}
                 <View style={[styles.divider, { backgroundColor: glass.hairline, marginVertical: 4 }]} />
                 {activeModel && (
                   <Pressable

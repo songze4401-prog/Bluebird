@@ -25,9 +25,19 @@ function FileTypeBadge({ type }: { type: V9WorkspaceFile['type'] }) {
   const { colors, resolvedTheme } = useV9();
   return (
     <View style={[styles.fileType, { backgroundColor: V9_GLASS[resolvedTheme].wash }]}>
-      <Text style={[styles.fileTypeText, { color: colors.sec }]}>{type}</Text>
+      <Text style={[styles.fileTypeText, { color: colors.sec }]}>
+        {type === 'DIR' ? '文件夹' : type}
+      </Text>
     </View>
   );
+}
+
+/** 上一级目录；根目录返回 null。 */
+function parentOf(path: string): string | null {
+  if (!path || path === '.') return null;
+  const parts = path.split('/').filter(Boolean);
+  parts.pop();
+  return parts.length ? parts.join('/') : '.';
 }
 
 export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource }) {
@@ -37,6 +47,8 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
   // 文件卡额外补一条 outline 描边，保证边界清晰（任务行仍靠间距区分）。
   const cardShadow = { shadowColor: colors.ink };
   const [files, setFiles] = useState<V9WorkspaceFile[]>([]);
+  // 当前目录：'.' 为工作区根目录；点文件夹进入，面包屑返回上一级。
+  const [currentPath, setCurrentPath] = useState('.');
   // 注入数据源时首帧既不显示 mock 也不显示空态，等真实列表回来再渲染。
   // 否则切页会先闪一下冻结的假文件，再跳成真数据。
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>(
@@ -48,10 +60,10 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
 
-  async function loadFiles() {
+  async function loadFiles(path = currentPath) {
     if (!fileSource) return;
     try {
-      const live = await fileSource.list();
+      const live = await fileSource.list(path);
       setFiles(live);
       setStatus('ready');
     } catch {
@@ -62,7 +74,8 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
   useEffect(() => {
     if (!fileSource) return;
     let cancelled = false;
-    fileSource.list().then((live) => {
+    setStatus('loading');
+    fileSource.list(currentPath).then((live) => {
       if (cancelled) return;
       setFiles(live);
       setStatus('ready');
@@ -70,7 +83,7 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
       if (!cancelled) setStatus('error');
     });
     return () => { cancelled = true; };
-  }, [fileSource]);
+  }, [fileSource, currentPath]);
 
   const visibleFiles = fileSource ? files : V9_WORKSPACE_FILES;
 
@@ -91,6 +104,11 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
   }
 
   async function openFile(file: V9WorkspaceFile) {
+    // 文件夹：进入下一级目录，不触发文本读取。
+    if (file.type === 'DIR') {
+      if (fileSource) setCurrentPath(file.id);
+      return;
+    }
     if (!fileSource?.read) {
       showToast(`已选择 ${file.title}`);
       return;
@@ -151,16 +169,6 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
     }
   }
 
-  async function openBinary() {
-    if (!preview || !fileSource?.open) return;
-    try {
-      await fileSource.open(preview.file.id, preview.file.title);
-      showToast(`已打开 ${preview.file.title}`);
-    } catch {
-      showToast('文件打开失败');
-    }
-  }
-
   async function uploadFile() {
     if (!fileSource?.upload) {
       showToast('已模拟上传入口');
@@ -194,6 +202,25 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
         <View style={styles.head}>
           <Text style={[styles.title, { color: colors.ink }]}>文件</Text>
         </View>
+        {fileSource && currentPath !== '.' ? (
+          <View testID="files:path-bar" style={styles.pathBar}>
+            <Pressable
+              testID="files:path-up"
+              accessibilityRole="button"
+              accessibilityLabel="返回上一级"
+              onPress={() => {
+                const parent = parentOf(currentPath);
+                if (parent) setCurrentPath(parent);
+              }}
+              style={[styles.pathUp, { backgroundColor: colors.soft }]}
+            >
+              <Text style={[styles.pathUpText, { color: colors.ink }]}>返回上一级</Text>
+            </Pressable>
+            <Text style={[styles.pathText, { color: colors.mut }]} numberOfLines={1}>
+              {`工作区 / ${currentPath.split('/').join(' / ')}`}
+            </Text>
+          </View>
+        ) : null}
         <View testID="files:file-grid" style={styles.grid}>
           {/* 上传入口固定第一格：和文件卡同尺寸，文件再多也不会被挤走。 */}
           <Pressable
@@ -252,7 +279,9 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
         )}
         {fileSource && status === 'ready' && files.length === 0 && (
           <View testID="files:empty" style={styles.empty}>
-            <Text style={[styles.emptyText, { color: colors.mut }]}>工作区里还没有文件</Text>
+            <Text style={[styles.emptyText, { color: colors.mut }]}>
+              {currentPath === '.' ? '工作区里还没有文件' : '这个文件夹里还没有文件'}
+            </Text>
           </View>
         )}
       </ScrollView>
@@ -315,16 +344,6 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
                   </Pressable>
                 </>
               ) : null}
-              {fileSource?.open && (
-                <Pressable
-                  testID="files:preview-open"
-                  accessibilityRole="button"
-                  onPress={() => void openBinary()}
-                  style={[styles.actionButton, { backgroundColor: colors.soft }]}
-                >
-                  <Text style={[styles.actionText, { color: colors.ink }]}>打开/下载</Text>
-                </Pressable>
-              )}
               {fileSource?.remove && !editing && (
                 <Pressable
                   testID="files:preview-delete"
@@ -373,7 +392,12 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
                   ]}
                 />
               ) : preview.file.type === 'MD' ? (
-                <V9MarkdownText testID="files:preview-markdown" content={preview.content} />
+                <V9MarkdownText
+                  testID="files:preview-markdown"
+                  content={preview.content}
+                  color={colors.ink}
+                  codeBackground={colors.soft}
+                />
               ) : (
                 <Text testID="files:preview-text" style={[styles.previewText, { color: colors.ink }]}>{preview.content}</Text>
               )}
@@ -392,6 +416,10 @@ const styles = StyleSheet.create({
   scroll: { flex: 1 },
   content: { paddingTop: 26, paddingHorizontal: 18, paddingBottom: 92 },
   head: { width: '100%', flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: 2, marginBottom: 18 },
+  pathBar: { flexDirection: 'row', alignItems: 'center', gap: 10, marginTop: -8, marginBottom: 14 },
+  pathUp: { minHeight: 28, paddingHorizontal: 10, borderRadius: 9, alignItems: 'center', justifyContent: 'center' },
+  pathUpText: { fontSize: 11, fontWeight: '700' },
+  pathText: { flex: 1, minWidth: 0, fontSize: 11 },
   title: { fontSize: 24, lineHeight: 28.8, fontWeight: '600', letterSpacing: -0.96 },
   grid: { flexDirection: 'row', flexWrap: 'wrap', gap: 12 },
   fileCard: { width: '47%', minHeight: 132, padding: 14, borderWidth: 1, borderRadius: 20, overflow: 'hidden', shadowOpacity: 0.04, shadowRadius: 18, shadowOffset: { width: 0, height: 7 } },

@@ -355,12 +355,30 @@ function splitWithOverlap(text, { maxChars = 1800, overlapChars = 200, format = 
   };
 
   if (format === 'pdf') {
-    const pages = raw.split('\f');
+    // 逐字抽取的 PDF 文本会在汉字之间插入空格（「司 某 被 判 处」），
+    // 分词器对 CJK 只产出单字和双字词、且会因空格断开，结果文档几乎
+    // 不可检索。这里只折叠「汉字/中文标点之间」的空白，保留换行结构。
+    const collapseCjkSpacing = value =>
+      String(value || '').replace(
+        /(?<=[\u3400-\u9fff\u3000-\u303f\uff00-\uffef])\s+(?=[\u3400-\u9fff\u3000-\u303f\uff00-\uffef])/g,
+        ''
+      );
+    const pages = raw.split('\f').map(collapseCjkSpacing);
     const out = [];
+    // 跨页重叠：PDF 题目/句子可能跨页，页内重叠救不了分页处被截断的内容
+    // （实测第 22 题 D 选项落在下一页，检索只拿到 A/B/C）。下一页首块前置
+    // 上一页尾部，让跨页内容在同一个可检索块里出现。
+    let previousTail = '';
     for (let p = 0; p < pages.length; p += 1) {
       const pageText = pages[p];
       if (!pageText.trim()) continue;
       const blocks = applyOverlap(splitBlockWithOverlap(pageText, limit));
+      if (overlap > 0 && previousTail && blocks.length) {
+        const room = Math.max(0, limit - previousTail.length - 2);
+        let body = blocks[0].content;
+        if (body.length > room) body = body.slice(0, room);
+        blocks[0] = { ...blocks[0], content: `${previousTail}\n\n${body}` };
+      }
       const heading = pageText.split('\n')[0].trim().slice(0, 40);
       blocks.forEach((block, idx) => {
         out.push({
@@ -370,6 +388,7 @@ function splitWithOverlap(text, { maxChars = 1800, overlapChars = 200, format = 
           heading,
         });
       });
+      previousTail = overlap > 0 ? tailChars(pageText, overlap) : '';
     }
     return out;
   }

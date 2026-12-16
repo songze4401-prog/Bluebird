@@ -88,23 +88,76 @@ export function ChatThread({
   const { colors, resolvedTheme } = useV9();
   const glass = V9_GLASS[resolvedTheme];
 
+  // 交付卡片按原消息落位（parentMessageId 命中的消息），卡片固定贴在那条消息下面，
+  // 不再浮在输入框上方跟着滚动。找不到原消息（旧任务没有 parentMessageId，
+  // 或原消息在未加载的历史页）时才退回到独立区域，避免卡片凭空消失。
+  const messageIds = useMemo(() => new Set(messages.map((message) => message.id)), [messages]);
+  const looseDeliveries = useMemo(
+    () =>
+      officeDeliveries
+        .filter((delivery) => !delivery.parentMessageId || !messageIds.has(delivery.parentMessageId))
+        .slice()
+        .reverse(),
+    [officeDeliveries, messageIds]
+  );
+  const looseTaskIds = useMemo(
+    () => new Set(looseDeliveries.map((delivery) => delivery.taskId)),
+    [looseDeliveries]
+  );
+  // 办公任务完成后由模型单独发一条消息（文件消息），不再贴到历史回复里：
+  // 只对已经有结论的状态生成消息，制作中仍由回复正文说明进度；
+  // 已经回退到独立区域的交付不再重复生成消息。
+  const officeMessages = useMemo(
+    () =>
+      officeDeliveries.filter(
+        (delivery) =>
+          ['ready', 'failed', 'cancelled', 'unavailable'].includes(delivery.state) &&
+          !looseTaskIds.has(delivery.taskId)
+      ),
+    [officeDeliveries, looseTaskIds]
+  );
+  // 服务端还会投递 bot-result-<taskId> 技术摘要；办公任务已有文件消息时不再重复展示。
+  const officeTaskIds = useMemo(
+    () => new Set(officeDeliveries.map((delivery) => delivery.taskId)),
+    [officeDeliveries]
+  );
+
   // 反向渲染：数组头部 = 视觉底部（最新一条）。列表天然停在最新处，
   // 切 tab 回来/重新挂载都不会从顶部开始，也不需要任何补滚。
   const threadRows = useMemo<ThreadRow[]>(() => {
     const rows: ThreadRow[] = messages
       .slice()
       .reverse()
+      // 办公任务的 bot-result 技术摘要有对应文件消息时隐藏，避免同一件事出现两条。
+      .filter(
+        (message) =>
+          !(
+            message.role === 'assistant' &&
+            message.id.startsWith('bot-result-') &&
+            officeTaskIds.has(message.id.slice('bot-result-'.length))
+          )
+      )
       .map((message) => ({ key: message.id, kind: 'message' as const, message }));
 
-    // 办公交付卡片贴在最新位置：与会话绑定，数据来自查询接口（持久化在任务里）。
-    if (officeDeliveries.length > 0) {
+    // 只有无法落位的交付才贴在最底部；能落位的一律跟原消息一起渲染。
+    if (looseDeliveries.length > 0) {
       rows.unshift({ key: 'office-deliveries', kind: 'office-deliveries' });
+    }
+    // 文件消息比历史消息新，紧贴输入框上方（在打字指示器下面）。
+    if (officeMessages.length > 0) {
+      rows.unshift(
+        ...officeMessages.map((delivery) => ({
+          key: `office-message-${delivery.taskId}`,
+          kind: 'office-message' as const,
+          delivery,
+        }))
+      );
     }
     if (typing) rows.unshift({ key: 'chat-typing', kind: 'typing' });
     if (hasMoreHistory) rows.push({ key: 'chat-load-older', kind: 'load-older' });
 
     return rows;
-  }, [messages, typing, hasMoreHistory, officeDeliveries]);
+  }, [messages, typing, hasMoreHistory, looseDeliveries]);
 
   // P2-1：交付卡片 → 原消息。消息不在当前已加载的历史页时如实提示，
   // 不用「假装定位」掩盖分页边界。
@@ -174,8 +227,32 @@ export function ChatThread({
       );
     }
 
+    if (item.kind === 'office-message') {
+      const delivery = item.delivery;
+      const ready = delivery.state === 'ready';
+      const text = ready
+        ? '文件已经做好了。'
+        : `${delivery.stateLabel}${delivery.message ? `：${delivery.message}` : ''}`;
+      return (
+        <View testID={`chat:office-message:${delivery.taskId}`} style={styles.officeMessageRow}>
+          <View style={[styles.officeMessageBubble, { backgroundColor: glass.bubble }]}>
+            <Text style={[styles.officeMessageText, { color: colors.ink }]}>{text}</Text>
+          </View>
+          {ready ? (
+            <OfficeDeliveryCard
+              delivery={delivery}
+              officeSource={officeSource as V9OfficeSource}
+              onToast={showToast}
+              onRefreshed={refreshOfficeDeliveries}
+              variant="message"
+            />
+          ) : null}
+        </View>
+      );
+    }
+
     if (item.kind === 'office-deliveries') {
-      if (officeDeliveries.length === 0) return null;
+      if (looseDeliveries.length === 0) return null;
       return (
         <View testID="chat:office-deliveries" style={styles.officeDeliveries}>
           {officeNextCursor ? (
@@ -192,19 +269,16 @@ export function ChatThread({
               </Text>
             </Pressable>
           ) : null}
-          {officeDeliveries
-            .slice()
-            .reverse()
-            .map((delivery) => (
-              <OfficeDeliveryCard
-                key={delivery.taskId}
-                delivery={delivery}
-                officeSource={officeSource as V9OfficeSource}
-                onToast={showToast}
-                onRefreshed={refreshOfficeDeliveries}
-                onLocateMessage={locateMessage}
-              />
-            ))}
+          {looseDeliveries.map((delivery) => (
+            <OfficeDeliveryCard
+              key={delivery.taskId}
+              delivery={delivery}
+              officeSource={officeSource as V9OfficeSource}
+              onToast={showToast}
+              onRefreshed={refreshOfficeDeliveries}
+              onLocateMessage={locateMessage}
+            />
+          ))}
         </View>
       );
     }

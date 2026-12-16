@@ -397,7 +397,8 @@ export interface V9FileReadResult {
 }
 
 export interface V9FileSource {
-  list(): Promise<import('../data/tasks-files-mock').V9WorkspaceFile[]>;
+  /** 列出指定目录（默认工作区根目录）；目录条目 type 为 DIR。 */
+  list(path?: string): Promise<import('../data/tasks-files-mock').V9WorkspaceFile[]>;
   read?(id: string): Promise<V9FileReadResult>;
   /** 保存文本，返回服务端新版本号（用于后续乐观并发校验）。 */
   save?(id: string, content: string, version: string): Promise<string>;

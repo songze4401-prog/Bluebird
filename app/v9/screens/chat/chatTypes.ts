@@ -1,4 +1,5 @@
 import type { V9ChatMessage } from '../../data/chat-mock';
+import type { V9OfficeDeliveryView } from '../../backend/types';
 
 /** 聊天页当前打开的浮层；null 表示无。 */
 export type ChatOverlay =
@@ -18,4 +19,6 @@ export type ThreadRow =
   | { key: string; kind: 'message'; message: V9ChatMessage }
   | { key: string; kind: 'typing' }
   | { key: string; kind: 'load-older' }
-  | { key: string; kind: 'office-deliveries' };
+  | { key: string; kind: 'office-deliveries' }
+  /** 模型在任务完成后单独发的一条消息（含文件）。 */
+  | { key: string; kind: 'office-message'; delivery: V9OfficeDeliveryView };
