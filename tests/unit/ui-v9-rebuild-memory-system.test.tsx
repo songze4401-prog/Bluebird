@@ -192,11 +192,11 @@ describe('v9 系统页专项', () => {
     await fireEvent.press(utils.getByTestId('settings:system:trace:tr_c93f4a17'));
     const detail = within(utils.getByTestId('settings:system:trace-detail'));
 
-    expect(detail.getByText('tr_c93f4a17 · 14:32:06')).toBeTruthy();
+    expect(detail.getByText('tr_c93f4a17 · 14:21')).toBeTruthy();
     expect(detail.getByText('DeepSeek Chat')).toBeTruthy();
     expect(detail.getByText('成功')).toBeTruthy();
     expect(detail.getByText('2.4s')).toBeTruthy();
-    expect(detail.getByText('1.2k')).toBeTruthy();
+    expect(detail.getByText('1.2k tokens')).toBeTruthy();
     expect(detail.getByText('候选 candidate')).toBeTruthy();
     expect(detail.getByText('消费 consumed')).toBeTruthy();
   });

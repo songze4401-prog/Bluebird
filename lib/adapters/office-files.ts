@@ -286,7 +286,6 @@ export function previewTruncateNote(preview: V9OfficePreviewView): string {
 }
 
 
-
 /** 同名冲突时给一个不冲突的默认改名建议（用户可再改）。 */
 export function nextOfficeFileName(name: string, existing: string[] = []): string {
   const dot = name.lastIndexOf('.');
@@ -648,10 +647,21 @@ export function createOfficeTaskSource(): V9OfficeSource | undefined {
     async subscribeTaskEvents(sessionId, onEvent, signal) {
       // 复用任务页同一套 SSE（含 snapshot 与退避重连）；这里只做「刷新触发器」，
       // 是否真的刷新由调用方按当前会话的交付任务决定。
+      // snapshot 会逐个回放已交付结果：同一轮里合并成一次刷新，避免 N 条交付
+      // 触发 N 次列表+明细请求（60 次/分钟的全局限流下会把后续请求打成 429）。
+      let refreshQueued = false;
+      const requestRefresh = () => {
+        if (refreshQueued) return;
+        refreshQueued = true;
+        Promise.resolve().then(() => {
+          refreshQueued = false;
+          onEvent(parseResultFrame({ type: 'result' }));
+        });
+      };
       await subscribeAgentResults(sessionId, {
         signal,
-        onResult: () => onEvent(parseResultFrame({ type: 'result' })),
-        onDeliveryFailed: () => onEvent(parseResultFrame({ type: 'delivery_failed' })),
+        onResult: requestRefresh,
+        onDeliveryFailed: requestRefresh,
       });
     },
     async listForTask(taskId) {

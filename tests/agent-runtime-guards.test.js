@@ -328,6 +328,48 @@ test('正文工具调用封装：末轮只有调用没有正文时，给出明�
   assert.match(outcome.rawReply, /没有生成结论/);
 });
 
+test('正文工具调用封装：结论补轮的消息链合法（末轮回执必有 assistant.tool_calls）', async () => {
+  probeSeqs.length = 0;
+  let conclusionRequest = null;
+
+  modelResponder = body => {
+    const messages = body.messages || [];
+    const isConclusionRetry = messages.some(
+      m => m.role === 'user' && String(m.content).includes('不要再调用任何工具')
+    );
+    if (isConclusionRetry) {
+      conclusionRequest = body;
+      return textCompletion('搜索完成，结论：今天有 8 条 AI 新闻。');
+    }
+    const hasToolResult = messages.some(m => m.role === 'tool');
+    if (!hasToolResult) return toolCallCompletion('guard_probe', { seq: 41 });
+    // 末轮只有封装、没有正文，触发结论补轮。
+    return textCompletion(dsmlEnvelope([{ name: 'guard_probe', args: { seq: 42 } }]));
+  };
+
+  const outcome = await agentRuntime.runAgentTurn({
+    messages: [{ role: 'user', content: '查一下今天的 AI 新闻' }],
+    sessionId: 's-textual-final-conclusion',
+    policy: policyWith({ maxRounds: 2 }),
+  });
+
+  assert.ok(conclusionRequest, '末轮无正文时应发起结论补轮');
+  const seenToolCalls = new Set();
+  for (const message of conclusionRequest.messages) {
+    if (message.role === 'assistant' && Array.isArray(message.tool_calls)) {
+      for (const call of message.tool_calls) seenToolCalls.add(call.id);
+    }
+    if (message.role === 'tool') {
+      // DeepSeek 实测：悬空 tool 回执会让补轮直接 400，用户只剩工具回执兜底。
+      assert.ok(
+        seenToolCalls.has(message.tool_call_id),
+        `tool 回执 ${message.tool_call_id} 之前必须有对应的 assistant.tool_calls`
+      );
+    }
+  }
+  assert.equal(outcome.rawReply, '搜索完成，结论：今天有 8 条 AI 新闻。');
+});
+
 test('正文工具调用封装：末轮只有失败的调用时，不得把工具校验错误当成助手回复', async () => {
   probeSeqs.length = 0;
 

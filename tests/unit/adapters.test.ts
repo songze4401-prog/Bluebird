@@ -467,6 +467,51 @@ describe('resolvePendingWrite', () => {
   });
 });
 
+// 请求级模型：对话框选中的模型随本次 /chat 请求下发；未选时不带字段、走服务端默认。
+describe('请求级模型', () => {
+  const originalBase = process.env.EXPO_PUBLIC_API_URL;
+
+  beforeAll(() => {
+    process.env.EXPO_PUBLIC_API_URL = 'http://test.local';
+  });
+  afterAll(() => {
+    if (originalBase === undefined) delete process.env.EXPO_PUBLIC_API_URL;
+    else process.env.EXPO_PUBLIC_API_URL = originalBase;
+  });
+  beforeEach(() => {
+    (apiFetch as jest.Mock).mockReset();
+  });
+
+  it('选中模型时把 providerId / modelId 放进请求体', async () => {
+    (apiFetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ reply: '好的', assistantMessageId: 'm1' }),
+    });
+    const source = createChatSource()!;
+    await source.send('s1', '你好', undefined, 'c1', undefined, undefined, {
+      providerId: 'deepseek',
+      modelId: 'deepseek-flash',
+    });
+
+    const body = JSON.parse((apiFetch as jest.Mock).mock.calls[0][1].body as string);
+    expect(body.providerId).toBe('deepseek');
+    expect(body.modelId).toBe('deepseek-flash');
+  });
+
+  it('未选模型时不带这两个字段', async () => {
+    (apiFetch as jest.Mock).mockResolvedValue({
+      ok: true,
+      json: async () => ({ reply: '好的', assistantMessageId: 'm1' }),
+    });
+    const source = createChatSource()!;
+    await source.send('s1', '你好', undefined, 'c1');
+
+    const body = JSON.parse((apiFetch as jest.Mock).mock.calls[0][1].body as string);
+    expect(body).not.toHaveProperty('providerId');
+    expect(body).not.toHaveProperty('modelId');
+  });
+});
+
 // 长文档上传与解析状态：只测「端点 + 字段映射」，不碰真实网络。
 describe('文档上传与解析状态', () => {
   const originalBase = process.env.EXPO_PUBLIC_API_URL;

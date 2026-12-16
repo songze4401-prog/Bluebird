@@ -55,6 +55,7 @@ export function V9GlassSurface({
   children,
   testID,
   edge = true,
+  tint,
 }: {
   mode: V9ThemeMode;
   radius: number;
@@ -65,8 +66,12 @@ export function V9GlassSurface({
   testID?: string;
   /** 需要贴着另一块玻璃「融」在一起时关掉亮棱，否则会画出一道独立轮廓。 */
   edge?: boolean;
+  /** 想比全局 tint 更白/更暗的单块玻璃（如输入卡）用它覆盖，仅 web 生效。 */
+  tint?: string;
 }) {
   const glass = V9_GLASS[mode];
+  // web 的 backdrop-filter 层可以单独覆盖底色；原生 BlurView 仍走 intensity。
+  const tintColor = tint ?? glass.tint;
   const blurTarget = useContext(V9BlurTargetContext);
   const shape = glassShape(radius, radii);
 
@@ -82,7 +87,7 @@ export function V9GlassSurface({
             style={[
               StyleSheet.absoluteFill,
               {
-                backgroundColor: glass.tint,
+                backgroundColor: tintColor,
                 backdropFilter: `blur(${glass.blur}px) saturate(190%)`,
               } as unknown as ViewStyle,
             ]}

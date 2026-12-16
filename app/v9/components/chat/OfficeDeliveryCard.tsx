@@ -18,6 +18,7 @@ import {
 } from '../office/page-preview-utils';
 import { isOfficeWorkbookPreviewUsable } from '../office/workbook-preview-utils';
 import { useV9 } from '../../V9Provider';
+import { isV9DesktopLayout } from '../../desktop/detect';
 
 const STATE_ICON: Record<string, 'file' | 'check' | 'alert' | 'refresh' | 'close'> = {
   making: 'refresh',
@@ -134,30 +135,51 @@ export function OfficeDeliveryCard({
     try {
       const view = await officeSource.preview(delivery.taskId, file.fileId);
       if (!mountedRef.current || seq !== previewSeqRef.current) return;
-      setPreview(view);
-      setPageCapability(null);
-      setWorkbookCapability(null);
+      let pageCap: V9OfficePagePreviewCapabilities | null = null;
+      let workbookCap: V9OfficeWorkbookCapabilities | null = null;
       if (view.format === 'xlsx' || view.kind === 'workbook') {
         // XLSX 单独看 capabilities.workbookPreview；与 Word 分页能力/生成开关无关。
         // 不把 xlsx 送进文档分页能力探测，也不在旧服务缺能力时发任何窗口请求。
         if (officeSource.workbookPreviewCapabilities) {
           try {
-            const capability = await officeSource.workbookPreviewCapabilities();
-            if (mountedRef.current && seq === previewSeqRef.current) {
-              setWorkbookCapability(capability);
-            }
+            workbookCap = await officeSource.workbookPreviewCapabilities();
           } catch {
-            if (mountedRef.current && seq === previewSeqRef.current) setWorkbookCapability(null);
+            workbookCap = null;
           }
         }
       } else if (view.format === 'docx' && officeSource.pagePreviewCapabilities) {
         try {
-          const capability = await officeSource.pagePreviewCapabilities();
-          if (mountedRef.current && seq === previewSeqRef.current) setPageCapability(capability);
+          pageCap = await officeSource.pagePreviewCapabilities();
         } catch {
-          if (mountedRef.current && seq === previewSeqRef.current) setPageCapability(null);
+          pageCap = null;
         }
       }
+      if (!mountedRef.current || seq !== previewSeqRef.current) return;
+
+      // 桌面：所有可预览文件统一进右侧常驻面板；面板按格式选阅读器或摘要。
+      if (isV9DesktopLayout()) {
+        openOfficeReader({
+          source: officeSource,
+          taskId: delivery.taskId,
+          fileId: file.fileId,
+          file,
+          summary: view,
+          capability: pageCap,
+          workbookCapability: workbookCap,
+          readerKind: view.format === 'xlsx' || view.kind === 'workbook'
+            ? 'workbook'
+            : view.format === 'docx'
+              ? 'page'
+              : undefined,
+          onDownload: () => runDownload(file),
+          onRequestSave: () => setSaveTarget({ file, directory: '', name: file.name }),
+        });
+        return;
+      }
+
+      setPreview(view);
+      setPageCapability(pageCap);
+      setWorkbookCapability(workbookCap);
     } catch {
       if (mountedRef.current && seq === previewSeqRef.current) {
         onToast('预览读取失败，请重试');

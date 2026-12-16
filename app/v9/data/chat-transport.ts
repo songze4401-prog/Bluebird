@@ -23,6 +23,9 @@ export type ChatTurnInput = {
   deviceContext?: string;
   /** 已上传文件 id：服务端把文件元信息/文本内容注入本次请求，不落盘。 */
   fileIds?: string[];
+  /** 请求级模型：对话框里选中的模型，缺省走服务端全局默认。 */
+  providerId?: string;
+  modelId?: string;
 };
 
 export type ChatTurnHandlers = {
@@ -39,8 +42,15 @@ export function sendChatTurn(
   input: ChatTurnInput,
   handlers: ChatTurnHandlers = {}
 ): Promise<V9ChatReplyView> {
-  const sendNonStream = () =>
-    input.stickerId && source.sendSticker
+  const sendNonStream = () => {
+    // 只有确实带了附加上下文/请求级模型时才传 options，老数据源行为不变。
+    const options = {
+      ...(input.deviceContext ? { deviceContext: input.deviceContext } : {}),
+      ...(input.fileIds?.length ? { fileIds: input.fileIds } : {}),
+      ...(input.providerId ? { providerId: input.providerId } : {}),
+      ...(input.modelId ? { modelId: input.modelId } : {}),
+    };
+    return input.stickerId && source.sendSticker
       ? source.sendSticker(input.sessionId, input.stickerId, input.clientMessageId)
       : source.send(
           input.sessionId,
@@ -49,10 +59,9 @@ export function sendChatTurn(
           input.clientMessageId,
           input.videoContext,
           handlers.signal,
-          input.deviceContext || input.fileIds?.length
-            ? { deviceContext: input.deviceContext, fileIds: input.fileIds }
-            : undefined
+          Object.keys(options).length ? options : undefined
         );
+  };
 
   if (!STREAMING_ENABLED || input.stickerId || !source.sendStream) {
     return sendNonStream();
@@ -65,7 +74,10 @@ export function sendChatTurn(
       input.imageIds,
       input.clientMessageId,
       input.videoContext,
-      { signal: handlers.signal, onToolEvent: handlers.onToolEvent }
+      { signal: handlers.signal, onToolEvent: handlers.onToolEvent },
+      input.providerId || input.modelId
+        ? { providerId: input.providerId, modelId: input.modelId }
+        : undefined
     )
     .then((reply) => reply ?? sendNonStream());
 }

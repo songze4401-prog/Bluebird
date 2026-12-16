@@ -448,9 +448,11 @@
         {
           "name": "总览 / Trace / 事件 / 审计 / 工具 / 模型 / 告警 / 健康",
           "probe": "API_PATHS.monitoringOverview",
-          "ui": false,
-          "consumers": [],
-          "note": "v7 界面移除后暂无前端消费者。"
+          "ui": true,
+          "consumers": [
+            "lib/adapters/monitoring.ts"
+          ],
+          "note": "桌面设置页用量/监控读取总览与 Trace；其余子接口仍无独立界面。"
         },
         {
           "name": "监控元信息 GET /monitoring/meta",
@@ -462,9 +464,11 @@
         {
           "name": "指标序列 GET /monitoring/metrics",
           "probe": "API_PATHS.monitoringMetrics",
-          "ui": false,
-          "consumers": [],
-          "note": "指标接口可用，监控页只读总览与 Trace，没有指标曲线。"
+          "ui": true,
+          "consumers": [
+            "lib/adapters/monitoring.ts"
+          ],
+          "note": "桌面用量页读取指标序列；监控页仍不提供指标曲线编辑。"
         }
       ]
     },

@@ -39,10 +39,12 @@ const LIGHT_LAYERS: RadialLayer[] = [
 // 原生端不用 RadialGradient——百分比半径在 Android 上几乎不出色，
 // 壁纸会退化成一张近白的平渐变，玻璃卡片就没有可透的明暗。
 // 这里用斜向 LinearGradient 模拟三团柔光，跨端表现一致。
+// 浅色默认壁纸要「透」：底色从冷灰蓝提到近白，柔光提饱和、降覆盖，
+// 否则大面积低彩度灰蓝叠玻璃后整窗发雾。
 const SKY_LIGHT_GLOWS = [
-  { id: 'sky-1', x1: '0%', y1: '0%', x2: '72%', y2: '58%', color: '#9dc3ea', opacity: 0.55 },
-  { id: 'sky-2', x1: '100%', y1: '100%', x2: '38%', y2: '42%', color: '#f3e6cd', opacity: 0.6 },
-  { id: 'sky-3', x1: '92%', y1: '26%', x2: '30%', y2: '38%', color: '#a9d8cd', opacity: 0.22 },
+  { id: 'sky-1', x1: '0%', y1: '0%', x2: '66%', y2: '52%', color: '#8dbdf0', opacity: 0.5 },
+  { id: 'sky-2', x1: '100%', y1: '100%', x2: '42%', y2: '48%', color: '#fbe9c6', opacity: 0.55 },
+  { id: 'sky-3', x1: '94%', y1: '22%', x2: '34%', y2: '34%', color: '#a6dcc8', opacity: 0.26 },
 ] as const;
 
 const SKY_DARK_GLOWS = [
@@ -56,7 +58,7 @@ const WEB_BACKGROUNDS = {
 } as const;
 
 const SKY_WEB_BACKGROUND =
-  'radial-gradient(900px 520px at 8% -10%, rgba(174,205,235,.42), transparent 62%), radial-gradient(760px 480px at 100% 0%, rgba(246,236,214,.5), transparent 60%), linear-gradient(180deg, #edf2f7, #e4eaf1 55%, #dce3eb)';
+  'radial-gradient(960px 600px at 6% -14%, rgba(141,189,240,.5), transparent 60%), radial-gradient(760px 480px at 102% -6%, rgba(251,233,198,.58), transparent 58%), radial-gradient(680px 520px at 98% 72%, rgba(166,220,200,.26), transparent 64%), linear-gradient(180deg, #fbfdff, #f5fafe 52%, #eaf2fa)';
 
 export function V9Wallpaper({
   id,
@@ -123,9 +125,9 @@ export function V9Wallpaper({
         <Svg width="100%" height="100%">
           <Defs>
             <LinearGradient id="sky-base" x1="0%" y1="0%" x2="0%" y2="100%">
-              <Stop offset="0%" stopColor={dark ? '#0d1218' : '#edf2f7'} />
-              <Stop offset="58%" stopColor={dark ? '#0a0e14' : '#e4eaf1'} />
-              <Stop offset="100%" stopColor={dark ? '#090c11' : '#dce3eb'} />
+              <Stop offset="0%" stopColor={dark ? '#0d1218' : '#fbfdff'} />
+              <Stop offset="58%" stopColor={dark ? '#0a0e14' : '#f5fafe'} />
+              <Stop offset="100%" stopColor={dark ? '#090c11' : '#eaf2fa'} />
             </LinearGradient>
             {glows.map((glow) => (
               <LinearGradient

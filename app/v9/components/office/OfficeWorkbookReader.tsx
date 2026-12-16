@@ -98,12 +98,15 @@ export function OfficeWorkbookReader({
   resolvedTheme,
   onClose,
   onToast,
+  embedded = false,
 }: {
   request: V9OfficeReaderRequest;
   colors: V9Colors;
   resolvedTheme: V9ThemeMode;
   onClose: () => void;
   onToast?: (message: string) => void;
+  /** 嵌入桌面右侧面板：不再占满窗口、不出返回按钮，由宿主头部负责关闭。 */
+  embedded?: boolean;
 }) {
   const controller = useMemo(
     () =>
@@ -216,8 +219,9 @@ export function OfficeWorkbookReader({
     setMenuOpen(false);
     if (!request.onRequestSave) return;
     request.onRequestSave();
-    onClose();
-  }, [onClose, request]);
+    // 嵌入面板时另存不关闭宿主：用户还要在面板里的输入条继续改名。
+    if (!embedded) onClose();
+  }, [embedded, onClose, request]);
 
   const handleCopy = useCallback(
     async (text: string) => {
@@ -1304,37 +1308,43 @@ export function OfficeWorkbookReader({
   return (
     <View
       testID="office:workbook-reader"
-      accessibilityViewIsModal
-      style={[styles.overlay, { backgroundColor: colors.bg }]}
+      accessibilityViewIsModal={!embedded}
+      style={[embedded ? styles.embedded : styles.overlay, { backgroundColor: colors.bg }]}
     >
       <View
         style={[
           styles.topBar,
           {
-            paddingTop: Math.max(8, insets.top + 6),
+            paddingTop: embedded ? 0 : Math.max(8, insets.top + 6),
             backgroundColor: colors.surface,
             borderBottomColor: colors.line,
           },
         ]}
       >
-        <Pressable
-          testID="office:workbook-reader:back"
-          accessibilityRole="button"
-          accessibilityLabel="返回"
-          onPress={onClose}
-          style={[styles.iconButton, { backgroundColor: colors.soft }]}
-        >
-          <View style={styles.backIcon}>
-            <V9Icon name="chevron" size={18} color={colors.ink} />
-          </View>
-        </Pressable>
-        <Text
-          testID="office:workbook-reader:title"
-          style={[styles.title, { color: colors.ink }]}
-          numberOfLines={1}
-        >
-          {request.file.name}
-        </Text>
+        {embedded ? null : (
+          <Pressable
+            testID="office:workbook-reader:back"
+            accessibilityRole="button"
+            accessibilityLabel="返回"
+            onPress={onClose}
+            style={[styles.iconButton, { backgroundColor: colors.soft }]}
+          >
+            <View style={styles.backIcon}>
+              <V9Icon name="chevron" size={18} color={colors.ink} />
+            </View>
+          </Pressable>
+        )}
+        {embedded ? (
+          <View style={styles.titleSpacer} />
+        ) : (
+          <Text
+            testID="office:workbook-reader:title"
+            style={[styles.title, { color: colors.ink }]}
+            numberOfLines={1}
+          >
+            {request.file.name}
+          </Text>
+        )}
         <View style={[styles.readonlyBadge, { backgroundColor: colors.soft }]}>
           <Text testID="office:workbook-reader:readonly" style={[styles.readonlyText, { color: colors.sec }]}>
             只读
@@ -1374,7 +1384,7 @@ export function OfficeWorkbookReader({
             style={[
               styles.menu,
               {
-                top: Math.max(52, insets.top + 50),
+                top: embedded ? 46 : Math.max(52, insets.top + 50),
                 backgroundColor: colors.surface,
                 borderColor: colors.line,
               },
@@ -1427,6 +1437,14 @@ const styles = StyleSheet.create({
   overlay: {
     ...FILL,
     zIndex: 60,
+  },
+  embedded: {
+    flex: 1,
+    minHeight: 0,
+  },
+  titleSpacer: {
+    flex: 1,
+    minWidth: 0,
   },
   body: {
     flex: 1,

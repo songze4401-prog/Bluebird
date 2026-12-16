@@ -1,0 +1,17 @@
+{
+  "name": "bluebird-desktop",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Bluebird 桌面壳（Electron）：加载 v9 web 产物，提供 Windows 窗口与系统能力",
+  "main": "main.js",
+  "scripts": {
+    "dev": "electron . --dev",
+    "start": "electron .",
+    "build:web": "node build-web.js",
+    "pack": "npm run build:web && electron-builder",
+    "dist": "npm run build:web && electron-builder --win"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0"
+  }
+}

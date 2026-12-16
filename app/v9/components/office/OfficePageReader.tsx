@@ -97,12 +97,15 @@ export function OfficePageReader({
   resolvedTheme,
   onClose,
   onToast,
+  embedded = false,
 }: {
   request: V9OfficeReaderRequest;
   colors: V9Colors;
   resolvedTheme: V9ThemeMode;
   onClose: () => void;
   onToast?: (message: string) => void;
+  /** 嵌入桌面右侧面板：不再占满窗口、不出返回按钮，由宿主头部负责关闭。 */
+  embedded?: boolean;
 }) {
   const controller = useMemo(
     () =>
@@ -353,8 +356,9 @@ export function OfficePageReader({
     controller.setMenuOpen(false);
     if (!request.onRequestSave) return;
     request.onRequestSave();
-    onClose();
-  }, [controller, onClose, request]);
+    // 嵌入面板时另存不关闭宿主：用户还要在面板里的输入条继续改名。
+    if (!embedded) onClose();
+  }, [controller, embedded, onClose, request]);
 
   const handleJump = useCallback(() => {
     const value = parseInt(jumpText.trim(), 10);
@@ -873,37 +877,43 @@ export function OfficePageReader({
   return (
     <View
       testID="office:reader"
-      accessibilityViewIsModal
-      style={[styles.overlay, { backgroundColor: neutralBg }]}
+      accessibilityViewIsModal={!embedded}
+      style={[embedded ? styles.embedded : styles.overlay, { backgroundColor: neutralBg }]}
     >
       <View
         style={[
           styles.topBar,
           {
-            paddingTop: Math.max(8, insets.top + 6),
+            paddingTop: embedded ? 0 : Math.max(8, insets.top + 6),
             backgroundColor: barBg,
             borderBottomColor: colors.line,
           },
         ]}
       >
-        <Pressable
-          testID="office:reader:back"
-          accessibilityRole="button"
-          accessibilityLabel="返回"
-          onPress={onClose}
-          style={[styles.iconButton, { backgroundColor: colors.soft }]}
-        >
-          <View style={styles.backIcon}>
-            <V9Icon name="chevron" size={18} color={colors.ink} />
-          </View>
-        </Pressable>
-        <Text
-          testID="office:reader:title"
-          style={[styles.title, { color: colors.ink }]}
-          numberOfLines={1}
-        >
-          {request.file.name}
-        </Text>
+        {embedded ? null : (
+          <Pressable
+            testID="office:reader:back"
+            accessibilityRole="button"
+            accessibilityLabel="返回"
+            onPress={onClose}
+            style={[styles.iconButton, { backgroundColor: colors.soft }]}
+          >
+            <View style={styles.backIcon}>
+              <V9Icon name="chevron" size={18} color={colors.ink} />
+            </View>
+          </Pressable>
+        )}
+        {embedded ? (
+          <View style={styles.titleSpacer} />
+        ) : (
+          <Text
+            testID="office:reader:title"
+            style={[styles.title, { color: colors.ink }]}
+            numberOfLines={1}
+          >
+            {request.file.name}
+          </Text>
+        )}
         {searchCapable ? (
           <Pressable
             testID="office:reader:search-toggle"
@@ -965,7 +975,7 @@ export function OfficePageReader({
             style={[
               styles.menu,
               {
-                top: Math.max(52, insets.top + 50),
+                top: embedded ? 46 : Math.max(52, insets.top + 50),
                 backgroundColor: colors.surface,
                 borderColor: colors.line,
               },
@@ -1025,6 +1035,14 @@ const styles = StyleSheet.create({
   overlay: {
     ...FILL,
     zIndex: 60,
+  },
+  embedded: {
+    flex: 1,
+    minHeight: 0,
+  },
+  titleSpacer: {
+    flex: 1,
+    minWidth: 0,
   },
   flex: {
     flex: 1,

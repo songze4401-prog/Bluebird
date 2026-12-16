@@ -5,6 +5,7 @@
  * 未配置 `EXPO_PUBLIC_API_URL` 时每个工厂返回 `undefined`，页面回落演示数据。
  */
 import type {
+  V9AppInfoSource,
   V9ApprovalSource,
   V9CallSource,
   V9ChatSource,
@@ -14,12 +15,15 @@ import type {
   V9MemorySource,
   V9ModelSource,
   V9OfficeSource,
+  V9MonitoringSource,
   V9ProfileSource,
   V9TaskSource,
+  V9UsageSource,
   V9VoiceSource,
   V9WechatSource,
 } from '../../app/v9/backend/types';
 
+import { createAppInfoSource } from './app-info';
 import { createCallSource } from './call';
 import { createChatSource } from './chat';
 import { createDeviceSource } from './devices';
@@ -28,14 +32,19 @@ import { createHistorySource } from './history';
 import { createMemorySource } from './memory';
 import { createOfficeTaskSource } from './office-files';
 import { createModelSource } from './models';
+import { createMonitoringSource } from './monitoring';
 import { createProfileSource } from './profile';
 import { createApprovalSource, createTaskSource } from './tasks';
+import { createUsageSource } from './usage';
 import { createVoiceSource } from './voice';
 import { createWechatSource } from './wechat';
 
 export type LiveSources = {
+  appInfoSource?: V9AppInfoSource;
   memorySource?: V9MemorySource;
   modelSource?: V9ModelSource;
+  monitoringSource?: V9MonitoringSource;
+  usageSource?: V9UsageSource;
   historySource?: V9HistorySource;
   chatSource?: V9ChatSource;
   callSource?: V9CallSource;
@@ -51,8 +60,11 @@ export type LiveSources = {
 
 export function createLiveSources(): LiveSources {
   return {
+    appInfoSource: createAppInfoSource(),
     memorySource: createMemorySource(),
     modelSource: createModelSource(),
+    monitoringSource: createMonitoringSource(),
+    usageSource: createUsageSource(),
     historySource: createHistorySource(),
     chatSource: createChatSource(),
     callSource: createCallSource(),
@@ -68,6 +80,7 @@ export function createLiveSources(): LiveSources {
 }
 
 // 纯映射函数与工厂一并导出：单测直接验证规则，不需要装配整个 Root。
+export { createAppInfoSource, readServerVersion } from './app-info';
 export { createCallSource } from './call';
 export { createChatSource, toHistoryPage } from './chat';
 export {
@@ -90,7 +103,24 @@ export {
   toV9MemoryWrite,
 } from './memory';
 export { createModelSource, prettyModelName, readProviderPayload, toV9Model } from './models';
+export {
+  createMonitoringSource,
+  formatClock,
+  formatDateTime,
+  formatDuration,
+  formatMonitoringValue,
+  formatTokenCount,
+  monitoringUnitLabel,
+  toAlertView,
+  toHealthHead,
+  toMonitoringCards,
+  toStorageRows,
+  toTraceDetailView,
+  toTraceView,
+  toTrendView,
+} from './monitoring';
 export { createProfileSource, toProfileView } from './profile';
+export { buildUsageWindow, createUsageSource, toUsageSnapshot } from './usage';
 export {
   APPROVAL_LABEL,
   createApprovalSource,

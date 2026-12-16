@@ -218,7 +218,14 @@ async function main() {
   process.env.BLUEBIRD_CONTEXT_ENGINE = '0';
   scripted.push({ content: '[calm] 单一链路回复' });
   const sessionA = await newSession('ctx-a');
-  const resA = await post('/chat', { message: '你好', sessionId: sessionA });
+  // 显式选无窗口声明的旧别名：保留「未声明窗口 → unknown_guard」这条覆盖。
+  // 内置 deepseek-flash / deepseek-v4-pro 现在都声明了 1M 窗口。
+  const resA = await post('/chat', {
+    message: '你好',
+    sessionId: sessionA,
+    providerId: 'deepseek',
+    modelId: 'deepseek-chat',
+  });
   check('A1: /chat 返回 200', resA.status === 200, `status=${resA.status}`);
   check('A2: 响应结构兼容', !!resA.json && typeof resA.json.reply === 'string');
   const traceA = traces().pop();
@@ -373,9 +380,13 @@ async function main() {
   ORIG_LOG('\n[E2E-F] 输入保护超限显式 413');
   resetGroups();
   const sessionF = await newSession('ctx-big');
+  // 用无窗口声明的旧别名触发本地保守护栏（unknown_guard）超限；
+  // 内置 Flash/V4 Pro 声明 1M 窗口，25000 字不会超。
   const resF = await post('/chat', {
     message: '字'.repeat(25000),
     sessionId: sessionF,
+    providerId: 'deepseek',
+    modelId: 'deepseek-chat',
   });
   check('F1: 超限返回 413', resF.status === 413, `status=${resF.status}`);
   check(

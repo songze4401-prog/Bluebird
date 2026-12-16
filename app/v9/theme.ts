@@ -57,13 +57,20 @@ export const V9_DARK_COLORS: V9Colors = {
 export const V9_GLASS = {
   light: {
     tint: 'rgba(255, 255, 255, 0.46)',
+    // 输入卡需要比全局玻璃更白一档，和近白壁纸拉开「浮起来」的关系。
+    tintStrong: 'rgba(255, 255, 255, 0.68)',
     blur: 24,
     // 原生 intensity 与 web 的 blur 半径不是同一量纲，分开给值。
     intensity: 62,
     edge: 'rgba(255, 255, 255, 0.62)',
     hairline: 'rgba(16, 40, 68, 0.07)',
+    // 标题栏分割线：浅壁纸上 0.07 的 hairline 几乎看不见，单独给一条更实的线。
+    divider: 'rgba(16, 40, 68, 0.22)',
     // 卡片外框用白色亮棱代替灰描边：灰线在浅壁纸上会变成「铁丝框」。
     cardEdge: 'rgba(255, 255, 255, 0.85)',
+    // 需要与近白壁纸拉开边界的大卡片（文件卡）用一条浅描边，
+    // 比 hairline 实一档，又不至于变成铁丝框。
+    outline: 'rgba(16, 40, 68, 0.14)',
     // 卡片必须是不透明底：半透底 + overflow:hidden + elevation 时，
     // Android 的 elevation 阴影会从卡片内部透出来，卡片整体发灰、
     // 中间还会多出一块阴影没盖到的亮白矩形，也就是用户看到的「灰框」。
@@ -71,19 +78,48 @@ export const V9_GLASS = {
     card: '#ffffff',
     wash: 'rgba(16, 40, 68, 0.055)',
     washStrong: 'rgba(16, 40, 68, 0.08)',
+    // 当前会话行：比悬停再深一档，配合左侧标识条。
+    active: 'rgba(16, 40, 68, 0.12)',
+    // 桌面左栏改成近实色：小字压在透壁纸上会发虚，导航区需要「落地」。
+    rail: 'rgba(251, 252, 253, 0.94)',
+    // 当前会话行：中性浅灰圆角块，不再用强调色竖条抢注意力。
+    railSelected: 'rgba(0, 0, 0, 0.06)',
+    // 模型回复的气泡底：浅色下就是白卡。
+    bubble: '#ffffff',
   },
   dark: {
     tint: 'rgba(255, 255, 255, 0.06)',
+    tintStrong: 'rgba(255, 255, 255, 0.06)',
     blur: 24,
     intensity: 34,
     edge: 'rgba(255, 255, 255, 0.14)',
     hairline: 'rgba(255, 255, 255, 0.08)',
+    divider: 'rgba(255, 255, 255, 0.08)',
     cardEdge: 'rgba(255, 255, 255, 0.12)',
+    outline: 'rgba(255, 255, 255, 0.16)',
     // 与浅色同理：暗色卡片用不透明底，避免阴影从卡片内部透出。
-    card: '#181d23',
+    // 中性灰，与壳层 #1b1c1c、对话页 #181818 同一套灰阶，不再偏蓝。
+    card: '#202020',
     wash: 'rgba(255, 255, 255, 0.06)',
     washStrong: 'rgba(255, 255, 255, 0.1)',
+    active: 'rgba(255, 255, 255, 0.12)',
+    // 深色左栏用中性灰，与对话页的 #181818 浅黑同一套灰阶，不再偏蓝。
+    rail: 'rgba(27, 28, 28, 0.94)',
+    railSelected: 'rgba(255, 255, 255, 0.1)',
+    // 模型回复的气泡底：深色下用中性灰，和壳层/卡片同一套灰阶（原来的 #2b323a 偏蓝）。
+    // 比卡片 #202020 再亮一档，能一眼分出气泡，又不会抢过用户那条近白气泡。
+    bubble: '#2c2c2c',
   },
+} as const;
+
+/**
+ * 桌面外壳「框体」底色：标题栏与左栏共用同一块色。
+ * 浅色纯白；深色用中性灰 #1b1c1c，让标题栏、主左栏、设置侧栏连成一块，
+ * 并和对话页的 #181818 浅黑保持同一套灰阶（不再偏蓝）。
+ */
+export const V9_CHROME = {
+  light: '#ffffff',
+  dark: '#1b1c1c',
 } as const;
 
 export const V9_ACCENTS = [
@@ -118,7 +154,7 @@ export const V9_WALLPAPERS: readonly V9WallpaperSpec[] = [
   {
     id: 'default',
     label: '默认',
-    css: 'background-image: radial-gradient(900px 520px at 8% -10%, rgba(174,205,235,.42), transparent 62%), radial-gradient(760px 480px at 100% 0%, rgba(246,236,214,.5), transparent 60%), linear-gradient(180deg, #edf2f7, #e4eaf1 55%, #dce3eb);',
+    css: 'background-image: radial-gradient(960px 600px at 6% -14%, rgba(141,189,240,.5), transparent 60%), radial-gradient(760px 480px at 102% -6%, rgba(251,233,198,.58), transparent 58%), radial-gradient(680px 520px at 98% 72%, rgba(166,220,200,.26), transparent 64%), linear-gradient(180deg, #fbfdff, #f5fafe 52%, #eaf2fa);',
   },
   {
     id: 'deep',

@@ -1,16 +1,17 @@
 import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
-import Svg, { Defs, LinearGradient, Rect, Stop } from 'react-native-svg';
 
 import { V9Icon, type V9IconName } from '../../assets/icons';
-import { V9Wallpaper } from '../../components/primitives/Wallpaper';
 import { SettingsCard, SettingsPage, SettingsRow, SettingsToggle } from '../../components/settings/SettingsPrimitives';
-import type { V9FontSize, V9WallpaperId } from '../../theme';
-import type { V9DeviceSource, V9DeviceView } from '../../backend/types';
+import { createDarkStyleSheet, useLegacyStyles } from '../../components/settings/legacyStyles';
+import { isV9DesktopLayout } from '../../desktop/detect';
+import type { V9FontSize } from '../../theme';
+import type { V9AppInfoSource, V9DeviceSource, V9DeviceView } from '../../backend/types';
 import { useV9 } from '../../V9Provider';
 
 export function SkillsPage({ onBack }: { onBack: () => void }) {
+  const styles = useStyles();
   const { showToast } = useV9();
   const [skills, setSkills] = useState([
     { id: 'memory-retrieval', label: '记忆检索', icon: 'memory' as V9IconName, enabled: true },
@@ -18,7 +19,7 @@ export function SkillsPage({ onBack }: { onBack: () => void }) {
     { id: 'skill-loading', label: '技能加载', icon: 'grid' as V9IconName, enabled: true },
   ]);
   return (
-    <SettingsPage testID="settings:skills:screen" title="技能" onBack={onBack}>
+    <SettingsPage testID="settings:skills:screen" title="技能" subtitle="管理可调用的内置能力" onBack={onBack}>
       <SettingsCard testID="settings:skills:card">
         {skills.map((skill, index) => (
           <View key={skill.id} style={index > 0 ? styles.bordered : undefined}>
@@ -74,30 +75,41 @@ export function ProfilePage({
   avatarUri?: string | null;
   onAvatarPicked?: (uri: string) => void;
 }) {
+  const styles = useStyles();
   const { colors, showToast } = useV9();
   const [name, setName] = useState('bluebrid');
   const [prompt, setPrompt] = useState('');
+  // 桌面端编辑页不再提供头像编辑：头像只读展示，避免误触进相册/头像页。
+  const desktop = isV9DesktopLayout();
   return (
-    <SettingsPage testID="settings:profile:screen" title="编辑" onBack={onBack}>
-      <View style={styles.avatarHero}>
-        <Pressable
-          testID="settings:profile:avatar"
-          accessibilityRole="button"
-          accessibilityLabel="更换人格头像"
-          onPress={() => {
-            if (onAvatarPicked) void pickAvatarImage(onAvatarPicked, showToast);
-            else onOpenAvatar();
-          }}
-          style={styles.avatar}
-        >
-          {avatarUri ? (
-            <Image testID="settings:profile:avatar-image" source={{ uri: avatarUri }} style={styles.avatarImage} />
-          ) : (
-            <View style={styles.avatarMain}><V9Icon name="plus" size={36} color="#151715" /></View>
-          )}
-          <View testID="settings:profile:avatar-badge" style={styles.avatarBadge}><V9Icon name="image" size={16} color="#151715" /></View>
-        </Pressable>
-      </View>
+    <SettingsPage
+      testID="settings:profile:screen"
+      title="编辑"
+      subtitle={desktop ? '名字与人格设定' : '头像、名字与人格设定'}
+      onBack={onBack}
+    >
+      {/* 桌面端编辑页不展示头像：只留名字与人格表单，表单直接跟在页头下面。 */}
+      {desktop ? null : (
+        <View style={styles.avatarHero}>
+          <Pressable
+            testID="settings:profile:avatar"
+            accessibilityRole="button"
+            accessibilityLabel="更换人格头像"
+            onPress={() => {
+              if (onAvatarPicked) void pickAvatarImage(onAvatarPicked, showToast);
+              else onOpenAvatar();
+            }}
+            style={styles.avatar}
+          >
+            {avatarUri ? (
+              <Image testID="settings:profile:avatar-image" source={{ uri: avatarUri }} style={styles.avatarImage} />
+            ) : (
+              <View style={styles.avatarMain}><V9Icon name="plus" size={36} color={colors.ink} /></View>
+            )}
+            <View testID="settings:profile:avatar-badge" style={styles.avatarBadge}><V9Icon name="image" size={16} color={colors.ink} /></View>
+          </Pressable>
+        </View>
+      )}
       <SettingsCard testID="settings:profile:custom-card" style={styles.formCard}>
         <Text style={[styles.formTitle, { color: colors.ink }]}>自定义</Text>
         <Text style={[styles.formLabel, { color: colors.ink }]}>名字</Text>
@@ -133,6 +145,7 @@ function deviceStatusColor(status: V9DeviceView['status']) {
 }
 
 export function DevicesPage({ onBack, deviceSource }: { onBack: () => void; deviceSource?: V9DeviceSource }) {
+  const styles = useStyles();
   const { colors } = useV9();
   const [menuOpen, setMenuOpen] = useState(false);
   const [devices, setDevices] = useState<V9DeviceView[]>(deviceSource ? [] : MOCK_DEVICES);
@@ -169,7 +182,7 @@ export function DevicesPage({ onBack, deviceSource }: { onBack: () => void; devi
   }, [deviceSource]);
 
   return (
-    <SettingsPage testID="settings:devices:screen" title="设备" onBack={onBack}>
+    <SettingsPage testID="settings:devices:screen" title="设备" subtitle="查看已登录的设备" onBack={onBack}>
       <SettingsCard testID="settings:devices:card" style={styles.deviceCard}>
         {devices.map((device, index) => {
           const meta = [
@@ -222,42 +235,6 @@ export function DevicesPage({ onBack, deviceSource }: { onBack: () => void; devi
   );
 }
 
-export function WallpaperPage({ onBack }: { onBack: () => void }) {
-  const { colors, wallpaper, setWallpaper } = useV9();
-  const options: { id: V9WallpaperId; label: string }[] = [
-    { id: 'default', label: '默认' },
-    { id: 'deep', label: '蓝色光晕' },
-    { id: 'light', label: '冰蓝' },
-  ];
-  return (
-    <SettingsPage testID="settings:wallpaper:screen" title="壁纸" onBack={onBack}>
-      <View style={styles.wallpaperGrid}>
-        {options.map((option) => (
-          <Pressable key={option.id} testID={`settings:wallpaper:${option.id}`} accessibilityRole="button" accessibilityLabel={`壁纸：${option.label}`} accessibilityState={{ selected: wallpaper === option.id }} onPress={() => setWallpaper(option.id)} style={styles.wallpaperOption}>
-            <View style={[styles.wallpaperPreview, wallpaper === option.id && styles.selected]}>
-              {option.id === 'default' ? (
-                <Svg width="100%" height="100%">
-                  <Defs>
-                    <LinearGradient id="wallpaper-default-preview" x1="0%" y1="0%" x2="100%" y2="100%">
-                      <Stop offset="49%" stopColor="#f4f6fa" />
-                      <Stop offset="51%" stopColor="#17171a" />
-                    </LinearGradient>
-                  </Defs>
-                  <Rect width="100%" height="100%" fill="url(#wallpaper-default-preview)" />
-                </Svg>
-              ) : (
-                <V9Wallpaper id={option.id} testID={`settings:wallpaper:preview-${option.id}`} />
-              )}
-              {wallpaper === option.id && <View style={styles.wallpaperCheck}><V9Icon name="check" size={13} color="#ffffff" /></View>}
-            </View>
-            <Text style={[styles.wallpaperName, { color: colors.ink }]}>{option.label}</Text>
-          </Pressable>
-        ))}
-      </View>
-    </SettingsPage>
-  );
-}
-
 export function AvatarPage({
   onBack,
   avatarUri,
@@ -267,11 +244,12 @@ export function AvatarPage({
   avatarUri?: string | null;
   onAvatarPicked?: (uri: string) => void;
 }) {
+  const styles = useStyles();
   const { colors, showToast } = useV9();
   const presets = ['用', '蓝', '鸟', 'AI', '🌙', '☀️', '🌿', '🪶'];
   const [selected, setSelected] = useState('用');
   return (
-    <SettingsPage testID="settings:avatar:screen" title="更换头像" onBack={onBack}>
+    <SettingsPage testID="settings:avatar:screen" title="更换头像" subtitle="选择头像或从本机上传" onBack={onBack}>
       <View style={styles.avatarGrid}>
         {avatarUri ? (
           <View testID="settings:avatar:current" style={[styles.avatarPreset, { backgroundColor: colors.surface, borderColor: colors.ink }]}>
@@ -302,10 +280,11 @@ export function AvatarPage({
 }
 
 export function AccountPage({ onBack }: { onBack: () => void }) {
+  const styles = useStyles();
   const { colors, showToast } = useV9();
   const [selected, setSelected] = useState('local');
   return (
-    <SettingsPage testID="settings:account:screen" title="账号" onBack={onBack}>
+    <SettingsPage testID="settings:account:screen" title="账号" subtitle="查看你的账号信息" onBack={onBack}>
       <SettingsCard testID="settings:account:card">
         {[{ id: 'local', name: '用户账号', sub: '当前设备', badge: '本' }, { id: 'workspace', name: '工作区账号', sub: '团队协作', badge: '工' }].map((account) => (
           <Pressable key={account.id} testID={`settings:account:row:${account.id}`} accessibilityRole="button" accessibilityState={{ selected: selected === account.id }} onPress={() => { setSelected(account.id); showToast(`已切换到${account.name}`); }} style={styles.accountRow}>
@@ -320,11 +299,12 @@ export function AccountPage({ onBack }: { onBack: () => void }) {
 }
 
 export function LanguagePage({ onBack }: { onBack: () => void }) {
+  const styles = useStyles();
   const { colors, showToast } = useV9();
   const [selected, setSelected] = useState('zh-cn');
   const options = [{ id: 'zh-cn', label: '简体中文' }, { id: 'en', label: 'English' }, { id: 'ja', label: '日本語' }];
   return (
-    <SettingsPage testID="settings:language:screen" title="语言" onBack={onBack}>
+    <SettingsPage testID="settings:language:screen" title="语言" subtitle="界面显示语言" onBack={onBack}>
       <SettingsCard testID="settings:language:card">
         {options.map((option) => (
           <Pressable key={option.id} testID={`settings:language:row:${option.id}`} accessibilityRole="button" accessibilityState={{ selected: selected === option.id }} onPress={() => { setSelected(option.id); showToast('语言偏好已更新'); }} style={styles.choiceRow}>
@@ -339,10 +319,11 @@ export function LanguagePage({ onBack }: { onBack: () => void }) {
 }
 
 export function FontSizePage({ onBack }: { onBack: () => void }) {
+  const styles = useStyles();
   const { colors, fontSize, setFontSize, showToast } = useV9();
   const options: { id: V9FontSize; label: string }[] = [{ id: 'small', label: '小' }, { id: 'standard', label: '标准' }, { id: 'large', label: '大' }];
   return (
-    <SettingsPage testID="settings:font-size:screen" title="字号" onBack={onBack}>
+    <SettingsPage testID="settings:font-size:screen" title="字号" subtitle="聊天文字大小" onBack={onBack}>
       <SettingsCard testID="settings:font-size:card">
         {options.map((option) => (
           <Pressable key={option.id} testID={`settings:font-size:row:${option.id}`} accessibilityRole="button" accessibilityState={{ selected: fontSize === option.id }} onPress={() => { setFontSize(option.id); showToast('字号已更新'); }} style={styles.choiceRow}>
@@ -356,22 +337,47 @@ export function FontSizePage({ onBack }: { onBack: () => void }) {
   );
 }
 
-export function AboutPage({ onBack }: { onBack: () => void }) {
+export function AboutPage({
+  onBack,
+  appInfoSource,
+}: {
+  onBack: () => void;
+  /** 后端根接口的版本号；拿不到时只显示应用名，不编造版本。 */
+  appInfoSource?: V9AppInfoSource;
+}) {
+  const styles = useStyles();
   const { colors } = useV9();
+  const [serverVersion, setServerVersion] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    if (!appInfoSource) return;
+    appInfoSource
+      .info()
+      .then((info) => {
+        if (!cancelled) setServerVersion(info?.version ?? null);
+      })
+      .catch(() => {
+        if (!cancelled) setServerVersion(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [appInfoSource]);
+
   return (
-    <SettingsPage testID="settings:about:screen" title="关于" onBack={onBack}>
+    <SettingsPage testID="settings:about:screen" title="关于" subtitle="版本与数据说明" onBack={onBack}>
       <View testID="settings:about:card" style={styles.aboutCard}>
-        <View style={styles.aboutMark}><V9Icon name="bird" size={30} color="#ffffff" /></View>
-        <Text style={[styles.aboutTitle, { color: colors.ink }]}>Bluebird v9</Text>
-        <Text style={[styles.aboutText, { color: '#5f635d' }]}>个人 AI 助手</Text>
-        <Text style={[styles.aboutText, { color: '#5f635d' }]}>V9 界面概念</Text>
-        <Text style={[styles.aboutText, { color: '#5f635d' }]}>数据保存在本机</Text>
+        <View style={styles.aboutMark}><V9Icon name="bird" size={30} color={colors.on} /></View>
+        <Text testID="settings:about:version" style={[styles.aboutTitle, { color: colors.ink }]}>
+          {serverVersion ? `Bluebird v${serverVersion}` : 'Bluebird'}
+        </Text>
       </View>
     </SettingsPage>
   );
 }
 
-const styles = StyleSheet.create({
+const lightStyles = StyleSheet.create({
   bordered: { borderTopWidth: 1, borderTopColor: 'rgba(21,23,21,.09)' },
   avatarHero: { alignItems: 'center', paddingTop: 10, paddingBottom: 22 },
   avatar: { width: 96, height: 96, borderRadius: 48, backgroundColor: '#ffffff', alignItems: 'center', justifyContent: 'center', borderWidth: 1, borderColor: 'rgba(16,40,68,0.08)' },
@@ -405,17 +411,10 @@ const styles = StyleSheet.create({
   deviceWarn: { width: 26, height: 26, borderRadius: 13, backgroundColor: '#fdecec', alignItems: 'center', justifyContent: 'center' },
   deviceWarnText: { fontSize: 14, fontWeight: '800', color: '#d64545' },
   deleteText: { fontSize: 12, fontWeight: '700', color: '#d64545' },
-  wallpaperGrid: { flexDirection: 'row', gap: 12 },
-  wallpaperOption: { flex: 1, minWidth: 0 },
-  // 用户要求竖向 9:16 预览块（HTML 冻结模板原为 1.45:1）。
-  wallpaperPreview: { aspectRatio: 9 / 16, overflow: 'hidden', borderRadius: 14, position: 'relative' },
-  selected: { borderWidth: 2, borderColor: '#151715' },
-  wallpaperCheck: { position: 'absolute', top: 7, right: 7, width: 22, height: 22, borderRadius: 11, backgroundColor: '#151715', alignItems: 'center', justifyContent: 'center' },
-  wallpaperName: { marginTop: 8, fontSize: 11, fontWeight: '600', color: '#151715', textAlign: 'center' },
   uploadCard: { minHeight: 58, flexDirection: 'row', alignItems: 'center', gap: 11, marginTop: 18, paddingHorizontal: 14, borderWidth: 1.5, borderStyle: 'dashed', borderColor: '#c7c7c7', borderRadius: 14, backgroundColor: '#ffffff' },
   uploadIcon: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center', borderRadius: 10, backgroundColor: 'rgba(16,40,68,0.055)' },
   uploadText: { flex: 1, fontSize: 13, fontWeight: '700' },
-  avatarGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  avatarGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10, maxWidth: 420 },
   avatarUpload: { marginTop: 16 },
   avatarPreset: { width: '22.8%', aspectRatio: 1, alignItems: 'center', justifyContent: 'center', borderRadius: 16, borderWidth: 1 },
   avatarPresetText: { fontSize: 24, fontWeight: '800', color: '#151715' },
@@ -431,5 +430,9 @@ const styles = StyleSheet.create({
   aboutCard: { alignItems: 'center', paddingHorizontal: 20, paddingVertical: 28, borderRadius: 18, backgroundColor: '#ffffff' },
   aboutMark: { width: 58, height: 58, borderRadius: 18, backgroundColor: '#151715', alignItems: 'center', justifyContent: 'center' },
   aboutTitle: { marginTop: 16, marginBottom: 5, fontSize: 20, fontWeight: '800' },
-  aboutText: { fontSize: 11, lineHeight: 17 },
 });
+
+const darkStyles = createDarkStyleSheet(lightStyles);
+function useStyles() {
+  return useLegacyStyles(lightStyles, darkStyles);
+}
