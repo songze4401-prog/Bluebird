@@ -61,8 +61,7 @@ import {
   type ServerCapabilities,
 } from '../api/office-files';
 import { API_PATHS } from '../api/endpoints';
-import { API_BASE, apiFetch } from '../api/client';
-import { API_TOKEN } from '../constants';
+import { apiFetch } from '../api/client';
 import { subscribeAgentResults } from '../agent-results-stream';
 import { parseResultFrame } from './tasks';
 import { formatFileSize } from './format';
@@ -272,103 +271,6 @@ export function previewTruncateNote(preview: V9OfficePreviewView): string {
   return '预览仅显示前 64 KB，下载可获取完整原件。';
 }
 
-/** 分页预览 DTO → 视图；服务端老版本没有字段时补默认值，界面不读 undefined。 */
-export function toPagePreviewView(dto: OfficePagePreviewDto): V9OfficePagePreviewView {
-  const pages = Array.isArray(dto.pages)
-    ? dto.pages.filter(
-        (page) =>
-          page &&
-          Number.isInteger(page.page) &&
-          Number.isFinite(page.aspectRatio) &&
-          page.aspectRatio > 0
-      )
-    : [];
-  const ratios = Array.isArray(dto.pageRatios)
-    ? dto.pageRatios.filter((ratio) => Number.isFinite(ratio) && ratio > 0)
-    : pages.map((page) => page.aspectRatio);
-  return {
-    status: dto.status,
-    version: dto.version ?? null,
-    pageCount: Number.isFinite(dto.pageCount) ? Number(dto.pageCount) : pages.length,
-    pages,
-    pageRatios: ratios.length === pages.length ? ratios : pages.map((page) => page.aspectRatio),
-    searchable: dto.searchable === true,
-    widths:
-      Array.isArray(dto.widths) && dto.widths.length
-        ? dto.widths.filter((width) => Number.isFinite(width) && width > 0)
-        : [960],
-    retryAfterMs: Number.isFinite(dto.retryAfterMs) ? dto.retryAfterMs : undefined,
-    leaseTtlMs: Number.isFinite(dto.leaseTtlMs) ? dto.leaseTtlMs : undefined,
-    engine: dto.engine,
-    fontVersion: dto.fontVersion,
-    degraded: dto.degraded ?? null,
-    reason: dto.reason,
-    code: dto.code,
-    retryable: dto.retryable,
-    message: dto.message,
-  };
-}
-
-/**
- * 页图 URL 缓存：web 用 Blob URL（页图接口需要 Authorization 头，
- * <img> 带不了），原生下载到缓存文件。最多留 30 页，超出按插入顺序回收。
- */
-const PAGE_IMAGE_CACHE_MAX = 30;
-const pageImageCache = new Map<string, string>();
-
-function rememberPageImage(key: string, url: string): string {
-  if (pageImageCache.size >= PAGE_IMAGE_CACHE_MAX) {
-    const oldest = pageImageCache.keys().next().value;
-    if (oldest) {
-      const oldUrl = pageImageCache.get(oldest);
-      pageImageCache.delete(oldest);
-      if (oldUrl && Platform.OS === 'web') {
-        try {
-          URL.revokeObjectURL(oldUrl);
-        } catch {
-          /* 旧 URL 已失效时忽略 */
-        }
-      }
-    }
-  }
-  pageImageCache.set(key, url);
-  return url;
-}
-
-async function loadPagePreviewImage(
-  taskId: string,
-  fileId: string,
-  options: { page: number; width: number; version?: string | null }
-): Promise<string> {
-  const key = `${taskId}:${fileId}:${options.version ?? ''}:${options.width}:${options.page}`;
-  const cached = pageImageCache.get(key);
-  if (cached) return cached;
-
-  if (Platform.OS === 'web') {
-    const blob = await fetchTaskOfficeFilePagePreviewImage(taskId, fileId, options);
-    return rememberPageImage(key, URL.createObjectURL(blob));
-  }
-  // 原生：页图接口同样要鉴权头，<Image> 的 source headers 在部分容器不可靠，
-  // 直接落到缓存文件再返回 file:// URI。
-  const version = options.version ? `-${options.version}` : '';
-  const destination = new File(
-    Paths.cache,
-    `office-preview-${fileId}${version}-${options.page}-${options.width}.png`
-  );
-  const downloaded = await File.downloadFileAsync(
-    `${API_BASE}${API_PATHS.agentTaskOfficeFilePagePreviewImage(
-      taskId,
-      fileId,
-      options.page,
-      options.width,
-      options.version ?? null
-    )}`,
-    destination,
-    { headers: { Authorization: `Bearer ${API_TOKEN}` }, idempotent: true }
-  );
-  return rememberPageImage(key, downloaded.uri);
-}
-
 /** 制作请求的载荷构造：幂等键由调用方持有，重试必须复用同一个值。 */
 export interface OfficeComposeInput {
   sessionId: string;
@@ -402,6 +304,9 @@ export function buildOfficeTaskPayload(input: OfficeComposeInput): {
   parentMessageId: string | null;
   parentUserText: string;
   idempotencyKey: string;
+  // 任务实际申请的工具：运行层只取前 6 个工具，默认白名单会把 office_generate
+  // 挤到截断之外（顺序在 workspace_* 之后），制作任务因此永远拿不到交付工具。
+  allowedTools: string[];
   outputPlan: { name: string; format: string; template?: string }[];
 } {
   const list = input.files.map((file, index) => {
@@ -420,6 +325,9 @@ export function buildOfficeTaskPayload(input: OfficeComposeInput): {
     parentMessageId: input.parentMessageId ?? input.clientMessageId,
     parentUserText: officeParentMessageText(input),
     idempotencyKey: input.clientMessageId,
+    // 与主控派发（dispatch 工具）同口径：办公制作只申请交付工具，
+    // 避免服务端默认白名单按顺序截断后丢掉 office_generate。
+    allowedTools: ['office_generate'],
     // 阶段 6A：用户制作计划。服务端据此约束执行者只能交这些文件；
     // 阶段 6B：DOCX 的模板随计划持久化并参与业务指纹。
     // 旧服务忽略该字段，goal/context 仍按 5C 契约保留。
@@ -790,10 +698,21 @@ export function createOfficeTaskSource(): V9OfficeSource | undefined {
     async subscribeTaskEvents(sessionId, onEvent, signal) {
       // 复用任务页同一套 SSE（含 snapshot 与退避重连）；这里只做「刷新触发器」，
       // 是否真的刷新由调用方按当前会话的交付任务决定。
+      // snapshot 会逐个回放已交付结果：同一轮里合并成一次刷新，避免 N 条交付
+      // 触发 N 次列表+明细请求（60 次/分钟的全局限流下会把后续请求打成 429）。
+      let refreshQueued = false;
+      const requestRefresh = () => {
+        if (refreshQueued) return;
+        refreshQueued = true;
+        Promise.resolve().then(() => {
+          refreshQueued = false;
+          onEvent(parseResultFrame({ type: 'result' }));
+        });
+      };
       await subscribeAgentResults(sessionId, {
         signal,
-        onResult: () => onEvent(parseResultFrame({ type: 'result' })),
-        onDeliveryFailed: () => onEvent(parseResultFrame({ type: 'delivery_failed' })),
+        onResult: requestRefresh,
+        onDeliveryFailed: requestRefresh,
       });
     },
     async listForTask(taskId) {
@@ -803,25 +722,6 @@ export function createOfficeTaskSource(): V9OfficeSource | undefined {
     },
     async preview(taskId, fileId) {
       return toOfficePreviewView(await previewTaskOfficeFile(taskId, fileId));
-    },
-    async pagePreview(taskId, fileId) {
-      return toPagePreviewView(await prepareTaskOfficeFilePagePreview(taskId, fileId));
-    },
-    async pagePreviewStatus(taskId, fileId) {
-      return toPagePreviewView(await getTaskOfficeFilePagePreview(taskId, fileId));
-    },
-    async pagePreviewImage(taskId, fileId, options) {
-      return loadPagePreviewImage(taskId, fileId, options);
-    },
-    async searchPagePreview(taskId, fileId, query, options = {}) {
-      const dto = await searchTaskOfficeFilePagePreview(taskId, fileId, query, options);
-      return {
-        version: dto.version ?? null,
-        results: Array.isArray(dto.results) ? dto.results : [],
-        nextCursor: dto.nextCursor ?? null,
-        truncated: dto.truncated === true,
-        searchable: dto.searchable !== false,
-      } satisfies V9OfficePagePreviewSearch;
     },
     async download(taskId, fileId, name, mime) {
       if (Platform.OS === 'web') {

@@ -7,15 +7,9 @@
  * 避免把纯桌面能力塞进全局 UI 状态。
  */
 
-export interface V9DocumentPreviewRequest {
-  taskId: string;
-  fileId: string;
-  name: string;
-  format: string;
-  /** 下载原件时需要：web 端按 mime 生成 Blob。 */
-  mime: string;
-  sizeLabel: string;
-}
+import type { V9OfficeReaderRequest } from '../backend/types';
+
+export type V9DocumentPreviewRequest = V9OfficeReaderRequest;
 
 type Listener = (request: V9DocumentPreviewRequest | null) => void;
 

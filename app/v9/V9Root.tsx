@@ -6,7 +6,7 @@ import { isV9DesktopLayout } from './desktop/detect';
 import { V9Provider, type V9UiSnapshot } from './V9Provider';
 import type { V9MainPageId } from './navigation';
 import type { V9ChatMessage } from './data/chat-mock';
-import type { V9AppInfoSource, V9HistorySource, V9OfficeSource } from './backend/types';
+import type { V9AppInfoSource, V9HistorySource } from './backend/types';
 
 export function V9Root({
   renderPage,
@@ -15,7 +15,6 @@ export function V9Root({
   initialMessages,
   historySource,
   appInfoSource,
-  officeSource,
 }: {
   renderPage: (id: V9MainPageId) => React.ReactNode;
   overlay?: React.ReactNode;
@@ -26,8 +25,6 @@ export function V9Root({
   historySource?: V9HistorySource;
   /** 桌面左栏品牌头部的后端版本号。 */
   appInfoSource?: V9AppInfoSource;
-  /** 桌面右侧文档预览面板的数据源；缺省时预览入口回退为卡片弹层。 */
-  officeSource?: V9OfficeSource;
 }) {
   // 桌面壳（Electron / ?desktop=1）走两栏布局，其余仍是手机壳。
   const desktop = isV9DesktopLayout();
@@ -44,7 +41,6 @@ export function V9Root({
           renderPage={renderPage}
           historySource={historySource}
           appInfoSource={appInfoSource}
-          officeSource={officeSource}
         />
       ) : (
         <V9Shell renderPage={renderPage} overlay={overlay} />

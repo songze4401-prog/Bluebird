@@ -558,7 +558,7 @@ async function main() {
           stubCalls[0].tools.some(tool => tool.function && tool.function.name === name)
         )
   );
-  check('model 回执保持原语义', plain.json.model === 'deepseek-flash');
+  check('model 回执保持原语义', plain.json.model === 'deepseek-chat');
 
   // ================= A2. 记忆查询始终由主控直接执行 =================
   ORIG_LOG('\nA2. 显式点名 Memory Bot 的记忆查询走主控直接检索');
@@ -726,7 +726,7 @@ async function main() {
       );
     })()
   );
-  check('model 回执仍是最终模型', agentChat.json.model === 'deepseek-flash');
+  check('model 回执仍是最终模型', agentChat.json.model === 'deepseek-chat');
 
   // 中间轮不落盘 + toolSteps 独立字段落盘
   const store = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'sessions.json'), 'utf8'));

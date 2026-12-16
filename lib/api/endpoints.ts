@@ -137,7 +137,8 @@ export const API_PATHS = {
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/download`,
   agentTaskOfficeFileSave: (taskId: string, fileId: string) =>
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/save-to-workspace`,
-  // 分页预览服务（阶段 6B+2）：POST 准备 / GET 状态 / 按页 PNG / 搜索。
+  // 办公文件分页预览（阶段 6B+2）：准备 / 状态 / 页图 / 搜索。
+  // 准备与状态分开：prepare 触发缓存或排版，status 供客户端轮询并续租。
   agentTaskOfficeFilePagePreview: (taskId: string, fileId: string) =>
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/page-preview`,
   agentTaskOfficeFilePagePreviewPage: (
@@ -159,39 +160,6 @@ export const API_PATHS = {
     `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/page-preview/search` +
     `?q=${encodeURIComponent(query)}&version=${encodeURIComponent(version)}` +
     (cursor ? `&cursor=${encodeURIComponent(cursor)}` : ''),
-
-  // 办公文件分页预览（阶段 6B+2）：准备 / 状态 / 页图 / 搜索。
-  // 准备与状态分开：prepare 触发缓存或排版，status 供客户端轮询并续租。
-  agentTaskOfficeFilePagePreview: (taskId: string, fileId: string) =>
-    `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}/page-preview`,
-  agentTaskOfficeFilePagePreviewImage: (
-    taskId: string,
-    fileId: string,
-    page: number,
-    width: number,
-    version?: string | null
-  ) => {
-    const params = new URLSearchParams({ width: String(width) });
-    if (version) params.set('version', version);
-    return (
-      `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}` +
-      `/page-preview/pages/${encodeURIComponent(String(page))}?${params.toString()}`
-    );
-  },
-  agentTaskOfficeFilePagePreviewSearch: (
-    taskId: string,
-    fileId: string,
-    q: string,
-    options: { cursor?: string | null; version?: string | null } = {}
-  ) => {
-    const params = new URLSearchParams({ q });
-    if (options.cursor) params.set('cursor', options.cursor);
-    if (options.version) params.set('version', options.version);
-    return (
-      `/agent-tasks/${encodeURIComponent(taskId)}/office-files/${encodeURIComponent(fileId)}` +
-      `/page-preview/search?${params.toString()}`
-    );
-  },
 
   // 记忆
   memory: '/memory',

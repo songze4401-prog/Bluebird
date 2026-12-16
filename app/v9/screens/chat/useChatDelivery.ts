@@ -3,7 +3,7 @@ import type { MutableRefObject } from 'react';
 
 import { useOfficeDeliveryFeed } from '../../data/office-delivery-feed';
 import { v9Timestamp, type V9ChatMessage } from '../../data/chat-mock';
-import type { V9OfficeSource } from '../../backend/types';
+import type { V9OfficeFileFormat, V9OfficeSource, V9OfficeTemplate } from '../../backend/types';
 
 /**
  * 办公交付：制作入口能力、交付列表状态机与提交动作。
@@ -95,8 +95,8 @@ export function useChatDelivery({
     goal: string;
     files: {
       name: string;
-      format: 'md' | 'csv' | 'txt' | 'docx';
-      template?: 'minutes' | 'report';
+      format: V9OfficeFileFormat;
+      template?: V9OfficeTemplate;
     }[];
     clientMessageId: string;
   }) {

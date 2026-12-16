@@ -440,24 +440,18 @@ async function main() {
     body: { message: '纯文本一句', sessionId: plainSession.json.session.id },
   });
   check(
-    '无图会话的纯文本请求仍走默认 deepseek-flash',
+    '无图会话的纯文本请求仍走 deepseek-chat',
     chatText.status === 200 &&
-      modelCalls[modelCalls.length - 1].model === 'deepseek-flash',
+      modelCalls[modelCalls.length - 1].model === 'deepseek-chat',
     `model=${modelCalls[modelCalls.length - 1].model}`
   );
 
-  // C4 历史含图片的会话，后续纯文本仍严格使用用户选择的模型
-  //（旧实现会因历史有图而悄悄换成 deepseek-flash，导致设置里切模型失效）。
-  // 这里显式选无视觉能力的旧别名 deepseek-chat，验证降级路径本身仍然存在。
+  // C4 历史含图片的会话，后续纯文本仍严格使用用户选择的默认模型
+  // （旧实现会因历史有图而悄悄换成 deepseek-flash，导致设置里切模型失效）
   modelCalls.length = 0;
   const chatAfterImage = await req('/chat', {
     method: 'POST',
-    body: {
-      message: '刚才那张图再说说',
-      sessionId,
-      providerId: 'deepseek',
-      modelId: 'deepseek-chat',
-    },
+    body: { message: '刚才那张图再说说', sessionId },
   });
   check(
     '会话历史有图片时纯文本请求仍走所选模型 deepseek-chat',

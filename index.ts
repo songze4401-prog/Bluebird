@@ -60,7 +60,7 @@ function renderPage(id: V9MainPageId, sources: LiveSources) {
 
 function Root() {
   // 装配一次，避免每次渲染重建数据源导致 MemoryPage 反复拉取。
-  const sources = useMemo(createLiveSources, []);
+  const sources = useMemo(() => createLiveSources(), []);
   // 设备心跳独立于页面：前台 30 秒一次，后台立即停止；失败静默。
   useDeviceHeartbeat();
   return React.createElement(
@@ -78,8 +78,6 @@ function Root() {
         historySource: sources.historySource,
         // 左栏品牌头部的小版本号来自后端根接口。
         appInfoSource: sources.appInfoSource,
-        // 桌面右侧文档预览面板复用同一份办公交付数据源。
-        officeSource: sources.officeSource,
       })
     )
   );

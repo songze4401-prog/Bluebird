@@ -643,57 +643,6 @@ export interface V9OfficeReaderRequest extends V9OfficeReaderOpenOptions {
 }
 
 /**
- * 分页预览（阶段 6B+2）。docx 由服务端排版为私有 PDF 后按页出 PNG：
- * 前端只拿页码、页面比例和页图，不接触原件字节或文件路径。
- */
-export interface V9OfficePagePreviewPage {
-  page: number;
-  widthPt: number;
-  heightPt: number;
-  aspectRatio: number;
-}
-
-export type V9OfficePagePreviewStatus = 'preparing' | 'ready' | 'failed' | 'unsupported';
-
-export interface V9OfficePagePreviewView {
-  status: V9OfficePagePreviewStatus;
-  version: string | null;
-  pageCount: number;
-  pages: V9OfficePagePreviewPage[];
-  /** 每页宽高比，顺序与 pages 一致；用于先占位再加载页图。 */
-  pageRatios: number[];
-  searchable: boolean;
-  /** 服务端允许的页图宽度（像素）。 */
-  widths: number[];
-  retryAfterMs?: number;
-  leaseTtlMs?: number;
-  engine?: { name: string; version: string };
-  fontVersion?: string;
-  degraded?: string | null;
-  /** failed / unsupported 的原因码与可读提示。 */
-  reason?: string;
-  code?: string;
-  retryable?: boolean;
-  message?: string;
-}
-
-export interface V9OfficePagePreviewHit {
-  page: number;
-  snippets: Array<{
-    text: string;
-    boxes?: Array<{ x: number; y: number; width: number; height: number }>;
-  }>;
-}
-
-export interface V9OfficePagePreviewSearch {
-  version: string | null;
-  results: V9OfficePagePreviewHit[];
-  nextCursor: string | null;
-  truncated: boolean;
-  searchable: boolean;
-}
-
-/**
  * 办公交付数据源（阶段 5C）。未实现（mock / 未配置 API 地址）时：
  * 制作入口隐藏，聊天页与任务中心不渲染办公卡片，行为与旧版本一致。
  */
@@ -716,24 +665,6 @@ export interface V9OfficeSource {
   /** 按任务 ID 读取交付视图；非办公任务返回 null。 */
   listForTask(taskId: string): Promise<V9OfficeDeliveryView | null>;
   preview(taskId: string, fileId: string): Promise<V9OfficePreviewView>;
-  /**
-   * 分页预览：发起准备。缓存命中直接 ready；否则 preparing，需轮询状态。
-   * 老服务没有该能力时 adapter 不实现这些方法，UI 回退到文本摘要。
-   */
-  pagePreview?(taskId: string, fileId: string): Promise<V9OfficePagePreviewView>;
-  pagePreviewStatus?(taskId: string, fileId: string): Promise<V9OfficePagePreviewView>;
-  /** 页图 URL：web 为 blob URL，原生为缓存文件 URI。 */
-  pagePreviewImage?(
-    taskId: string,
-    fileId: string,
-    options: { page: number; width: number; version?: string | null }
-  ): Promise<string>;
-  searchPagePreview?(
-    taskId: string,
-    fileId: string,
-    query: string,
-    options?: { cursor?: string | null; version?: string | null }
-  ): Promise<V9OfficePagePreviewSearch>;
   /** Web 下载到本地；原生写缓存后系统预览或分享。 */
   download(taskId: string, fileId: string, name: string, mime: string): Promise<void>;
   /** 另存工作区；同名冲突抛 ApiError（code=office_save_conflict）。 */

@@ -32,7 +32,7 @@ import { useChatSessionFlow } from './chat/useChatSessionFlow';
 import { useChatVideoAnalysis } from './chat/useChatVideoAnalysis';
 
 export function ChatScreen({ historySource, chatSource, voiceSource, callSource, officeSource, modelSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource; officeSource?: V9OfficeSource; modelSource?: V9ModelSource }) {
-  const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId, chatModel, setChatModel, desktopAction, consumeDesktopAction } = useV9();
+  const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId, chatModel, setChatModel, desktopAction, consumeDesktopAction, closeOfficeReader } = useV9();
   // 桌面布局：隐藏手机壳（顶部胶囊、历史抽屉、假键盘），内容列居中。
   const desktop = isV9DesktopLayout();
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
@@ -47,6 +47,8 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
   useEffect(() => {
     loadedSessionIdRef.current = loadedSessionId;
   }, [loadedSessionId]);
+  // 切会话或离开聊天页：关闭统一阅读器（桌面端由 provider 路由到右侧面板）。
+  useEffect(() => () => { closeOfficeReader(); }, [loadedSessionId, closeOfficeReader]);
   const setMessages = setChatMessages;
   const [input, setInput] = useState('');
   // 桌面加号弹层里的权限档位：纯 UI，放在这里是为了关掉弹层后不丢选择。
@@ -92,6 +94,9 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
 
   // 上下文用量：服务端最近一轮构建快照；输入卡据此显示环形百分比与面板。
   const [contextUsage, setContextUsage] = useState<V9ContextUsageView | null>(null);
+  // 主线后端没有 /sessions/:id/context：读取失败就把入口判为不可用（显示“不支持”），
+  // 不能用 0 值假装有快照。
+  const [contextUsageAvailable, setContextUsageAvailable] = useState(true);
   const [overlay, setOverlay] = useState<ChatOverlay>(null);
   // 通话会话 id 在打开瞬间固化，避免 render 里直接读 ref。
   const [callSessionId, setCallSessionId] = useState('default');
@@ -119,10 +124,13 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
     source
       .getContextUsage(id, selectedModelRef.current ?? undefined)
       .then((usage) => {
-        if (epoch === generationRef.current) setContextUsage(usage);
+        if (epoch !== generationRef.current) return;
+        setContextUsage(usage);
+        setContextUsageAvailable(true);
       })
       .catch(() => {
-        /* 读取失败保持上一份快照，不阻塞聊天 */
+        // 读取失败（含老服务 404）：保持上一份快照但关闭入口，不阻塞聊天。
+        if (epoch === generationRef.current) setContextUsageAvailable(false);
       });
   }, [chatSource]);
 
@@ -651,7 +659,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
         permissionMode={permissionMode}
         setPermissionMode={setPermissionMode}
         chatSource={chatSource}
-        contextUsage={contextUsage}
+        contextUsage={contextUsageAvailable ? contextUsage : undefined}
         onRefreshContext={refreshContextUsage}
         onSetContextLimit={chatSource?.setContextLimit ? setContextLimit : undefined}
         officeEnabled={officeEnabled}

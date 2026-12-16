@@ -97,7 +97,7 @@ export function ChatOverlays({
   permissionMode: DesktopPermissionMode;
   setPermissionMode: Dispatch<SetStateAction<DesktopPermissionMode>>;
   chatSource?: V9ChatSource;
-  contextUsage: V9ContextUsageView | null;
+  contextUsage: V9ContextUsageView | null | undefined;
   onRefreshContext: () => void;
   onSetContextLimit?: (tokens: number | null) => void;
   officeEnabled: boolean;
@@ -108,7 +108,7 @@ export function ChatOverlays({
     goal: string;
     files: {
       name: string;
-      format: 'md' | 'csv' | 'txt' | 'docx';
+      format: 'md' | 'csv' | 'txt' | 'docx' | 'xlsx';
       template?: 'minutes' | 'report';
     }[];
     clientMessageId: string;
@@ -168,6 +168,11 @@ export function ChatOverlays({
           }
           onRefreshContext={onRefreshContext}
           onSetContextLimit={onSetContextLimit}
+          showOffice={officeEnabled && officeFormats.length > 0}
+          onOffice={() => {
+            setOverlay(null);
+            setOfficeComposeOpen(true);
+          }}
         />
       ) : (
         <ChatAttachmentSheet
@@ -191,6 +196,7 @@ export function ChatOverlays({
           onClose={() => setOfficeComposeOpen(false)}
           onSubmit={submitOfficeCompose}
           formats={officeFormats}
+          officeTools={officeEnabled}
         />
       ) : null}
       {!desktop && historyDrawerOpen && (

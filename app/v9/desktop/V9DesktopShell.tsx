@@ -14,21 +14,15 @@ import { V9DocPanelIcon } from '../components/primitives/DocPanelIcon';
 import { V9Toast } from '../components/primitives/Toast';
 import { V9Wallpaper } from '../components/primitives/Wallpaper';
 import { DocumentPreviewPanel } from '../components/office/DocumentPreviewPanel';
-import {
-  createDocumentPreviewDemoRequest,
-  createDocumentPreviewDemoSource,
-  isDocumentPreviewDemoEnabled,
-} from '../components/office/document-preview-demo';
 import type { V9MainPageId } from '../navigation';
 import { V9_GLASS } from '../theme';
 import { useV9 } from '../V9Provider';
-import type { V9AppInfoSource, V9HistorySource, V9OfficeSource } from '../backend/types';
+import type { V9AppInfoSource, V9HistorySource } from '../backend/types';
 import { DesktopDropOverlay } from './chat/DesktopDropOverlay';
 import { emitDroppedFiles, hasDropListeners, toDroppedFiles } from './chat/file-drop-bus';
 import {
   closeDocumentPreview,
   reopenDocumentPreview,
-  requestDocumentPreview,
   subscribeDocumentPreview,
   type V9DocumentPreviewRequest,
 } from './document-preview-bus';
@@ -55,30 +49,17 @@ export function V9DesktopShell({
   renderPage,
   historySource,
   appInfoSource,
-  officeSource,
 }: {
   renderPage: (id: V9MainPageId) => React.ReactNode;
   historySource?: V9HistorySource;
   appInfoSource?: V9AppInfoSource;
-  /** 办公交付数据源：右侧文档预览面板用它读取分页/页图/搜索。 */
-  officeSource?: V9OfficeSource;
 }) {
   const { view, colors, showToast, resolvedTheme, overlayOpen } = useV9();
   const glass = V9_GLASS[resolvedTheme];
   const wallpaperTargetRef = useRef<ComponentRef<typeof View>>(null);
-  // 右侧文档预览面板：卡片只发请求，由壳统一渲染（桌面才有这块空间）。
-  // ?docPreviewDemo=1 时用本地页图演示阅读器（后端接口合入前的联调用）。
-  const [previewDemo] = useState(() => isDocumentPreviewDemoEnabled());
+  // 右侧文档预览面板：卡片只发请求（含数据源与文件身份），由壳统一渲染。
   const [previewRequest, setPreviewRequest] = useState<V9DocumentPreviewRequest | null>(null);
-  const previewSource = useMemo(
-    () => (previewDemo && officeSource ? createDocumentPreviewDemoSource(officeSource) : officeSource),
-    [previewDemo, officeSource]
-  );
-  useEffect(() => {
-    // 演示请求要先于订阅发出：订阅会立即回放总线当前值，晚发会被 null 覆盖。
-    if (previewDemo) requestDocumentPreview(createDocumentPreviewDemoRequest());
-    return subscribeDocumentPreview(setPreviewRequest);
-  }, [previewDemo]);
+  useEffect(() => subscribeDocumentPreview(setPreviewRequest), []);
   // 设置是全屏页：像参考的设置面板那样让应用左栏让位，由设置自己的导航接管。
   const settingsOpen = view === 'settings';
   // 预览面板只属于带交付卡片的对话页/任务页；文件页与设置页不挂面板，
@@ -181,10 +162,9 @@ export function V9DesktopShell({
             {renderPage(view)}
           </View>
           {/* 面板只挂在对话页/任务页：文件、设置页既不挂面板，也不留右上角开关。 */}
-          {previewRequest && previewSource && previewHost ? (
+          {previewRequest && previewHost ? (
             <DocumentPreviewPanel
               request={previewRequest}
-              officeSource={previewSource}
               onClose={closeDocumentPreview}
               width={previewPanelWidth}
             />
