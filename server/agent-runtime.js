@@ -956,10 +956,20 @@ async function executeToolCall(name, rawArgs, context) {
     }
   };
 
-  const timeoutMs =
+  // 6D2A：默认超时来自工具定义；PDF 等已校验计划可通过 timeoutMsFor 申请更长
+  // 硬上限。无论哪种，都再与任务/模型的绝对截止时间取最早值，模型参数无法影响。
+  let toolTimeoutMs =
     Number.isFinite(def.timeoutMs) && def.timeoutMs > 0
       ? def.timeoutMs
       : TOOL_TIMEOUT_DEFAULT;
+  if (typeof def.timeoutMsFor === 'function') {
+    const dynamic = def.timeoutMsFor(toolArgs, context);
+    if (Number.isFinite(dynamic) && dynamic > 0) toolTimeoutMs = dynamic;
+  }
+  const deadlineBudgetMs = Number.isFinite(context.deadlineAt)
+    ? context.deadlineAt - Date.now()
+    : Number.POSITIVE_INFINITY;
+  const timeoutMs = Math.max(1, Math.min(toolTimeoutMs, deadlineBudgetMs));
 
   const controller = new AbortController();
 

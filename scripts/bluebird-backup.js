@@ -100,7 +100,7 @@ function humanBytes(bytes) {
   return backup.formatBytes(bytes);
 }
 
-function main() {
+async function main() {
   const args = parseArgs(process.argv.slice(2));
 
   if (args.help) {
@@ -150,7 +150,8 @@ function main() {
     }
   }
 
-  const result = backup.createBackup({
+  // 6D2A：深校验在轮转前完成；失败时快照隔离，上一次好快照仍是最新可见快照。
+  const result = await backup.createBackupVerified({
     dataDir: args.dataDir || undefined,
     outRoot,
     encryptSecrets: args.encryptSecrets,
@@ -233,5 +234,5 @@ function main() {
 module.exports = { main, parseArgs };
 
 if (require.main === module) {
-  process.exitCode = main();
+  main().then(code => { process.exitCode = code; });
 }

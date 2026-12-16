@@ -15,6 +15,7 @@ const officeGenerateTool = require('./tool-office-generate');
 const pagePreviewService = require('./office/preview/page-service');
 const workbookPreviewService = require('./office/xlsx/workbook-service');
 const agentRuntime = require('./agents/runtime');
+const agentArtifactCommit = require('./agents/artifact-commit');
 const orchestrationChat = require('./orchestration-chat');
 const agentApprovals = require('./agents/approvals');
 const videoJobs = require('./video/jobs');
@@ -3059,6 +3060,30 @@ try {
   });
   console.error(`[agents] 任务队列恢复失败，服务继续启动：code=${(error && error.code) || 'recovery_error'}`);
 }
+
+// 6D2A：同步启动扫描不确认含 PDF 的产物；这里显式 await 深校验后再确认。
+// 未确认前交付状态仍非 ready，不会把未深校验的 PDF 当成可领取文件。
+agentArtifactCommit.scanPendingCommitsVerified().then(summary => {
+  if (summary && Array.isArray(summary.unverified) && summary.unverified.length) {
+    logDataEvent({
+      module: 'agents',
+      file: 'artifacts.recovery',
+      event: 'pending_pdf_unverified',
+      reason: 'office_pdf_deep_verify_failed',
+      action: 'kept_pending',
+      extra: { count: summary.unverified.length },
+    });
+  }
+}).catch(error => {
+  logDataEvent({
+    module: 'agents',
+    file: 'artifacts.recovery',
+    event: 'pending_pdf_verify_error',
+    reason: (error && error.code) || 'recovery_error',
+    action: 'kept_pending',
+  });
+});
+
 console.log(
   `[agents] task queue concurrency=${agentQueue.concurrency} recovered=${agentQueue.recovered} ` +
     `approvalsInterrupted=${approvalRecovery.recovered} ` +

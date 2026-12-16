@@ -153,7 +153,7 @@ async function requireReadyFile(
   }
   let resolved;
   try {
-    resolved = office.resolveVerifiedFile(delivery.manifest, fileId, {
+    resolved = await office.resolveVerifiedFileDeep(delivery.manifest, fileId, {
       skipFormats: ['xlsx'],
     });
   } catch (error) {
@@ -172,7 +172,7 @@ async function loadDeliveryForList(taskId, workbookService) {
   const delivery = loadDelivery(taskId, { verify: false });
   if (delivery.state !== 'ready') return delivery;
   try {
-    office.verifyBundle(delivery.manifest, { skipFormats: ['xlsx'] });
+    await office.verifyBundleDeep(delivery.manifest, { skipFormats: ['xlsx'] });
     for (const listed of delivery.manifest.files) {
       if (listed.format !== 'xlsx') continue;
       const resolved = office.resolveFile(delivery.manifest, listed.fileId);

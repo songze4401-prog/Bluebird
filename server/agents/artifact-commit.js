@@ -207,6 +207,24 @@ function ageOf(artifact, now) {
  * - 无引用且未超 TTL → 只刷新最后检查时间（TTL 从最后一次检查起算，§38）。
  * - 无引用且超 TTL → 标记 orphan（仍未删除）。
  */
+function officeBundleNeedsDeep(artifact) {
+  if (!artifact || artifact.kind !== 'office.bundle.v1') return false;
+  try {
+    const stored = artifactStore.get(artifact.id);
+    if (!stored) return false;
+    const record = artifactStore.readContent(artifact.id, {
+      version: artifact.version || stored.version,
+    });
+    const files = record && record.content && Array.isArray(record.content.files)
+      ? record.content.files
+      : [];
+    return files.some(file => file && file.format === 'pdf');
+  } catch (_) {
+    // 读不出来时不放行同步确认，交给显式深校验路径处理。
+    return true;
+  }
+}
+
 function scanPendingCommits({ now = Date.now(), ttlMs } = {}) {
   const ttl = ttlFor({ ttlMs });
   const refs = referencedArtifacts();
@@ -215,6 +233,8 @@ function scanPendingCommits({ now = Date.now(), ttlMs } = {}) {
     reconciled: [],
     orphaned: [],
     pending: [],
+    // 含 PDF 的待提交产物必须等异步深校验，绝不在同步启动扫描里确认。
+    unverified: [],
     ttlMs: ttl,
   };
 
@@ -223,6 +243,70 @@ function scanPendingCommits({ now = Date.now(), ttlMs } = {}) {
     result.scanned += 1;
     const owner = refs.get(artifact.id);
     if (owner) {
+      if (officeBundleNeedsDeep(artifact)) {
+        artifactStore.markScanned(artifact.id, { now });
+        result.unverified.push(artifact.id);
+        continue;
+      }
+      artifactStore.confirmRefs([{ kind: artifact.kind, id: artifact.id }], {
+        taskId: owner.taskId,
+        runId: (owner.result && owner.result.runId) || null,
+        now,
+      });
+      result.reconciled.push(artifact.id);
+      continue;
+    }
+    const age = ageOf(artifact, now);
+    if (age !== null && age >= ttl) {
+      artifactStore.markOrphan(artifact.id, { reason: 'no_task_reference', now });
+      result.orphaned.push(artifact.id);
+    } else {
+      artifactStore.markScanned(artifact.id, { now });
+      result.pending.push(artifact.id);
+    }
+  }
+  return result;
+}
+
+/**
+ * 6D2A：启动恢复的异步版本。含 PDF 的 office.bundle.v1 必须在确认引用前
+ * 通过 officeService.verifyBundleDeep；失败只保留 pending，不允许确认或交付。
+ */
+async function scanPendingCommitsVerified({ now = Date.now(), ttlMs } = {}) {
+  const ttl = ttlFor({ ttlMs });
+  const refs = referencedArtifacts();
+  const result = {
+    scanned: 0,
+    reconciled: [],
+    orphaned: [],
+    pending: [],
+    unverified: [],
+    ttlMs: ttl,
+  };
+  const officeService = require('../office/service');
+
+  for (const artifact of artifactStore.all()) {
+    if (artifact.commit === 'committed') continue;
+    result.scanned += 1;
+    const owner = refs.get(artifact.id);
+    if (owner) {
+      let verified = true;
+      if (officeBundleNeedsDeep(artifact)) {
+        try {
+          const stored = artifactStore.get(artifact.id);
+          const record = artifactStore.readContent(artifact.id, {
+            version: artifact.version || stored.version,
+          });
+          await officeService.verifyBundleDeep(record.content);
+        } catch (_) {
+          verified = false;
+        }
+      }
+      if (!verified) {
+        artifactStore.markScanned(artifact.id, { now });
+        result.unverified.push(artifact.id);
+        continue;
+      }
       artifactStore.confirmRefs([{ kind: artifact.kind, id: artifact.id }], {
         taskId: owner.taskId,
         runId: (owner.result && owner.result.runId) || null,
@@ -291,6 +375,8 @@ module.exports = {
   persistTaskArtifacts,
   completeTask,
   scanPendingCommits,
+  scanPendingCommitsVerified,
+  officeBundleNeedsDeep,
   cleanupOrphans,
   normalizeEvidence,
   publishSharedConclusion,

@@ -327,7 +327,7 @@ function captureConsole(fn) {
   }
 }
 
-function main() {
+async function main() {
   const args = parseArgs(process.argv.slice(2));
 
   if (args.help) {
@@ -409,7 +409,25 @@ function main() {
 
   record.drillDir = drillRoot;
 
-  const restore = backup.restoreSnapshot(snapshotDir, target);
+  // 6D2A：恢复前先验（含 PDF 深校验），验不过绝不写入目标目录。
+  const preVerifyStartedAt = Date.now();
+  const preVerification = await backup.verifySnapshotVerified(snapshotDir);
+  record.stages['恢复前快照校验'] = {
+    ms: Date.now() - preVerifyStartedAt,
+    ok: preVerification.ok,
+    files: preVerification.files,
+    problems: preVerification.problems.length,
+  };
+  if (!preVerification.ok) {
+    record.problems.push(...preVerification.problems.map(problem => ({
+      code: problem.code,
+      message: problem.message,
+    })));
+    record.conclusion = '恢复前验收失败，未写入目标目录';
+    return finish(record, args);
+  }
+
+  const restore = await backup.restoreSnapshotVerified(snapshotDir, target);
 
   record.stages['恢复复制'] = { ms: restore.durationMs, stage: restore.stage };
   record.restore = {
@@ -428,15 +446,7 @@ function main() {
     return finish(record, args);
   }
 
-  const verifyStartedAt = Date.now();
-  const verification = backup.verifySnapshot(snapshotDir);
-
-  record.stages['快照校验'] = {
-    ms: Date.now() - verifyStartedAt,
-    ok: verification.ok,
-    files: verification.files,
-    problems: verification.problems.length,
-  };
+  // restoreSnapshotVerified 已在恢复前后完成 PDF 深校验。
 
   // ---- 关键数据
   const keyStartedAt = Date.now();
@@ -679,4 +689,4 @@ function appendDrill(record) {
   fs.appendFileSync(logPath, `${JSON.stringify(payload)}\n`, 'utf8');
 }
 
-process.exitCode = main();
+main().then(code => { process.exitCode = code; });

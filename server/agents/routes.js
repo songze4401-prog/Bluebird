@@ -24,6 +24,7 @@ const orchestrationEngine = require('./orchestration-engine');
 const { resolveUserId } = require('../user-scope');
 const { describeAgentError } = require('./errors');
 const officePlan = require('../office/plan');
+const officeSpec = require('../office/spec');
 const { OfficeError } = require('../office/errors');
 
 function sendError(res, error) {
@@ -89,7 +90,13 @@ function officeRequestFingerprint(body, parentSessionId, outputPlan = null) {
     context: text(body.context),
     parentUserText: text(body.parentUserText),
   };
-  if (Array.isArray(outputPlan) && outputPlan.length) payload.outputPlan = outputPlan;
+  if (Array.isArray(outputPlan) && outputPlan.length) {
+    payload.outputPlan = outputPlan;
+    // 6D2A：含 PDF 的计划把渲染版本纳入指纹；旧计划没有 PDF 时哈希完全不变。
+    if (outputPlan.some(item => item && item.format === 'pdf')) {
+      payload.pdfRendererVersion = officeSpec.PDF_RENDERER_VERSION;
+    }
+  }
   return crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex');
 }
 
