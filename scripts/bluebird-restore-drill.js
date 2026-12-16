@@ -409,7 +409,25 @@ async function main() {
 
   record.drillDir = drillRoot;
 
-  const restore = backup.restoreSnapshot(snapshotDir, target);
+  // 6D2A：恢复前先验（含 PDF 深校验），验不过绝不写入目标目录。
+  const preVerifyStartedAt = Date.now();
+  const preVerification = await backup.verifySnapshotVerified(snapshotDir);
+  record.stages['恢复前快照校验'] = {
+    ms: Date.now() - preVerifyStartedAt,
+    ok: preVerification.ok,
+    files: preVerification.files,
+    problems: preVerification.problems.length,
+  };
+  if (!preVerification.ok) {
+    record.problems.push(...preVerification.problems.map(problem => ({
+      code: problem.code,
+      message: problem.message,
+    })));
+    record.conclusion = '恢复前验收失败，未写入目标目录';
+    return finish(record, args);
+  }
+
+  const restore = await backup.restoreSnapshotVerified(snapshotDir, target);
 
   record.stages['恢复复制'] = { ms: restore.durationMs, stage: restore.stage };
   record.restore = {
@@ -428,23 +446,7 @@ async function main() {
     return finish(record, args);
   }
 
-  const verifyStartedAt = Date.now();
-  const verification = backup.verifySnapshot(snapshotDir);
-
-  record.stages['快照校验'] = {
-    ms: Date.now() - verifyStartedAt,
-    ok: verification.ok,
-    files: verification.files,
-    problems: verification.problems.length,
-  };
-
-  // 6D2A：恢复成功前显式 await PDF 深校验，不让「哈希自洽但 PDF 损坏」通过。
-  const deep = await backup.verifyOfficeBundlesDeep(target);
-  if (deep.problems.length) {
-    record.problems.push(...deep.problems.map(problem => ({ code: problem.code, message: problem.message })));
-    record.conclusion = `恢复后 PDF 深校验失败（${deep.problems.length} 处）`;
-    return finish(record, args);
-  }
+  // restoreSnapshotVerified 已在恢复前后完成 PDF 深校验。
 
   // ---- 关键数据
   const keyStartedAt = Date.now();

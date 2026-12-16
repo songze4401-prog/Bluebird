@@ -407,7 +407,11 @@ function createGroupWriter({ groupKey, requestHash, rendererVersion = '1', now =
    * 6D2A：与 commit 完全相同的长度/哈希/清单/原子发布语义，唯一区别是
    * verifyPart 可以是 async；PDF 的 PDF.js 深校验在目录发布之前 await。
    */
-  async function commitAsync({ createdAt = new Date(now).toISOString(), verifyPart = null } = {}) {
+  async function commitAsync({
+    createdAt = new Date(now).toISOString(),
+    verifyPart = null,
+    assertBeforePublish = null,
+  } = {}) {
     assertOpen();
     finished = true;
     const target = groupDir(groupKey);
@@ -448,6 +452,8 @@ function createGroupWriter({ groupKey, requestHash, rendererVersion = '1', now =
           partPath: part.partPath,
         });
       }
+      // 6D2A P1：深校验 await 之后、任何发布动作之前最后复核取消/截止。
+      if (typeof assertBeforePublish === 'function') await assertBeforePublish();
       for (const file of files) {
         fs.renameSync(file.partPath, path.join(stagingDir, `${file.fileId}.bin`));
       }

@@ -295,20 +295,21 @@ const definition = Object.freeze({
           ? context.outputPlan
           : null;
       if (taskPlan) plan.assertFilesMatchPlan(taskPlan, normalized.files);
-      // 6D2A：计划只有唯一 sourceId 时，docx/pdf 可省略文件级 sourceId。
+      // 6D2A P1：缺失来源按"同名计划项"继承，绝不按全局唯一 ID 推断；
+      // 多来源或独立文件保持无 sourceId，各自独立渲染。
       let resolvedWithSource = normalized.files;
       if (taskPlan) {
-        const plannedSources = new Set(
-          taskPlan.map(item => (item && item.sourceId) || null).filter(Boolean)
+        const plannedByName = new Map(
+          taskPlan.map(item => [String(item.name).toLowerCase(), item])
         );
-        if (plannedSources.size === 1) {
-          const only = Array.from(plannedSources)[0];
-          resolvedWithSource = normalized.files.map(file =>
-            ['docx', 'pdf'].includes(file.format) && !file.sourceId
-              ? { ...file, sourceId: only }
-              : file
-          );
-        }
+        resolvedWithSource = normalized.files.map(file => {
+          const item = plannedByName.get(String(file.name).toLowerCase());
+          if (!file.sourceId && item && item.sourceId) {
+            return { ...file, sourceId: item.sourceId };
+          }
+          return file;
+        });
+        plan.assertSourcesMatchPlan(taskPlan, resolvedWithSource);
       }
       // 阶段 6B P1：模板以用户计划为权威来源。模型省略 template 时按规范化
       // 文件名继承计划里的模板；显式冲突才拒绝；无计划才回落到模型值/默认。

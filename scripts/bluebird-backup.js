@@ -150,26 +150,14 @@ async function main() {
     }
   }
 
-  const result = backup.createBackup({
+  // 6D2A：深校验在轮转前完成；失败时快照隔离，上一次好快照仍是最新可见快照。
+  const result = await backup.createBackupVerified({
     dataDir: args.dataDir || undefined,
     outRoot,
     encryptSecrets: args.encryptSecrets,
     keep: args.keep === null ? undefined : args.keep,
     staleHours: args.staleHours === null ? undefined : args.staleHours,
   });
-
-  // 6D2A：同步 createBackup 已核对清单/长度/哈希；PDF 的 PDF.js 深校验在
-  // 备份验收路径显式 await，失败不把快照标成可恢复。
-  if (result.ok && result.snapshotDir) {
-    const deep = await backup.verifyOfficeBundlesDeep(result.snapshotDir);
-    if (deep.problems.length) {
-      result.ok = false;
-      result.error = {
-        code: deep.problems[0].code,
-        message: `PDF 深校验失败：${deep.problems[0].message}`,
-      };
-    }
-  }
 
   if (args.json) {
     console.log(JSON.stringify(result, null, 2));

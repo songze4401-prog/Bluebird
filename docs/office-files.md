@@ -975,7 +975,7 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
 - 复用：直接复用 6D1 的 `server/office/pdf/`、`renderers/pdf.js` 与共享排版 runner，
   沿袭 MiniMax 本地 `docx_to_pdf.py` 的隔离 profile 思路但未移植其脚本；
   HTML 模板与 PDF Skill 留到 6D3，没有第二套转换器、浏览器或 Python。
-- 专项与样例：`tests/office-pdf-delivery-6d2a.test.js` 45/45，真实 HTTP + 模拟模型 +
+- 专项与样例：`tests/office-pdf-delivery-6d2a.test.js` 65/65，真实 HTTP + 模拟模型 +
   可控排版器覆盖两模板同源、乱序三格式、失败回滚、幂等、预算/取消、sources 校验、
   损坏重算哈希与下载/另存；`scripts/office-pdf-delivery-samples.js` 用真实离线引擎串行
   生成三格式样例到 `docs/samples/office-6d2a/`，`--check` 只读核验。
@@ -983,3 +983,22 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
   转换队列峰值 1 / 上限 2、本轮进入 1 次、结束 active=0、queued=0；
   同源 DOCX 渲染一次。HTTP 链路证据来自模拟模型与可控排版器，不是真实付费模型调用；
   真实浏览器阅读验收、6D2B 入口与 6D3 模板均不在本轮范围。
+
+### 19.1 PR #306 初审 P1 修复
+
+- 同源关系：`outputPlan` 的 `sourceId` 与模板按规范化文件名逐项对齐；模型把 PDF 引到
+  `different` 时任务失败且不产生文件组。缺失来源只按同名计划项继承，多来源与独立文件不再
+  全局推断。服务端删除唯一 DOCX 回退与 `__inline__` 哨兵；只有显式同一 `sourceId`、
+  相同模板且规范化 DocumentSpec 一致才复用本次 DOCX 字节。独立内联 A.docx / B.pdf
+  各自渲染，B 的标题、模板和字节不再被 A 覆盖；同 ID 内容冲突显式拒绝。
+- 写后收口：`commitAsync()` 在所有深校验 `await` 之后、目录改名之前执行取消/绝对期限复核；
+  `prepareBundleAsync()` 在复用路径、发布完成后和最终返回前再次复核。深校验期间取消
+  返回 `office_pdf_cancelled`、超时返回 `office_timeout`，staging 清理且不留正式组；
+  已发布的组不被回滚误删，但绝不回报成功。
+- 备份与恢复：`createBackupVerified()` 在轮转前完成 PDF 深校验，失败把坏快照改名
+  `.incomplete` 且不执行 `applyRetention`，保留上次好快照；`verifySnapshotVerified()`
+  与 `restoreSnapshotVerified()` 分别在恢复前和恢复后复核，恢复前失败不写目标目录。
+  同步旧接口仍保留清单/长度/哈希语义，不静默放行未深校验的 PDF。
+- 待提交产物：同步 `scanPendingCommits()` 不再确认含 PDF 的 `office.bundle.v1`；
+  新增异步 `scanPendingCommitsVerified()`，在启动恢复中显式深校验通过后才确认引用，
+  失败保持 pending，不确认也不交付。

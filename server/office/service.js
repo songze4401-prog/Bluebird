@@ -208,8 +208,13 @@ async function prepareBundleAsync({
     if (!isSamePreparedRequest(existing, normalized)) {
       throw conflict('同一任务的交付文件已存在且内容不同，请新建任务重做', { groupKey });
     }
+    assertLive(signal);
+    if (Number.isFinite(deadlineAt) && deadlineAt <= clock()) throw timedOut();
     const reusedManifest = manifest.validateManifest(manifest.buildManifest(existing));
     const verified = await verifyBundleDeep(reusedManifest, { rendererRegistry });
+    // 深校验完成后再复核一次：复用也不能在取消/过期后回报成功。
+    assertLive(signal);
+    if (Number.isFinite(deadlineAt) && deadlineAt <= clock()) throw timedOut();
     return {
       groupKey,
       manifest: reusedManifest,
@@ -260,8 +265,6 @@ async function prepareBundleAsync({
     });
     let totalBytes = 0;
     // 同源 DOCX 先渲染一次，PDF 直接取本次已验证的字节；渲染顺序不影响清单匹配。
-    const docxFiles = normalized.files.filter(file => file.format === 'docx');
-    const onlyDocxSource = docxFiles.length === 1 ? docxFiles[0].sourceId || '__inline__' : null;
     const renderOrder = normalized.files.slice().sort((a, b) => rankOf(a) - rankOf(b));
     const docxBytesBySource = new Map();
     const assertTime = () => {
@@ -291,11 +294,25 @@ async function prepareBundleAsync({
           maxTotalBytes: spec.LIMITS.maxTotalBytes,
         }
       );
-      const sourceKey = file.sourceId || onlyDocxSource;
-      const renderFile =
-        file.format === 'pdf' && sourceKey && docxBytesBySource.has(sourceKey)
-          ? { ...file, document: null, docxBytes: docxBytesBySource.get(sourceKey) }
-          : file;
+      // 6D2A P1：只有显式 sourceId 相同、模板相同、DocumentSpec 相同的
+      // docx/pdf 才能复用本次已验证字节；无 ID 内联文件一律各自渲染。
+      const sourceKey = file.sourceId || null;
+      let renderFile = file;
+      if (file.format === 'pdf' && sourceKey && docxBytesBySource.has(sourceKey)) {
+        const source = docxBytesBySource.get(sourceKey);
+        if (
+          source.template !== file.template ||
+          spec.stableStringify(source.document) !== spec.stableStringify(file.document)
+        ) {
+          throw new OfficeError(
+            'office_source_conflict',
+            '同源文件的模板或内容不一致，不能复用 DOCX 字节',
+            409,
+            { sourceId: sourceKey, name: file.name }
+          );
+        }
+        renderFile = { ...file, document: null, docxBytes: source.bytes };
+      }
       const rendered = await rendererRegistry.renderAsync(renderFile, bounded, {
         signal: controller.signal,
         // 统一绝对剩余预算；PDF 引擎再与自己的 deadlineAt/timeoutMs 取最早值。
@@ -310,8 +327,12 @@ async function prepareBundleAsync({
         });
       }
       totalBytes += written.bytes;
-      if (file.format === 'docx') {
-        docxBytesBySource.set(file.sourceId || '__inline__', Buffer.concat(capture));
+      if (file.format === 'docx' && sourceKey) {
+        docxBytesBySource.set(sourceKey, {
+          bytes: Buffer.concat(capture),
+          document: file.document,
+          template: file.template,
+        });
       }
       assertLive(controller.signal);
       assertTime();
@@ -326,9 +347,19 @@ async function prepareBundleAsync({
     const { prepared, reused } = await writer.commitAsync({
       // 同步清单/长度/哈希仍在 commitAsync 内；PDF.js 深校验在这里显式 await。
       verifyPart: async (buffer, part) => rendererRegistry.verifyDeep(part.format, buffer),
+      // 深校验完成后、目录 rename 前最后一道闸门：取消/过期不得发布。
+      assertBeforePublish: async () => {
+        assertLive(controller.signal);
+        assertTime();
+      },
     });
+    // 发布动作已完成：这里不再删除正式组，但取消/过期不能回报成功。
+    assertLive(controller.signal);
+    assertTime();
     const builtManifest = manifest.validateManifest(manifest.buildManifest(prepared));
     const verified = await verifyBundleDeep(builtManifest, { rendererRegistry });
+    assertLive(controller.signal);
+    assertTime();
     return { groupKey, manifest: builtManifest, prepared, reused, bytes: verified.bytes };
   } catch (error) {
     if (writer) writer.abort();

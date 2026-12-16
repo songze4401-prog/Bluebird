@@ -701,6 +701,81 @@ async function verifyOfficeBundlesDeep(baseDir) {
   return result;
 }
 
+/**
+ * 6D2A：创建并在轮转/上线前完成 PDF 深校验的异步备份入口。
+ * 失败时坏快照改名成 .incomplete 隔离，不执行 applyRetention，
+ * 因此上一次完整好快照仍是 listSnapshots 可见的最新快照。
+ */
+async function createBackupVerified(options = {}) {
+  const result = createBackup({ ...options, deferRetention: true });
+  if (!result.ok || !result.snapshotDir) return result;
+  const deep = await verifyOfficeBundlesDeep(result.snapshotDir);
+  result.deepVerification = {
+    checked: deep.checked,
+    files: deep.files,
+    problems: deep.problems,
+  };
+  if (deep.problems.length) {
+    let isolated = `${result.snapshotDir}.incomplete`;
+    try {
+      fs.renameSync(result.snapshotDir, isolated);
+    } catch (_) {
+      isolated = result.snapshotDir;
+      try {
+        fs.writeFileSync(path.join(isolated, 'INCOMPLETE'), `${deep.problems[0].code}\n`);
+      } catch (_) { /* ignore */ }
+    }
+    result.ok = false;
+    result.snapshotDir = isolated;
+    result.error = {
+      code: deep.problems[0].code,
+      message: `PDF 深校验失败，快照已隔离：${deep.problems[0].message}`,
+    };
+    return result;
+  }
+  const keep = Number.isInteger(options.keep) ? options.keep : DEFAULT_KEEP;
+  result.retention = applyRetention(result.outRoot, keep);
+  return result;
+}
+
+/** 6D2A：快照验收必须先过 PDF 深校验，不能让哈希自洽的损坏 PDF 蒙混过关。 */
+async function verifySnapshotVerified(snapshotDir) {
+  const result = verifySnapshot(snapshotDir);
+  if (!result.ok) return result;
+  const deep = await verifyOfficeBundlesDeep(snapshotDir);
+  for (const problem of deep.problems) result.problems.push(problem);
+  result.ok = result.problems.length === 0;
+  result.officeDeep = { checked: deep.checked, problems: deep.problems.length };
+  return result;
+}
+
+/** 6D2A：恢复前先验快照；验不过不写目标目录。恢复后再复核目标深校验。 */
+async function restoreSnapshotVerified(snapshotDir, targetDir) {
+  const pre = await verifySnapshotVerified(snapshotDir);
+  if (!pre.ok) {
+    return {
+      ok: false,
+      stage: 'pre_restore_verify',
+      problems: pre.problems,
+      restored: 0,
+      bytes: 0,
+      durationMs: 0,
+    };
+  }
+  const restored = restoreSnapshot(snapshotDir, targetDir);
+  if (!restored.ok) return restored;
+  const deep = await verifyOfficeBundlesDeep(targetDir);
+  if (deep.problems.length) {
+    return {
+      ...restored,
+      ok: false,
+      stage: 'post_restore_verify',
+      problems: deep.problems,
+    };
+  }
+  return restored;
+}
+
 // ---------------------------------------------------------------- 故障域
 
 function volumeKey(target) {
@@ -1250,7 +1325,10 @@ function createBackup(options = {}) {
       offHostUnverified: true,
     });
 
-    result.retention = applyRetention(outRoot, keep);
+    // 6D2A：异步验收路径会先做 PDF 深校验，通过后再轮转；同步旧接口保持原行为。
+    if (options.deferRetention !== true) {
+      result.retention = applyRetention(outRoot, keep);
+    }
 
     return result;
   } catch (error) {
@@ -1713,13 +1791,16 @@ module.exports = {
   isSameVolume,
   isInside,
   createBackup,
+  createBackupVerified,
   applyRetention,
   listSnapshots,
   latestSnapshot,
   readStatus,
   checkStatus,
   verifySnapshot,
+  verifySnapshotVerified,
   restoreSnapshot,
+  restoreSnapshotVerified,
   hashTree,
   formatBytes,
   runLogPath,

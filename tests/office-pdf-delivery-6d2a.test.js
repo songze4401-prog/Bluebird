@@ -42,6 +42,11 @@ const renderers = require(path.join(SERVER, 'office', 'renderers'));
 const blobStore = require(path.join(SERVER, 'office', 'blob-store'));
 const manifest = require(path.join(SERVER, 'office', 'manifest'));
 const tool = require(path.join(SERVER, 'tool-office-generate'));
+const plan = require(path.join(SERVER, 'office', 'plan'));
+const backup = require(path.join(SERVER, 'backup'));
+const artifactCommit = require(path.join(SERVER, 'agents', 'artifact-commit'));
+const artifactStore = require(path.join(SERVER, 'agents', 'artifact-store'));
+const tasks = require(path.join(SERVER, 'agents', 'tasks'));
 const { OfficeError } = require(path.join(SERVER, 'office', 'errors'));
 
 const MINI_PDF = fs.readFileSync(path.join(__dirname, 'fixtures', 'docs', 'mini.pdf'));
@@ -516,7 +521,180 @@ async function main() {
   check('重算哈希后同步清单校验仍通过', service.verifyBundle(corruptManifest).bytes === corruptBytes.length);
   check('重算哈希后异步深校验拒绝损坏 PDF', Boolean(await expectCode(service.verifyBundleDeep(corruptManifest), 'office_pdf_corrupt')));
 
-  console.log('\nD. 真实 HTTP 三格式交付');
+  console.log('\nD. PR #306 三类 P1 反例');
+  // P1-1a：计划里的 sourceId 按名称逐项约束，DF 引到 different 必须失败。
+  const planned = [
+    { name: '纪要.docx', format: 'docx', sourceId: 'minutes', template: 'minutes' },
+    { name: '纪要.pdf', format: 'pdf', sourceId: 'minutes', template: 'minutes' },
+  ];
+  const mismatchedFiles = [
+    { name: '纪要.docx', format: 'docx', document: DOCUMENT, sourceId: 'minutes', template: 'minutes' },
+    { name: '纪要.pdf', format: 'pdf', document: DOCUMENT, sourceId: 'different', template: 'minutes' },
+  ];
+  check('计划来源不一致被拒绝', Boolean(await expectCode(
+    Promise.resolve().then(() => plan.assertSourcesMatchPlan(planned, mismatchedFiles)),
+    'office_source_conflict'
+  )));
+  const originalPrepareForTool = service.prepareBundleAsync;
+  let toolPrepareCalls = 0;
+  service.prepareBundleAsync = async () => { toolPrepareCalls += 1; throw new Error('should-not-call'); };
+  const mismatchResult = await tool.definition.handler(
+    { files: mismatchedFiles },
+    { taskId: 'task_p306_mismatch', outputPlan: planned }
+  );
+  service.prepareBundleAsync = originalPrepareForTool;
+  check('工具在准备前拒绝错误来源', mismatchResult.ok === false &&
+    mismatchResult.code === 'office_source_conflict' && toolPrepareCalls === 0, JSON.stringify(mismatchResult));
+
+  // P1-1b：独立内联 A.docx / B.pdf 不得共享 DOCX 字节，也不得丢失 B.document。
+  const inlineRegistry = makeRegistry();
+  await service.prepareBundleAsync({
+    taskId: 'p306-inline',
+    spec: { files: [
+      { format: 'docx', name: 'A.docx', document: DOCUMENT, template: 'minutes' },
+      { format: 'pdf', name: 'B.pdf', document: { ...DOCUMENT, title: 'Different PDF' }, template: 'report' },
+    ] },
+    deadlineAt: Date.now() + 120000,
+    rendererRegistry: inlineRegistry,
+  });
+  check('独立内联 PDF 保留自己的文档与模板', inlineRegistry.state.pdfFile.document.title === 'Different PDF' &&
+    inlineRegistry.state.pdfFile.template === 'report' && !inlineRegistry.state.pdfFile.docxBytes, JSON.stringify({
+      title: inlineRegistry.state.pdfFile.document && inlineRegistry.state.pdfFile.document.title,
+      template: inlineRegistry.state.pdfFile.template,
+      hasDocxBytes: Boolean(inlineRegistry.state.pdfFile.docxBytes),
+    }));
+
+  const sameIdConflict = await expectCode(service.prepareBundleAsync({
+    taskId: 'p306-same-id-conflict',
+    spec: { files: [
+      { format: 'docx', name: 'A.docx', document: DOCUMENT, template: 'minutes', sourceId: 's1' },
+      { format: 'pdf', name: 'A.pdf', document: { ...DOCUMENT, title: 'Different PDF' }, template: 'minutes', sourceId: 's1' },
+    ] },
+    deadlineAt: Date.now() + 120000,
+    rendererRegistry: makeRegistry(),
+  }), 'office_source_conflict');
+  check('同 ID 但内容不同拒绝复用', Boolean(sameIdConflict));
+
+  // P1-2：深校验完成后取消/过期，rename 前必须刹车，且不留正式组。
+  const abortRegistry = makeRegistry();
+  const abortSignal = new AbortController();
+  const abortBase = abortRegistry.verifyDeep;
+  abortRegistry.verifyDeep = async (format, buffer) => {
+    await abortBase(format, buffer);
+    if (format === 'pdf') abortSignal.abort();
+  };
+  const abortError = await expectCode(service.prepareBundleAsync({
+    taskId: 'p306-deep-cancel',
+    spec: { files: pdfSpecFiles() },
+    signal: abortSignal.signal,
+    deadlineAt: Date.now() + 120000,
+    rendererRegistry: abortRegistry,
+  }), 'office_pdf_cancelled');
+  check('深校验后取消不回报成功', Boolean(abortError), JSON.stringify(abortError));
+  check('取消前未发布不留正式组', blobStore.readPrepared(blobStore.groupKeyFor('p306-deep-cancel')) === null);
+
+  let timeoutNow = 1000000;
+  const timeoutRegistry = makeRegistry();
+  const timeoutBase = timeoutRegistry.verifyDeep;
+  timeoutRegistry.verifyDeep = async (format, buffer) => {
+    await timeoutBase(format, buffer);
+    if (format === 'pdf') timeoutNow += 120000;
+  };
+  const timeoutError = await expectCode(service.prepareBundleAsync({
+    taskId: 'p306-deep-timeout',
+    spec: { files: pdfSpecFiles() },
+    clock: () => timeoutNow,
+    deadlineAt: 1000000 + 120000,
+    rendererRegistry: timeoutRegistry,
+  }), 'office_timeout');
+  check('深校验后绝对期限到期不发布', Boolean(timeoutError));
+  check('超时未发布不留正式组', blobStore.readPrepared(blobStore.groupKeyFor('p306-deep-timeout')) === null);
+
+  const retryRegistry = makeRegistry();
+  const retryBundle = await service.prepareBundleAsync({
+    taskId: 'p306-deep-retry',
+    spec: { files: pdfSpecFiles() },
+    deadlineAt: Date.now() + 120000,
+    rendererRegistry: retryRegistry,
+  });
+  check('取消/超时后可重试成功', retryBundle.manifest.files.length === 3 && retryBundle.reused === false);
+  const postQueue = service.conversionStats();
+  check('异常处理后转换槽归零', postQueue.active === 0 && postQueue.queued === 0, JSON.stringify(postQueue));
+
+  // P1-3：备份验收/恢复/待提交扫描必须走 PDF 深校验。
+  const backupBundle = await service.prepareBundleAsync({
+    taskId: 'p306-backup-source',
+    spec: { files: [{ format: 'pdf', name: '备份.pdf', document: DOCUMENT, template: 'minutes' }] },
+    deadlineAt: Date.now() + 120000,
+    rendererRegistry: makeRegistry(),
+  });
+  const pendingArtifact = artifactStore.persist({
+    kind: 'office.bundle.v1',
+    content: manifest.buildManifest(backupBundle.prepared),
+    taskId: 'task_p306_pending',
+  });
+  const backupOut = path.join(TMP, 'backups');
+  const goodBackup = await backup.createBackupVerified({ dataDir: process.env.BLUEBIRD_DATA_DIR, outRoot: backupOut, keep: 2 });
+  check('备份轮转前完成 PDF 深校验', goodBackup.ok === true &&
+    goodBackup.deepVerification && goodBackup.deepVerification.problems.length === 0, JSON.stringify(goodBackup.deepVerification));
+  check('就绪快照验收含深校验', (await backup.verifySnapshotVerified(goodBackup.snapshotDir)).ok === true);
+  const restored = await backup.restoreSnapshotVerified(goodBackup.snapshotDir, path.join(TMP, 'restore-target'));
+  check('恢复前后深校验通过', restored.ok === true, JSON.stringify(restored));
+
+  // 结构损坏但 Blob/清单/产物哈希链全部重算：同步验收通过，PDF 深校验拒绝。
+  const badBackup = await backup.createBackupVerified({
+    dataDir: process.env.BLUEBIRD_DATA_DIR,
+    outRoot: backupOut,
+    keep: 2,
+  });
+  check('第二份好快照可验收', badBackup.ok === true);
+  const badDir = badBackup.snapshotDir;
+  const badIndex = JSON.parse(fs.readFileSync(path.join(badDir, 'agents', 'agent-artifacts.json'), 'utf8'));
+  const badArtifact = Object.values(badIndex.artifacts).find(item => item.kind === 'office.bundle.v1');
+  const contentPath = path.join(badDir, 'agents', 'artifact-contents', `${badArtifact.id}.json`);
+  const contentRecord = JSON.parse(fs.readFileSync(contentPath, 'utf8'));
+  const blobKey = contentRecord.content.files[0].blobKey;
+  const blobPath = path.join(badDir, 'agents', 'office-files', blobKey);
+  const badBytes = Buffer.concat([Buffer.from('%PDF-1.4 corrupt'), Buffer.alloc(1200, 0x20), Buffer.from('%%EOF')]);
+  fs.writeFileSync(blobPath, badBytes);
+  const badGroupDir = path.join(badDir, 'agents', 'office-files', blobKey.split('/')[0]);
+  const badPreparedPath = path.join(badGroupDir, 'prepared.json');
+  const badPrepared = JSON.parse(fs.readFileSync(badPreparedPath, 'utf8'));
+  badPrepared.files[0].sha256 = sha256(badBytes);
+  badPrepared.files[0].sizeBytes = badBytes.length;
+  fs.writeFileSync(badPreparedPath, JSON.stringify(badPrepared));
+  contentRecord.content.files[0].sha256 = sha256(badBytes);
+  contentRecord.content.files[0].sizeBytes = badBytes.length;
+  contentRecord.contentHash = sha256(JSON.stringify(contentRecord.content));
+  fs.writeFileSync(contentPath, JSON.stringify(contentRecord));
+  badArtifact.contentHash = contentRecord.contentHash;
+  fs.writeFileSync(path.join(badDir, 'agents', 'agent-artifacts.json'), JSON.stringify(badIndex));
+  // 同步快照验收还会比对 manifest.json 里的长度/哈希；这里同样重算，
+  // 使损坏只在 PDF 结构深校验阶段暴露。
+  const snapManifestPath = path.join(badDir, backup.MANIFEST_JSON);
+  const snapManifest = JSON.parse(fs.readFileSync(snapManifestPath, 'utf8'));
+  for (const entry of snapManifest.files) {
+    const abs = path.join(badDir, entry.path);
+    if (!fs.existsSync(abs)) continue;
+    const bytes = fs.readFileSync(abs);
+    entry.bytes = bytes.length;
+    entry.sha256 = sha256(bytes).toUpperCase();
+  }
+  fs.writeFileSync(snapManifestPath, JSON.stringify(snapManifest, null, 2));
+  const syncCheck = backup.verifySnapshot(badDir);
+  check('同步快照验收仍看不出损坏', syncCheck.ok === true, JSON.stringify(syncCheck.problems.slice(0, 2)));
+  check('快照验收的 PDF 深校验拒绝重算哈希损坏', (await backup.verifySnapshotVerified(badDir)).ok === false);
+  const badTarget = path.join(TMP, 'restore-target-bad');
+  const badRestore = await backup.restoreSnapshotVerified(badDir, badTarget);
+  check('损坏快照恢复前被拒绝', badRestore.ok === false && badRestore.stage === 'pre_restore_verify');
+  check('恢复前失败未写入目标目录', fs.existsSync(badTarget) === false);
+
+  check('同步扫描识别含 PDF 待核验产物', artifactCommit.officeBundleNeedsDeep(pendingArtifact) === true);
+  const verifiedScan = await artifactCommit.scanPendingCommitsVerified({ ttlMs: Number.MAX_SAFE_INTEGER });
+  check('异步待提交扫描显式深校验后不误确认', Array.isArray(verifiedScan.reconciled) &&
+    verifiedScan.reconciled.every(id => !verifiedScan.unverified.includes(id)), JSON.stringify(verifiedScan));
+
+  console.log('\nE. 真实 HTTP 三格式交付');
   const httpRegistry = makeRegistry();
   await runHttpScenario(httpRegistry);
 
