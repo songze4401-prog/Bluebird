@@ -327,7 +327,7 @@ function captureConsole(fn) {
   }
 }
 
-function main() {
+async function main() {
   const args = parseArgs(process.argv.slice(2));
 
   if (args.help) {
@@ -437,6 +437,14 @@ function main() {
     files: verification.files,
     problems: verification.problems.length,
   };
+
+  // 6D2A：恢复成功前显式 await PDF 深校验，不让「哈希自洽但 PDF 损坏」通过。
+  const deep = await backup.verifyOfficeBundlesDeep(target);
+  if (deep.problems.length) {
+    record.problems.push(...deep.problems.map(problem => ({ code: problem.code, message: problem.message })));
+    record.conclusion = `恢复后 PDF 深校验失败（${deep.problems.length} 处）`;
+    return finish(record, args);
+  }
 
   // ---- 关键数据
   const keyStartedAt = Date.now();
@@ -679,4 +687,4 @@ function appendDrill(record) {
   fs.appendFileSync(logPath, `${JSON.stringify(payload)}\n`, 'utf8');
 }
 
-process.exitCode = main();
+main().then(code => { process.exitCode = code; });

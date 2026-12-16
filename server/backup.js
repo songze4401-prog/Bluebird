@@ -653,6 +653,54 @@ function verifyOfficeBundles(baseDir) {
   return result;
 }
 
+/**
+ * 6D2A：备份验收/恢复复核的异步 PDF 深校验。
+ * 同步 verifyOfficeBundles 已核对索引、清单、长度与 SHA-256；这里在原有结果上
+ * 对 PDF 逐份 await PDF.js 解析，结构损坏但重算哈希的快照不能蒙混过关。
+ * 同步 API 不变；CLI 验收路径必须显式 await 本函数。
+ */
+async function verifyOfficeBundlesDeep(baseDir) {
+  const result = verifyOfficeBundles(baseDir);
+  if (result.problems.length) return result;
+  const index = readArtifactIndex(baseDir);
+  if (!index.present || !index.ok) return result;
+
+  for (const [key, artifact] of Object.entries(index.artifacts)) {
+    if (!isPlainObject(artifact) || artifact.kind !== officeManifest.KIND) continue;
+    if (artifact.status === 'invalidated') continue;
+    let manifest;
+    try {
+      const contentPath = artifactContentPath(baseDir, String(artifact.id || key));
+      const record = JSON.parse(fs.readFileSync(contentPath, 'utf8'));
+      manifest = officeManifest.validateManifest(record.content);
+    } catch (error) {
+      result.problems.push({
+        code: 'office_manifest_invalid',
+        artifactId: key,
+        reason: (error && error.code) || 'unreadable',
+        message: `交付清单无法在深校验中读取: ${key}`,
+      });
+      continue;
+    }
+    for (const file of manifest.files) {
+      if (file.format !== 'pdf') continue;
+      const abs = path.join(baseDir, OFFICE_FILES_REL, file.blobKey);
+      try {
+        await officeRenderers.verifyDeep('pdf', fs.readFileSync(abs));
+      } catch (error) {
+        result.problems.push({
+          code: 'office_blob_container_invalid',
+          artifactId: key,
+          fileId: file.fileId,
+          reason: (error && error.code) || 'invalid',
+          message: `PDF 深校验失败: ${file.name}`,
+        });
+      }
+    }
+  }
+  return result;
+}
+
 // ---------------------------------------------------------------- 故障域
 
 function volumeKey(target) {
@@ -1648,6 +1696,7 @@ module.exports = {
   isOfficeStagingPath,
   isPreviewCachePath,
   verifyOfficeBundles,
+  verifyOfficeBundlesDeep,
   readArtifactIndex,
   normalizeArtifactContent,
   deriveKey,

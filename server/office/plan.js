@@ -87,7 +87,7 @@ function normalizeOutputPlan(raw, { limits = spec.LIMITS } = {}) {
     }
     // 阶段 6B：Word 模板随计划持久化；缺省取默认模板，非法值显式拒绝。
     const template =
-      format === 'docx'
+      format === 'docx' || format === 'pdf'
         ? docxTemplates.normalizeTemplate(item.template, `outputPlan[${index}].template`)
         : null;
     return { name, format, sourceId, ...(template ? { template } : {}) };
@@ -184,7 +184,7 @@ function applyPlanTemplates(plan, files) {
     (Array.isArray(plan) ? plan : []).map(item => [String(item.name).toLowerCase(), item])
   );
   return (Array.isArray(files) ? files : []).map(file => {
-    if (!file || file.format !== 'docx') return file;
+    if (!file || (file.format !== 'docx' && file.format !== 'pdf')) return file;
     const item = byName.get(String(file.name).toLowerCase());
     if (!item) {
       return { ...file, template: file.template || docxTemplates.DEFAULT_TEMPLATE };

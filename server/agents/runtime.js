@@ -1701,7 +1701,7 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
     for (const item of produced) {
       if (!item || item.kind !== officeService.KIND) continue;
       try {
-        officeService.verifyBundle(item.content);
+        await officeService.verifyBundleDeep(item.content);
       } catch (error) {
         throw new AgentError(
           'office_bundle_unavailable',

@@ -316,7 +316,14 @@ function createGroupWriter({ groupKey, requestHash, rendererVersion = '1', now =
         // 阶段 6A：字节一致 ≠ 容器正确。格式实现自己的回读校验在这里跑，
         // 失败时整组丢弃（staging 清理），不会出现「哈希对但打不开」的组。
         if (typeof verifyPart === 'function') {
-          verifyPart(onDiskBuffer, part);
+          const verdict = verifyPart(onDiskBuffer, part);
+          // 6D2A：同步提交绝不能静默忽略异步校验 Promise。
+          if (verdict && typeof verdict.then === 'function') {
+            throw new OfficeError('office_verify_async_required', '该格式需要显式异步深校验', 500, {
+              name: part.name,
+              format: part.format,
+            });
+          }
         }
         const fileId = fileIdFor(groupKey, part.name, done.sha256);
         if (files.some(item => item.fileId === fileId)) {
@@ -396,13 +403,103 @@ function createGroupWriter({ groupKey, requestHash, rendererVersion = '1', now =
     }
   }
 
+  /**
+   * 6D2A：与 commit 完全相同的长度/哈希/清单/原子发布语义，唯一区别是
+   * verifyPart 可以是 async；PDF 的 PDF.js 深校验在目录发布之前 await。
+   */
+  async function commitAsync({ createdAt = new Date(now).toISOString(), verifyPart = null } = {}) {
+    assertOpen();
+    finished = true;
+    const target = groupDir(groupKey);
+    try {
+      const files = [];
+      for (const part of parts) {
+        const done = part.sink.close();
+        const stat = fs.statSync(part.partPath);
+        if (stat.size !== done.bytes) {
+          throw new OfficeError('office_blob_write_failed', '文件写入长度与预期不一致', 500, {
+            name: part.name,
+            expected: done.bytes,
+            actual: stat.size,
+          });
+        }
+        const onDiskBuffer = fs.readFileSync(part.partPath);
+        const onDisk = sha256Hex(onDiskBuffer);
+        if (onDisk !== done.sha256) {
+          throw new OfficeError('office_blob_write_failed', '文件写入内容与预期不一致', 500, {
+            name: part.name,
+          });
+        }
+        if (typeof verifyPart === 'function') await verifyPart(onDiskBuffer, part);
+        const fileId = fileIdFor(groupKey, part.name, done.sha256);
+        if (files.some(item => item.fileId === fileId)) {
+          throw new OfficeError('office_spec_invalid', '同一组文件里存在内容与名称都相同的文件', 400, {
+            name: part.name,
+          });
+        }
+        files.push({
+          fileId,
+          blobKey: blobKeyFor(groupKey, fileId),
+          name: part.name,
+          format: part.format,
+          mime: part.mime,
+          sizeBytes: done.bytes,
+          sha256: done.sha256,
+          partPath: part.partPath,
+        });
+      }
+      for (const file of files) {
+        fs.renameSync(file.partPath, path.join(stagingDir, `${file.fileId}.bin`));
+      }
+      const prepared = {
+        schemaVersion: PREPARED_SCHEMA_VERSION,
+        groupKey,
+        requestHash,
+        rendererVersion: String(rendererVersion),
+        createdAt,
+        files: files.map(file => ({
+          fileId: file.fileId,
+          blobKey: file.blobKey,
+          name: file.name,
+          format: file.format,
+          mime: file.mime,
+          sizeBytes: file.sizeBytes,
+          sha256: file.sha256,
+        })),
+      };
+      writePreparedFile(stagingDir, prepared);
+      const settleExisting = () => {
+        const existing = readPrepared(groupKey);
+        if (existing && existing.requestHash === requestHash && sameFiles(existing.files, prepared.files)) {
+          removeDir(stagingDir);
+          return { prepared: existing, reused: true };
+        }
+        throw new OfficeError('office_request_conflict', '同一任务的交付文件已存在且内容不同', 409, {
+          groupKey,
+        });
+      };
+      if (fs.existsSync(target)) return settleExisting();
+      try {
+        fs.renameSync(stagingDir, target);
+      } catch (error) {
+        if (!isExistingTargetError(error)) throw error;
+        return settleExisting();
+      }
+      return { prepared: normalizePrepared(prepared, groupKey), reused: false };
+    } catch (error) {
+      closeAllSafely();
+      removeDir(stagingDir);
+      throw error;
+    }
+  }
+
   function abort() {
     if (!finished) finished = true;
     closeAllSafely();
     removeDir(stagingDir);
   }
 
-  return { groupKey, stagingDir, createSink, commit, abort };
+  return { groupKey, stagingDir, createSink, commit, commitAsync, abort };
 }
 
 /**

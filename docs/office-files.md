@@ -947,3 +947,39 @@ URL 关系、宏内容类型、篡改缓存/跨列公式/加运算符/数据区�
   35357 ms，第二个 24132 ms；引擎进程树峰值 RSS 534348 / 541840 KB；Node RSS 基线
   66696 KB、结束 199136 KB。不同机器与负载不可直接比较；6D2 接入正式任务交付前仍需在
   部署环境复测，并明确超时如何收敛到任务终态。
+
+## 19. 阶段 6D2A：PDF 后端接入与同源三格式交付
+
+本轮只做后端：真实 `POST /agent-tasks` 可在一次 `office_generate` 中交付
+`会议纪要.docx`、同源 `会议纪要.pdf` 与 `行动项.xlsx`，沿用 `office.bundle.v1`、
+既有领取接口和 5A 的整组原子发布。PDF 阅读器、制作面板、聊天与任务中心入口
+留到 6D2B；本轮不宣称分页阅读或 PDF/A，不修改客户端与桌面端。
+
+- 开关与能力：`BLUEBIRD_OFFICE_PDF=1` 默认关闭，且还要 `BLUEBIRD_OFFICE_TOOLS=1`
+  与本机存在引擎可执行文件才出现在 `capabilities.officeFormats`。能力探测只做静态文件
+  检查，不在启动或 `GET /` 时启动 LibreOffice；关闭生成不影响历史 PDF 的读取、下载、
+  另存、备份与恢复。PDF 登记为 `preview:"none"`，旧客户端按普通可下载文件降级。
+- 输出契约：`outputPlan` 支持 docx/pdf 的可选 `sourceId` 与模板；工具接受
+  `sources:[{sourceId,document}]`，文件用 `sourceId` 引用，引用与内联互斥；
+  重复、悬空、未使用、路径/URL/原始字节/自定义超时均拒绝。单 PDF 可内联 DocumentSpec。
+  DOCX/PDF 同源时服务端只渲染 DOCX 一次，PDF 取本次已验证字节，与文件顺序无关；
+  单 PDF 不发布中间件。请求指纹仅在含 PDF 时纳入 PDF 渲染版本，旧输入哈希不变。
+- 预算：非 PDF 仍为 20s；只有校验通过且包含 PDF 的计划/调用把转换上限设为 90s、
+  工具外层设为 95s，并以调用、任务、模型策略与全局预算中最早的绝对截止为准。
+  模型不能提供超时字段；Worker、排队、排版、深校验与发布共用同一截止时间，
+  过期不启动，取消后等待清理且不发布。
+- 异步深校验：保留同步 `verify` 的清单/长度/哈希/文件头/尾标记检查；
+  `verifyDeep()` 由发布前、任务提交/恢复、下载与另存、备份验收与恢复成功前显式 `await`。
+  同步路径遇到异步校验 Promise 会显式拒绝；结构损坏但重算哈希的 PDF 不能通过深校验，
+  失败时整组回滚，没有半组发布或未处理 rejection。
+- 复用：直接复用 6D1 的 `server/office/pdf/`、`renderers/pdf.js` 与共享排版 runner，
+  沿袭 MiniMax 本地 `docx_to_pdf.py` 的隔离 profile 思路但未移植其脚本；
+  HTML 模板与 PDF Skill 留到 6D3，没有第二套转换器、浏览器或 Python。
+- 专项与样例：`tests/office-pdf-delivery-6d2a.test.js` 45/45，真实 HTTP + 模拟模型 +
+  可控排版器覆盖两模板同源、乱序三格式、失败回滚、幂等、预算/取消、sources 校验、
+  损坏重算哈希与下载/另存；`scripts/office-pdf-delivery-samples.js` 用真实离线引擎串行
+  生成三格式样例到 `docs/samples/office-6d2a/`，`--check` 只读核验。
+- 实测（Windows 本机、离线 `soffice.com`、一次串行三格式）：端到端 31647 ms，
+  转换队列峰值 1 / 上限 2、本轮进入 1 次、结束 active=0、queued=0；
+  同源 DOCX 渲染一次。HTTP 链路证据来自模拟模型与可控排版器，不是真实付费模型调用；
+  真实浏览器阅读验收、6D2B 入口与 6D3 模板均不在本轮范围。

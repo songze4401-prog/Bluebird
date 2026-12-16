@@ -565,10 +565,10 @@ async function main() {
     )
   );
   check(
-    '计划里的未知格式被拒绝',
+    '计划里的 pdf 已知但默认关闭时拒绝',
     await expectCode(
       () => planModule.normalizeOutputPlan([{ name: 'A.pdf', format: 'pdf' }]),
-      'office_format_unsupported'
+      'office_format_unavailable'
     )
   );
   check(
