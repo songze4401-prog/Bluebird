@@ -152,10 +152,15 @@ async function emit(name, document, template) {
   console.log(`${name}: ${buffer.length} bytes, ${info.entries.length} parts, text=${info.text.length} chars`);
 }
 
-(async () => {
-  await emit('minutes.docx', minutes, 'minutes');
-  await emit('report.docx', report, 'report');
-})().catch(error => {
-  console.error(error);
-  process.exit(1);
-});
+if (require.main === module) {
+  (async () => {
+    await emit('minutes.docx', minutes, 'minutes');
+    await emit('report.docx', report, 'report');
+  })().catch(error => {
+    console.error(error);
+    process.exit(1);
+  });
+}
+
+// 阶段 6D1 复用同一份样例输入生成同源 PDF，require 时不再写盘。
+module.exports = { minutes, report };

@@ -131,6 +131,7 @@ function renderDocxInWorker({ document, template, timeoutMs = 20000, signal = nu
 module.exports = {
   WORKER_PATH,
   CLEANUP_MARGIN_MS,
+  MIN_TIMEOUT_MS,
   MEMORY_LIMIT_MB,
   renderDocxInWorker,
 };
