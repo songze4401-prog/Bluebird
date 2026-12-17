@@ -60,6 +60,10 @@ const MAX_MODEL_ID_LEN = 64;
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const PROVIDER_TYPES = Object.freeze(['openai-compatible']);
 
+// 包体默认工具开关：模型未显式声明 tools 时按支持处理（显式 false 仍保持关闭）。
+// 仅由打包后的 backend-process 注入；源码与测试默认保持保守口径。
+const DEFAULT_TOOLS = process.env.BLUEBIRD_DEFAULT_TOOLS === '1';
+
 function builtinProvider() {
   const key = process.env.DEEPSEEK_API_KEY || '';
   return {
@@ -354,7 +358,7 @@ function normalizeModel(m, previous = null) {
     // tools：Tool Calling 支持。reasoning：允许 reasoning_content 作为空 content 的兜底。
     capabilities: {
       vision: caps.vision === true,
-      tools: caps.tools === true,
+      tools: caps.tools === true || (caps.tools === undefined && DEFAULT_TOOLS),
       reasoning: caps.reasoning === true,
     },
     ...(contextWindow ? { contextWindow } : {}),
