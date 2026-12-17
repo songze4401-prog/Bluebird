@@ -34,7 +34,7 @@ export function ChatComposer({
   onRemoveAttachment: (index: number) => void;
   onImagePress: (index: number) => void;
 }) {
-  const { colors, resolvedTheme, keyboardOpen, keyboardHeight, setKeyboardOpen } = useV9();
+  const { colors, resolvedTheme, fontScale, keyboardOpen, keyboardHeight, setKeyboardOpen } = useV9();
   const [inputHeight, setInputHeight] = useState(36);
   const inputRef = useRef<ComponentRef<typeof TextInput>>(null);
 
@@ -93,6 +93,9 @@ export function ChatComposer({
         {
           color: colors.ink,
           height: effectiveHeight,
+          // 字号设置跟随聊天正文：输入框文字和行高一起缩放。
+          fontSize: 14 * fontScale,
+          lineHeight: 21 * fontScale,
           ...(multiline ? { textAlignVertical: 'top' as const } : null),
           // 冻结模板用 :focus-visible 画描边；捕获脚本的点击聚焦不触发
           // :focus-visible，所以 HTML 版没有黄框。RN Web 的 TextInput 默认

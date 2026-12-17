@@ -63,8 +63,8 @@ describe('v9 设计令牌', () => {
     ]);
   });
 
-  it('锁定三档字号、四个壁纸状态和渐变定义', () => {
-    expect(V9_FONT_SCALES).toEqual({ small: 0.9, standard: 1, large: 1.12 });
+  it('锁定五档字号、四个壁纸状态和渐变定义', () => {
+    expect(V9_FONT_SCALES).toEqual({ small: 0.9, medium: 0.95, standard: 1, large: 1.12, xlarge: 1.25 });
     expect(V9_WALLPAPERS.map((wallpaper) => wallpaper.id)).toEqual([
       'default',
       'deep',

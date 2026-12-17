@@ -6,7 +6,7 @@ import { V9Icon, type V9IconName } from '../../assets/icons';
 import { SettingsCard, SettingsPage, SettingsRow, SettingsToggle } from '../../components/settings/SettingsPrimitives';
 import { createDarkStyleSheet, useLegacyStyles } from '../../components/settings/legacyStyles';
 import { isV9DesktopLayout } from '../../desktop/detect';
-import type { V9FontSize } from '../../theme';
+import { V9_FONT_SIZE_OPTIONS, V9_FONT_SCALES } from '../../theme';
 import type { V9AppInfoSource, V9DeviceSource, V9DeviceView } from '../../backend/types';
 import { useV9 } from '../../V9Provider';
 
@@ -320,15 +320,39 @@ export function LanguagePage({ onBack }: { onBack: () => void }) {
 
 export function FontSizePage({ onBack }: { onBack: () => void }) {
   const styles = useStyles();
-  const { colors, fontSize, setFontSize, showToast } = useV9();
-  const options: { id: V9FontSize; label: string }[] = [{ id: 'small', label: '小' }, { id: 'standard', label: '标准' }, { id: 'large', label: '大' }];
+  const { colors, fontSize, fontScale, setFontSize, showToast } = useV9();
   return (
     <SettingsPage testID="settings:font-size:screen" title="字号" subtitle="聊天文字大小" onBack={onBack}>
+      {/* 预览卡：点选即时生效，先看到效果再决定。 */}
+      <SettingsCard testID="settings:font-size:preview">
+        <View style={styles.fontPreview}>
+          <Text
+            testID="settings:font-size:preview-title"
+            style={[styles.fontPreviewTitle, { color: colors.ink, fontSize: 15 * fontScale, lineHeight: 22 * fontScale }]}
+          >
+            今天有什么可以帮你？
+          </Text>
+          <Text
+            testID="settings:font-size:preview-body"
+            style={[styles.fontPreviewBody, { color: colors.ink, fontSize: 14 * fontScale, lineHeight: 21 * fontScale }]}
+          >
+            这是一段聊天文字预览。选中的字号会应用到对话内容，随时可以再改。
+          </Text>
+        </View>
+      </SettingsCard>
       <SettingsCard testID="settings:font-size:card">
-        {options.map((option) => (
-          <Pressable key={option.id} testID={`settings:font-size:row:${option.id}`} accessibilityRole="button" accessibilityState={{ selected: fontSize === option.id }} onPress={() => { setFontSize(option.id); showToast('字号已更新'); }} style={styles.choiceRow}>
+        {V9_FONT_SIZE_OPTIONS.map((option) => (
+          <Pressable
+            key={option.id}
+            testID={`settings:font-size:row:${option.id}`}
+            accessibilityRole="button"
+            accessibilityState={{ selected: fontSize === option.id }}
+            onPress={() => { setFontSize(option.id); showToast('字号已更新'); }}
+            style={styles.choiceRow}
+          >
             <Text style={[styles.choiceBadge, { color: colors.ink }]}>字</Text>
             <Text style={[styles.choiceText, { color: colors.ink }]}>{option.label}</Text>
+            <Text style={[styles.fontSizePercent, { color: colors.ink }]}>{`${Math.round(V9_FONT_SCALES[option.id] * 100)}%`}</Text>
             {fontSize === option.id && <V9Icon name="check" size={18} color={colors.ink} />}
           </Pressable>
         ))}
@@ -427,6 +451,10 @@ const lightStyles = StyleSheet.create({
   choiceRow: { minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 10, paddingHorizontal: 12, borderBottomWidth: 1, borderBottomColor: 'rgba(16,40,68,0.08)' },
   choiceBadge: { width: 28, height: 28, borderRadius: 9, backgroundColor: 'rgba(16,40,68,0.055)', textAlign: 'center', lineHeight: 28, fontSize: 11, fontWeight: '700' },
   choiceText: { flex: 1, fontSize: 13 },
+  fontSizePercent: { fontSize: 11, opacity: 0.55 },
+  fontPreview: { paddingHorizontal: 14, paddingVertical: 14, gap: 8 },
+  fontPreviewTitle: { fontWeight: '700' },
+  fontPreviewBody: { opacity: 0.92 },
   aboutCard: { alignItems: 'center', paddingHorizontal: 20, paddingVertical: 28, borderRadius: 18, backgroundColor: '#ffffff' },
   aboutMark: { width: 58, height: 58, borderRadius: 18, backgroundColor: '#151715', alignItems: 'center', justifyContent: 'center' },
   aboutTitle: { marginTop: 16, marginBottom: 5, fontSize: 20, fontWeight: '800' },
