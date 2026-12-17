@@ -508,6 +508,28 @@ function setBuiltinKey(apiKey) {
   return { ok: true, apiKeySet: Boolean(getProviderKey(BUILTIN_PROVIDER_ID)) };
 }
 
+// 通用本地密钥（非模型服务商）：自定义搜索 MCP 的 Bearer Token 等。
+// 与模型密钥同文件、同权限，只在后端内部使用；任何路由响应都不得下发。
+const MAX_SECRET_LEN = 4096;
+
+function getSecret(name) {
+  const slot = `secret:${String(name || '')}`;
+  return keys[slot] || '';
+}
+
+function setSecret(name, value) {
+  if (configCorrupted) return { error: 'config_corrupted' };
+  const slot = `secret:${String(name || '')}`;
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text.length > MAX_SECRET_LEN) {
+    return { error: `密钥长度不能超过 ${MAX_SECRET_LEN}` };
+  }
+  if (text) keys[slot] = text;
+  else delete keys[slot];
+  saveKeys();
+  return { ok: true, apiKeySet: Boolean(text) };
+}
+
 // ---- 变更操作 ----
 
 function addModelProvider(input) {
@@ -874,6 +896,8 @@ module.exports = {
   isConfigCorrupted,
   getProviderKey,
   setBuiltinKey,
+  getSecret,
+  setSecret,
   addModelProvider,
   updateModelProvider,
   applyProviderModelMetadata,

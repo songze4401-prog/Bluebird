@@ -90,6 +90,50 @@ export interface V9ModelSource {
    * 打包版没有 .env，只能在设置里录入；传空串清除。
    */
   setBuiltinKey?(apiKey: string): Promise<{ apiKeySet: boolean; webToolsReady: boolean }>;
+  /** 自定义联网搜索（远程 MCP）配置；未实现时设置页只显示 DeepSeek Key 入口。 */
+  getSearchMcp?(): Promise<V9SearchMcpConfig>;
+  /** 测试草稿：握手、工具发现、固定公开查询试搜；不修改已保存配置。 */
+  testSearchMcp?(draft: V9SearchMcpDraft): Promise<V9SearchMcpTestResult>;
+  /** 保存并启用：只有与最近一次测试通过的组合一致才会启用。 */
+  saveSearchMcp?(
+    draft: V9SearchMcpDraft
+  ): Promise<{ config: V9SearchMcpConfig; requiresTest: boolean; source?: string }>;
+  /** 启停自定义搜索；停用后 web_search/web_fetch 立即注销。 */
+  setSearchMcpEnabled?(
+    enabled: boolean
+  ): Promise<{ config: V9SearchMcpConfig; source?: string }>;
+}
+
+/** 自定义联网搜索（远程 MCP）的公共配置：不含凭据。 */
+export interface V9SearchMcpConfig {
+  name: string;
+  url: string;
+  authMode: 'none' | 'bearer';
+  hasToken: boolean;
+  enabled: boolean;
+  /** 当前地址与凭据组合是否通过过测试。 */
+  verified: boolean;
+  verifiedAt: string | null;
+  capabilities: { search: boolean; fetch: boolean };
+  /** 已启用且验证有效、搜索工具可用（后端已注册 web 工具）。 */
+  ready: boolean;
+}
+
+export interface V9SearchMcpDraft {
+  name: string;
+  url: string;
+  authMode: 'none' | 'bearer';
+  /** 留空表示沿用已保存的 Token（地址与认证方式未变时）。 */
+  token?: string;
+}
+
+export interface V9SearchMcpTestResult {
+  ok: boolean;
+  capabilities: { search: boolean; fetch: boolean };
+  sample: { title: string; url: string } | null;
+  /** 成功响应但零条结果：单独提示，不当失败。 */
+  emptyResult?: boolean;
+  error: { code: string; message: string } | null;
 }
 
 export interface V9HistoryGroupView {

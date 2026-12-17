@@ -4,7 +4,7 @@
  * 描述格式（`工具 · 视觉 · 128K 窗口声明`）与冻结 mock 完全一致，
  * 改动这里会直接改变设置页的文案，因此 `toV9Model` 单独导出并测试。
  */
-import type { V9ModelSource } from '../../app/v9/backend/types';
+import type { V9ModelSource, V9SearchMcpConfig, V9SearchMcpTestResult } from '../../app/v9/backend/types';
 import type { V9Model } from '../../app/v9/data/settings-mock';
 import { apiFetch } from '../api/client';
 import { API_PATHS } from '../api/endpoints';
@@ -228,6 +228,61 @@ export function createModelSource(): V9ModelSource | undefined {
         apiKeySet: payload?.apiKeySet === true,
         webToolsReady: payload?.webToolsReady === true,
       };
+    },
+    async getSearchMcp() {
+      const response = await apiFetch(API_PATHS.searchMcp);
+      await assertOk(response, '读取搜索服务配置失败');
+      const payload = (await response.json().catch(() => null)) as { config?: V9SearchMcpConfig } | null;
+      if (!payload || !payload.config) throw new Error('读取搜索服务配置失败');
+      return payload.config;
+    },
+    async testSearchMcp(draft) {
+      const response = await apiFetch(API_PATHS.searchMcpTest, {
+        method: 'POST',
+        body: JSON.stringify(draft),
+        // 握手 15s + 试搜 30s，留足余量。
+        timeoutMs: 60_000,
+        allowErrorStatus: true,
+      });
+      const payload = (await response.json().catch(() => null)) as
+        | (V9SearchMcpTestResult & { error?: unknown })
+        | null;
+      if (!response.ok) {
+        const message = payload && typeof payload.error === 'string' ? payload.error : '测试搜索服务失败';
+        throw new Error(message);
+      }
+      if (!payload) throw new Error('测试搜索服务失败');
+      return payload as V9SearchMcpTestResult;
+    },
+    async saveSearchMcp(draft) {
+      const response = await apiFetch(API_PATHS.searchMcp, {
+        method: 'PUT',
+        body: JSON.stringify(draft),
+        timeoutMs: 30_000,
+      });
+      await assertOk(response, '保存搜索服务失败');
+      const payload = (await response.json().catch(() => null)) as
+        | { config?: V9SearchMcpConfig; requiresTest?: boolean; source?: string }
+        | null;
+      if (!payload || !payload.config) throw new Error('保存搜索服务失败');
+      return {
+        config: payload.config,
+        requiresTest: payload.requiresTest === true,
+        source: payload.source,
+      };
+    },
+    async setSearchMcpEnabled(enabled: boolean) {
+      const response = await apiFetch(API_PATHS.searchMcpEnabled, {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled }),
+        timeoutMs: 30_000,
+      });
+      await assertOk(response, enabled ? '启用搜索服务失败' : '停用搜索服务失败');
+      const payload = (await response.json().catch(() => null)) as
+        | { config?: V9SearchMcpConfig; source?: string }
+        | null;
+      if (!payload || !payload.config) throw new Error('更新搜索服务状态失败');
+      return { config: payload.config, source: payload.source };
     },
   };
 }

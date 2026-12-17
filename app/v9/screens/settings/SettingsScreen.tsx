@@ -7,7 +7,7 @@ import { VoicePage } from './VoicePage';
 import { WechatClawBotPage } from './WechatPage';
 import type { V9AppInfoSource, V9DeviceSource, V9MemorySource, V9ModelSource, V9MonitoringSource, V9ProfileSource, V9UsageSource, V9VoiceSource, V9WechatSource, V9WechatStatus } from '../../backend/types';
 import { SystemPage } from './MemorySystemPages';
-import { CustomModelPage, ModelPage } from './ModelPages';
+import { CustomModelPage, ModelPage, SearchMcpPage } from './ModelPages';
 import {
   AboutPage,
   AccountPage,
@@ -169,6 +169,10 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
       setSection('model');
       return;
     }
+    if (section === 'search-mcp') {
+      setSection('model');
+      return;
+    }
     if (section === 'profile' && profileFromChat) {
       setProfileFromChat(false);
       setView('chat');
@@ -260,8 +264,9 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
       return <ConnectionDetailPage connection={connection} onBack={back} onToggle={() => toggleConnection(connection.id)} onAdd={() => showToast('添加连接（演示）')} busy={connectingId === connection.id} />;
     }
     if (section === 'voice') return <VoicePage onBack={back} voiceSource={voiceSource} />;
-    if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} modelSource={modelSource} />;
+    if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} onSearchMcp={() => openSection('search-mcp')} modelSource={modelSource} />;
     if (section === 'custom-model') return <CustomModelPage onBack={back} modelSource={modelSource} />;
+    if (section === 'search-mcp') return <SearchMcpPage onBack={back} modelSource={modelSource} />;
     if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} profileSource={profileSource} />;
     if (section === 'system') return <SystemPage onBack={back} notify={notify} onToggleNotify={() => setNotify((value) => !value)} monitoringSource={monitoringSource} />;
     if (section === 'skills') return <SkillsPage onBack={back} />;
@@ -276,8 +281,8 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
   }
 
   if (isV9DesktopLayout()) {
-    // 桌面：全屏设置壳。导航高亮跟随真实子页（自定义模型算模型、换头像算编辑）。
-    const active: V9SettingsSection = section === 'custom-model'
+    // 桌面：全屏设置壳。导航高亮跟随真实子页（自定义模型/联网搜索算模型、换头像算编辑）。
+    const active: V9SettingsSection = section === 'custom-model' || section === 'search-mcp'
       ? 'model'
       : section === 'avatar'
         ? 'profile'

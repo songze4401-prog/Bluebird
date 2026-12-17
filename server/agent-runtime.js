@@ -32,7 +32,7 @@ const { tagModelMessage } = require('./context/projection');
 const crashHook = require('./agents/crash-hook');
 const failOpenPolicy = require('./agents/failopen-policy');
 const circuitBreaker = require('./agents/circuit-breaker');
-const { createChatCompletion } = require('./model-adapter');
+const { createChatCompletion, assertPublicUrl } = require('./model-adapter');
 const monitoring = require('./monitoring');
 const memorySearchTool = require('./tool-memory-search');
 const memoryRememberTool = require('./tool-memory-remember');
@@ -315,14 +315,49 @@ registerTool(readToolResultTool.definition);
 registerTool(searchPastMessagesTool.definition);
 // 轮 W：web 工具（DeepSeek Tools API，与对话 provider 共用同一把钥匙）。
 // 钥匙未配置则不注册——模型不声明也不派发（DSH readiness 口径）。
-// 设置页保存内置 Key 后可调用 ensureWebTools() 即时补注册，无需重启后端。
+// 2026-12-17：自定义搜索 MCP 优先——用户在设置里测试并启用后，web_search /
+// web_fetch 改为调用远程 MCP 服务；停用后回落到 DeepSeek（若已配 Key）。
+// 两条来源互斥、不串用：同一查询不会自动换一家服务商。
 const webTools = require('./tool-web');
-function ensureWebTools() {
-  if (!webTools.isConfigured()) return false;
-  registerTool(webTools.webSearchDefinition);
-  registerTool(webTools.webFetchDefinition);
-  return true;
+const apiConfigs = require('./api-configs');
+const searchMcpConfig = require('./search-mcp-config');
+const searchMcpClient = require('./search-mcp-client');
+const searchMcpTools = require('./tool-search-mcp');
+
+// 组装根注入依赖：新模块本身不 require 圈内模块，避免把
+// search-mcp-* / tool-search-mcp 拖进既有循环依赖圈（scc 基线门禁）。
+searchMcpConfig.bindSecretStore({
+  getSecret: apiConfigs.getSecret,
+  setSecret: apiConfigs.setSecret,
+});
+searchMcpClient.bindSecurity({
+  assertPublicUrl,
+  assertFetchableUrl: webTools.assertFetchableUrl,
+});
+searchMcpTools.bindSearchMcp({ config: searchMcpConfig, client: searchMcpClient });
+const WEB_TOOL_NAMES = ['web_search', 'web_fetch'];
+
+/** 重算 web 工具注册来源：custom-mcp / deepseek / none。启停后即时生效。 */
+function refreshWebTools() {
+  for (const name of WEB_TOOL_NAMES) unregisterTool(name);
+  if (searchMcpTools.isReady()) {
+    registerTool(searchMcpTools.webSearchDefinition);
+    registerTool(searchMcpTools.webFetchDefinition);
+    return 'custom-mcp';
+  }
+  if (webTools.isConfigured()) {
+    registerTool(webTools.webSearchDefinition);
+    registerTool(webTools.webFetchDefinition);
+    return 'deepseek';
+  }
+  return 'none';
 }
+
+// 兼容旧调用点（model-providers 路由保存内置 Key 后触发）：返回是否有可用 web 工具。
+function ensureWebTools() {
+  return refreshWebTools() !== 'none';
+}
+
 ensureWebTools();
 // 任务书 2026-11-18：工作区文件工具。默认关，BLUEBIRD_WORKSPACE_TOOLS=1 才注册；
 // 注册后同样受 BLUEBIRD_AGENT_TOOLS 总开关与 Agent 策略约束。
@@ -2479,6 +2514,9 @@ module.exports = {
   registerTool,
   unregisterTool,
   ensureWebTools,
+  refreshWebTools,
+  searchMcpConfig,
+  searchMcpClient,
   listToolSpecs,
   listToolMetadata,
   listToolRegistry,
