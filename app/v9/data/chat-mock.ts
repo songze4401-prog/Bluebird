@@ -28,6 +28,7 @@ export interface V9ChatMessage {
   role: V9ChatRole;
   text: string;
   time: string;
+  createdAt?: string;
   numbered?: string[];
   tool?: V9ChatTool;
   /** Agent 工具执行步骤：完成后折叠在时间戳右侧，点击展开每一步。 */

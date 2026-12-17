@@ -1046,6 +1046,7 @@ async function executeToolCall(name, rawArgs, context) {
         userId: context.userId || null,
         userText: context.userText,
         userMessageId: context.userMessageId,
+        chatModel: context.chatModel,
         // 任务绑定标识：工具据此确认自己在「已绑定任务」的上下文里执行。
         taskId: context.taskId || null,
         runId: context.runId || null,
@@ -1591,6 +1592,7 @@ async function runAgentTurn({
       userId,
       userText,
       userMessageId,
+      chatModel: !agentId && !taskId && providerId && modelId ? { providerId, modelId } : null,
       taskId,
       runId,
       getTask,
@@ -1880,6 +1882,19 @@ async function runAgentTurn({
     conversation.splice(insertAt, 0, {
       role: 'system',
       content: instruction,
+    });
+  }
+  if (
+    intent.kind === 'officeAttachment' && intent.officeDeliveryRequested &&
+    specs.some(spec => spec.function.name === 'delegate_to_bot')
+  ) {
+    const insertAt = conversation[0]?.role === 'system' ? 1 : 0;
+    conversation.splice(insertAt, 0, {
+      role: 'system',
+      content: '办公文件由后台任务处理，成功交给后台后就自然简短地回复用户。' +
+        '可以说“知道了，我来整理，做好了发给你”。排队时只承诺会处理，确认运行后才说正在做。' +
+        '接受后直接回答，交付结果由后台回传，不轮询任务状态。' +
+        '使用当前对话接收结果，无需让用户去任务页。回复避免“已派单”、任务 ID 和内部术语；未经验证不说文件已完成。',
     });
   }
 
@@ -2398,6 +2413,7 @@ async function runAgentTurn({
     }
     if (!rawReply && finalDelivery.state !== 'delivered') {
       rawReply =
+        deliveryGuard.buildDeliveryFallbackReply({ delivery: finalDelivery, conclusionSkippedReason: stopReason }) ||
         '本轮未能完成文件交付：没有检测到本次成功的写入回执；请核对实际文件或重新发起任务。';
     }
     const applied = deliveryGuard.applyDeliveryToReply(rawReply, {
