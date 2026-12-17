@@ -155,7 +155,7 @@ test('Store：迁移幂等，二次读取不再改写', () => {
   assert.equal(second.store.version, 2);
 });
 
-test('Store：未知版本与损坏 JSON 都隔离原文件并返回空库', () => {
+test('Store：未知版本与损坏 JSON 都隔离原文件并返回空库', async () => {
   resetStore();
   fs.mkdirSync(AGENTS_DIR, { recursive: true });
   const file = path.join(AGENTS_DIR, 'agent-tasks.json');
@@ -164,6 +164,9 @@ test('Store：未知版本与损坏 JSON 都隔离原文件并返回空库', () 
   assert.equal(first.corrupted, true);
   assert.equal(first.store.version, 2);
   assert.deepEqual(first.store.tasks, {});
+  // 备份文件名用毫秒时间戳；两次隔离落在同一毫秒会重名（Linux rename 覆盖），
+  // 这里留出 5ms 让两次损坏各自留下备份。
+  await new Promise(resolve => setTimeout(resolve, 5));
   fs.writeFileSync(file, '{not-json');
   const second = taskStore.read();
   assert.equal(second.corrupted, true);
