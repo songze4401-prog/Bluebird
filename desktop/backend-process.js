@@ -25,6 +25,12 @@ function startBackend({ resourcesPath, userData }) {
     BLUEBIRD_WORKSPACE_DIR: path.join(userData, 'workspace'),
     BLUEBIRD_API_TOKEN: token,
     BLUEBIRD_AGENT_TOOLS: '1',
+    // 包体默认全开工具：模型未声明 tools 时按支持处理，工作区/技能工具直接注册。
+    // workspace_exec 仍受只读白名单、工作区 cwd、逐次确认与超时约束。
+    BLUEBIRD_DEFAULT_TOOLS: '1',
+    BLUEBIRD_WORKSPACE_TOOLS: '1',
+    BLUEBIRD_WORKSPACE_EXEC_ALLOW: '1',
+    BLUEBIRD_SKILLS: '1',
     BLUEBIRD_OFFICE_TOOLS: '1',
     BLUEBIRD_OFFICE_DOCX: '1',
     BLUEBIRD_OFFICE_XLSX: '1',
