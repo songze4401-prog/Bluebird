@@ -28,6 +28,8 @@ function startBackend({ resourcesPath, userData }) {
     // 包体默认全开工具：模型未声明 tools 时按支持处理，工作区/技能工具直接注册。
     // workspace_exec 仍受只读白名单、工作区 cwd、逐次确认与超时约束。
     BLUEBIRD_DEFAULT_TOOLS: '1',
+    // 发行版不展示内置 DeepSeek 供应商卡片；默认模型回退到自定义供应商。
+    BLUEBIRD_HIDE_BUILTIN_PROVIDER: '1',
     BLUEBIRD_WORKSPACE_TOOLS: '1',
     BLUEBIRD_WORKSPACE_EXEC_ALLOW: '1',
     BLUEBIRD_SKILLS: '1',
