@@ -419,9 +419,7 @@ function keyHint(key) {
 function publicProvider(provider) {
   if (!provider) return null;
 
-  const key = provider.builtin
-    ? process.env.DEEPSEEK_API_KEY || ''
-    : keys[provider.id] || '';
+  const key = getProviderKey(provider.id);
 
   return {
     id: provider.id,
@@ -465,8 +463,27 @@ function isConfigCorrupted() {
 // ---- 内部：仅适配层可用，绝不进路由响应 ----
 
 function getProviderKey(id) {
-  if (id === BUILTIN_PROVIDER_ID) return process.env.DEEPSEEK_API_KEY || '';
+  if (id === BUILTIN_PROVIDER_ID) {
+    // 设置页保存的内置 Key 优先；环境变量保留为部署时的兜底。
+    return keys[BUILTIN_PROVIDER_ID] || process.env.DEEPSEEK_API_KEY || '';
+  }
   return keys[id] || '';
+}
+
+/**
+ * 内置 DeepSeek Key：打包版没有 .env，联网搜索（DeepSeek Tools API）需要
+ * 在设置里单独录入。传空串表示清除。
+ */
+function setBuiltinKey(apiKey) {
+  if (configCorrupted) return { error: 'config_corrupted' };
+  const value = typeof apiKey === 'string' ? apiKey.trim() : '';
+  if (value.length > MAX_API_KEY_LEN) {
+    return { error: `API Key 长度不能超过 ${MAX_API_KEY_LEN}` };
+  }
+  if (value) keys[BUILTIN_PROVIDER_ID] = value;
+  else delete keys[BUILTIN_PROVIDER_ID];
+  saveKeys();
+  return { ok: true, apiKeySet: Boolean(getProviderKey(BUILTIN_PROVIDER_ID)) };
 }
 
 // ---- 变更操作 ----
@@ -834,6 +851,7 @@ module.exports = {
   getDefaults,
   isConfigCorrupted,
   getProviderKey,
+  setBuiltinKey,
   addModelProvider,
   updateModelProvider,
   applyProviderModelMetadata,

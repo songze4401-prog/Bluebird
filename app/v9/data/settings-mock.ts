@@ -37,6 +37,8 @@ export interface V9Model {
   providerName?: string;
   /** 真实数据源下是否为当前默认模型。 */
   isDefault?: boolean;
+  /** 服务端声明的模型能力；缺省按不支持处理。 */
+  capabilities?: { vision?: boolean; tools?: boolean; reasoning?: boolean };
   /** 服务商声明的真实上下文窗口（tokens）；未声明时为 undefined。 */
   contextWindow?: number;
 }

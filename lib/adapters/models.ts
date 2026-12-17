@@ -99,6 +99,11 @@ export function toV9Model(
       : {}),
     isDefault:
       !!defaults && !!provider && defaults.providerId === provider.id && defaults.modelId === raw.id,
+    capabilities: {
+      vision: caps.vision === true,
+      tools: caps.tools === true,
+      reasoning: caps.reasoning === true,
+    },
   };
 }
 
@@ -156,14 +161,20 @@ export function createModelSource(): V9ModelSource | undefined {
       const added = (payload as { added?: unknown[] })?.added;
       return { added: Array.isArray(added) ? added.length : 0 };
     },
-    async add({ name, baseUrl, apiKey, modelId }) {
+    async add({ name, baseUrl, apiKey, modelId, capabilities }) {
       const response = await apiFetch(API_PATHS.modelProviders, {
         method: 'POST',
         body: JSON.stringify({
           name,
           baseUrl,
           apiKey,
-          models: [{ id: modelId, name: modelId }],
+          models: [
+            {
+              id: modelId,
+              name: modelId,
+              ...(capabilities ? { capabilities } : {}),
+            },
+          ],
         }),
       });
       await assertOk(response, '添加服务商失败');
@@ -203,6 +214,20 @@ export function createModelSource(): V9ModelSource | undefined {
       return defaults && defaults.providerId && defaults.modelId
         ? { providerId: defaults.providerId, modelId: defaults.modelId }
         : null;
+    },
+    async setBuiltinKey(apiKey: string) {
+      const response = await apiFetch(API_PATHS.modelBuiltinKey, {
+        method: 'PUT',
+        body: JSON.stringify({ apiKey }),
+      });
+      await assertOk(response, '保存联网搜索 Key 失败');
+      const payload = (await response.json().catch(() => null)) as
+        | { apiKeySet?: boolean; webToolsReady?: boolean }
+        | null;
+      return {
+        apiKeySet: payload?.apiKeySet === true,
+        webToolsReady: payload?.webToolsReady === true,
+      };
     },
   };
 }

@@ -16,7 +16,6 @@ function getAgentRuntime() {
 const { classifyError } = require('../model-adapter');
 const { getManifest, prioritizeTaskTools } = require('./manifest');
 const { assertRunnable } = require('./registry');
-const { getCredentialKey } = require('./credentials');
 const sessions = require('./sessions');
 const tasks = require('./tasks');
 const dependencies = require('./dependencies');
@@ -744,13 +743,8 @@ async function execute({
   stream = false,
   onDelta = null,
 }) {
-  const { config, model } = assertRunnable(botId);
+  const { config, model, credentialKey } = assertRunnable(botId);
   const manifest = getManifest(botId);
-  const credentialKey = getCredentialKey(
-    config.modelProfile.credentialId,
-    botId,
-    config.modelProfile.providerId
-  );
   const toolsSupported = Boolean(model.capabilities && model.capabilities.tools === true);
   const allowedTools = allowedToolsFor(config, manifest, taskTools, botId, {
     mode,

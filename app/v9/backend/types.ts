@@ -43,6 +43,12 @@ export interface V9MemorySource {
  * 模型页数据源契约。外部装配方用真实 /model-providers 实现；
  * 未注入时 ModelPage 保持冻结的 mock 数据（只读、本地操作）。
  */
+export interface V9ModelCapabilities {
+  vision?: boolean;
+  tools?: boolean;
+  reasoning?: boolean;
+}
+
 export interface V9ModelSource {
   list(): Promise<V9Model[]>;
   /** 设为默认模型：providerId + modelId 来自服务端返回的条目。 */
@@ -62,6 +68,8 @@ export interface V9ModelSource {
     baseUrl: string;
     apiKey: string;
     modelId: string;
+    /** 模型能力声明；缺省按服务端默认（不支持工具）。 */
+    capabilities?: V9ModelCapabilities;
   }): Promise<{ providerId: string }>;
   /**
    * 编辑已存在的自定义服务商（PATCH /model-providers/:id）。可选：未实现时
@@ -71,12 +79,17 @@ export interface V9ModelSource {
     name?: string;
     baseUrl?: string;
     apiKey?: string | null;
-    models?: { id: string; name?: string }[];
+    models?: { id: string; name?: string; capabilities?: V9ModelCapabilities }[];
   }): Promise<{ providerId: string }>;
   /** 真实连通性测试；返回是否可用。 */
   test(providerId: string): Promise<boolean>;
   /** 当前默认模型的 providerId/modelId。 */
   getDefault(): Promise<{ providerId: string; modelId: string } | null>;
+  /**
+   * 内置 DeepSeek Key：联网搜索（DeepSeek Tools API）与内置模型共用。
+   * 打包版没有 .env，只能在设置里录入；传空串清除。
+   */
+  setBuiltinKey?(apiKey: string): Promise<{ apiKeySet: boolean; webToolsReady: boolean }>;
 }
 
 export interface V9HistoryGroupView {

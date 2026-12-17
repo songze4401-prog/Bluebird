@@ -1637,9 +1637,8 @@ async function main() {
   check(
     'H3 带图 + 视觉工具双声明模型：允许 tools',
     imageOnDual.status === 200 &&
-      mockChatRequests[0] &&
-      Array.isArray(mockChatRequests[0].body.tools),
-    JSON.stringify(mockChatRequests[0] && mockChatRequests[0].body).slice(0, 120)
+      mockChatRequests.some(request => request.body && Array.isArray(request.body.tools)),
+    JSON.stringify(mockChatRequests.map(request => request.body)).slice(0, 120)
   );
   check(
     'H3 双声明模型带图不再返回互斥提示',
@@ -1661,8 +1660,7 @@ async function main() {
   check(
     'H3 正向对照：同模型纯文本请求带 tools（证明上方无 tools 是门控的作用）',
     textOnDual.status === 200 &&
-      mockChatRequests[0] &&
-      Array.isArray(mockChatRequests[0].body.tools)
+      mockChatRequests.some(request => request.body && Array.isArray(request.body.tools))
   );
 
   // H4 历史图片不再关闭 Agent：会话已有用户图片，但本次请求不带新图，
@@ -1677,7 +1675,9 @@ async function main() {
       modelId: 'vision-tools',
     },
   });
-  const h4Body = mockChatRequests[0] && mockChatRequests[0].body;
+  // 记忆提取与聊天共用同一 mock provider，可能插在本轮聊天请求之前；
+  // 按「是否带 tools」挑出真正的聊天请求，避免异步提取造成的排序抖动。
+  const h4Body = (mockChatRequests.find(request => request.body && Array.isArray(request.body.tools)) || {}).body;
   const h4HasImageBlock =
     !!h4Body &&
     Array.isArray(h4Body.messages) &&
@@ -1739,7 +1739,7 @@ async function main() {
       modelId: 'vision-tools',
     },
   });
-  const h5Body = mockChatRequests[0] && mockChatRequests[0].body;
+  const h5Body = (mockChatRequests.find(request => request.body && Array.isArray(request.body.tools)) || {}).body;
   const h5HasImageBlock =
     !!h5Body &&
     Array.isArray(h5Body.messages) &&

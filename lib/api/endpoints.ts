@@ -217,6 +217,8 @@ export const API_PATHS = {
 
   // 模型服务商
   modelProviders: '/model-providers',
+  /** 内置 DeepSeek Key：联网搜索（DeepSeek Tools API）使用。 */
+  modelBuiltinKey: '/model-providers/builtin-key',
   modelProvider: (id: string) =>
     `/model-providers/${encodeURIComponent(id)}`,
   modelProviderModel: (providerId: string, modelId: string) =>

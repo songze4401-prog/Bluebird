@@ -315,11 +315,15 @@ registerTool(readToolResultTool.definition);
 registerTool(searchPastMessagesTool.definition);
 // 轮 W：web 工具（DeepSeek Tools API，与对话 provider 共用同一把钥匙）。
 // 钥匙未配置则不注册——模型不声明也不派发（DSH readiness 口径）。
+// 设置页保存内置 Key 后可调用 ensureWebTools() 即时补注册，无需重启后端。
 const webTools = require('./tool-web');
-if (webTools.isConfigured()) {
+function ensureWebTools() {
+  if (!webTools.isConfigured()) return false;
   registerTool(webTools.webSearchDefinition);
   registerTool(webTools.webFetchDefinition);
+  return true;
 }
+ensureWebTools();
 // 任务书 2026-11-18：工作区文件工具。默认关，BLUEBIRD_WORKSPACE_TOOLS=1 才注册；
 // 注册后同样受 BLUEBIRD_AGENT_TOOLS 总开关与 Agent 策略约束。
 // workspace_write 标 risk:'high_risk'——运行层既有 deny-only confirmation_required
@@ -2474,6 +2478,7 @@ module.exports = {
   TOOL_RESULT_MAX,
   registerTool,
   unregisterTool,
+  ensureWebTools,
   listToolSpecs,
   listToolMetadata,
   listToolRegistry,

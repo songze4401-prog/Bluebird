@@ -47,6 +47,7 @@ export function ChatOverlays({
   models,
   chatModel,
   setChatModel,
+  setChatModelPinned,
   permissionMode,
   setPermissionMode,
   chatSource,
@@ -94,6 +95,7 @@ export function ChatOverlays({
   models: V9Model[];
   chatModel: { providerId?: string; modelId: string } | null;
   setChatModel: Dispatch<SetStateAction<{ providerId?: string; modelId: string } | null>>;
+  setChatModelPinned: Dispatch<SetStateAction<boolean>>;
   permissionMode: DesktopPermissionMode;
   setPermissionMode: Dispatch<SetStateAction<DesktopPermissionMode>>;
   chatSource?: V9ChatSource;
@@ -151,7 +153,11 @@ export function ChatOverlays({
           onStickerSelect={selectSticker}
           models={models}
           selectedModel={chatModel}
-          onSelectModel={(model) => setChatModel({ providerId: model.providerId, modelId: model.id })}
+          onSelectModel={(model) => {
+            setChatModel({ providerId: model.providerId, modelId: model.id });
+            // 用户亲手选过就钉住，后续默认模型变化不覆盖它。
+            setChatModelPinned(true);
+          }}
           onConfigureModels={() => {
             setOverlay(null);
             setView('settings');
