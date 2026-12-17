@@ -29,8 +29,8 @@ const NAV_GROUPS: {
     label: '助手',
     items: [
       { section: 'model', label: '模型', icon: 'build' },
-      // 联网搜索单独成页：不再藏在模型页入口里。
-      { section: 'search-mcp', label: '联网搜索', icon: 'search' },
+      // 联网搜索单独成页：导航只显示「搜索」，避免和其它入口挤在一起。
+      { section: 'search-mcp', label: '搜索', icon: 'search' },
       { section: 'memory', label: '记忆', icon: 'memory' },
       { section: 'voice', label: '语音', icon: 'wave' },
       { section: 'skills', label: '技能', icon: 'grid' },
