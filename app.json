@@ -2,7 +2,7 @@
   "expo": {
     "name": "Bluebird",
     "slug": "bluebird",
-    "version": "0.5.1",
+    "version": "0.5.2",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "light",
