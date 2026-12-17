@@ -1,8 +1,13 @@
 /**
  * 云岫 Bluebird — 自定义联网搜索（远程 MCP）配置
  *
- * 职责：保存用户选择的搜索 MCP 服务元数据与「已验证」状态，密钥单独落
- * api-keys.json（复用 api-configs 的本地密钥槽），**不碰网络**。
+ * 职责：保存用户配置的搜索 MCP 服务列表（上限 100 条）与「已验证」状态，
+ * 密钥单独落 api-keys.json（复用 api-configs 的本地密钥槽），**不碰网络**。
+ *
+ * 多服务语义：
+ *  - 列表可保存多个服务，新增不会再顶掉旧的；
+ *  - 同一时间只有一个「使用中」（activeId），聊天里的 web_search / web_fetch 走它；
+ *  - 每个服务一条独立 Token 槽（search_mcp_token_<id>），互不覆盖。
  *
  * 安全边界：
  *  - 元数据落 search-mcp.json，绝不含 Token；Token 只在后端内部读取；
@@ -24,6 +29,8 @@ let secretStore = null;
 
 function bindSecretStore(store) {
   secretStore = store && typeof store.getSecret === 'function' ? store : null;
+  // 旧版单配置的 Token 存在共用槽里，绑定后才能迁移到每服务独立的槽。
+  migrateLegacyToken();
 }
 
 function readSecret(name) {
@@ -36,43 +43,39 @@ function writeSecret(name, value) {
 }
 
 const CONFIG_FILE = path.join(DATA_DIR, 'search-mcp.json');
+// 旧版单一 Token 槽：只在迁移时读取，迁移完成后清空。
 const TOKEN_SECRET = 'search_mcp_token';
+const TOKEN_SECRET_PREFIX = 'search_mcp_token_';
 
+const MAX_SERVICES = 100;
 const MAX_NAME_LEN = 50;
 const MAX_URL_LEN = 2048;
+// 进程内验证结论缓存上限：只是草稿测试的临时结果，不需要长期保留。
+const MAX_VERIFIED_CACHE = 20;
 
 const AUTH_MODES = Object.freeze(['none', 'bearer']);
 
 let configCorrupted = false;
-// 持久化的配置：不含 Token。
+let pendingLegacyMigration = false;
+// 持久化的配置：服务列表 + 当前使用中的一个，均不含 Token。
 let state = load();
-// 进程内的验证结论：只有与当前配置指纹一致时才有效。
-let verified = null;
+// 进程内的验证结论：fingerprint → 测试回执；只有与当前组合一致时才有效。
+const verifiedByFingerprint = new Map();
 
 function emptyState() {
-  return {
-    version: 1,
-    name: '',
-    url: '',
-    authMode: 'none',
-    enabled: false,
-    verifiedAt: null,
-    fingerprint: null,
-    capabilities: { search: false, fetch: false },
-    tools: { search: null, fetch: null },
-  };
+  return { version: 2, activeId: null, services: [] };
 }
 
-function normalizeState(raw) {
-  const base = emptyState();
-  if (!raw || typeof raw !== 'object') return base;
-  const authMode = AUTH_MODES.includes(raw.authMode) ? raw.authMode : 'none';
+function normalizeService(raw) {
+  if (!raw || typeof raw !== 'object') return null;
+  const url = typeof raw.url === 'string' ? raw.url.slice(0, MAX_URL_LEN) : '';
+  if (!url) return null;
+  const id = typeof raw.id === 'string' && /^[A-Za-z0-9_-]{1,64}$/.test(raw.id) ? raw.id : crypto.randomUUID();
   return {
-    ...base,
+    id,
     name: typeof raw.name === 'string' ? raw.name.slice(0, MAX_NAME_LEN) : '',
-    url: typeof raw.url === 'string' ? raw.url.slice(0, MAX_URL_LEN) : '',
-    authMode,
-    enabled: raw.enabled === true,
+    url,
+    authMode: AUTH_MODES.includes(raw.authMode) ? raw.authMode : 'none',
     verifiedAt: typeof raw.verifiedAt === 'string' ? raw.verifiedAt : null,
     fingerprint: typeof raw.fingerprint === 'string' ? raw.fingerprint : null,
     capabilities: {
@@ -86,10 +89,36 @@ function normalizeState(raw) {
   };
 }
 
+/** 兼容旧版单配置：把 { url, authMode, ... } 变成只有一条服务的列表。 */
+function normalizeState(raw) {
+  if (!raw || typeof raw !== 'object') return { state: emptyState(), legacy: false };
+  if (raw.version === 2 && Array.isArray(raw.services)) {
+    const services = [];
+    for (const item of raw.services) {
+      const service = normalizeService(item);
+      if (!service) continue;
+      services.push(service);
+      if (services.length >= MAX_SERVICES) break;
+    }
+    const activeId = services.some((service) => service.id === raw.activeId) ? raw.activeId : null;
+    return { state: { version: 2, activeId, services }, legacy: false };
+  }
+  if (typeof raw.url === 'string' && raw.url) {
+    const service = normalizeService(raw);
+    return {
+      state: { version: 2, activeId: raw.enabled === true ? service.id : null, services: [service] },
+      legacy: true,
+    };
+  }
+  return { state: emptyState(), legacy: false };
+}
+
 function load() {
   try {
     const text = fs.readFileSync(CONFIG_FILE, 'utf8');
-    return normalizeState(JSON.parse(text));
+    const normalized = normalizeState(JSON.parse(text));
+    pendingLegacyMigration = normalized.legacy;
+    return normalized.state;
   } catch (error) {
     if (error && error.code === 'ENOENT') return emptyState();
     // 损坏文件不阻塞启动：按空配置处理，用户重新保存即可覆盖。
@@ -104,13 +133,41 @@ function saveState() {
   writeFileAtomicSync(CONFIG_FILE, JSON.stringify(state, null, 2));
 }
 
-function getToken() {
-  return String(readSecret(TOKEN_SECRET) || '').trim();
+function secretNameOf(id) {
+  return `${TOKEN_SECRET_PREFIX}${id}`;
 }
 
-/** 仅供后端（路由补全草稿 Token）使用，绝不下发。 */
-function getStoredToken() {
-  return getToken();
+function findService(id) {
+  return state.services.find((service) => service.id === id) || null;
+}
+
+function getServiceToken(service) {
+  if (!service || service.authMode !== 'bearer') return '';
+  return String(readSecret(secretNameOf(service.id)) || '').trim();
+}
+
+/** 旧版共用 Token 槽 → 当前唯一一条服务的独立槽。 */
+function migrateLegacyToken() {
+  if (!pendingLegacyMigration || !secretStore) return;
+  const service = state.services[0];
+  pendingLegacyMigration = false;
+  if (!service) {
+    saveState();
+    return;
+  }
+  const token = String(readSecret(TOKEN_SECRET) || '').trim();
+  if (!token) {
+    saveState();
+    return;
+  }
+  const written = writeSecret(secretNameOf(service.id), token);
+  if (written && written.error) {
+    // 写入失败时保留旧槽，下次绑定再试，不丢用户凭据。
+    pendingLegacyMigration = true;
+    return;
+  }
+  writeSecret(TOKEN_SECRET, '');
+  saveState();
 }
 
 /** 配置指纹：地址 + 认证方式 + Token 的哈希；只用于判断「是否需要重新测试」。 */
@@ -121,51 +178,77 @@ function fingerprintOf({ url, authMode, token }) {
     .digest('hex');
 }
 
-function currentFingerprint() {
-  return fingerprintOf({ url: state.url, authMode: state.authMode, token: getToken() });
+function isVerified(service) {
+  if (!service || !service.url || !service.verifiedAt) return false;
+  return service.fingerprint === fingerprintOf({
+    url: service.url,
+    authMode: service.authMode,
+    token: getServiceToken(service),
+  });
 }
 
-function isVerified() {
-  if (!state.url || !state.verifiedAt) return false;
-  return state.fingerprint === currentFingerprint();
+/** 某服务是否可用：正在使用 + 验证仍有效 + 至少发现搜索工具。 */
+function isReadyService(service) {
+  return Boolean(service)
+    && state.activeId === service.id
+    && isVerified(service)
+    && Boolean(service.tools.search);
 }
 
-/** 工具是否可用：已启用 + 验证仍有效 + 至少发现搜索工具。 */
+/** web 工具是否可用：使用中的服务处于可用状态。 */
 function isReady() {
-  return state.enabled && isVerified() && Boolean(state.tools.search);
+  return isReadyService(findService(state.activeId));
 }
 
 // ---- 查询 ----
 
-/** 路由可下发的公共配置：绝不含 Token。 */
-function getPublicConfig() {
-  const verifiedNow = isVerified();
+function toPublicService(service) {
+  const verifiedNow = isVerified(service);
   return {
-    name: state.name,
-    url: state.url,
-    authMode: state.authMode,
-    hasToken: Boolean(getToken()),
-    enabled: state.enabled,
+    id: service.id,
+    name: service.name,
+    url: service.url,
+    authMode: service.authMode,
+    hasToken: Boolean(getServiceToken(service)),
+    enabled: state.activeId === service.id,
     verified: verifiedNow,
-    verifiedAt: verifiedNow ? state.verifiedAt : null,
+    verifiedAt: verifiedNow ? service.verifiedAt : null,
     capabilities: {
-      search: verifiedNow && Boolean(state.capabilities.search) && Boolean(state.tools.search),
-      fetch: verifiedNow && Boolean(state.capabilities.fetch) && Boolean(state.tools.fetch),
+      search: verifiedNow && Boolean(service.capabilities.search) && Boolean(service.tools.search),
+      fetch: verifiedNow && Boolean(service.capabilities.fetch) && Boolean(service.tools.fetch),
     },
-    ready: isReady(),
+    ready: isReadyService(service),
   };
 }
 
-/** 后端内部使用：工具调用需要的连接参数与工具名。 */
-function getRuntime() {
-  if (!isReady()) return null;
+/** 路由可下发的公共配置：绝不含 Token。 */
+function getPublicConfig() {
   return {
-    name: state.name,
-    url: state.url,
-    token: state.authMode === 'bearer' ? getToken() : '',
-    searchTool: state.tools.search,
-    fetchTool: state.tools.fetch,
+    services: state.services.map(toPublicService),
+    activeId: state.activeId,
+    ready: isReady(),
+    maxServices: MAX_SERVICES,
   };
+}
+
+/** 后端内部使用：使用中服务的连接参数与工具名。 */
+function getRuntime() {
+  const service = findService(state.activeId);
+  if (!isReadyService(service)) return null;
+  return {
+    id: service.id,
+    name: service.name,
+    url: service.url,
+    token: getServiceToken(service),
+    searchTool: service.tools.search,
+    fetchTool: service.tools.fetch,
+  };
+}
+
+/** 仅供后端（路由补全草稿 Token）使用，绝不下发。 */
+function getStoredToken(serviceId) {
+  const service = serviceId ? findService(serviceId) : findService(state.activeId);
+  return getServiceToken(service);
 }
 
 function isConfigCorrupted() {
@@ -192,12 +275,15 @@ function normalizeDraft(input) {
 
 /**
  * 保存草稿测试通过的验证结论。
- * 只记录与当前进程内存一致的组合；不改变已保存配置。
+ * 只记录「地址 + 认证 + Token」这一组合；不改变已保存的配置。
  */
 function markVerified(draft, result) {
-  const fp = fingerprintOf(draft);
-  verified = {
-    fingerprint: fp,
+  const fingerprint = fingerprintOf({
+    url: draft.url,
+    authMode: draft.authMode,
+    token: draft.authMode === 'bearer' ? draft.token || '' : '',
+  });
+  const entry = {
     at: new Date().toISOString(),
     capabilities: {
       search: Boolean(result && result.capabilities && result.capabilities.search),
@@ -208,48 +294,84 @@ function markVerified(draft, result) {
       fetch: (result && result.tools && result.tools.fetch) || null,
     },
   };
-  return verified;
+  verifiedByFingerprint.set(fingerprint, entry);
+  if (verifiedByFingerprint.size > MAX_VERIFIED_CACHE) {
+    const oldest = verifiedByFingerprint.keys().next().value;
+    verifiedByFingerprint.delete(oldest);
+  }
+  return { fingerprint, ...entry };
 }
 
 function getLastVerified() {
-  return verified;
+  let latest = null;
+  for (const [fingerprint, entry] of verifiedByFingerprint) latest = { fingerprint, ...entry };
+  return latest;
+}
+
+function verifiedFor(fingerprint, existing) {
+  const cached = verifiedByFingerprint.get(fingerprint);
+  if (cached) return cached;
+  if (existing && existing.fingerprint === fingerprint && existing.verifiedAt) {
+    return {
+      at: existing.verifiedAt,
+      capabilities: existing.capabilities,
+      tools: existing.tools,
+    };
+  }
+  return null;
 }
 
 /**
- * 保存配置。默认「保存并启用」：只有与最近一次测试通过的组合一致时才启用；
- * 地址/凭据刚改过（requiresTest）则保存元数据但保持停用。
- * - Token 必须由调用方显式给出（路由会为未改动的配置补全已存 Token），
- *   避免把旧 Token 静默发往新地址；
- * - 认证方式改为「无需认证」：清除已存 Token；
- * - 地址/认证/Token 与最近一次验证不一致：清除验证结论并关闭启用。
+ * 新增或更新一个搜索服务。默认「保存即使用」：只有与最近一次测试通过的组合
+ * 一致时才设为使用中；地址/凭据刚改过（requiresTest）则保存但保持未使用。
+ * - 不带 id：新增（超过 100 条上限时拒绝）；
+ * - 带 id：编辑该服务，Token 留空时沿用原 Token（地址与认证方式未变时）；
+ * - 认证方式改为「无需认证」：清除该服务的 Token 槽。
  */
 function saveConfig(input) {
   if (configCorrupted) return { error: 'config_corrupted' };
   const draft = normalizeDraft(input);
   if (draft.errors.length) return { error: draft.errors.join('；') };
 
-  const nextToken = draft.authMode === 'bearer' ? draft.token : '';
+  const requestedId = typeof (input && input.id) === 'string' ? input.id : '';
+  const existing = requestedId ? findService(requestedId) : null;
+  if (requestedId && !existing) return { error: '要编辑的搜索服务不存在' };
+  if (!existing && state.services.length >= MAX_SERVICES) {
+    return { error: `最多保存 ${MAX_SERVICES} 个搜索服务，请先删除不用的服务` };
+  }
 
-  const fp = fingerprintOf({ url: draft.url, authMode: draft.authMode, token: nextToken });
-  const verifiedMatch =
-    verified && verified.fingerprint === fp
-      ? verified
-      : (state.fingerprint === fp && state.verifiedAt
-        ? { fingerprint: fp, at: state.verifiedAt, capabilities: state.capabilities, tools: state.tools }
-        : null);
-  const wantEnabled = !(input && input.enable === false);
+  const id = existing ? existing.id : crypto.randomUUID();
+  // 留空且没有改地址/认证方式时沿用已存 Token，避免编辑名称就把凭据清掉。
+  const reuseToken = Boolean(existing)
+    && existing.url === draft.url
+    && existing.authMode === 'bearer'
+    && draft.authMode === 'bearer';
+  const nextToken = draft.authMode === 'bearer'
+    ? (draft.token || (reuseToken ? getServiceToken(existing) : ''))
+    : '';
+  if (draft.authMode === 'bearer' && !nextToken) return { error: 'Bearer Token 不能为空' };
 
-  const tokenResult = writeSecret(TOKEN_SECRET, nextToken);
-  if (tokenResult && tokenResult.error) return tokenResult;
+  const fingerprint = fingerprintOf({ url: draft.url, authMode: draft.authMode, token: nextToken });
+  const verifiedMatch = verifiedFor(fingerprint, existing);
+  const wantActive = (input && input.enable === false) !== true && Boolean(verifiedMatch);
 
-  state = {
-    ...state,
+  if (draft.authMode === 'bearer') {
+    // 只有输入了新 Token 才写槽；留空沿用原有凭据。
+    if (draft.token) {
+      const written = writeSecret(secretNameOf(id), nextToken);
+      if (written && written.error) return written;
+    }
+  } else if (existing) {
+    writeSecret(secretNameOf(id), '');
+  }
+
+  const nextService = {
+    id,
     name: draft.name,
     url: draft.url,
     authMode: draft.authMode,
-    enabled: verifiedMatch ? wantEnabled : false,
     verifiedAt: verifiedMatch ? verifiedMatch.at : null,
-    fingerprint: verifiedMatch ? fp : null,
+    fingerprint: verifiedMatch ? fingerprint : null,
     capabilities: verifiedMatch
       ? { search: Boolean(verifiedMatch.capabilities.search), fetch: Boolean(verifiedMatch.capabilities.fetch) }
       : { search: false, fetch: false },
@@ -257,36 +379,64 @@ function saveConfig(input) {
       ? { search: verifiedMatch.tools.search || null, fetch: verifiedMatch.tools.fetch || null }
       : { search: null, fetch: null },
   };
-  verified = verifiedMatch ? verifiedMatch : null;
+
+  state.services = existing
+    ? state.services.map((service) => (service.id === id ? nextService : service))
+    : [...state.services, nextService];
+
+  const wasActive = state.activeId === id;
+  if (wantActive) state.activeId = id;
+  else if (wasActive) state.activeId = null;
+
   saveState();
 
   return {
     ok: true,
+    service: toPublicService(nextService),
     config: getPublicConfig(),
     // 地址/凭据刚改过且没测试：配置保存成功，但不会启用。
     requiresTest: !verifiedMatch,
   };
 }
 
-/** 启停。启用要求当前配置仍处于已验证状态。 */
-function setEnabled(enabled) {
+/** 切换使用中的服务；同一时间只允许一个，传 null 表示停用。 */
+function setActive(serviceId) {
   if (configCorrupted) return { error: 'config_corrupted' };
-  if (enabled === true) {
-    if (!state.url) return { error: '请先配置并测试搜索服务' };
-    if (!isVerified()) return { error: '请先测试连接，通过后才能启用' };
-    if (!state.tools.search) return { error: '该服务没有可用的搜索工具' };
+  if (!serviceId) {
+    state.activeId = null;
+    saveState();
+    return { ok: true, config: getPublicConfig() };
   }
-  state = { ...state, enabled: enabled === true };
+  const service = findService(serviceId);
+  if (!service) return { error: '搜索服务不存在' };
+  if (!service.url) return { error: '请先配置并测试搜索服务' };
+  if (!isVerified(service)) return { error: '请先测试连接，通过后才能启用' };
+  if (!service.tools.search) return { error: '该服务没有可用的搜索工具' };
+  state.activeId = service.id;
   saveState();
   return { ok: true, config: getPublicConfig() };
 }
 
-/** 清除配置与 Token（界面不默认暴露，供测试与重置使用）。 */
+/** 删除一个搜索服务（连同它自己的 Token 槽）。 */
+function removeService(serviceId) {
+  if (configCorrupted) return { error: 'config_corrupted' };
+  const service = findService(serviceId);
+  if (!service) return { error: '搜索服务不存在' };
+  state.services = state.services.filter((item) => item.id !== service.id);
+  if (state.activeId === service.id) state.activeId = null;
+  writeSecret(secretNameOf(service.id), '');
+  saveState();
+  return { ok: true, config: getPublicConfig() };
+}
+
+/** 清除全部搜索服务与 Token（界面不默认暴露，供测试与重置使用）。 */
 function clearConfig() {
-  state = emptyState();
-  verified = null;
-  configCorrupted = false;
+  for (const service of state.services) writeSecret(secretNameOf(service.id), '');
   writeSecret(TOKEN_SECRET, '');
+  state = emptyState();
+  verifiedByFingerprint.clear();
+  configCorrupted = false;
+  pendingLegacyMigration = false;
   try {
     fs.rmSync(CONFIG_FILE, { force: true });
   } catch {
@@ -298,15 +448,17 @@ function clearConfig() {
 module.exports = {
   CONFIG_FILE,
   TOKEN_SECRET,
+  TOKEN_SECRET_PREFIX,
+  MAX_SERVICES,
   bindSecretStore,
   getPublicConfig,
   getRuntime,
   getStoredToken,
   isReady,
-  isVerified,
   isConfigCorrupted,
   saveConfig,
-  setEnabled,
+  setActive,
+  removeService,
   markVerified,
   getLastVerified,
   fingerprintOf,

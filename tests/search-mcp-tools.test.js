@@ -99,7 +99,7 @@ test('MCP 验证并启用后：注册 MCP 版 web 工具并实际调用远端', 
     assert.equal(verified.ok, true);
     config.markVerified(draft, verified);
     const saved = config.saveConfig(draft);
-    assert.equal(saved.config.enabled, true);
+    assert.equal(saved.service.enabled, true);
 
     assert.equal(agentRuntime.refreshWebTools(), 'custom-mcp');
     assert.ok(toolNames().includes('web_search'));
@@ -120,8 +120,30 @@ test('MCP 验证并启用后：注册 MCP 版 web 工具并实际调用远端', 
   }
 });
 
+test('多服务共存：新增未验证服务不顶掉原服务，删除后原服务仍在用', async () => {
+  const firstId = config.getPublicConfig().activeId;
+  const second = config.saveConfig({
+    name: '备用搜索',
+    url: 'http://127.0.0.1:1/unused-not-called',
+    authMode: 'none',
+  });
+  // 未验证的新服务不会被设为使用中，也不会顶掉原来的。
+  assert.equal(second.service.enabled, false);
+  assert.equal(config.getPublicConfig().services.length, 2);
+  assert.equal(config.getPublicConfig().activeId, firstId);
+
+  const switched = config.setActive(second.service.id);
+  assert.match(switched.error || '', /测试/, '未验证的服务不能直接设为使用中');
+
+  // 删除备用服务后原服务仍在用。
+  const removed = config.removeService(second.service.id);
+  assert.equal(removed.ok, true);
+  assert.equal(removed.config.activeId, firstId);
+  assert.equal(agentRuntime.refreshWebTools(), 'custom-mcp');
+});
+
 test('停用后：立即注销 MCP 工具，handler 不出站', async () => {
-  config.setEnabled(false);
+  config.setActive(null);
   assert.equal(agentRuntime.refreshWebTools(), 'none');
   assert.equal(toolNames().includes('web_search'), false);
   const before = mockState.requests;
@@ -141,7 +163,8 @@ test('停用 MCP 后回落 DeepSeek；重新启用 MCP 时 MCP 优先且不串�
     const draft = { name: 'Mock 搜索', url: mock.url, authMode: 'none', token: '' };
     const verified = await require('../server/search-mcp-client').testConnection(draft);
     config.markVerified(draft, verified);
-    config.setEnabled(true);
+    const saved = config.saveConfig(draft);
+    config.setActive(saved.service.id);
     assert.equal(agentRuntime.refreshWebTools(), 'custom-mcp');
     assert.ok(toolNames().includes('web_search'));
   } finally {

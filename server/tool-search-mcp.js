@@ -107,7 +107,7 @@ const webSearchDefinition = Object.freeze({
       return {
         ok: false,
         code: 'web_search_not_configured',
-        error: '自定义搜索服务未启用：请在 设置 → 模型 → 联网搜索 中启用',
+        error: '自定义搜索服务未启用：请在 设置 → 搜索 中启用',
       };
     }
     let payload;
@@ -188,7 +188,7 @@ const webFetchDefinition = Object.freeze({
       return {
         ok: false,
         code: 'web_fetch_not_configured',
-        error: '自定义搜索服务未启用：请在 设置 → 模型 → 联网搜索 中启用',
+        error: '自定义搜索服务未启用：请在 设置 → 搜索 中启用',
       };
     }
     if (!runtime.fetchTool) {

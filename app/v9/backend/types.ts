@@ -90,41 +90,59 @@ export interface V9ModelSource {
    * 打包版没有 .env，只能在设置里录入；传空串清除。
    */
   setBuiltinKey?(apiKey: string): Promise<{ apiKeySet: boolean; webToolsReady: boolean }>;
-  /** 自定义联网搜索（远程 MCP）配置；未实现时设置页只显示 DeepSeek Key 入口。 */
+  /** 自定义联网搜索（远程 MCP）服务列表；未实现时设置页只显示 DeepSeek Key 入口。 */
   getSearchMcp?(): Promise<V9SearchMcpConfig>;
   /** 测试草稿：握手、工具发现、固定公开查询试搜；不修改已保存配置。 */
   testSearchMcp?(draft: V9SearchMcpDraft): Promise<V9SearchMcpTestResult>;
-  /** 保存并启用：只有与最近一次测试通过的组合一致才会启用。 */
+  /** 新增或编辑：不带 id 是新增；只有与最近一次测试通过的组合一致才设为使用中。 */
   saveSearchMcp?(
     draft: V9SearchMcpDraft
-  ): Promise<{ config: V9SearchMcpConfig; requiresTest: boolean; source?: string }>;
-  /** 启停自定义搜索；停用后 web_search/web_fetch 立即注销。 */
+  ): Promise<{ config: V9SearchMcpConfig; service?: V9SearchMcpService; requiresTest: boolean; source?: string }>;
+  /** 切换使用中（同一时间只有一个）；停用后 web_search/web_fetch 立即注销。 */
   setSearchMcpEnabled?(
-    enabled: boolean
+    enabled: boolean,
+    id?: string
   ): Promise<{ config: V9SearchMcpConfig; source?: string }>;
+  /** 删除一个搜索服务；正在使用的会被同时停用。 */
+  removeSearchMcp?(id: string): Promise<{ config: V9SearchMcpConfig; source?: string }>;
 }
 
-/** 自定义联网搜索（远程 MCP）的公共配置：不含凭据。 */
-export interface V9SearchMcpConfig {
+/** 单个搜索服务的公共视图：不含凭据。 */
+export interface V9SearchMcpService {
+  id: string;
   name: string;
   url: string;
   authMode: 'none' | 'bearer';
   hasToken: boolean;
+  /** 是否是当前「使用中」的那个服务（同一时间至多一个）。 */
   enabled: boolean;
   /** 当前地址与凭据组合是否通过过测试。 */
   verified: boolean;
   verifiedAt: string | null;
   capabilities: { search: boolean; fetch: boolean };
-  /** 已启用且验证有效、搜索工具可用（后端已注册 web 工具）。 */
+  /** 使用中 + 验证有效 + 搜索工具可用（后端已注册 web 工具）。 */
   ready: boolean;
 }
 
+/** 自定义联网搜索（远程 MCP）的公共配置：服务列表，最多 maxServices 条。 */
+export interface V9SearchMcpConfig {
+  services: V9SearchMcpService[];
+  activeId: string | null;
+  /** 使用中的服务已就绪（后端已注册 web 工具）。 */
+  ready: boolean;
+  maxServices: number;
+}
+
 export interface V9SearchMcpDraft {
+  /** 编辑已有服务时带上；新增时留空。 */
+  id?: string;
   name: string;
   url: string;
   authMode: 'none' | 'bearer';
   /** 留空表示沿用已保存的 Token（地址与认证方式未变时）。 */
   token?: string;
+  /** 保存后是否设为使用中；缺省为 true（新增默认使用，编辑一般不改变）。 */
+  enable?: boolean;
 }
 
 export interface V9SearchMcpTestResult {
