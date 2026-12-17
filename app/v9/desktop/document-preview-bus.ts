@@ -12,6 +12,9 @@
  *     折叠状态下也不允许跨上下文重开；
  *   - 重开前用交付查询重新核验文件仍有效，核验通过才挂载面板，不闪现已撤销内容；
  *   - revision 代次拒绝迟到的重开结果，避免 A 的核验晚到后覆盖 B。
+ *
+ * 空面板：没有可预览文件时右栏也能打开（「新标签页」占位）。
+ * 打开文件会替换空面板；关闭空面板不清理重开历史；上下文失效时一起关闭。
  */
 
 import type { V9OfficeReaderRequest } from '../backend/types';
@@ -22,18 +25,26 @@ export type V9DocumentPreviewRequest = V9OfficeReaderRequest;
 export type V9DocumentPreviewReopenResult = 'opened' | 'none' | 'invalid' | 'error';
 
 type Listener = (request: V9DocumentPreviewRequest | null) => void;
+type EmptyListener = (open: boolean) => void;
 
 let current: V9DocumentPreviewRequest | null = null;
 /** 最近一次打开过的文件：仅同一上下文内折叠后允许重新展开。 */
 let lastRequest: V9DocumentPreviewRequest | null = null;
+/** 空面板（无文件时的「新标签页」）：与预览互斥，打开文件会替换它。 */
+let emptyOpen = false;
 /** 每次状态变化递增：晚到的核验结果据此放弃写回。 */
 let revision = 0;
 /** 上下文代次：失效时递增，供调试与测试断言跨上下文隔离。 */
 let contextEpoch = 0;
 const listeners = new Set<Listener>();
+const emptyListeners = new Set<EmptyListener>();
 
 function emit(): void {
   for (const listener of listeners) listener(current);
+}
+
+function emitEmpty(): void {
+  for (const listener of emptyListeners) listener(emptyOpen);
 }
 
 /** 请求打开预览面板；重复请求同一文件时以最新一次为准。 */
@@ -41,6 +52,9 @@ export function requestDocumentPreview(request: V9DocumentPreviewRequest): void 
   revision += 1;
   current = request;
   lastRequest = request;
+  // 打开文件即替换空面板，避免两者叠加。
+  emptyOpen = false;
+  emitEmpty();
   emit();
 }
 
@@ -64,6 +78,8 @@ export function invalidateDocumentPreview(): void {
   revision += 1;
   current = null;
   lastRequest = null;
+  emptyOpen = false;
+  emitEmpty();
   emit();
 }
 
@@ -125,5 +141,33 @@ export function subscribeDocumentPreview(listener: Listener): () => void {
   listener(current);
   return () => {
     listeners.delete(listener);
+  };
+}
+
+/** 空面板是否打开：没有可预览文件时，右栏仍可占位常驻。 */
+export function isDocumentPreviewEmptyOpen(): boolean {
+  return emptyOpen;
+}
+
+/** 打开空面板：没有历史文件可重开时，由开关/菜单/快捷键调用。 */
+export function openDocumentPreviewEmpty(): void {
+  if (emptyOpen) return;
+  emptyOpen = true;
+  emitEmpty();
+}
+
+/** 关闭空面板：与折叠预览同义，只关面板，不动重开历史。 */
+export function closeDocumentPreviewEmpty(): void {
+  if (!emptyOpen) return;
+  emptyOpen = false;
+  emitEmpty();
+}
+
+/** 订阅空面板开关；返回取消订阅函数。 */
+export function subscribeDocumentPreviewEmpty(listener: EmptyListener): () => void {
+  emptyListeners.add(listener);
+  listener(emptyOpen);
+  return () => {
+    emptyListeners.delete(listener);
   };
 }

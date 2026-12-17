@@ -326,15 +326,6 @@ export function DocumentPreviewPanel({
             <Text style={[styles.actionText, { color: colors.ink }]}>另存</Text>
           </Pressable>
         ) : null}
-        <Pressable
-          testID="desktop:doc-panel:close"
-          accessibilityRole="button"
-          accessibilityLabel="关闭预览面板"
-          onPress={onClose}
-          style={[styles.iconButton, { backgroundColor: colors.soft }]}
-        >
-          <V9Icon name="close" size={14} color={colors.ink} />
-        </Pressable>
       </View>
 
       {saveTarget ? renderSaveBar() : null}
@@ -379,7 +370,11 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 12,
+    // 右侧留给常驻的面板开关（32 + 间距），下载/另存不与开关重叠。
+    // 高度与开关对齐：32 的按钮 + 上下 8 的内边距。
+    minHeight: 48,
+    paddingLeft: 12,
+    paddingRight: 52,
     paddingVertical: 8,
     borderBottomWidth: 1,
   },
@@ -405,13 +400,6 @@ const styles = StyleSheet.create({
   actionText: {
     fontSize: 12,
     fontWeight: '600',
-  },
-  iconButton: {
-    width: 26,
-    height: 26,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   saveBar: {
     flexDirection: 'row',

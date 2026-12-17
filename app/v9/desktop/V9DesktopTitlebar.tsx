@@ -6,9 +6,12 @@ import { V9Icon } from '../assets/icons';
 import { V9_CHROME, V9_GLASS } from '../theme';
 import { useV9 } from '../V9Provider';
 import {
+  closeDocumentPreviewEmpty,
   collapseDocumentPreview,
+  openDocumentPreviewEmpty,
   reopenDocumentPreview,
   subscribeDocumentPreview,
+  subscribeDocumentPreviewEmpty,
   type V9DocumentPreviewRequest,
 } from './document-preview-bus';
 import {
@@ -105,6 +108,9 @@ export function V9DesktopTitlebar({
   // 右侧预览面板开关：状态来自预览总线，卡片/标题栏/Esc 共用同一条路径。
   const [docPreview, setDocPreview] = useState<V9DocumentPreviewRequest | null>(null);
   useEffect(() => subscribeDocumentPreview(setDocPreview), []);
+  // 没有文件可预览时面板显示「新标签页」空状态，菜单开关同样可开可关。
+  const [emptyOpen, setEmptyOpen] = useState(false);
+  useEffect(() => subscribeDocumentPreviewEmpty(setEmptyOpen), []);
   const desktopShell = hasDesktopBridge();
 
   // 原生窗口按钮要跟着页面主题换色：浅色底上是白色按钮等于「隐身」。
@@ -151,13 +157,18 @@ export function V9DesktopTitlebar({
       collapseDocumentPreview();
       return;
     }
+    if (emptyOpen) {
+      closeDocumentPreviewEmpty();
+      return;
+    }
     void (async () => {
       const result = await reopenDocumentPreview();
-      if (result === 'none') showToast('先从文件交付卡打开一个文档');
+      // 没有历史文件时打开空面板：面板不再依赖「已有预览」才能出现。
+      if (result === 'none') openDocumentPreviewEmpty();
       else if (result === 'invalid') showToast('该文件已不可用，请重新制作');
       else if (result === 'error') showToast('暂时无法打开，请稍后重试');
     })();
-  }, [docPreview, showToast]);
+  }, [docPreview, emptyOpen, showToast]);
 
   const runWindowAction = useCallback((action: V9DesktopWindowAction) => {
     if (!hasDesktopBridge() && (action === 'quit' || action === 'toggle-devtools')) {
@@ -341,7 +352,7 @@ export function V9DesktopTitlebar({
           id: 'doc-preview',
           label: '文档预览面板',
           shortcut: 'Ctrl Shift B',
-          checked: Boolean(docPreview),
+          checked: Boolean(docPreview) || emptyOpen,
           onSelect: toggleDocumentPreview,
         },
         {
