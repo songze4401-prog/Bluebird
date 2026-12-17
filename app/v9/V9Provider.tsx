@@ -108,6 +108,13 @@ export interface V9UiStore extends V9UiSnapshot {
   /** 对话框里选中的请求级模型；null 表示跟随服务端默认模型。 */
   chatModel: { providerId?: string; modelId: string } | null;
   setChatModel: Dispatch<SetStateAction<{ providerId?: string; modelId: string } | null>>;
+  /**
+   * 用户是否亲手选过模型。
+   * false 时聊天跟随服务端默认模型：设置里保存新默认后自动切过去；
+   * true 时保留用户显式选择，不被默认变更覆盖。
+   */
+  chatModelPinned: boolean;
+  setChatModelPinned: Dispatch<SetStateAction<boolean>>;
   /** 桌面左栏 → 聊天页的单向指令（新建/打开会话）。 */
   requestDesktopAction: (action: { kind: 'new' | 'open'; sessionId?: string }) => void;
   consumeDesktopAction: () => void;
@@ -166,6 +173,8 @@ export function V9Provider({
   const [loadedSessionId, setLoadedSessionId] = useState<string | null>(null);
   // 模型选择放在 provider 里：切到设置/文件页再回聊天时选择不丢。
   const [chatModel, setChatModel] = useState<{ providerId?: string; modelId: string } | null>(null);
+  // 只有用户点选过模型才置 true；首屏自动跟随默认模型不算显式选择。
+  const [chatModelPinned, setChatModelPinned] = useState(false);
   const historyDrawerAnimation = useRef<Animated.CompositeAnimation | null>(null);
   const [officeReader, setOfficeReader] = useState<V9OfficeReaderRequest | null>(null);
   const officeReaderOpenId = useRef(0);
@@ -430,6 +439,8 @@ export function V9Provider({
       invalidateOfficeReader,
       chatModel,
       setChatModel,
+      chatModelPinned,
+      setChatModelPinned,
       requestDesktopAction,
       consumeDesktopAction,
     };
@@ -437,6 +448,7 @@ export function V9Provider({
     chatMessages,
     colorScheme,
     chatModel,
+    chatModelPinned,
     loadedSessionId,
     finishTransition,
     officeReader,

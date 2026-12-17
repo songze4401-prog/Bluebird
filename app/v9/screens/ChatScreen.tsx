@@ -32,7 +32,7 @@ import { useChatSessionFlow } from './chat/useChatSessionFlow';
 import { useChatVideoAnalysis } from './chat/useChatVideoAnalysis';
 
 export function ChatScreen({ historySource, chatSource, voiceSource, callSource, officeSource, modelSource }: { historySource?: V9HistorySource; chatSource?: V9ChatSource; voiceSource?: V9VoiceSource; callSource?: V9CallSource; officeSource?: V9OfficeSource; modelSource?: V9ModelSource }) {
-  const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId, chatModel, setChatModel, desktopAction, consumeDesktopAction, invalidateOfficeReader } = useV9();
+  const { colors, view, keyboardOpen, keyboardHeight, setOverlayOpen, setKeyboardOpen, setHistoryDrawerOpen, historyDrawerOpen, historyDrawerProgress, setProfileFromChat, setView, showToast, chatMessages, setChatMessages, loadedSessionId, setLoadedSessionId, chatModel, setChatModel, chatModelPinned, setChatModelPinned, desktopAction, consumeDesktopAction, invalidateOfficeReader } = useV9();
   // 桌面布局：隐藏手机壳（顶部胶囊、历史抽屉、假键盘），内容列居中。
   const desktop = isV9DesktopLayout();
   const { height: windowHeight, width: windowWidth } = useWindowDimensions();
@@ -84,14 +84,23 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
       .then((list) => {
         if (!alive) return;
         setModels(list);
-        // 已有选择仍在新列表里就保留；否则用服务端默认（无标记时取第一条）。
-        setChatModel((current) => {
-          const stillValid =
-            !!current && list.some((model) => model.id === current.modelId && (model.providerId ?? '') === (current.providerId ?? ''));
-          if (stillValid) return current;
-          const initial = list.find((model) => model.isDefault) ?? list[0];
-          return initial ? { providerId: initial.providerId, modelId: initial.id } : null;
-        });
+        const stillValid =
+          !!chatModel &&
+          list.some(
+            (model) =>
+              model.id === chatModel.modelId &&
+              (model.providerId ?? '') === (chatModel.providerId ?? '')
+          );
+        // 用户亲手选过且仍有效：保留显式选择；否则跟随服务端默认（无标记时取第一条）。
+        // 首屏自动选中不算显式选择，设置里保存新默认后聊天要自动切过去。
+        if (chatModelPinned && stillValid) return;
+        const initial = list.find((model) => model.isDefault) ?? list[0];
+        const next = initial ? { providerId: initial.providerId, modelId: initial.id } : null;
+        const same =
+          (next?.providerId ?? '') === (chatModel?.providerId ?? '') && next?.modelId === chatModel?.modelId;
+        if (!same) setChatModel(next);
+        // 钉住的模型被删除时解除钉住，后续重新跟随默认模型。
+        if (chatModelPinned && !stillValid) setChatModelPinned(false);
       })
       .catch(() => {
         // 模型列表读不到就不显示切换入口，聊天仍走服务端默认模型。
@@ -100,7 +109,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
     return () => {
       alive = false;
     };
-  }, [desktop, modelSource, setChatModel]);
+  }, [desktop, modelSource, chatModel, chatModelPinned, setChatModel, setChatModelPinned]);
 
   // 上下文用量：服务端最近一轮构建快照；输入卡据此显示环形百分比与面板。
   const [contextUsage, setContextUsage] = useState<V9ContextUsageView | null>(null);
@@ -666,6 +675,7 @@ export function ChatScreen({ historySource, chatSource, voiceSource, callSource,
         models={models}
         chatModel={chatModel}
         setChatModel={setChatModel}
+        setChatModelPinned={setChatModelPinned}
         permissionMode={permissionMode}
         setPermissionMode={setPermissionMode}
         chatSource={chatSource}

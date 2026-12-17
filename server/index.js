@@ -530,6 +530,7 @@ const {
   listToolMetadata,
   MAX_ROUNDS,
   TOOL_TIMEOUT_DEFAULT,
+  ensureWebTools,
 } = require('./agent-runtime');
 
 // Context Runtime v3：唯一上下文链路（无兼容双路径）。
@@ -812,7 +813,7 @@ function buildUploadedFilesNote({ storedItems, currentFiles, docLibrary: library
   ].join('\n');
 }
 app.use(createUploadsRouter({ requireAuth, auditAction, docLibrary }));
-app.use(createModelProvidersRouter({ requireAuth, auditAction }));
+app.use(createModelProvidersRouter({ requireAuth, auditAction, ensureWebTools }));
 app.use(createMemoryRouter({
   requireAuth,
   resolveUserId,

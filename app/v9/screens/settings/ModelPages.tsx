@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
-import { SettingsCard, SettingsPage, SettingsSheet } from '../../components/settings/SettingsPrimitives';
+import { SettingsCard, SettingsPage, SettingsSheet, SettingsToggle } from '../../components/settings/SettingsPrimitives';
 import { isV9DesktopLayout } from '../../desktop/detect';
 import { V9_MODELS, type V9Model } from '../../data/settings-mock';
 import { useV9 } from '../../V9Provider';
@@ -42,6 +42,9 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
   const [modelState, setModelState] = useState<ModelViewState>(modelSource ? 'loading' : 'demo');
   const [selectedKey, setSelectedKey] = useState(() => (modelSource ? '' : modelKey(V9_MODELS[0])));
   const [reloadToken, setReloadToken] = useState(0);
+  // 联网搜索使用内置 DeepSeek Tools API：打包版没有 .env，需要在设置里单独录入。
+  const [searchKey, setSearchKey] = useState('');
+  const [savingSearchKey, setSavingSearchKey] = useState(false);
   const [sheetModel, setSheetModel] = useState<V9Model | null>(null);
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null);
   const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
@@ -186,6 +189,57 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
     }
   }
 
+  /** 切换单个模型的工具能力：写回该供应商的完整模型清单，避免丢其它模型的能力。 */
+  async function toggleModelTools(model: V9Model) {
+    if (!modelSource?.update || !model.providerId) return;
+    const nextTools = model.capabilities?.tools !== true;
+    const siblings = models.filter(
+      (item) => (item.providerId ?? 'local') === (model.providerId ?? 'local')
+    );
+    try {
+      await modelSource.update(model.providerId, {
+        models: siblings.map((item) => ({
+          id: item.id,
+          name: item.name,
+          capabilities: {
+            vision: item.capabilities?.vision === true,
+            tools: item.id === model.id ? nextTools : item.capabilities?.tools === true,
+            reasoning: item.capabilities?.reasoning === true,
+          },
+        })),
+      });
+      await reload();
+      setSheetModel((previous) =>
+        previous && previous.id === model.id
+          ? { ...previous, capabilities: { ...(previous.capabilities ?? {}), tools: nextTools } }
+          : previous
+      );
+      showToast(nextTools ? '已开启工具调用' : '已关闭工具调用');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '保存模型能力失败');
+    }
+  }
+
+  /** 保存联网搜索的内置 DeepSeek Key：成功后服务端会即时注册 web_search/web_fetch。 */
+  async function saveSearchKey() {
+    if (!modelSource?.setBuiltinKey || savingSearchKey) return;
+    const key = searchKey.trim();
+    if (!key) {
+      showToast('请输入 DeepSeek API Key');
+      return;
+    }
+    setSavingSearchKey(true);
+    try {
+      const result = await modelSource.setBuiltinKey(key);
+      setSearchKey('');
+      showToast(result.webToolsReady ? '已保存，联网搜索已启用' : '已保存，联网搜索暂不可用');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '保存联网搜索 Key 失败');
+    } finally {
+      setSavingSearchKey(false);
+    }
+  }
+
   function canDelete(model: V9Model) {
     // 真实数据源下内置模型不可删；演示模式保留本地删除入口。
     return Boolean(!modelSource || (model.providerId && model.providerId !== BUILTIN_PROVIDER_ID));
@@ -195,6 +249,10 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
   const sheetCanDelete = !!sheetModel && canDelete(sheetModel);
   const sheetCanDeleteProvider = !!sheetModel
     && !!modelSource?.remove
+    && !!sheetModel.providerId
+    && sheetModel.providerId !== BUILTIN_PROVIDER_ID;
+  const sheetCanEditTools = !!sheetModel
+    && !!modelSource?.update
     && !!sheetModel.providerId
     && sheetModel.providerId !== BUILTIN_PROVIDER_ID;
 
@@ -212,6 +270,22 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
                 <Text numberOfLines={1} style={[styles.sheetModelName, { color: colors.ink }]}>{sheetModel.name}</Text>
                 <Text numberOfLines={1} style={[styles.sheetModelDesc, { color: colors.mut }]}>{sheetModel.description}</Text>
               </View>
+              {sheetCanEditTools && (
+                <View testID={`settings:model-tools-row:${sheetModel.id}`} style={[styles.sheetToolsRow, { backgroundColor: colors.soft }]}>
+                  <View style={styles.sheetToolsCopy}>
+                    <Text style={[styles.sheetToolsTitle, { color: colors.ink }]}>工具调用</Text>
+                    <Text style={[styles.sheetToolsHint, { color: colors.mut }]}>
+                      办公文件生成与 Agent 工具需要模型支持 Tool Calling
+                    </Text>
+                  </View>
+                  <SettingsToggle
+                    testID={`settings:model-tools:${sheetModel.id}`}
+                    label={`${sheetModel.name} 工具调用`}
+                    value={sheetModel.capabilities?.tools === true}
+                    onChange={() => void toggleModelTools(sheetModel)}
+                  />
+                </View>
+              )}
               {sheetIsDefault && (
                 <View testID={`settings:model-default-hint:${sheetModel.id}`} style={[styles.sheetHint, { backgroundColor: colors.soft }]}>
                   <Text style={[styles.sheetHintText, { color: colors.warn }]}>该模型是当前默认模型，删除前请先切换到其他模型。</Text>
@@ -381,6 +455,51 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
           </View>
         )}
       </SettingsCard>
+
+      {!!modelSource?.setBuiltinKey && (
+        <>
+          <Text style={[styles.sectionLabel, desktop && { color: colors.mut }]}>联网搜索</Text>
+          <SettingsCard testID="settings:model-search-key">
+            <View style={styles.fieldRow}>
+              <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>DeepSeek Key</Text>
+              <TextInput
+                testID="settings:model-search-key-input"
+                accessibilityLabel="联网搜索 DeepSeek API Key"
+                value={searchKey}
+                onChangeText={setSearchKey}
+                secureTextEntry
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="输入 DeepSeek API Key"
+                placeholderTextColor={colors.mut}
+                style={[
+                  styles.rowInput,
+                  {
+                    color: colors.ink,
+                    ...(Platform.OS === 'web'
+                      ? { outlineStyle: 'solid' as const, outlineWidth: 0 }
+                      : null),
+                  },
+                ]}
+              />
+            </View>
+            <Text style={[styles.fieldHint, { color: colors.mut }]}>
+              联网搜索使用 DeepSeek Tools API，与内置模型共用 Key；留空不影响聊天与办公文件。
+            </Text>
+            <Pressable
+              testID="settings:model-search-key-save"
+              accessibilityRole="button"
+              disabled={savingSearchKey}
+              onPress={() => void saveSearchKey()}
+              style={[styles.searchSave, { backgroundColor: colors.soft }, savingSearchKey && { opacity: 0.5 }]}
+            >
+              <Text style={[styles.searchSaveText, { color: colors.ink }]}>
+                {savingSearchKey ? '保存中…' : '保存并启用联网搜索'}
+              </Text>
+            </Pressable>
+          </SettingsCard>
+        </>
+      )}
     </SettingsPage>
   );
 }
@@ -391,6 +510,9 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
   // 产品收敛：自定义模型只保留 OpenAI 兼容接口一种，供应商选择收进弹层。
   const [supplierOpen, setSupplierOpen] = useState(false);
   const [customModelId, setCustomModelId] = useState('');
+  // 自定义模型默认按支持工具处理：OpenAI 兼容模型多数支持 Tool Calling；
+  // 不支持的模型可以在这里关掉，避免 Agent 请求被上游拒绝。
+  const [toolsEnabled, setToolsEnabled] = useState(true);
   const [baseUrl, setBaseUrl] = useState('');
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
@@ -409,7 +531,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
   }
 
   function configSignature() {
-    return `${currentModelId()}|${baseUrlForSave()}|${apiKey.trim()}`;
+    return `${currentModelId()}|${baseUrlForSave()}|${apiKey.trim()}|tools=${toolsEnabled}`;
   }
 
   function chooseCustomSupplier() {
@@ -455,7 +577,13 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             name: '自定义供应商',
             baseUrl: url,
             apiKey: apiKey.trim(),
-            models: [{ id: selectedModel, name: selectedModel }],
+            models: [
+              {
+                id: selectedModel,
+                name: selectedModel,
+                capabilities: { tools: toolsEnabled },
+              },
+            ],
           });
           setAddedSig(sig);
         } else {
@@ -464,6 +592,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
             baseUrl: url,
             apiKey: apiKey.trim(),
             modelId: selectedModel,
+            capabilities: { tools: toolsEnabled },
           });
           providerId = newId;
           setCreatedProviderId(newId);
@@ -475,6 +604,7 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
           baseUrl: url,
           apiKey: apiKey.trim(),
           modelId: selectedModel,
+          capabilities: { tools: toolsEnabled },
         });
         providerId = newId;
         setCreatedProviderId(newId);
@@ -603,6 +733,24 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
           />
         </View>
         <Text style={[styles.fieldHint, { color: colors.mut }]}>支持字母数字与 . _ : - /（聚合供应商命名）</Text>
+      </SettingsCard>
+
+      <Text style={[styles.fieldLabel, desktop && { color: colors.mut }]}>模型能力</Text>
+      <SettingsCard testID="settings:model-tools-card" style={styles.fieldCard}>
+        <View style={styles.toolsRow}>
+          <View style={styles.toolsCopy}>
+            <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>工具调用</Text>
+            <Text style={[styles.fieldHint, { color: colors.mut }]}>
+              办公文件生成、检索等 Agent 工具需要模型支持 Tool Calling；不支持时请关闭。
+            </Text>
+          </View>
+          <SettingsToggle
+            testID="settings:model-tools"
+            label="工具调用"
+            value={toolsEnabled}
+            onChange={() => setToolsEnabled((value) => !value)}
+          />
+        </View>
       </SettingsCard>
 
       <Text style={[styles.fieldLabel, desktop && { color: colors.mut }]}>API Key</Text>
@@ -739,6 +887,10 @@ const styles = StyleSheet.create({
   sheetModelName: { fontSize: 13, fontWeight: '700' },
   sheetModelDesc: { fontSize: 11 },
   sheetHint: { borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, marginBottom: 10 },
+  sheetToolsRow: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 12, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 10, marginBottom: 10 },
+  sheetToolsCopy: { flex: 1, minWidth: 0, gap: 3 },
+  sheetToolsTitle: { fontSize: 12, fontWeight: '700' },
+  sheetToolsHint: { fontSize: 10, lineHeight: 15 },
   sheetHintText: { fontSize: 11, lineHeight: 16 },
   sheetAction: { minHeight: 52, alignItems: 'center', justifyContent: 'center', borderRadius: 12, marginBottom: 10 },
   sheetActionText: { fontSize: 13, fontWeight: '700' },
@@ -746,6 +898,10 @@ const styles = StyleSheet.create({
   fieldLabel: { marginBottom: 8, marginLeft: 2, fontSize: 12, fontWeight: '700', letterSpacing: 0.5 },
   fieldCard: { marginBottom: 20 },
   fieldRow: { minHeight: 60, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 10 },
+  toolsRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
+  toolsCopy: { flex: 1, minWidth: 0, gap: 4 },
+  searchSave: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, marginHorizontal: 14, marginBottom: 12 },
+  searchSaveText: { fontSize: 12, fontWeight: '700' },
   fieldRowLabel: { width: 56, fontSize: 13, fontWeight: '700' },
   chipsWrap: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: 36, paddingHorizontal: 14, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
