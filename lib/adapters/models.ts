@@ -15,7 +15,7 @@ export type LiveModel = {
   id?: string;
   name?: string;
   contextWindow?: number;
-  capabilities?: { tools?: boolean; vision?: boolean };
+  capabilities?: { tools?: boolean; vision?: boolean; reasoning?: boolean };
 };
 
 export type LiveProvider = {

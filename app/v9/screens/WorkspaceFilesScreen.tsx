@@ -74,7 +74,11 @@ export function WorkspaceFilesScreen({ fileSource }: { fileSource?: V9FileSource
   useEffect(() => {
     if (!fileSource) return;
     let cancelled = false;
-    setStatus('loading');
+    // 直接同步 setState 会触发级联渲染（react-hooks/set-state-in-effect）；
+    // 放到微任务里，保持切目录时先显示 loading 的既有行为。
+    queueMicrotask(() => {
+      if (!cancelled) setStatus('loading');
+    });
     fileSource.list(currentPath).then((live) => {
       if (cancelled) return;
       setFiles(live);
