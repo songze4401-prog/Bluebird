@@ -10,16 +10,6 @@ import type { V9ModelSource, V9SearchMcpConfig, V9SearchMcpTestResult } from '..
 
 const BUILTIN_PROVIDER_ID = 'deepseek';
 
-/** 联网搜索入口的一行状态文案（配置详情在独立页）。 */
-function describeSearchMcpConfig(config: V9SearchMcpConfig): string {
-  const label = config.name || '自定义搜索服务';
-  if (!config.url) return '未配置：连接远程 MCP，提供网页搜索与读取';
-  if (config.enabled && config.ready) return `已启用 · ${label}`;
-  if (config.enabled) return '已启用，但当前配置需要重新测试';
-  if (config.verified) return `已停用 · ${label}`;
-  return '已保存，尚未通过测试';
-}
-
 // 与服务端 MODEL_ID_RE 对齐（api-configs.js）：聚合供应商的官方命名带 `/`。
 const MODEL_ID_OK_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 
@@ -43,7 +33,7 @@ function SelectRing({ selected, colors }: { selected: boolean; colors: { ink: st
   );
 }
 
-export function ModelPage({ onBack, onCustom, onSearchMcp, modelSource }: { onBack: () => void; onCustom: () => void; onSearchMcp?: () => void; modelSource?: V9ModelSource }) {
+export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => void; onCustom: () => void; modelSource?: V9ModelSource }) {
   const { colors, showToast } = useV9();
   // 分组标签的弱化色只在桌面生效，手机端保持原来的默认字色。
   const desktop = isV9DesktopLayout();
@@ -55,16 +45,6 @@ export function ModelPage({ onBack, onCustom, onSearchMcp, modelSource }: { onBa
   // 联网搜索使用内置 DeepSeek Tools API：打包版没有 .env，需要在设置里单独录入。
   const [searchKey, setSearchKey] = useState('');
   const [savingSearchKey, setSavingSearchKey] = useState(false);
-  // 自定义 MCP 搜索服务：只读状态，配置在独立页完成。
-  const [searchMcpSummary, setSearchMcpSummary] = useState('');
-  useEffect(() => {
-    if (!modelSource?.getSearchMcp) return;
-    let cancelled = false;
-    modelSource.getSearchMcp()
-      .then((config) => { if (!cancelled) setSearchMcpSummary(describeSearchMcpConfig(config)); })
-      .catch(() => { if (!cancelled) setSearchMcpSummary('状态读取失败'); });
-    return () => { cancelled = true; };
-  }, [modelSource]);
   const [sheetModel, setSheetModel] = useState<V9Model | null>(null);
   const [expandedProvider, setExpandedProvider] = useState<string | null>(null);
   const [syncingProvider, setSyncingProvider] = useState<string | null>(null);
@@ -476,35 +456,12 @@ export function ModelPage({ onBack, onCustom, onSearchMcp, modelSource }: { onBa
         )}
       </SettingsCard>
 
-      {!!modelSource?.getSearchMcp && onSearchMcp && (
-        <>
-          <Text style={[styles.sectionLabel, desktop && { color: colors.mut }]}>联网搜索</Text>
-          <SettingsCard testID="settings:search-mcp-entry">
-            <Pressable
-              testID="settings:search-mcp-open"
-              accessibilityRole="button"
-              onPress={onSearchMcp}
-              style={styles.fieldRow}
-            >
-              <V9Icon name="globe" size={18} color={colors.ink} />
-              <View style={styles.modelMain}>
-                <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>自定义搜索服务</Text>
-                <Text style={[styles.fieldHint, { color: colors.mut }]}>
-                  {searchMcpSummary || '连接远程 MCP，提供网页搜索与读取'}
-                </Text>
-              </View>
-              <V9Icon name="chevron" size={16} color={colors.mut} />
-            </Pressable>
-          </SettingsCard>
-        </>
-      )}
-
       {!!modelSource?.setBuiltinKey && (
         <>
           <Text style={[styles.sectionLabel, desktop && { color: colors.mut }]}>内置搜索 Key（备用）</Text>
           <SettingsCard testID="settings:model-search-key">
             <View style={styles.fieldRow}>
-              <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>DeepSeek Key</Text>
+              <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>Key</Text>
               <TextInput
                 testID="settings:model-search-key-input"
                 accessibilityLabel="联网搜索 DeepSeek API Key"

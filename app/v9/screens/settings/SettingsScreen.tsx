@@ -264,7 +264,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
       return <ConnectionDetailPage connection={connection} onBack={back} onToggle={() => toggleConnection(connection.id)} onAdd={() => showToast('添加连接（演示）')} busy={connectingId === connection.id} />;
     }
     if (section === 'voice') return <VoicePage onBack={back} voiceSource={voiceSource} />;
-    if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} onSearchMcp={() => openSection('search-mcp')} modelSource={modelSource} />;
+    if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} modelSource={modelSource} />;
     if (section === 'custom-model') return <CustomModelPage onBack={back} modelSource={modelSource} />;
     if (section === 'search-mcp') return <SearchMcpPage onBack={back} modelSource={modelSource} />;
     if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} profileSource={profileSource} />;
@@ -281,8 +281,8 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
   }
 
   if (isV9DesktopLayout()) {
-    // 桌面：全屏设置壳。导航高亮跟随真实子页（自定义模型/联网搜索算模型、换头像算编辑）。
-    const active: V9SettingsSection = section === 'custom-model' || section === 'search-mcp'
+    // 桌面：全屏设置壳。导航高亮跟随真实子页（自定义模型算模型、换头像算编辑）。
+    const active: V9SettingsSection = section === 'custom-model'
       ? 'model'
       : section === 'avatar'
         ? 'profile'
@@ -332,6 +332,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
       <SettingsCard testID="settings:group-model" style={styles.groupCard}>
         <SettingsRow testID="settings:voice" label="语音" icon="system" onPress={() => openSection('voice')} />
         <SettingsRow testID="settings:model" label="模型" icon="system" onPress={() => openSection('model')} />
+        <SettingsRow testID="settings:search-mcp" label="联网搜索" icon="search" onPress={() => openSection('search-mcp')} />
         <SettingsRow testID="settings:memory" label="记忆" icon="memory" onPress={() => openSection('memory')} />
         <SettingsRow testID="settings:monitoring" label="系统" icon="system" onPress={() => openSection('system')} />
         <SettingsRow testID="settings:skills" label="技能" icon="grid" onPress={() => openSection('skills')} />
