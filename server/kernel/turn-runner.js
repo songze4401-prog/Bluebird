@@ -590,6 +590,8 @@ async function executeTurn(turn, hooks = {}) {
     // 只有明确文件交付意图时路由层才把它放进响应，普通聊天形状不变。
     delivery: agentOutcome && agentOutcome.delivery ? agentOutcome.delivery : null,
     agentBudget: agentOutcome && agentOutcome.budget ? agentOutcome.budget : null,
+    // 桌面内置浏览器：本轮 web_search/web_fetch 的结构化出处（标题+URL）。
+    webSources: agentOutcome && Array.isArray(agentOutcome.webSources) ? agentOutcome.webSources : [],
   };
 }
 

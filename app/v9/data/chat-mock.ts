@@ -33,6 +33,8 @@ export interface V9ChatMessage {
   tool?: V9ChatTool;
   /** Agent 工具执行步骤：完成后折叠在时间戳右侧，点击展开每一步。 */
   steps?: V9AgentStep[];
+  /** 本轮结构化网页出处（标题+URL）：桌面点击右栏预览，普通 Web 系统浏览器打开。 */
+  webSources?: { title: string; url: string }[];
   image?: ImageSourcePropType;
   /**
    * 图片附件。kind='sticker' 是表情包：按小尺寸完整展示（contain），

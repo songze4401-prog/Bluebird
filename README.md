@@ -51,8 +51,8 @@ npx expo start             # Metro :8081
 ## Quality gates
 
 ```bash
-npm test                    # backend: auto-discovers tests/*.test.js (216 files / 4665 checks)
-npm run test:unit -- --ci   # frontend: 67 suites / 874 cases
+npm test                    # backend: auto-discovers tests/*.test.js (217 files / 4705 checks)
+npm run test:unit -- --ci   # frontend: 69 suites / 882 cases
 npx tsc --noEmit            # TypeScript
 npm run lint                # Expo ESLint
 npm run eval:context        # real-model capability eval (needs DEEPSEEK_API_KEY; not in CI)
