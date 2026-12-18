@@ -1187,6 +1187,7 @@ function createTask({
   parentMessageId = null,
   parentUserText = null,
   parentUserId = null,
+  chatModel = null,
   planId = null,
   planVersion = null,
   // P5-C2：计划节点映射（可选）。planner/编排批量入口按 stepKey 写入，修订闭环
@@ -1596,6 +1597,10 @@ function createTask({
     parentMessageId: cleanParentMessage,
     parentUserText: cleanParentUserText,
     parentUserId: cleanParentUserId,
+    ...(taskType === 'office.file.generate' && typeof chatModel?.providerId === 'string' &&
+      chatModel.providerId && typeof chatModel.modelId === 'string' && chatModel.modelId
+      ? { chatModel: { providerId: chatModel.providerId, modelId: chatModel.modelId } }
+      : {}),
     deliveredToParentAt: null,
     deliveryMessageId: null,
     deliveryStatus: cleanParentSession ? 'pending' : 'not_applicable',

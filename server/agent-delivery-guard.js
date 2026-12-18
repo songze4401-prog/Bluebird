@@ -144,12 +144,13 @@ function normalizeOfficeFormat(raw) {
 
 const OUTPUT_FORMAT_TOKEN = '(?:pdf|docx|word|xlsx|excel|pptx?|markdown|md)(?![a-z0-9_])';
 const OUTPUT_FORMAT_LIST =
-  `(${OUTPUT_FORMAT_TOKEN}(?:\\s*(?:、|和|及|与|以及|加上|\\+|/)\\s*${OUTPUT_FORMAT_TOKEN})*)`;
+  `(${OUTPUT_FORMAT_TOKEN}(?:\\s*(?:、|和|及|与|以及|加上|\\+|/)\\s*(?:同源\\s*)?${OUTPUT_FORMAT_TOKEN})*)`;
 const NAMED_FORMAT_REFUSAL_RE = new RegExp(
   `^(?:(?:请)?(?:不要|不用|无需|不需要|不必|别|切勿|不))\\s*(?:生成|制作|导出|创建|做成|输出|发|给|保存为)?\\s*${OUTPUT_FORMAT_LIST}`,
   'i'
 );
 const OUTPUT_FORMAT_PATTERNS = [
+  new RegExp(`^(?:请\\s*)?(?:再\\s*)?(?:给我|发给我)\\s*(?:(?:一份|一个|一张|独立的|单独的|同源)\\s*)*${OUTPUT_FORMAT_LIST}`, 'gi'),
   new RegExp(`(?:以|用|按|按照|依照|采用)\\s*${OUTPUT_FORMAT_LIST}\\s*(?:的)?\\s*(?:格式|形式|版式)`, 'gi'),
   new RegExp(`${OUTPUT_FORMAT_LIST}\\s*(?:的)?\\s*格式\\s*(?:发|传|给)`, 'gi'),
   new RegExp(
@@ -1157,6 +1158,10 @@ function buildFinalRoundReminder() {
 }
 
 function buildDeliveryFallbackReply({ delivery, conclusionSkippedReason = 'total_time_budget' } = {}) {
+  if (delivery?.kind === 'officeAttachment' && delivery.state === 'dispatched_pending' &&
+      delivery.office?.taskAssociated && delivery.office.resultPending) {
+    return '知道了，我来处理，做好了发在这里。';
+  }
   if (delivery && delivery.delivered) {
     const reason =
       conclusionSkippedReason === 'client_gone'
@@ -1208,6 +1213,19 @@ function applyDeliveryToReply(reply, { intent, delivery } = {}) {
 
   if (intent.kind === 'officeAttachment') {
     if (delivery.state === 'delivered') return { reply: original, patched: false };
+    const acknowledgement = buildDeliveryFallbackReply({ delivery });
+    if (acknowledgement) {
+      const technical = /已(?:经)?(?:派单|派发|委派)|任务\s*(?:ID|编号)|去任务页|在任务(?:页|里)领取|delegate_to_bot/i.test(original);
+      const prematureProgress = delivery.office.stage !== 'running' &&
+        /(?:已经|已|正在|在)\s*(?:开始|处理|制作|生成|整理|做)(?:了|中)?/.test(original);
+      if (!original.trim() || claims || technical || prematureProgress || TOOL_DENIAL_RE.test(original)) {
+        return { reply: acknowledgement, patched: true };
+      }
+      return { reply: original, patched: false };
+    }
+    if (delivery.reason === 'office_approval_pending') {
+      return { reply: '这项操作需要你先确认，确认后我再处理。', patched: true };
+    }
     const stateReplies = {
       dispatched_pending:
         '生成任务已经派发，但尚未完成；文件要等任务完成后才能在任务里领取，当前还不能确认附件已生成。',

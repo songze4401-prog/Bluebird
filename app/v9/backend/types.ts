@@ -525,6 +525,7 @@ export interface V9OfficeDeliveryView {
    * 任务与消息的关联来自服务端持久化字段，刷新/分页后仍可定位；旧任务为 null。
    */
   parentMessageId?: string | null;
+  completedAt?: string | null;
   /** 交付状态查询失败：卡片显示重试，不伪装成其它状态。 */
   refreshFailed?: boolean;
 }
