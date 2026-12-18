@@ -719,6 +719,7 @@ async function execute({
   taskId = null,
   taskType = null,
   goal = '',
+  chatModel = null,
   // 阶段 6A：办公制作任务的输出计划（普通任务为 null）。
   outputPlan = null,
   // 阶段 6B：任务截止时间（epoch ms），工具/Worker/验证共用同一预算。
@@ -743,7 +744,7 @@ async function execute({
   stream = false,
   onDelta = null,
 }) {
-  const { config, model, credentialKey } = assertRunnable(botId);
+  const { config, model, credentialKey } = assertRunnable(botId, chatModel);
   const manifest = getManifest(botId);
   const toolsSupported = Boolean(model.capabilities && model.capabilities.tools === true);
   const allowedTools = allowedToolsFor(config, manifest, taskTools, botId, {
@@ -1601,6 +1602,7 @@ async function runTask(taskId, { resumeFromApproval = false } = {}) {
       taskId: task.taskId,
       taskType: task.taskType,
       goal: task.goal,
+      chatModel: task.chatModel || null,
       // 阶段 6A：任务计划随执行上下文下发给工具；旧任务没有计划时为 null。
       outputPlan: Array.isArray(task.outputPlan) ? task.outputPlan : null,
       deadlineAt: taskDeadlineAt,

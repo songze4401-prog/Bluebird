@@ -88,35 +88,32 @@ export function ChatThread({
   const { colors, resolvedTheme } = useV9();
   const glass = V9_GLASS[resolvedTheme];
 
-  // 交付卡片按原消息落位（parentMessageId 命中的消息），卡片固定贴在那条消息下面，
-  // 不再浮在输入框上方跟着滚动。找不到原消息（旧任务没有 parentMessageId，
-  // 或原消息在未加载的历史页）时才退回到独立区域，避免卡片凭空消失。
-  const messageIds = useMemo(() => new Set(messages.map((message) => message.id)), [messages]);
-  const looseDeliveries = useMemo(
-    () =>
-      officeDeliveries
-        .filter((delivery) => !delivery.parentMessageId || !messageIds.has(delivery.parentMessageId))
-        .slice()
-        .reverse(),
-    [officeDeliveries, messageIds]
-  );
-  const looseTaskIds = useMemo(
-    () => new Set(looseDeliveries.map((delivery) => delivery.taskId)),
-    [looseDeliveries]
-  );
-  // 办公任务完成后由模型单独发一条消息（文件消息），不再贴到历史回复里：
-  // 只对已经有结论的状态生成消息，制作中仍由回复正文说明进度；
-  // 已经回退到独立区域的交付不再重复生成消息。
-  const officeMessages = useMemo(
-    () =>
-      officeDeliveries.filter(
-        (delivery) =>
-          ['ready', 'failed', 'cancelled', 'unavailable'].includes(delivery.state) &&
-          !looseTaskIds.has(delivery.taskId)
-      ),
-    [officeDeliveries, looseTaskIds]
-  );
-  // 服务端还会投递 bot-result-<taskId> 技术摘要；办公任务已有文件消息时不再重复展示。
+  // 回复中的新交付等当前回复结束再显示。以服务端的完成时间为准，
+  // 重连、翻历史和重新打开会话都使用同一份任务记录。
+  const { officeMessages, looseDeliveries } = useMemo(() => {
+    const turns = new Map(messages.map((message, index) => [message.id, index]));
+    const activeUser = typing ? messages.findLast((message) => message.role === 'user') : undefined;
+    const activeSince = activeUser?.createdAt;
+    const officeMessages: { delivery: V9OfficeDeliveryView; at: string }[] = [];
+    const looseDeliveries: V9OfficeDeliveryView[] = [];
+    for (const delivery of officeDeliveries) {
+      const parentIndex = turns.get(delivery.parentMessageId ?? '');
+      const terminal = ['ready', 'failed', 'cancelled', 'unavailable'].includes(delivery.state);
+      if (terminal && activeSince && delivery.completedAt && delivery.completedAt >= activeSince) continue;
+      if (terminal && (delivery.completedAt || parentIndex !== undefined)) {
+        // 任务如果先于接单回复完成，也要把文件消息放在接单回复之后。
+        const next = parentIndex === undefined ? undefined : messages[parentIndex + 1];
+        const acknowledgementAt = next?.role === 'assistant' ? next.createdAt ?? '' : '';
+        const completedAt = delivery.completedAt ?? '';
+        officeMessages.push({ delivery, at: acknowledgementAt > completedAt ? acknowledgementAt : completedAt });
+      } else if (parentIndex === undefined) {
+        looseDeliveries.push(delivery);
+      }
+    }
+    officeMessages.sort((left, right) => right.at.localeCompare(left.at));
+    return { officeMessages, looseDeliveries: looseDeliveries.reverse() };
+  }, [messages, officeDeliveries, typing]);
+
   const officeTaskIds = useMemo(
     () => new Set(officeDeliveries.map((delivery) => delivery.taskId)),
     [officeDeliveries]
@@ -139,25 +136,25 @@ export function ChatThread({
       )
       .map((message) => ({ key: message.id, kind: 'message' as const, message }));
 
-    // 只有无法落位的交付才贴在最底部；能落位的一律跟原消息一起渲染。
+    // 旧记录可能缺少时间或原消息，保留独立的交付入口。
     if (looseDeliveries.length > 0) {
       rows.unshift({ key: 'office-deliveries', kind: 'office-deliveries' });
     }
-    // 文件消息比历史消息新，紧贴输入框上方（在打字指示器下面）。
-    if (officeMessages.length > 0) {
-      rows.unshift(
-        ...officeMessages.map((delivery) => ({
-          key: `office-message-${delivery.taskId}`,
-          kind: 'office-message' as const,
-          delivery,
-        }))
-      );
+    let index = 0;
+    for (const { delivery, at } of officeMessages) {
+      while (index < rows.length) {
+        const row = rows[index];
+        if (row.kind === 'message' && (!at || !row.message.createdAt || row.message.createdAt <= at)) break;
+        index += 1;
+      }
+      rows.splice(index, 0, { key: `office-message-${delivery.taskId}`, kind: 'office-message', delivery });
+      index += 1;
     }
     if (typing) rows.unshift({ key: 'chat-typing', kind: 'typing' });
     if (hasMoreHistory) rows.push({ key: 'chat-load-older', kind: 'load-older' });
 
     return rows;
-  }, [messages, typing, hasMoreHistory, looseDeliveries]);
+  }, [messages, typing, hasMoreHistory, looseDeliveries, officeMessages, officeTaskIds]);
 
   // P2-1：交付卡片 → 原消息。消息不在当前已加载的历史页时如实提示，
   // 不用「假装定位」掩盖分页边界。

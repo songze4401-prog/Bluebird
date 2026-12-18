@@ -101,6 +101,9 @@ require.cache[openaiTarget] = {
               .map(item => item.function && item.function.name)
               .filter(Boolean);
             const hasToolResult = messages.some(message => message.role === 'tool');
+            if (messages.at(-1)?.content === '现在聊聊周末计划。') {
+              return completion('好啊，我们可以聊聊周末计划。');
+            }
 
             if (stubMode === 'lazy_pdf' && toolNames.includes('delegate_to_bot')) {
               const corrected = messages.some(
@@ -270,8 +273,7 @@ require.cache[openaiTarget] = {
                     },
                   ]);
                 }
-                return completion(null, [
-                  {
+                const call = {
                     id: 'call_chat_delegate',
                     type: 'function',
                     function: {
@@ -285,8 +287,24 @@ require.cache[openaiTarget] = {
                         allowedTools: ['office_generate'],
                       }),
                     },
-                  },
-                ]);
+                };
+                if (stubMode === 'office_background') {
+                  return completion(null, [
+                    call,
+                    {
+                      ...call,
+                      id: 'call_chat_delegate_retry',
+                      function: {
+                        ...call.function,
+                        arguments: JSON.stringify({
+                          ...JSON.parse(call.function.arguments),
+                          goal: '整理会议纪要和行动项，以同一组文件交付',
+                        }),
+                      },
+                    },
+                  ]);
+                }
+                return completion(null, [call]);
               }
               if (mainReplyGate) {
                 const gate = mainReplyGate;
@@ -471,16 +489,32 @@ async function runChatScenario({ label, mode = 'office', fileName = '会议纪�
   const chatPromise = post('/chat', {
     sessionId: scenarioSessionId,
     message,
+    ...(mode === 'office_background' ? { providerId: 'deepseek', modelId: 'deepseek-flash' } : {}),
   });
   await replyGate.entered;
   const scoped = tasks.listTasksScoped({ parentSessionId: scenarioSessionId });
   const scenarioTaskId = scoped.length ? scoped[0].taskId : null;
   let statusBeforeReply = scenarioTaskId ? tasks.getTask(scenarioTaskId) : null;
+  let overlappingChat = null;
 
   if (timing === 'main-first') {
     statusBeforeReply = scenarioTaskId ? tasks.getTask(scenarioTaskId) : null;
     replyGate.release();
-    executeGate.release();
+    try {
+      if (mode === 'office_background') {
+        await chatPromise;
+        await executeGate.entered;
+        const response = await post('/chat', {
+          sessionId: scenarioSessionId,
+          message: '现在聊聊周末计划。',
+          providerId: 'deepseek',
+          modelId: 'deepseek-flash',
+        });
+        overlappingChat = { response, taskStatus: tasks.getTask(scenarioTaskId)?.status };
+      }
+    } finally {
+      executeGate.release();
+    }
   } else {
     await executeGate.entered;
     executeGate.release();
@@ -499,6 +533,7 @@ async function runChatScenario({ label, mode = 'office', fileName = '会议纪�
     scopedTasks: scoped,
     statusBeforeReply,
     finalTask,
+    overlappingChat,
   };
 }
 
@@ -630,7 +665,13 @@ async function main() {
   );
 
   // ---- 4b. 三审时序对照：主控先回 / 任务先失败 ----
-  const mainFirst = await runChatScenario({ label: 'main-first', timing: 'main-first' });
+  let mainFirst;
+  agentConfig.setCredentialId('executor', null);
+  try {
+    mainFirst = await runChatScenario({ label: 'main-first', timing: 'main-first', mode: 'office_background' });
+  } finally {
+    agentConfig.setCredentialId('executor', credential.credentialId);
+  }
   const mainFirstDelivery = mainFirst.chat.json && mainFirst.chat.json.delivery;
   console.log(`[office-chat-main-first] ${JSON.stringify({
     statusBeforeReply: mainFirst.statusBeforeReply && mainFirst.statusBeforeReply.status,
@@ -653,10 +694,31 @@ async function main() {
     JSON.stringify(mainFirstDelivery)
   );
   check(
-    '主控先回复的文案不声称附件已生成',
-    !String(mainFirst.chat.json.reply).includes('已经生成') &&
-      String(mainFirst.chat.json.reply).includes('任务完成后会把结果发回本会话'),
+    '主控先回复时使用自然的接单文案',
+    String(mainFirst.chat.json.reply) === '知道了，我来处理，做好了发在这里。',
     mainFirst.chat.json.reply
+  );
+  check(
+    '同一条聊天消息重复委派只创建一项办公任务',
+    mainFirst.scopedTasks.length === 1 &&
+      mainFirst.chat.json.toolSteps.filter(step => step.name === 'delegate_to_bot' && step.ok).length === 2
+  );
+  check(
+    '后台执行未放行时，同模型可完成下一条聊天',
+    mainFirst.overlappingChat?.taskStatus === 'running' &&
+      mainFirst.overlappingChat.response.status === 200 &&
+      mainFirst.overlappingChat.response.json?.reply.includes('周末计划')
+  );
+  check(
+    '未配置执行器独立凭证时后台仍使用派单当轮的聊天模型',
+    mainFirst.finalTask?.result?.model?.modelId === 'deepseek-flash' &&
+      mainFirst.finalTask.result.model.providerId === 'deepseek'
+  );
+  check(
+    '自然多格式指令识别同源 PDF 和独立 Excel',
+    require(path.join(SERVER, 'agent-delivery-guard'))
+      .detectDeliveryIntent('做项目周会纪要，给我 Word 和同源 PDF，再给我一份独立的 Excel 行动项清单。')
+      .officeFormats.join(',') === 'word,pdf,excel'
   );
 
   const failedFirst = await runChatScenario({

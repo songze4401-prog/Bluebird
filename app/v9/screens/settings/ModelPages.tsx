@@ -2,11 +2,11 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Platform, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 
 import { V9Icon } from '../../assets/icons';
-import { SettingsCard, SettingsPage, SettingsSheet, SettingsToggle } from '../../components/settings/SettingsPrimitives';
+import { SettingsCard, SettingsPage, SettingsSegment, SettingsSheet, SettingsToggle } from '../../components/settings/SettingsPrimitives';
 import { isV9DesktopLayout } from '../../desktop/detect';
 import { V9_MODELS, type V9Model } from '../../data/settings-mock';
 import { useV9 } from '../../V9Provider';
-import type { V9ModelSource } from '../../backend/types';
+import type { V9ModelSource, V9SearchMcpConfig, V9SearchMcpService, V9SearchMcpTestResult } from '../../backend/types';
 
 const BUILTIN_PROVIDER_ID = 'deepseek';
 
@@ -458,10 +458,10 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
 
       {!!modelSource?.setBuiltinKey && (
         <>
-          <Text style={[styles.sectionLabel, desktop && { color: colors.mut }]}>联网搜索</Text>
+          <Text style={[styles.sectionLabel, desktop && { color: colors.mut }]}>内置搜索 Key（备用）</Text>
           <SettingsCard testID="settings:model-search-key">
             <View style={styles.fieldRow}>
-              <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>DeepSeek Key</Text>
+              <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>Key</Text>
               <TextInput
                 testID="settings:model-search-key-input"
                 accessibilityLabel="联网搜索 DeepSeek API Key"
@@ -851,6 +851,574 @@ export function CustomModelPage({ onBack, modelSource }: { onBack: () => void; m
   );
 }
 
+/** 测试失败时的可执行提示：后端错误码 → 一句话原因。 */
+const SEARCH_MCP_ERROR_HINT: Record<string, string> = {
+  invalid_url: '地址格式不对，请粘贴完整的 MCP 服务地址。',
+  insecure_url: '仅支持 HTTPS 地址。',
+  blocked_url: '该地址指向本机或内网，已被拦截。',
+  unreachable: '连不上服务，请检查地址与网络。',
+  timeout: '连接超时，请稍后重试。',
+  auth_failed: '认证失败，请检查 Bearer Token。',
+  rate_limited: '服务限流，请稍后再试。',
+  missing_tool: '该服务没有提供搜索工具（需要带 query 参数的工具）。',
+  bad_response: '服务响应异常，请确认这是 Streamable HTTP MCP 地址。',
+  response_too_large: '服务响应过大，已中断。',
+  redirect_blocked: '服务重定向到了其它来源，已拒绝以免凭据外泄。',
+  tool_error: '搜索工具返回了错误。',
+};
+
+/**
+ * 自定义联网搜索（远程 MCP）配置页。
+ * 草稿测试不覆盖已保存配置；只有测试通过的地址与凭据组合才能启用。
+ */
+export function SearchMcpPage({ onBack, modelSource }: { onBack: () => void; modelSource?: V9ModelSource }) {
+  const { colors, showToast } = useV9();
+  const desktop = isV9DesktopLayout();
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [config, setConfig] = useState<V9SearchMcpConfig | null>(null);
+  // null = 只看列表；'new' = 新增；其它 = 正在编辑的服务 id。
+  const [editingId, setEditingId] = useState<string | 'new' | null>(null);
+  const [name, setName] = useState('');
+  const [url, setUrl] = useState('');
+  const [authMode, setAuthMode] = useState<'none' | 'bearer'>('none');
+  const [token, setToken] = useState('');
+  const [showToken, setShowToken] = useState(false);
+  const [focusedField, setFocusedField] = useState<string | null>(null);
+  const [testing, setTesting] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [togglingId, setTogglingId] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<V9SearchMcpTestResult | null>(null);
+  const [testError, setTestError] = useState('');
+  const [sheetService, setSheetService] = useState<V9SearchMcpService | null>(null);
+  const [removing, setRemoving] = useState(false);
+
+  useEffect(() => {
+    if (!modelSource?.getSearchMcp) {
+      // 没有数据源（冻结验收）时也要结束 loading；同步 setState 会触发
+      // react-hooks/set-state-in-effect，放到微任务里等本轮渲染结束。
+      queueMicrotask(() => setLoading(false));
+      return;
+    }
+    let cancelled = false;
+    modelSource.getSearchMcp()
+      .then((next) => {
+        if (cancelled) return;
+        setConfig(next);
+        // 一条服务都没有时直接展示新增表单，省掉一次点击。
+        if (!next.services.length) setEditingId('new');
+      })
+      .catch((error) => {
+        if (!cancelled) setLoadError(error instanceof Error ? error.message : '读取配置失败');
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [modelSource]);
+
+  const services = config?.services ?? [];
+  const editingService = editingId && editingId !== 'new'
+    ? services.find((service) => service.id === editingId) ?? null
+    : null;
+
+  /** 编辑任一字段都让上一次测试结论失效，避免拿旧结论启用新配置。 */
+  function invalidateTest() {
+    setTestResult(null);
+    setTestError('');
+  }
+
+  function focusBorder(field: string) {
+    return focusedField === field ? colors.ink : colors.line;
+  }
+
+  function tokenRequired(): boolean {
+    return authMode === 'bearer' && !token.trim() && !(editingService && editingService.hasToken);
+  }
+
+  /** 服务行状态：使用中 / 已验证未使用 / 未验证。 */
+  function serviceStatus(service: V9SearchMcpService): string {
+    if (service.enabled && service.ready) return '使用中：web_search / web_fetch 走这个服务';
+    if (service.enabled) return '使用中，但配置需要重新测试';
+    if (service.verified) return '已验证，未使用';
+    return '未验证：测试通过后才能使用';
+  }
+
+  function startCreate() {
+    if (!modelSource?.saveSearchMcp) return;
+    const max = config?.maxServices ?? 100;
+    if (services.length >= max) {
+      showToast(`最多保存 ${max} 个搜索服务，请先删除不用的`);
+      return;
+    }
+    setEditingId('new');
+    setName('');
+    setUrl('');
+    setAuthMode('none');
+    setToken('');
+    invalidateTest();
+  }
+
+  function startEdit(service: V9SearchMcpService) {
+    setEditingId(service.id);
+    setName(service.name);
+    setUrl(service.url);
+    setAuthMode(service.authMode);
+    setToken('');
+    invalidateTest();
+  }
+
+  function cancelEdit() {
+    setEditingId(null);
+    setToken('');
+    invalidateTest();
+  }
+
+  async function runTest() {
+    if (!modelSource?.testSearchMcp || testing) return;
+    if (!url.trim()) {
+      showToast('请填写 MCP 服务地址');
+      return;
+    }
+    if (tokenRequired()) {
+      showToast('请填写 Bearer Token');
+      return;
+    }
+    setTesting(true);
+    setTestError('');
+    setTestResult(null);
+    try {
+      const result = await modelSource.testSearchMcp({
+        // 带上 id：编辑已有服务时，Token 留空可沿用该服务已存的凭据。
+        id: editingService ? editingService.id : undefined,
+        name: name.trim(),
+        url: url.trim(),
+        authMode,
+        token: authMode === 'bearer' ? token.trim() : '',
+      });
+      setTestResult(result);
+      if (result.ok) {
+        showToast(result.emptyResult ? '连接成功，试搜返回 0 条结果' : '测试通过');
+      } else {
+        showToast(result.error?.message || '测试失败');
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '测试失败';
+      setTestError(message);
+      showToast(message);
+    } finally {
+      setTesting(false);
+    }
+  }
+
+  async function save() {
+    if (!modelSource?.saveSearchMcp) {
+      onBack();
+      return;
+    }
+    if (!url.trim()) {
+      showToast('请填写 MCP 服务地址');
+      return;
+    }
+    if (tokenRequired()) {
+      showToast('请填写 Bearer Token');
+      return;
+    }
+    // 只改名称时沿用原验证结论：地址、认证方式没变且没输入新 Token。
+    const reuseVerified = Boolean(
+      editingService
+      && editingService.verified
+      && editingService.url === url.trim()
+      && editingService.authMode === authMode
+      && !token.trim()
+    );
+    if (!testResult?.ok && !reuseVerified) {
+      showToast('请先测试连接，测试通过后才能保存');
+      return;
+    }
+    setSaving(true);
+    try {
+      const result = await modelSource.saveSearchMcp({
+        id: editingService ? editingService.id : undefined,
+        name: name.trim(),
+        url: url.trim(),
+        authMode,
+        token: authMode === 'bearer' ? token.trim() : '',
+        // 新增默认使用；编辑不改变该服务原来的启停状态。
+        enable: editingService ? editingService.enabled : true,
+      });
+      setConfig(result.config);
+      setToken('');
+      setEditingId(null);
+      const saved = result.service;
+      if (saved && saved.enabled) showToast('已保存并在使用');
+      else if (result.requiresTest) showToast('已保存；测试通过后才能使用');
+      else showToast('已保存');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleService(service: V9SearchMcpService) {
+    if (!modelSource?.setSearchMcpEnabled || togglingId) return;
+    setTogglingId(service.id);
+    try {
+      const next = await modelSource.setSearchMcpEnabled(!service.enabled, service.id);
+      setConfig(next.config);
+      showToast(service.enabled ? '已停用自定义搜索' : '已切换使用中的搜索服务');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '切换失败');
+    } finally {
+      setTogglingId(null);
+    }
+  }
+
+  async function confirmRemove() {
+    if (!modelSource?.removeSearchMcp || !sheetService || removing) return;
+    const id = sheetService.id;
+    setRemoving(true);
+    try {
+      const next = await modelSource.removeSearchMcp(id);
+      setConfig(next.config);
+      if (editingId === id) {
+        setEditingId(null);
+        setToken('');
+        invalidateTest();
+      }
+      setSheetService(null);
+      showToast('已删除搜索服务');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '删除失败');
+    } finally {
+      setRemoving(false);
+    }
+  }
+
+  const inputStyle = [
+    styles.rowInput,
+    {
+      color: colors.ink,
+      ...(Platform.OS === 'web'
+        ? { outlineStyle: 'solid' as const, outlineWidth: 0 }
+        : null),
+    },
+  ];
+  const tallInputStyle = [
+    styles.modelInputTall,
+    {
+      color: colors.ink,
+      ...(Platform.OS === 'web'
+        ? { outlineStyle: 'solid' as const, outlineWidth: 0 }
+        : null),
+    },
+  ];
+
+  return (
+    <SettingsPage
+      testID="settings:search-mcp:screen"
+      title="联网搜索"
+      subtitle="连接远程 MCP 搜索服务"
+      onBack={onBack}
+      overlay={
+        <SettingsSheet visible={!!sheetService} title="删除搜索服务" onClose={() => setSheetService(null)}>
+          {sheetService && (
+            <View>
+              <View style={[styles.sheetModelBox, { backgroundColor: colors.soft }]}>
+                <Text numberOfLines={1} style={[styles.sheetModelName, { color: colors.ink }]}>
+                  {sheetService.name || '未命名搜索服务'}
+                </Text>
+                <Text numberOfLines={1} style={[styles.sheetModelDesc, { color: colors.mut }]}>{sheetService.url}</Text>
+              </View>
+              <Pressable
+                testID="settings:search-mcp-delete-confirm"
+                accessibilityRole="button"
+                disabled={removing}
+                onPress={() => void confirmRemove()}
+                style={[styles.sheetAction, { backgroundColor: colors.soft, opacity: removing ? 0.5 : 1 }]}
+              >
+                <Text style={[styles.sheetActionText, { color: colors.down }]}>
+                  {removing ? '删除中…' : sheetService.enabled ? '删除该服务（正在使用）' : '删除该服务'}
+                </Text>
+              </Pressable>
+            </View>
+          )}
+        </SettingsSheet>
+      }
+    >
+      {loading ? (
+        <Text style={[styles.fieldHint, { color: colors.mut }]}>正在读取配置…</Text>
+      ) : null}
+      {!!loadError && <Text style={[styles.testError, { color: colors.down }]}>{loadError}</Text>}
+
+      {services.length > 0 ? (
+        <>
+          <Text testID="settings:search-mcp-count" style={[styles.sectionLabel, desktop && { color: colors.mut }]}>
+            {`搜索服务 ${services.length} / ${config?.maxServices ?? 100}`}
+          </Text>
+          <SettingsCard testID="settings:search-mcp-list">
+            {services.map((service, index) => (
+              <View
+                key={service.id}
+                testID={`settings:search-mcp-service:${service.id}`}
+                style={[styles.serviceRow, index > 0 && styles.bordered, { borderTopColor: colors.line }]}
+              >
+                <Pressable
+                  testID={`settings:search-mcp-edit:${service.id}`}
+                  accessibilityRole="button"
+                  accessibilityLabel={`编辑 ${service.name || service.url}`}
+                  onPress={() => startEdit(service)}
+                  style={({ pressed }) => [styles.serviceMain, pressed && { opacity: 0.6 }]}
+                >
+                  <Text numberOfLines={1} style={[styles.modelTitle, { color: colors.ink }]}>
+                    {service.name || '未命名搜索服务'}
+                  </Text>
+                  <Text numberOfLines={1} style={[styles.modelSub, { color: colors.mut }]}>{service.url}</Text>
+                  <Text numberOfLines={1} style={[styles.fieldHint, { color: service.enabled ? colors.ink : colors.mut }]}>
+                    {serviceStatus(service)}
+                  </Text>
+                </Pressable>
+                <SettingsToggle
+                  testID={`settings:search-mcp-toggle:${service.id}`}
+                  label={`${service.name || service.url} 使用中`}
+                  value={service.enabled}
+                  onChange={() => void toggleService(service)}
+                />
+              </View>
+            ))}
+            <Pressable
+              testID="settings:search-mcp-add"
+              accessibilityRole="button"
+              accessibilityLabel="新增搜索服务"
+              onPress={startCreate}
+              style={({ pressed }) => [
+                styles.addRow,
+                styles.bordered,
+                { borderTopColor: colors.line },
+                pressed && { opacity: 0.6 },
+              ]}
+            >
+              <View style={[styles.plusBox, { backgroundColor: colors.soft }]}>
+                <V9Icon name="plus" size={18} color={colors.ink} />
+              </View>
+              <View style={styles.customMain}>
+                <Text style={[styles.customTitle, { color: colors.ink }]}>新增搜索服务</Text>
+                <Text style={[styles.customSub, { color: colors.mut }]}>Streamable HTTP MCP 地址</Text>
+              </View>
+            </Pressable>
+          </SettingsCard>
+        </>
+      ) : null}
+
+      {editingId ? (
+        <>
+          <Text style={[styles.fieldLabel, desktop && { color: colors.mut }]}>
+            {editingService ? '编辑服务' : '新增服务'}
+          </Text>
+          <SettingsCard testID="settings:search-mcp-form" style={styles.fieldCard}>
+            <View style={styles.fieldRow}>
+              <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>服务名称</Text>
+              <TextInput
+                testID="settings:search-mcp-name"
+                accessibilityLabel="搜索服务名称"
+                value={name}
+                onChangeText={(value) => { setName(value); invalidateTest(); }}
+                onFocus={() => setFocusedField('name')}
+                onBlur={() => setFocusedField(null)}
+                autoCapitalize="none"
+                autoCorrect={false}
+                placeholder="例如：我的搜索服务"
+                placeholderTextColor={colors.mut}
+                style={inputStyle}
+              />
+            </View>
+            <View style={styles.fieldRow}>
+              <Text style={[styles.fieldRowLabelWide, { color: colors.ink }]}>MCP 地址</Text>
+              <TextInput
+                testID="settings:search-mcp-url"
+                accessibilityLabel="MCP 服务地址"
+                value={url}
+                onChangeText={(value) => { setUrl(value); invalidateTest(); }}
+                onFocus={() => setFocusedField('url')}
+                onBlur={() => setFocusedField(null)}
+                autoCapitalize="none"
+                autoCorrect={false}
+                keyboardType="url"
+                placeholder="https://服务地址/mcp"
+                placeholderTextColor={colors.mut}
+                style={inputStyle}
+              />
+            </View>
+            <View style={styles.fieldRow}>
+              <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>认证方式</Text>
+              <SettingsSegment
+                testID="settings:search-mcp-auth"
+                width={200}
+                value={authMode}
+                onChange={(value) => { setAuthMode(value); invalidateTest(); }}
+                options={[
+                  { id: 'none', label: '无需认证' },
+                  { id: 'bearer', label: 'Bearer Token' },
+                ]}
+              />
+            </View>
+            <Text style={[styles.fieldHint, { color: colors.mut }]}>
+              仅支持远程 Streamable HTTP 服务；多个服务可同时保存，同一时间只有一个在使用。
+            </Text>
+          </SettingsCard>
+
+          {authMode === 'bearer' && (
+            <>
+              <Text style={[styles.fieldLabel, desktop && { color: colors.mut }]}>Bearer Token</Text>
+              <SettingsCard testID="settings:search-mcp-token-card" style={styles.fieldCard}>
+                <View style={styles.keyHead}>
+                  <Text style={[styles.fieldRowLabel, { color: colors.ink }]}>Token</Text>
+                  <Pressable
+                    testID="settings:search-mcp-token-toggle"
+                    accessibilityRole="button"
+                    onPress={() => setShowToken((value) => !value)}
+                    hitSlop={8}
+                  >
+                    <Text style={[styles.keyToggleText, { color: colors.ink }]}>{showToken ? '隐藏' : '显示'}</Text>
+                  </Pressable>
+                </View>
+                <View style={[styles.keyBox, { backgroundColor: colors.soft, borderColor: focusBorder('token') }]}>
+                  <TextInput
+                    testID="settings:search-mcp-token"
+                    accessibilityLabel="Bearer Token"
+                    value={token}
+                    onChangeText={(value) => { setToken(value); invalidateTest(); }}
+                    onFocus={() => setFocusedField('token')}
+                    onBlur={() => setFocusedField(null)}
+                    secureTextEntry={!showToken}
+                    autoCapitalize="none"
+                    autoCorrect={false}
+                    placeholder={editingService?.hasToken ? '已保存，留空不修改' : '输入 Bearer Token'}
+                    placeholderTextColor={colors.mut}
+                    style={tallInputStyle}
+                  />
+                </View>
+              </SettingsCard>
+            </>
+          )}
+
+          <Text style={[styles.fieldLabel, desktop && { color: colors.mut }]}>连接测试</Text>
+          <SettingsCard testID="settings:search-mcp-test-card" style={styles.fieldCard}>
+            <View style={styles.modelTestRow}>
+              <View
+                style={[
+                  styles.statusDot,
+                  {
+                    backgroundColor: testing
+                      ? colors.warn
+                      : testResult?.ok
+                        ? colors.up
+                        : testResult || testError
+                          ? colors.down
+                          : colors.line,
+                  },
+                ]}
+              />
+              <View style={styles.modelTestCopy}>
+                <Text style={[styles.testTitle, { color: colors.ink }]}>测试连接</Text>
+                <Text testID="settings:search-mcp-test-status" style={[styles.testStatus, { color: colors.mut }]}>
+                  {testing
+                    ? '测试中…'
+                    : testResult?.ok
+                      ? '测试通过'
+                      : testResult || testError
+                        ? '测试失败'
+                        : '尚未测试'}
+                </Text>
+                <Text style={[styles.fieldHint, { color: colors.mut }]}>
+                  测试和使用时，搜索词和要读取的公开网址会发送给你选择的搜索服务。
+                </Text>
+                {testResult?.ok ? (
+                  <>
+                    <Text style={[styles.fieldHint, { color: colors.mut }]}>
+                      {`搜索可用${testResult.capabilities.fetch ? ' · 网页读取可用' : ' · 网页读取不可用'}`}
+                    </Text>
+                    {testResult.emptyResult ? (
+                      <Text style={[styles.fieldHint, { color: colors.mut }]}>连接成功，但试搜返回 0 条结果</Text>
+                    ) : testResult.sample ? (
+                      <Text testID="settings:search-mcp-sample" style={[styles.fieldHint, { color: colors.mut }]} numberOfLines={2}>
+                        {`样例来源：${testResult.sample.title || testResult.sample.url}`}
+                      </Text>
+                    ) : null}
+                  </>
+                ) : null}
+                {testResult && !testResult.ok && testResult.error ? (
+                  <Text testID="settings:search-mcp-error" style={[styles.testError, { color: colors.down }]}>
+                    {testResult.error.message}
+                  </Text>
+                ) : null}
+                {testResult && !testResult.ok && testResult.error && SEARCH_MCP_ERROR_HINT[testResult.error.code] ? (
+                  <Text style={[styles.fieldHint, { color: colors.mut }]}>
+                    {SEARCH_MCP_ERROR_HINT[testResult.error.code]}
+                  </Text>
+                ) : null}
+                {!!testError && <Text style={[styles.testError, { color: colors.down }]}>{testError}</Text>}
+              </View>
+              <Pressable
+                testID="settings:search-mcp-test"
+                accessibilityRole="button"
+                disabled={testing}
+                onPress={() => void runTest()}
+                style={({ pressed }) => [styles.testButton, { backgroundColor: colors.card }, (pressed || testing) && { opacity: 0.7 }]}
+              >
+                <Text style={[styles.testButtonText, { color: colors.on }]}>
+                  {testing ? '测试中…' : testResult?.ok ? '重新测试' : '测试'}
+                </Text>
+              </Pressable>
+            </View>
+          </SettingsCard>
+
+          <Pressable
+            testID="settings:search-mcp-save"
+            accessibilityRole="button"
+            disabled={saving}
+            onPress={() => void save()}
+            style={({ pressed }) => [
+              styles.save,
+              { backgroundColor: colors.card, opacity: saving ? 0.45 : 1 },
+              pressed && { opacity: saving ? 0.45 : 0.7 },
+            ]}
+          >
+            <Text style={[styles.saveText, { color: colors.on }]}>
+              {saving ? '保存中…' : editingService ? '保存' : '保存并启用'}
+            </Text>
+          </Pressable>
+
+          {editingService ? (
+            <Pressable
+              testID="settings:search-mcp-delete"
+              accessibilityRole="button"
+              onPress={() => setSheetService(editingService)}
+              style={({ pressed }) => [styles.deleteButton, { backgroundColor: colors.soft }, pressed && { opacity: 0.6 }]}
+            >
+              <Text style={[styles.deleteText, { color: colors.down }]}>删除该服务</Text>
+            </Pressable>
+          ) : null}
+
+          <Pressable
+            testID="settings:search-mcp-cancel"
+            accessibilityRole="button"
+            onPress={cancelEdit}
+            style={({ pressed }) => [styles.cancelButton, pressed && { opacity: 0.6 }]}
+          >
+            <Text style={[styles.cancelText, { color: colors.mut }]}>取消</Text>
+          </Pressable>
+        </>
+      ) : (
+        <Text style={[styles.fieldHint, { color: colors.mut }]}>
+          点任一服务可编辑；同一时间只有一个服务在使用。
+        </Text>
+      )}
+    </SettingsPage>
+  );
+}
+
 const styles = StyleSheet.create({
   sectionLabel: { marginBottom: 8, marginLeft: 2, fontSize: 12, fontWeight: '700', letterSpacing: 0.5 },
   customCard: { marginBottom: 22 },
@@ -875,6 +1443,14 @@ const styles = StyleSheet.create({
   modelTitle: { flexShrink: 1, fontSize: 13, fontWeight: '700' },
   modelSub: { fontSize: 11, lineHeight: 15 },
   modelRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, paddingLeft: 14, paddingRight: 52 },
+  // 搜索服务列表
+  serviceRow: { minHeight: 76, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12 },
+  serviceMain: { flex: 1, minWidth: 0, gap: 3 },
+  addRow: { minHeight: 64, flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14 },
+  deleteButton: { minHeight: 48, alignItems: 'center', justifyContent: 'center', borderRadius: 14, marginTop: 10 },
+  deleteText: { fontSize: 12, fontWeight: '700' },
+  cancelButton: { minHeight: 44, alignItems: 'center', justifyContent: 'center', marginTop: 4 },
+  cancelText: { fontSize: 12, fontWeight: '600' },
   ringOuter: { width: 20, height: 20, borderRadius: 10, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
   ringInner: { width: 10, height: 10, borderRadius: 5 },
   more: { position: 'absolute', right: 6, top: 18, width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
@@ -903,6 +1479,8 @@ const styles = StyleSheet.create({
   searchSave: { minHeight: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 10, marginHorizontal: 14, marginBottom: 12 },
   searchSaveText: { fontSize: 12, fontWeight: '700' },
   fieldRowLabel: { width: 56, fontSize: 13, fontWeight: '700' },
+  // 包含英文缩写的标签（如「MCP 地址」）比 4 个汉字宽，固定 56 会折行。
+  fieldRowLabelWide: { width: 76, fontSize: 13, fontWeight: '700' },
   chipsWrap: { flex: 1, flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   chip: { minHeight: 36, paddingHorizontal: 14, borderRadius: 18, alignItems: 'center', justifyContent: 'center' },
   chipText: { fontSize: 13, fontWeight: '700' },

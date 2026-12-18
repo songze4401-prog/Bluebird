@@ -192,6 +192,7 @@ export function toOfficeDeliveryView(
     files,
     // 任务 → 原消息的持久关联：任务中心与聊天卡片都据此定位制作入口。
     parentMessageId: task.parentMessageId ?? null,
+    ...(task.completedAt ? { completedAt: task.completedAt } : {}),
     refreshFailed: delivery.refreshFailed === true,
   };
 }

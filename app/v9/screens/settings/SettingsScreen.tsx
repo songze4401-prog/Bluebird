@@ -7,7 +7,7 @@ import { VoicePage } from './VoicePage';
 import { WechatClawBotPage } from './WechatPage';
 import type { V9AppInfoSource, V9DeviceSource, V9MemorySource, V9ModelSource, V9MonitoringSource, V9ProfileSource, V9UsageSource, V9VoiceSource, V9WechatSource, V9WechatStatus } from '../../backend/types';
 import { SystemPage } from './MemorySystemPages';
-import { CustomModelPage, ModelPage } from './ModelPages';
+import { CustomModelPage, ModelPage, SearchMcpPage } from './ModelPages';
 import {
   AboutPage,
   AccountPage,
@@ -169,6 +169,10 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
       setSection('model');
       return;
     }
+    if (section === 'search-mcp') {
+      setSection('model');
+      return;
+    }
     if (section === 'profile' && profileFromChat) {
       setProfileFromChat(false);
       setView('chat');
@@ -262,6 +266,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     if (section === 'voice') return <VoicePage onBack={back} voiceSource={voiceSource} />;
     if (section === 'model') return <ModelPage onBack={back} onCustom={() => openSection('custom-model')} modelSource={modelSource} />;
     if (section === 'custom-model') return <CustomModelPage onBack={back} modelSource={modelSource} />;
+    if (section === 'search-mcp') return <SearchMcpPage onBack={back} modelSource={modelSource} />;
     if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} profileSource={profileSource} />;
     if (section === 'system') return <SystemPage onBack={back} notify={notify} onToggleNotify={() => setNotify((value) => !value)} monitoringSource={monitoringSource} />;
     if (section === 'skills') return <SkillsPage onBack={back} />;
@@ -327,6 +332,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
       <SettingsCard testID="settings:group-model" style={styles.groupCard}>
         <SettingsRow testID="settings:voice" label="语音" icon="system" onPress={() => openSection('voice')} />
         <SettingsRow testID="settings:model" label="模型" icon="system" onPress={() => openSection('model')} />
+        <SettingsRow testID="settings:search-mcp" label="搜索" icon="search" onPress={() => openSection('search-mcp')} />
         <SettingsRow testID="settings:memory" label="记忆" icon="memory" onPress={() => openSection('memory')} />
         <SettingsRow testID="settings:monitoring" label="系统" icon="system" onPress={() => openSection('system')} />
         <SettingsRow testID="settings:skills" label="技能" icon="grid" onPress={() => openSection('skills')} />

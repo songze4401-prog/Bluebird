@@ -42,7 +42,7 @@ export function ChatComposerDesktop({
   /** 输入卡距画布底部的偏移（空态时抬到画面中部）。 */
   bottomOffset: number;
 }) {
-  const { colors, resolvedTheme } = useV9();
+  const { colors, resolvedTheme, fontScale } = useV9();
   const glass = V9_GLASS[resolvedTheme];
   // 有附件就切成长方形：附件区在上、输入与参数行在下。
   const hasAttachments = attachments.length > 0;
@@ -132,6 +132,9 @@ export function ChatComposerDesktop({
           : [styles.inputBar, { height: effectiveInputHeight }],
         {
           color: colors.ink,
+          // 字号设置跟随聊天正文：输入框文字和行高一起缩放，避免裁切。
+          fontSize: 14.5 * fontScale,
+          lineHeight: 22 * fontScale,
           // 长方形里输入多行时从顶部排；长条里单行垂直居中。
           ...(hasAttachments ? { textAlignVertical: 'top' as const } : null),
           // RN Web 的 TextInput 默认走浏览器 :focus 描边，这里显式关掉。

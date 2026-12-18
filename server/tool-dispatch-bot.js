@@ -6,6 +6,7 @@
  * 也不允许主控直接调用记忆维护接口。
  */
 const { getManifest, isKnownBot, listManifests } = require('./agents/manifest');
+const { createHash } = require('node:crypto');
 // 默认工具必须按「Agent 实际启用配置 ∩ Manifest」取交集：Router 用实际配置
 // 校验 allowedTools，只用静态 Manifest 生成默认值会把已禁用的可选工具带进去，
 // 导致整个派发被 task_not_allowed 拒绝。
@@ -311,6 +312,12 @@ const definition = Object.freeze({
     }
 
     // 兼容适配器：工具 schema 与成功返回形状保持不变，创建/排队统一走编排入口。
+    const fromOfficeChat = normalized.taskType === OFFICE_TASK_TYPE && Boolean(context.chatModel);
+    const idempotencyKey = fromOfficeChat && context.userMessageId
+      ? 'office-chat-' + createHash('sha256')
+        .update(JSON.stringify([mainSessionId, context.userMessageId]))
+        .digest('hex')
+      : null;
     try {
       const { task, idempotent, approval } = orchestrator.orchestrate(
         {
@@ -327,6 +334,8 @@ const definition = Object.freeze({
           parentUserText: context.userText || '',
           // 记忆归属用户由运行时注入的可信身份决定（Worker 按用户级读记忆）。
           parentUserId: context.userId || null,
+          chatModel: fromOfficeChat ? context.chatModel : null,
+          idempotencyKey,
         },
         { source: 'delegate_to_bot' }
       );
@@ -350,7 +359,9 @@ const definition = Object.freeze({
         approvalId: approval ? approval.approvalId : task.writeApprovalId || null,
         summary: approval
           ? `已创建 ${target.displayName}（${target.botId}）写入任务，等待用户批准后才会执行。`
-          : `已提交给 ${target.displayName}（${target.botId}），状态与结果可从任务页或当前会话接收。`,
+          : fromOfficeChat
+            ? '任务已进入后台，结果会自动回到当前对话。请自然回应，文件未验证前不要说已经做好。'
+            : `已提交给 ${target.displayName}（${target.botId}），状态与结果可从任务页或当前会话接收。`,
       };
     } catch (error) {
       if (error && typeof error.code === 'string' && TOOL_ERROR_CODES[error.code]) {

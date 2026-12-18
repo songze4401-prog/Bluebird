@@ -232,6 +232,13 @@ export const API_PATHS = {
     `/model-providers/${encodeURIComponent(id)}/enabled`,
   modelDefaults: '/model-providers/default',
 
+  // 自定义联网搜索（远程 MCP）
+  searchMcp: '/search-mcp',
+  searchMcpTest: '/search-mcp/test',
+  searchMcpEnabled: '/search-mcp/enabled',
+  searchMcpService: (id: string) =>
+    `/search-mcp/${encodeURIComponent(id)}`,
+
   // 在线状态
   presenceReport: '/presence/report',
   presence: (sessionId: string) =>
