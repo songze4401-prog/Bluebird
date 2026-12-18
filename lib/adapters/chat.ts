@@ -6,7 +6,7 @@
  */
 import { FileSystemUploadType, uploadAsync } from 'expo-file-system/legacy';
 
-import { parseChatReply, type ParsedChatReply, type ParsedReplyImage } from '../../app/v9/backend/chat-reply';
+import { parseChatReply, toWebSources, type ParsedChatReply, type ParsedReplyImage } from '../../app/v9/backend/chat-reply';
 import type {
   V9ChatSource,
   V9ContextUsageCategory,
@@ -43,6 +43,8 @@ type HistoryRow = {
   }>;
   /** Agent 工具执行摘要（历史接口会原样返回）。 */
   toolSteps?: unknown;
+  /** 结构化网页出处（历史接口随最后一格消息返回）。 */
+  webSources?: unknown;
   /** 语音条元数据：服务端只存自己的音频路径。 */
   voice?: { url?: unknown; muted?: unknown };
 };
@@ -131,6 +133,7 @@ export function toHistoryPage(payload: unknown): V9HistoryPage {
     .map((row): V9ChatMessage => {
       const images = attachmentsToImages(row.attachments);
       const steps = toAgentSteps(row.toolSteps);
+      const webSources = toWebSources(row.webSources);
       const voice =
         row.voice &&
         typeof row.voice.url === 'string' &&
@@ -157,6 +160,7 @@ export function toHistoryPage(payload: unknown): V9HistoryPage {
             }
           : {}),
         ...(steps ? { steps } : {}),
+        ...(webSources ? { webSources } : {}),
       };
     })
     // 子 Agent 结果消息由任务页的 SSE 展示，聊天页不显示。

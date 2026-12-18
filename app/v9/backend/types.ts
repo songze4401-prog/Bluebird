@@ -303,6 +303,8 @@ export interface V9ChatReplyView {
   images?: Array<{ uri: string; name: string }>;
   /** Agent 工具执行摘要：只挂在最后一段气泡上。 */
   toolSteps?: V9AgentStep[];
+  /** 本轮 web_search/web_fetch 的结构化出处（标题+URL），桌面可点击预览。 */
+  webSources?: { title: string; url: string }[];
 }
 
 /** 上下文用量面板的一类占用；tokens 是服务端 input-guard 的估算值。 */

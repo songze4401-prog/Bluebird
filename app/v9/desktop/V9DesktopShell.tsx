@@ -14,6 +14,7 @@ import { V9DocPanelIcon } from '../components/primitives/DocPanelIcon';
 import { V9Toast } from '../components/primitives/Toast';
 import { V9Wallpaper } from '../components/primitives/Wallpaper';
 import { DocumentPreviewPanel } from '../components/office/DocumentPreviewPanel';
+import { WebPreviewPanel } from '../components/office/WebPreviewPanel';
 import type { V9MainPageId } from '../navigation';
 import { V9_GLASS } from '../theme';
 import { useV9 } from '../V9Provider';
@@ -30,6 +31,16 @@ import {
   subscribeDocumentPreviewEmpty,
   type V9DocumentPreviewRequest,
 } from './document-preview-bus';
+import {
+  collapseWebPreview,
+  disposeWebPreviewBus,
+  getWebPreviewState,
+  invalidateWebPreview,
+  subscribeWebPreviewRequest,
+  subscribeWebPreviewState,
+  type V9WebPreviewRequest,
+} from './web-preview-bus';
+import { webPreviewBridge, type V9WebPreviewState } from './detect';
 import { DesktopEmptyPanel } from './DesktopEmptyPanel';
 import { V9DesktopAboutDialog } from './V9DesktopAboutDialog';
 import { V9DesktopCommandPalette } from './V9DesktopCommandPalette';
@@ -59,17 +70,47 @@ export function V9DesktopShell({
   historySource?: V9HistorySource;
   appInfoSource?: V9AppInfoSource;
 }) {
-  const { view, colors, showToast, resolvedTheme, overlayOpen, setView } = useV9();
+  const { view, colors, showToast, resolvedTheme, overlayOpen, setView, desktopAction } = useV9();
   const glass = V9_GLASS[resolvedTheme];
   const wallpaperTargetRef = useRef<ComponentRef<typeof View>>(null);
   // 右侧文档预览面板：卡片只发请求（含数据源与文件身份），由壳统一渲染。
   const [previewRequest, setPreviewRequest] = useState<V9DocumentPreviewRequest | null>(null);
   useEffect(() => subscribeDocumentPreview(setPreviewRequest), []);
+  // 右侧内置网页视图：与文档预览互斥，同一时刻只挂一种。
+  const [webRequest, setWebRequest] = useState<V9WebPreviewRequest | null>(null);
+  const [webState, setWebState] = useState<V9WebPreviewState | null>(null);
+  useEffect(() => subscribeWebPreviewRequest(setWebRequest), []);
+  useEffect(() => subscribeWebPreviewState(setWebState), []);
   // 没有可预览文件时右栏仍可打开：显示「新标签页」空面板。
   const [emptyOpen, setEmptyOpen] = useState(false);
   useEffect(() => subscribeDocumentPreviewEmpty(setEmptyOpen), []);
   // 壳卸载即宿主失效：当前预览与重开历史一起清，避免下一次挂载恢复旧文件。
-  useEffect(() => () => invalidateDocumentPreview(), []);
+  useEffect(() => () => {
+    invalidateDocumentPreview();
+    invalidateWebPreview();
+    disposeWebPreviewBus();
+  }, []);
+
+  // 两类预览互斥：打开文档预览时释放网页视图；打开网页时折叠文档预览。
+  // 通过订阅回调而非渲染期副作用，避免 A 的迟到请求覆盖 B。
+  useEffect(() => {
+    if (!previewRequest) return;
+    if (getWebPreviewState()) collapseWebPreview();
+  }, [previewRequest]);
+  useEffect(() => {
+    if (!webRequest) return;
+    // 网页视图打开时折叠文档预览（document bus 的折叠不影响重开历史）。
+    invalidateDocumentPreview();
+  }, [webRequest]);
+
+  // 切会话（新建/打开）即上下文失效：避免会话 A 的慢页面在 B 显示或复开。
+  const lastDesktopActionRef = useRef(desktopAction);
+  useEffect(() => {
+    if (desktopAction && desktopAction !== lastDesktopActionRef.current) {
+      invalidateWebPreview();
+    }
+    lastDesktopActionRef.current = desktopAction;
+  }, [desktopAction]);
   // 重开前先核验文件仍有效；核验期间按钮保持禁用，避免重复请求叠加。
   // 没有历史文件时不弹提示，直接打开空面板，右栏可以随时开合。
   const [reopening, setReopening] = useState(false);
@@ -99,6 +140,17 @@ export function V9DesktopShell({
   }, [previewRequest, emptyOpen, reopenPreview]);
   // 设置是全屏页：像参考的设置面板那样让应用左栏让位，由设置自己的导航接管。
   const settingsOpen = view === 'settings';
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [aboutOpen, setAboutOpen] = useState(false);
+  // 设置页或应用内模态覆盖右栏时，原生网页视图让出焦点与点击区域（移到 0 尺寸并隐藏）。
+  // 只在真实 Electron 桥接存在时操作；浏览器 ?desktop=1 预览没有原生视图。
+  const webBridge = webPreviewBridge();
+  const covered = settingsOpen || overlayOpen || searchOpen || aboutOpen;
+  const webViewId = webState && typeof webState.viewId === 'number' ? webState.viewId : null;
+  useEffect(() => {
+    if (!webBridge || webViewId === null) return;
+    webBridge.setHidden(webViewId, covered);
+  }, [webBridge, webViewId, covered]);
   // 预览面板只属于带交付卡片的对话页/任务页；文件页与设置页不挂面板，
   // 右上角那颗常驻开关只在对话页出现，其它页面通过菜单/快捷键开合。
   const previewHost = view === 'chat' || view === 'tasks';
@@ -111,8 +163,6 @@ export function V9DesktopShell({
     const available = windowWidth - rail - CANVAS_MIN_WIDTH;
     return Math.max(PREVIEW_PANEL_MIN_WIDTH, Math.min(PREVIEW_PANEL_MAX_WIDTH, available));
   }, [windowWidth, settingsOpen, railCollapsed]);
-  const [searchOpen, setSearchOpen] = useState(false);
-  const [aboutOpen, setAboutOpen] = useState(false);
   const toggleRail = useCallback(() => setRailCollapsed((current) => !current), []);
   const openSearch = useCallback(() => setSearchOpen(true), []);
   const openAbout = useCallback(() => setAboutOpen(true), []);
@@ -200,7 +250,15 @@ export function V9DesktopShell({
           </View>
           {/* 面板只挂在对话页/任务页：文件、设置页既不挂面板，也不留右上角开关。
               没有可预览文件时渲染空面板，右栏不再因为没有内容而无法打开。 */}
-          {previewRequest && previewHost ? (
+          {webRequest && previewHost && webBridge ? (
+            <WebPreviewPanel
+              key={webRequest.openId}
+              title={webRequest.title}
+              state={webState}
+              onClose={collapseWebPreview}
+              width={previewPanelWidth}
+            />
+          ) : previewRequest && previewHost ? (
             <DocumentPreviewPanel
               key={previewRequest.openId}
               request={previewRequest}

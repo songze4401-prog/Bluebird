@@ -7,6 +7,7 @@ const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs');
 const { startBackend } = require('./backend-process');
+const { createWebPreviewManager } = require('./web-preview');
 
 const isDev = process.argv.includes('--dev');
 const DEV_URL = process.env.BLUEBIRD_DEV_URL || 'http://localhost:8081';
@@ -225,6 +226,87 @@ ipcMain.on('desktop:edit', (event, command) => {
 
 ipcMain.handle('desktop:app-version', () => app.getVersion());
 
+// ---------------------------------------------------------------- 内置网页视图
+// 只有主窗口渲染进程能驱动网页视图；外部网页运行在独立 session，拿不到这些 IPC。
+let webPreviewManager = null;
+let webPreviewAppOrigins = [];
+
+function webPreviewSenderOk(event) {
+  const win = webPreviewManager && webPreviewManager._window;
+  return Boolean(win && !win.isDestroyed() && event.sender === win.webContents);
+}
+
+function bindWebPreview(win, appOrigins) {
+  webPreviewAppOrigins = Array.isArray(appOrigins) ? appOrigins : [];
+  webPreviewManager = createWebPreviewManager({
+    window: win,
+    electron: { WebContentsView: require('electron').WebContentsView, session, shell, app },
+    appOrigins: webPreviewAppOrigins,
+    emit: ({ type, payload }) => {
+      if (!win.isDestroyed()) win.webContents.send(type, payload);
+    },
+  });
+  webPreviewManager._window = win;
+}
+
+const WEB_PREVIEW_CHANNELS = [
+  'web-preview:open',
+  'web-preview:layout',
+  'web-preview:back',
+  'web-preview:reload',
+  'web-preview:close',
+  'web-preview:open-external',
+  'web-preview:set-hidden',
+];
+
+ipcMain.handle('web-preview:open', (event, payload) => {
+  if (!webPreviewSenderOk(event)) return { ok: false, reason: 'unauthorized_sender' };
+  const data = payload && typeof payload === 'object' ? payload : {};
+  return webPreviewManager.open({
+    url: data.url,
+    title: data.title,
+    bounds: data.bounds,
+  });
+});
+
+for (const channel of WEB_PREVIEW_CHANNELS.slice(1)) {
+  ipcMain.on(channel, (event, payload) => {
+    if (!webPreviewSenderOk(event)) return;
+    const data = payload && typeof payload === 'object' ? payload : {};
+    const viewId = data.viewId;
+    if (!Number.isInteger(viewId)) return;
+    switch (channel) {
+      case 'web-preview:layout':
+        webPreviewManager.layout({ viewId, bounds: data.bounds });
+        break;
+      case 'web-preview:back':
+        webPreviewManager.back({ viewId });
+        break;
+      case 'web-preview:reload':
+        webPreviewManager.reload({ viewId });
+        break;
+      case 'web-preview:close':
+        webPreviewManager.close({ viewId });
+        break;
+      case 'web-preview:open-external':
+        webPreviewManager.openExternal({ viewId });
+        break;
+      case 'web-preview:set-hidden':
+        webPreviewManager.setHidden({ viewId, hidden: data.hidden });
+        break;
+      default:
+        break;
+    }
+  });
+}
+
+function releaseWebPreview() {
+  if (webPreviewManager) {
+    webPreviewManager.dispose();
+    webPreviewManager = null;
+  }
+}
+
 function createWindow(url) {
   const state = readWindowState();
   const win = new BrowserWindow({
@@ -294,7 +376,10 @@ function createWindow(url) {
     if (!win.isDestroyed()) win.setTitleBarOverlay({ ...titleBarColors(), height: TITLEBAR_HEIGHT });
   });
 
-  win.on('close', () => saveWindowState(win));
+  win.on('close', () => {
+    saveWindowState(win);
+    releaseWebPreview();
+  });
   return win;
 }
 
@@ -347,6 +432,8 @@ if (!app.requestSingleInstanceLock()) {
         );
       }
       mainWindow = createWindow(url);
+      // 网页视图禁止回指应用自身：dev 的 Metro origin 与生产静态服务 origin 都算应用 origin。
+      bindWebPreview(mainWindow, [new URL(url).origin, 'http://127.0.0.1:3000', 'http://localhost:3000']);
     } catch (error) {
       console.error(error);
       if (app.isPackaged) dialog.showErrorBox('Bluebird 无法启动', error.message);

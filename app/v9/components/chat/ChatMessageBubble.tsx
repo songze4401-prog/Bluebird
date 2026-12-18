@@ -11,6 +11,7 @@ import {
 import type { AudioSource } from 'expo-audio';
 
 import { V9Icon } from '../../assets/icons';
+import { openWebLink } from '../../desktop/open-web-link';
 import { AgentStepsList } from './AgentSteps';
 import { VoiceBubble } from './VoiceBubble';
 import type { V9ChatMessage } from '../../data/chat-mock';
@@ -95,9 +96,14 @@ export function ChatMessageBubble({
   voiceAudioSource?: AudioSource;
   hideVoiceText?: boolean;
 }) {
-  const { colors, fontScale, resolvedTheme } = useV9();
+  const { colors, fontScale, resolvedTheme, showToast } = useV9();
   const fontSize = 14 * fontScale;
   const material = V9_GLASS[resolvedTheme];
+
+  const onOpenSource = async (url: string, title: string) => {
+    const result = await openWebLink(url, title);
+    if (result === 'invalid') showToast('链接不可用，请检查地址');
+  };
 
   const steps = message.steps ?? [];
   const overview = stepsOverview(steps);
@@ -269,6 +275,26 @@ export function ChatMessageBubble({
           )}
         </View>
       )}
+      {!!message.webSources?.length && (
+        <View testID={`chat:web-sources:${message.id}`} style={styles.sourcesWrap}>
+          <Text style={[styles.sourcesLabel, { color: colors.mut }]}>来源</Text>
+          {message.webSources.map((source, index) => (
+            <Pressable
+              key={`${source.url}-${index}`}
+              testID={`chat:web-source:${message.id}:${index}`}
+              accessibilityRole="link"
+              accessibilityLabel={`打开来源：${source.title}`}
+              onPress={() => void onOpenSource(source.url, source.title)}
+              style={[styles.sourceChip, { backgroundColor: colors.soft }]}
+            >
+              <V9Icon name="globe" size={11} color={colors.sec} />
+              <Text numberOfLines={1} style={[styles.sourceText, { color: colors.ink }]}>
+                {source.title}
+              </Text>
+            </Pressable>
+          ))}
+        </View>
+      )}
       {message.tool && (
         <View style={styles.toolWrap}>
           <Pressable
@@ -288,6 +314,29 @@ export function ChatMessageBubble({
 }
 
 const styles = StyleSheet.create({
+  sourcesWrap: {
+    width: '100%',
+    gap: 4,
+    marginTop: 2,
+  },
+  sourcesLabel: {
+    fontSize: 10,
+    marginBottom: 2,
+  },
+  sourceChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    alignSelf: 'flex-start',
+    maxWidth: '100%',
+    paddingHorizontal: 8,
+    paddingVertical: 5,
+    borderRadius: 7,
+  },
+  sourceText: {
+    fontSize: 11,
+    flexShrink: 1,
+  },
   message: {
     width: '86%',
     gap: 4,
