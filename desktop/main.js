@@ -2,16 +2,18 @@
 //   dev  → 直接加载 Metro（http://localhost:8081）
 //   生产 → 启一个只读静态服务，加载 expo export 出来的 web-build
 // 窗口用无边框 + Windows 原生标题栏按钮（titleBarOverlay），保留 Snap Layouts。
-const { app, BrowserWindow, Menu, nativeTheme, shell, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, nativeTheme, shell, ipcMain, session, dialog } = require('electron');
 const path = require('node:path');
 const http = require('node:http');
 const fs = require('node:fs');
+const { startBackend } = require('./backend-process');
 
 const isDev = process.argv.includes('--dev');
 const DEV_URL = process.env.BLUEBIRD_DEV_URL || 'http://localhost:8081';
 const BACKEND_URL = process.env.BLUEBIRD_BACKEND_URL || 'http://127.0.0.1:3000';
 const WEB_ROOT = path.join(__dirname, 'web-build');
 const TITLEBAR_HEIGHT = 40;
+let localBackend = null;
 
 const MIME = {
   '.html': 'text/html; charset=utf-8',
@@ -51,7 +53,8 @@ function startStaticServer() {
 
       let filePath = path.join(WEB_ROOT, decodeURIComponent(url.pathname));
       // 目录穿越保护：解析后必须仍在 web-build 内。
-      if (!path.resolve(filePath).startsWith(path.resolve(WEB_ROOT))) {
+      const relativePath = path.relative(WEB_ROOT, filePath);
+      if (relativePath === '..' || relativePath.startsWith(`..${path.sep}`) || path.isAbsolute(relativePath)) {
         response.writeHead(403).end();
         return;
       }
@@ -80,7 +83,13 @@ function startStaticServer() {
  */
 function proxyToBackend(request, response) {
   const incoming = new URL(request.url || '/', 'http://127.0.0.1');
-  const upstream = new URL(incoming.pathname.replace(/^\/api/, '') + incoming.search, BACKEND_URL);
+  if (localBackend && request.headers['x-bluebird-desktop'] !== localBackend.token) {
+    response.writeHead(403).end();
+    return;
+  }
+  const upstream = new URL(localBackend?.url || BACKEND_URL);
+  upstream.pathname = incoming.pathname.replace(/^\/api/, '');
+  upstream.search = incoming.search;
 
   const headers = { ...request.headers };
   delete headers.host;
@@ -89,6 +98,8 @@ function proxyToBackend(request, response) {
   // 这里去掉后按「原生客户端」处理（后端对无 Origin 请求直接放行）。
   delete headers.origin;
   delete headers.referer;
+  delete headers['x-bluebird-desktop'];
+  if (localBackend) headers.authorization = `Bearer ${localBackend.token}`;
   headers.host = upstream.host;
 
   const proxyRequest = http.request({
@@ -236,6 +247,12 @@ function createWindow(url) {
   });
 
   win.once('ready-to-show', () => win.show());
+  if (app.isPackaged) {
+    const appOrigin = new URL(url).origin;
+    win.webContents.on('will-navigate', (event, target) => {
+      if (new URL(target).origin !== appOrigin) event.preventDefault();
+    });
+  }
   win.loadURL(url);
 
   // 外链与 target=_blank 一律交给系统浏览器，不在壳里开新窗口。
@@ -297,6 +314,8 @@ if (!app.requestSingleInstanceLock()) {
   Menu.setApplicationMenu(null);
 
   let mainWindow = null;
+  let backendProcess = null;
+  let backendStopping = false;
   app.on('second-instance', () => {
     if (!mainWindow) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
@@ -305,15 +324,48 @@ if (!app.requestSingleInstanceLock()) {
 
   app.whenReady().then(async () => {
     try {
+      if (app.isPackaged) {
+        backendProcess = startBackend({ resourcesPath: process.resourcesPath, userData: app.getPath('userData') });
+        localBackend = await backendProcess.ready;
+      }
       const url = isDev ? DEV_URL : `http://127.0.0.1:${await startStaticServer()}/`;
+      if (localBackend) {
+        const appOrigin = new URL(url).origin;
+        session.defaultSession.webRequest.onBeforeSendHeaders(
+          { urls: ['http://127.0.0.1/*'] },
+          (details, callback) => {
+            const requestUrl = new URL(details.url);
+            const isLocalApi = requestUrl.origin === appOrigin &&
+              (requestUrl.pathname === '/api' || requestUrl.pathname.startsWith('/api/'));
+            const sender = mainWindow && !mainWindow.isDestroyed() && mainWindow.webContents;
+            if (isLocalApi && sender && details.webContentsId === sender.id &&
+                sender.getURL().startsWith(`${appOrigin}/`)) {
+              details.requestHeaders['X-Bluebird-Desktop'] = localBackend.token;
+            }
+            callback({ requestHeaders: details.requestHeaders });
+          }
+        );
+      }
       mainWindow = createWindow(url);
     } catch (error) {
       console.error(error);
+      if (app.isPackaged) dialog.showErrorBox('Bluebird 无法启动', error.message);
       app.quit();
     }
   });
 
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
+  });
+  app.on('before-quit', event => {
+    if (!backendProcess) return;
+    event.preventDefault();
+    if (backendStopping) return;
+    backendStopping = true;
+    const processToStop = backendProcess;
+    processToStop.stop().catch(error => console.error(error.message)).finally(() => {
+      backendProcess = null;
+      app.quit();
+    });
   });
 }
