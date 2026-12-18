@@ -126,6 +126,7 @@ export function useChatDelivery({
         role: 'user',
         text: created.parentMessage.content,
         time: v9Timestamp(new Date(created.parentMessage.createdAt)),
+        createdAt: created.parentMessage.createdAt,
       };
       setMessages((previous) =>
         previous.some((item) => item.id === message.id) ? previous : [...previous, message]

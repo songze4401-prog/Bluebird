@@ -2,6 +2,7 @@ export type V9SettingsSection =
   | 'voice'
   | 'model'
   | 'custom-model'
+  | 'search-mcp'
   | 'memory'
   | 'system'
   | 'skills'

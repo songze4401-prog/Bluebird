@@ -843,16 +843,16 @@ export const V9_UI_MANIFEST: V9UiManifest = {
           id: 'font-row',
           kind: 'row',
           label: '字号选项',
-          count: 3,
-          itemIds: ['small', 'standard', 'large'],
-          notes: '缩放分别为 0.9、1、1.12。',
+          count: 5,
+          itemIds: ['small', 'medium', 'standard', 'large', 'xlarge'],
+          notes: '缩放分别为 0.9、0.95、1、1.12、1.25。',
         },
       ],
       [],
       [
         DEFAULT_SCENARIO,
         { id: 'small', label: '小字号' },
-        { id: 'large', label: '大字号' },
+        { id: 'xlarge', label: '超大字号' },
       ]
     ),
     makePage(

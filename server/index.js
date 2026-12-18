@@ -424,6 +424,7 @@ const { createDocContext } = require('./doc-context');
 const { extractDocument } = require('./doc-parse');
 const { DATA_DIR } = require('./data-dir');
 const { createModelProvidersRouter } = require('./routes/model-providers');
+const { createSearchMcpRouter } = require('./routes/search-mcp');
 const { createMemoryRouter } = require('./routes/memory');
 const { createDevicesRouter } = require('./routes/devices');
 const { createWorkspaceFilesRouter } = require('./routes/workspace-files');
@@ -531,6 +532,9 @@ const {
   MAX_ROUNDS,
   TOOL_TIMEOUT_DEFAULT,
   ensureWebTools,
+  refreshWebTools,
+  searchMcpConfig,
+  searchMcpClient,
 } = require('./agent-runtime');
 
 // Context Runtime v3：唯一上下文链路（无兼容双路径）。
@@ -814,6 +818,7 @@ function buildUploadedFilesNote({ storedItems, currentFiles, docLibrary: library
 }
 app.use(createUploadsRouter({ requireAuth, auditAction, docLibrary }));
 app.use(createModelProvidersRouter({ requireAuth, auditAction, ensureWebTools }));
+app.use(createSearchMcpRouter({ requireAuth, auditAction, refreshWebTools, searchMcpConfig, searchMcpClient }));
 app.use(createMemoryRouter({
   requireAuth,
   resolveUserId,

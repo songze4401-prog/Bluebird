@@ -136,7 +136,9 @@ export function useChatSend({
     abortRef.current = null;
     // P3-4：服务端已落盘的分段气泡逐条渲染；老服务端没有 replies 时
     // 仍走单气泡，发送后与刷新后的气泡数量保持一致。
-    const time = v9Timestamp();
+    const now = new Date();
+    const time = v9Timestamp(now);
+    const createdAt = now.toISOString();
     const segments = reply.replies && reply.replies.length
       ? reply.replies
       : [{ id: reply.id, text: reply.text }];
@@ -145,6 +147,7 @@ export function useChatSend({
       role: 'assistant' as const,
       text: segment.text,
       time,
+      createdAt,
       // 表情包/图片附件随最后一段展示（与服务端落盘规则一致）；
       // 之前解析层丢掉了 assistantAttachments，AI 主动发的贴图不显示。
       ...(index === segments.length - 1 && reply.images?.length
@@ -313,6 +316,7 @@ export function useChatSend({
         role: 'user',
         text: '',
         time: v9Timestamp(),
+        createdAt: new Date().toISOString(),
         images: [{ source: { uri: sticker.imageUrl }, name: sticker.name, kind: 'sticker' }],
         clientMessageId: key,
       },
@@ -371,6 +375,7 @@ export function useChatSend({
       role: 'user',
       text,
       time: v9Timestamp(),
+      createdAt: new Date().toISOString(),
       images: imageAttachments.map((attachment) => ({
         source: attachment.source,
         name: attachment.name,

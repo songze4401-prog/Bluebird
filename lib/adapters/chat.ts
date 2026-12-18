@@ -145,6 +145,7 @@ export function toHistoryPage(payload: unknown): V9HistoryPage {
         role: (row.role === 'user' ? 'user' : 'assistant') as V9ChatRole,
         text: row.content ?? '',
         time: formatChatTime(row.createdAt ?? ''),
+        ...(row.createdAt ? { createdAt: row.createdAt } : {}),
         ...(voice ? { voice } : {}),
         ...(images.length
           ? {

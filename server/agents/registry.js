@@ -32,8 +32,17 @@ const INHERIT_DEFAULT_MODEL_BOTS = new Set(['executor']);
  * 只对白名单内、且「完全未配置」的 Agent 生效：显式选过模型的 Agent 仍按原规则
  * 要求独立凭证，避免静默改写用户已经配置好的子 Agent。
  */
-function effectiveProfile(config) {
+function effectiveProfile(config, chatModel = null) {
   const stored = config.modelProfile || {};
+  if (chatModel && INHERIT_DEFAULT_MODEL_BOTS.has(config.botId)) {
+    return {
+      ...stored,
+      providerId: chatModel.providerId,
+      modelId: chatModel.modelId,
+      credentialId: null,
+      inherited: true,
+    };
+  }
   if (stored.providerId && stored.modelId) {
     return { ...stored, inherited: false };
   }
@@ -95,19 +104,21 @@ function clone(value) {
   return JSON.parse(JSON.stringify(value));
 }
 
-function buildAgent(botId) {
+function buildAgent(botId, chatModel = null) {
   const manifest = getManifest(botId);
   if (!manifest) throw new AgentError('agent_not_found', 'Agent 不存在', 404);
   const config = publicConfig(botId);
+  const profile = effectiveProfile(config, chatModel);
   let credentials = [];
   let credentialError = null;
-  try {
-    credentials = listCredentials(botId);
-  } catch (error) {
-    credentialError = error && error.code ? error.code : 'credential_store_error';
+  if (!chatModel || !profile.inherited) {
+    try {
+      credentials = listCredentials(botId);
+    } catch (error) {
+      credentialError = error && error.code ? error.code : 'credential_store_error';
+    }
   }
-  const credential = credentialFor(config, credentials);
-  const profile = effectiveProfile(config);
+  const credential = profile.inherited ? null : credentialFor(config, credentials);
   const evaluated = credentialError
     ? { status: 'degraded', reason: credentialError }
     : evaluateStatus(config, credential, profile);
@@ -158,16 +169,18 @@ function buildAgent(botId) {
   };
 }
 
-function listAgents() {
-  return listManifests().map(manifest => buildAgent(manifest.botId));
+function listAgents(officeChatModel = null) {
+  return listManifests().map(manifest =>
+    buildAgent(manifest.botId, INHERIT_DEFAULT_MODEL_BOTS.has(manifest.botId) ? officeChatModel : null)
+  );
 }
 
 function getAgent(botId) {
   return buildAgent(botId);
 }
 
-function assertRunnable(botId) {
-  const agent = buildAgent(botId);
+function assertRunnable(botId, chatModel = null) {
+  const agent = buildAgent(botId, chatModel);
   if (agent.status === 'disabled') {
     throw new AgentError('bot_disabled', 'Agent 已停用', 409);
   }
@@ -179,7 +192,7 @@ function assertRunnable(botId) {
     );
   }
   const stored = getRuntimeConfig(botId);
-  const profile = effectiveProfile(stored);
+  const profile = effectiveProfile(stored, chatModel);
   const provider = findProvider(profile.providerId);
   const model = provider && provider.models.find(item => item.id === profile.modelId);
   if (!model) {
@@ -187,9 +200,9 @@ function assertRunnable(botId) {
   }
   // 显式绑定用 Agent 自己的凭证；继承全局默认时直接用主模型的服务商 Key。
   let credentialKey = '';
-  if (stored.modelProfile.credentialId) {
+  if (profile.credentialId) {
     credentialKey = getCredentialKey(
-      stored.modelProfile.credentialId,
+      profile.credentialId,
       botId,
       profile.providerId
     );

@@ -578,7 +578,9 @@ function buildWorkflowPlan(normalized, decision) {
 }
 
 function createRouter(overrides = {}) {
-  const getAgents = overrides.getAgents || (() => require('./registry').listAgents());
+  const getAgents = overrides.getAgents || (request => require('./registry').listAgents(
+    request?.taskType === 'office.file.generate' ? request.chatModel : null
+  ));
   const getConfig = overrides.getConfig || (() => require('./routing-config').getRoutingConfig());
   const taskStore = overrides.tasks || require('./tasks');
   const workflowStore = overrides.workflowStore || require('./workflow-store');
@@ -602,7 +604,7 @@ function createRouter(overrides = {}) {
     const request = input && typeof input === 'object' && !Array.isArray(input) ? input : {};
     const { config, digest } = getConfig();
     const internal = decideInternal(request, {
-      agents: getAgents(),
+      agents: getAgents(request),
       routingConfig: config,
       load: loadSnapshot(),
       policyDigest: digest,
@@ -764,6 +766,7 @@ function createRouter(overrides = {}) {
       parentSessionId: normalizeString(input.parentSessionId) || null,
       parentMessageId: normalizeString(input.parentMessageId) || null,
       parentUserText: typeof input.parentUserText === 'string' ? input.parentUserText : '',
+      chatModel: input.chatModel,
       // 记忆归属用户：调用方给可信身份就用它，否则落回实例用户（服务端身份）。
       parentUserId: normalizeString(input.parentUserId) || getInstanceUserId(),
       // B-06：父子覆盖与 Run 总闸门由调用方显式声明；缺省时任务只受自身 tokenBudget 约束。
@@ -892,7 +895,7 @@ function createRouter(overrides = {}) {
   function decideWithContext(input, context = {}) {
     const { config, digest } = getConfig();
     return decide(input, {
-      agents: getAgents(),
+      agents: getAgents(input),
       routingConfig: config,
       load: loadSnapshot(),
       policyDigest: digest,

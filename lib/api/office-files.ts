@@ -118,6 +118,7 @@ export interface OfficeTaskDto {
   status: string;
   parentSessionId: string | null;
   parentMessageId: string | null;
+  completedAt?: string | null;
   errorCode: string | null;
   expectedDeliverables: string[] | null;
 }

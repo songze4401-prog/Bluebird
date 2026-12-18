@@ -135,11 +135,22 @@ export type V9AccentId = (typeof V9_ACCENTS)[number]['id'];
 
 export const V9_FONT_SCALES = {
   small: 0.9,
+  medium: 0.95,
   standard: 1,
   large: 1.12,
+  xlarge: 1.25,
 } as const;
 
 export type V9FontSize = keyof typeof V9_FONT_SCALES;
+
+/** 设置页字号选项：与 V9_FONT_SCALES 一一对应，顺序即展示顺序。 */
+export const V9_FONT_SIZE_OPTIONS: readonly { id: V9FontSize; label: string }[] = [
+  { id: 'small', label: '小号' },
+  { id: 'medium', label: '中号' },
+  { id: 'standard', label: '标准' },
+  { id: 'large', label: '大号' },
+  { id: 'xlarge', label: '超大' },
+];
 
 export const V9_FONT_FAMILY =
   '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif';
