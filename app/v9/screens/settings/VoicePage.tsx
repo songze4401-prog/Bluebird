@@ -343,25 +343,31 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
                 const selected =
                   profileSheet?.mode === 'edit' && profileSheet.profile.id === profile.id;
                 return (
-                  <Pressable
+                  // 试听按钮与行选择是兄弟节点：嵌套 Pressable 在 Web 上会渲染成
+                  // <button> 套 <button>，既是非法 DOM 也会让试听顺带触发行编辑。
+                  <View
                     key={profile.id}
-                    testID={`settings:voice:profile:${profile.id}`}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: active }}
-                    onPress={() => openEdit(profile)}
                     style={[styles.profileRow, selected && { backgroundColor: colors.soft }]}
                   >
-                    <View style={[styles.ringOuter, { borderColor: active ? colors.ink : colors.line }]}>
-                      {active && <View style={[styles.ringInner, { backgroundColor: colors.ink }]} />}
-                    </View>
-                    <View style={styles.profileText}>
-                      <Text numberOfLines={1} style={[styles.profileName, { color: colors.ink }]}>
-                        {profile.name}{active ? ' · 使用中' : ''}
-                      </Text>
-                      <Text numberOfLines={1} style={[styles.profileSub, { color: colors.mut }]}>
-                        {profile.model} · {voiceLabel(profile.voice)}
-                      </Text>
-                    </View>
+                    <Pressable
+                      testID={`settings:voice:profile:${profile.id}`}
+                      accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
+                      onPress={() => openEdit(profile)}
+                      style={styles.profileMain}
+                    >
+                      <View style={[styles.ringOuter, { borderColor: active ? colors.ink : colors.line }]}>
+                        {active && <View style={[styles.ringInner, { backgroundColor: colors.ink }]} />}
+                      </View>
+                      <View style={styles.profileText}>
+                        <Text numberOfLines={1} style={[styles.profileName, { color: colors.ink }]}>
+                          {profile.name}{active ? ' · 使用中' : ''}
+                        </Text>
+                        <Text numberOfLines={1} style={[styles.profileSub, { color: colors.mut }]}>
+                          {profile.model} · {voiceLabel(profile.voice)}
+                        </Text>
+                      </View>
+                    </Pressable>
                     <Pressable
                       testID={`settings:voice:profile-play:${profile.id}`}
                       accessibilityRole="button"
@@ -371,7 +377,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
                     >
                       <Text style={[styles.playText, { color: colors.ink }]}>▶</Text>
                     </Pressable>
-                  </Pressable>
+                  </View>
                 );
               })}
               <Pressable
