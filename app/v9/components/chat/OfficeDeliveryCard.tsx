@@ -18,6 +18,7 @@ import {
 } from '../office/page-preview-utils';
 import { isOfficeWorkbookPreviewUsable } from '../office/workbook-preview-utils';
 import { useV9 } from '../../V9Provider';
+import { isV9DesktopLayout } from '../../desktop/detect';
 
 const STATE_ICON: Record<string, 'file' | 'check' | 'alert' | 'refresh' | 'close'> = {
   making: 'refresh',
@@ -50,6 +51,7 @@ export function OfficeDeliveryCard({
   onToast,
   onRefreshed,
   onLocateMessage,
+  variant = 'card',
 }: {
   delivery: V9OfficeDeliveryView;
   officeSource: V9OfficeSource;
@@ -58,6 +60,11 @@ export function OfficeDeliveryCard({
   onRefreshed?: () => void;
   /** 定位到制作入口的原消息（P2-1）；任务中心没有聊天上下文时不传。 */
   onLocateMessage?: (messageId: string) => void;
+  /**
+   * 渲染形态：card = 任务中心的完整交付卡；message = 聊天里的 AI 文件消息
+   * （只保留文件行与操作，去掉「制作完成」大卡头）。
+   */
+  variant?: 'card' | 'message';
 }) {
   const { colors, resolvedTheme, openOfficeReader } = useV9();
   const glass = V9_GLASS[resolvedTheme];
@@ -124,6 +131,8 @@ export function OfficeDeliveryCard({
       : null;
 
   const isReady = delivery.state === 'ready';
+  // message 形态：聊天里由 AI「发」出的文件消息，不渲染大卡头。
+  const isMessage = variant === 'message';
 
   async function openPreview(file: V9OfficeFileView) {
     if (!file.previewable) return;
@@ -134,30 +143,51 @@ export function OfficeDeliveryCard({
     try {
       const view = await officeSource.preview(delivery.taskId, file.fileId);
       if (!mountedRef.current || seq !== previewSeqRef.current) return;
-      setPreview(view);
-      setPageCapability(null);
-      setWorkbookCapability(null);
+      let pageCap: V9OfficePagePreviewCapabilities | null = null;
+      let workbookCap: V9OfficeWorkbookCapabilities | null = null;
       if (view.format === 'xlsx' || view.kind === 'workbook') {
         // XLSX 单独看 capabilities.workbookPreview；与 Word 分页能力/生成开关无关。
         // 不把 xlsx 送进文档分页能力探测，也不在旧服务缺能力时发任何窗口请求。
         if (officeSource.workbookPreviewCapabilities) {
           try {
-            const capability = await officeSource.workbookPreviewCapabilities();
-            if (mountedRef.current && seq === previewSeqRef.current) {
-              setWorkbookCapability(capability);
-            }
+            workbookCap = await officeSource.workbookPreviewCapabilities();
           } catch {
-            if (mountedRef.current && seq === previewSeqRef.current) setWorkbookCapability(null);
+            workbookCap = null;
           }
         }
       } else if (view.format === 'docx' && officeSource.pagePreviewCapabilities) {
         try {
-          const capability = await officeSource.pagePreviewCapabilities();
-          if (mountedRef.current && seq === previewSeqRef.current) setPageCapability(capability);
+          pageCap = await officeSource.pagePreviewCapabilities();
         } catch {
-          if (mountedRef.current && seq === previewSeqRef.current) setPageCapability(null);
+          pageCap = null;
         }
       }
+      if (!mountedRef.current || seq !== previewSeqRef.current) return;
+
+      // 桌面：所有可预览文件统一进右侧常驻面板；面板按格式选阅读器或摘要。
+      if (isV9DesktopLayout()) {
+        openOfficeReader({
+          source: officeSource,
+          taskId: delivery.taskId,
+          fileId: file.fileId,
+          file,
+          summary: view,
+          capability: pageCap,
+          workbookCapability: workbookCap,
+          readerKind: view.format === 'xlsx' || view.kind === 'workbook'
+            ? 'workbook'
+            : view.format === 'docx'
+              ? 'page'
+              : undefined,
+          onDownload: () => runDownload(file),
+          onRequestSave: () => setSaveTarget({ file, directory: '', name: file.name }),
+        });
+        return;
+      }
+
+      setPreview(view);
+      setPageCapability(pageCap);
+      setWorkbookCapability(workbookCap);
     } catch {
       if (mountedRef.current && seq === previewSeqRef.current) {
         onToast('预览读取失败，请重试');
@@ -302,44 +332,77 @@ export function OfficeDeliveryCard({
   }
 
   return (
-    <View testID={`office:card:${delivery.taskId}`} style={[styles.card, preview?.format === 'docx' && styles.expandedSummary]}>
-      <V9GlassSurface mode={resolvedTheme} radius={16} style={StyleSheet.absoluteFill} />
-      <View style={styles.head}>
-        <View style={[styles.stateChip, { backgroundColor: glass.wash }]}>
+    <View
+      testID={`office:card:${delivery.taskId}`}
+      style={[
+        isMessage ? [styles.messageBubble, { backgroundColor: glass.bubble }] : styles.card,
+        preview?.format === 'docx' && !isMessage && styles.expandedSummary,
+      ]}
+    >
+      {!isMessage ? (
+        <>
+          <V9GlassSurface mode={resolvedTheme} radius={16} style={StyleSheet.absoluteFill} />
+          <View style={styles.head}>
+            <View style={[styles.stateChip, { backgroundColor: glass.wash }]}>
+              <V9Icon
+                name={STATE_ICON[delivery.state] ?? 'file'}
+                size={13}
+                strokeWidth={1.8}
+                color={colors.sec}
+              />
+              <Text style={[styles.stateText, { color: colors.sec }]}>{delivery.stateLabel}</Text>
+            </View>
+            {delivery.refreshFailed ? (
+              <Pressable
+                testID="office:refresh"
+                accessibilityRole="button"
+                accessibilityLabel="刷新交付状态"
+                onPress={refresh}
+                style={[styles.iconButton, { backgroundColor: glass.wash }]}
+              >
+                <V9Icon name="refresh" size={14} strokeWidth={1.8} color={colors.ink} />
+              </Pressable>
+            ) : null}
+          </View>
+          <Text style={[styles.message, { color: colors.sec }]} numberOfLines={3}>
+            {delivery.message}
+          </Text>
+          {delivery.parentMessageId && onLocateMessage ? (
+            <Pressable
+              testID={`office:locate:${delivery.taskId}`}
+              accessibilityRole="button"
+              accessibilityLabel="查看制作这条交付的原消息"
+              onPress={() => onLocateMessage(delivery.parentMessageId as string)}
+              style={styles.locateRow}
+            >
+              <V9Icon name="chevron" size={11} color={colors.mut} />
+              <Text style={[styles.locateText, { color: colors.mut }]}>查看原消息</Text>
+            </Pressable>
+          ) : null}
+        </>
+      ) : !isReady ? (
+        <View testID={`office:status:${delivery.taskId}`} style={styles.messageStatusRow}>
           <V9Icon
             name={STATE_ICON[delivery.state] ?? 'file'}
             size={13}
             strokeWidth={1.8}
             color={colors.sec}
           />
-          <Text style={[styles.stateText, { color: colors.sec }]}>{delivery.stateLabel}</Text>
+          <Text style={[styles.messageStatusText, { color: colors.sec }]} numberOfLines={3}>
+            {`${delivery.stateLabel}${delivery.message ? ` · ${delivery.message}` : ''}`}
+          </Text>
+          {delivery.refreshFailed ? (
+            <Pressable
+              testID="office:refresh"
+              accessibilityRole="button"
+              accessibilityLabel="刷新交付状态"
+              onPress={refresh}
+              style={[styles.iconButton, { backgroundColor: glass.wash }]}
+            >
+              <V9Icon name="refresh" size={14} strokeWidth={1.8} color={colors.ink} />
+            </Pressable>
+          ) : null}
         </View>
-        {delivery.refreshFailed ? (
-          <Pressable
-            testID="office:refresh"
-            accessibilityRole="button"
-            accessibilityLabel="刷新交付状态"
-            onPress={refresh}
-            style={[styles.iconButton, { backgroundColor: glass.wash }]}
-          >
-            <V9Icon name="refresh" size={14} strokeWidth={1.8} color={colors.ink} />
-          </Pressable>
-        ) : null}
-      </View>
-      <Text style={[styles.message, { color: colors.sec }]} numberOfLines={3}>
-        {delivery.message}
-      </Text>
-      {delivery.parentMessageId && onLocateMessage ? (
-        <Pressable
-          testID={`office:locate:${delivery.taskId}`}
-          accessibilityRole="button"
-          accessibilityLabel="查看制作这条交付的原消息"
-          onPress={() => onLocateMessage(delivery.parentMessageId as string)}
-          style={styles.locateRow}
-        >
-          <V9Icon name="chevron" size={11} color={colors.mut} />
-          <Text style={[styles.locateText, { color: colors.mut }]}>查看原消息</Text>
-        </Pressable>
       ) : null}
       {isReady ? (
         <View style={styles.fileList}>
@@ -677,6 +740,33 @@ const styles = StyleSheet.create({
     borderColor: 'rgba(16, 40, 68, 0.08)',
     padding: 12,
     gap: 8,
+  },
+  // 聊天里的 AI 文件消息：与助手气泡同形，不带卡片描边/阴影。
+  messageBubble: {
+    alignSelf: 'flex-start',
+    maxWidth: '86%',
+    borderTopLeftRadius: 4,
+    borderTopRightRadius: 16,
+    borderBottomLeftRadius: 16,
+    borderBottomRightRadius: 16,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    gap: 6,
+  },
+  messageStatusRow: {
+    alignSelf: 'flex-start',
+    maxWidth: '86%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 4,
+    paddingVertical: 2,
+  },
+  messageStatusText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 12,
+    lineHeight: 17,
   },
   head: {
     flexDirection: 'row',

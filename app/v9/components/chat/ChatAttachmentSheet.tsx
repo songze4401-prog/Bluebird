@@ -39,6 +39,10 @@ function GradientThumb({ id, from, to }: { id: string; from: string; to: string 
   );
 }
 
+/**
+ * 手机端底部附件面板：拍照/相册/文件 + 表情与最近图片网格。
+ * 桌面端的贴合式弹层在 desktop/chat/ChatAttachPopover.tsx，两者共用 ChatScreen 的附件状态。
+ */
 export function ChatAttachmentSheet({
   onClose,
   onAttach,

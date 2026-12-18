@@ -60,6 +60,13 @@ const MAX_MODEL_ID_LEN = 64;
 const MODEL_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:/-]*$/;
 const PROVIDER_TYPES = Object.freeze(['openai-compatible']);
 
+// 包体默认工具开关：模型未显式声明 tools 时按支持处理（显式 false 仍保持关闭）。
+// 仅由打包后的 backend-process 注入；源码与测试默认保持保守口径。
+const DEFAULT_TOOLS = process.env.BLUEBIRD_DEFAULT_TOOLS === '1';
+// 发行版隐藏内置 DeepSeek 供应商：模型列表、聊天模型菜单都不再出现；
+// 默认模型回退到第一个可用的自定义供应商。联网搜索 Key 入口独立保留。
+const HIDE_BUILTIN_PROVIDER = process.env.BLUEBIRD_HIDE_BUILTIN_PROVIDER === '1';
+
 function builtinProvider() {
   const key = process.env.DEEPSEEK_API_KEY || '';
   return {
@@ -354,7 +361,7 @@ function normalizeModel(m, previous = null) {
     // tools：Tool Calling 支持。reasoning：允许 reasoning_content 作为空 content 的兜底。
     capabilities: {
       vision: caps.vision === true,
-      tools: caps.tools === true,
+      tools: caps.tools === true || (caps.tools === undefined && DEFAULT_TOOLS),
       reasoning: caps.reasoning === true,
     },
     ...(contextWindow ? { contextWindow } : {}),
@@ -419,9 +426,7 @@ function keyHint(key) {
 function publicProvider(provider) {
   if (!provider) return null;
 
-  const key = provider.builtin
-    ? process.env.DEEPSEEK_API_KEY || ''
-    : keys[provider.id] || '';
+  const key = getProviderKey(provider.id);
 
   return {
     id: provider.id,
@@ -439,15 +444,19 @@ function publicProvider(provider) {
 }
 
 function findProvider(id) {
-  if (id === BUILTIN_PROVIDER_ID) return builtinProvider();
+  if (id === BUILTIN_PROVIDER_ID) return HIDE_BUILTIN_PROVIDER ? null : builtinProvider();
   return state.providers.find(p => p.id === id) || null;
 }
 
 /**
- * 服务商列表（含内置）。永远不含完整密钥。
+ * 服务商列表（含内置；发行版可通过 BLUEBIRD_HIDE_BUILTIN_PROVIDER 隐藏内置）。
+ * 永远不含完整密钥。
  */
 function listModelProviders() {
-  return [builtinProvider(), ...state.providers].map(publicProvider);
+  const providers = HIDE_BUILTIN_PROVIDER
+    ? [...state.providers]
+    : [builtinProvider(), ...state.providers];
+  return providers.map(publicProvider);
 }
 
 function getModelProvider(id) {
@@ -455,6 +464,17 @@ function getModelProvider(id) {
 }
 
 function getDefaults() {
+  if (HIDE_BUILTIN_PROVIDER && state.defaults.providerId === BUILTIN_PROVIDER_ID) {
+    // 内置供应商隐藏后，默认模型回退到第一个有启用模型的自定义供应商；
+    // 优先选已配置 Key 的供应商，避免回退到一个必然报错的模型。
+    const candidates = state.providers.filter(
+      provider => provider.enabled !== false && (provider.models || []).some(model => model.enabled !== false)
+    );
+    const preferred = candidates.find(provider => Boolean(getProviderKey(provider.id))) || candidates[0];
+    const model = preferred && (preferred.models || []).find(item => item.enabled !== false);
+    if (preferred && model) return { providerId: preferred.id, modelId: model.id };
+    return { providerId: '', modelId: '' };
+  }
   return { ...state.defaults };
 }
 
@@ -465,8 +485,27 @@ function isConfigCorrupted() {
 // ---- 内部：仅适配层可用，绝不进路由响应 ----
 
 function getProviderKey(id) {
-  if (id === BUILTIN_PROVIDER_ID) return process.env.DEEPSEEK_API_KEY || '';
+  if (id === BUILTIN_PROVIDER_ID) {
+    // 设置页保存的内置 Key 优先；环境变量保留为部署时的兜底。
+    return keys[BUILTIN_PROVIDER_ID] || process.env.DEEPSEEK_API_KEY || '';
+  }
   return keys[id] || '';
+}
+
+/**
+ * 内置 DeepSeek Key：打包版没有 .env，联网搜索（DeepSeek Tools API）需要
+ * 在设置里单独录入。传空串表示清除。
+ */
+function setBuiltinKey(apiKey) {
+  if (configCorrupted) return { error: 'config_corrupted' };
+  const value = typeof apiKey === 'string' ? apiKey.trim() : '';
+  if (value.length > MAX_API_KEY_LEN) {
+    return { error: `API Key 长度不能超过 ${MAX_API_KEY_LEN}` };
+  }
+  if (value) keys[BUILTIN_PROVIDER_ID] = value;
+  else delete keys[BUILTIN_PROVIDER_ID];
+  saveKeys();
+  return { ok: true, apiKeySet: Boolean(getProviderKey(BUILTIN_PROVIDER_ID)) };
 }
 
 // ---- 变更操作 ----
@@ -834,6 +873,7 @@ module.exports = {
   getDefaults,
   isConfigCorrupted,
   getProviderKey,
+  setBuiltinKey,
   addModelProvider,
   updateModelProvider,
   applyProviderModelMetadata,

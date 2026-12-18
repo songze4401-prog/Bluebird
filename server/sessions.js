@@ -798,6 +798,11 @@ function cloneMessage(item) {
       att && typeof att === 'object' ? { ...att } : att
     );
   }
+  if (Array.isArray(item.files)) {
+    copy.files = item.files.map(file =>
+      file && typeof file === 'object' ? { ...file } : file
+    );
+  }
   if (Array.isArray(item.toolSteps)) {
     copy.toolSteps = item.toolSteps.map(step =>
       step && typeof step === 'object' ? { ...step } : step
@@ -891,6 +896,25 @@ function sanitizeAttachments(list) {
         ? raw.name.trim().slice(0, 100)
         : undefined;
     items.push(name ? { id: raw.id, kind, mime, name } : { id: raw.id, kind, mime });
+  }
+
+  return items.length ? items : undefined;
+}
+
+// 文件附件（非图片）：只落可展示元数据，正文与本地路径都不进会话历史。
+// 下一轮上下文靠这些元数据告诉模型「资料已上传过」，不用再让用户重传。
+function sanitizeFiles(list) {
+  if (!Array.isArray(list) || !list.length) return undefined;
+
+  const items = [];
+  for (const raw of list.slice(0, 4)) {
+    if (!raw || typeof raw !== 'object') continue;
+    if (typeof raw.id !== 'string' || !raw.id) continue;
+    const name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, 160) : '';
+    if (!name) continue;
+    const mime = typeof raw.mime === 'string' ? raw.mime.slice(0, 80) : '';
+    const size = Number.isFinite(raw.size) && raw.size >= 0 ? Math.round(raw.size) : 0;
+    items.push({ id: raw.id, name, mime, size });
   }
 
   return items.length ? items : undefined;
@@ -1003,6 +1027,7 @@ function appendMessagesDetailed(sessionId, messages) {
 
   const stamped = messages.map(item => {
     const attachments = sanitizeAttachments(item.attachments);
+    const files = sanitizeFiles(item.files);
     const toolSteps = sanitizeToolSteps(item.toolSteps);
     const receiptStatus = sanitizeReceiptStatus(item.receiptStatus);
     const voice = sanitizeVoice(item.voice);
@@ -1014,6 +1039,8 @@ function appendMessagesDetailed(sessionId, messages) {
       createdAt: item.createdAt || createdAt,
       // 无附件的消息不带该字段，保持旧消息结构完全一致
       ...(attachments ? { attachments } : {}),
+      // 文件附件元数据（id/名称/类型/大小）：正文不落库，只用于后续轮次提醒模型资料已存在
+      ...(files ? { files } : {}),
       // 无工具摘要的消息同样不带该字段（普通聊天零变化）
       ...(toolSteps ? { toolSteps } : {}),
       // W1：只有新 Agent 轮次显式写入；旧消息保持无字段

@@ -5,6 +5,7 @@ export type V9SettingsSection =
   | 'memory'
   | 'system'
   | 'skills'
+  | 'usage'
   | 'connections'
   | 'profile'
   | 'devices'
@@ -36,11 +37,15 @@ export interface V9Model {
   providerName?: string;
   /** 真实数据源下是否为当前默认模型。 */
   isDefault?: boolean;
+  /** 服务端声明的模型能力；缺省按不支持处理。 */
+  capabilities?: { vision?: boolean; tools?: boolean; reasoning?: boolean };
+  /** 服务商声明的真实上下文窗口（tokens）；未声明时为 undefined。 */
+  contextWindow?: number;
 }
 
 export const V9_MODELS: V9Model[] = [
-  { id: 'deepseek-flash', name: 'DeepSeek Flash', description: '工具 · 视觉 · 1M 窗口声明', providerId: 'deepseek', providerName: 'DeepSeek' },
-  { id: 'deepseek-chat', name: 'DeepSeek Chat', description: '工具 · 文本 · 窗口未声明', providerId: 'deepseek', providerName: 'DeepSeek' },
+  { id: 'deepseek-flash', name: 'DeepSeek V4.1 Flash（1214）', description: '工具 · 视觉 · 1M 窗口声明', providerId: 'deepseek', providerName: 'DeepSeek', contextWindow: 1048576 },
+  { id: 'deepseek-v4-pro', name: 'DeepSeek V4 Pro（0813）', description: '工具 · 文本 · 1M 窗口声明', providerId: 'deepseek', providerName: 'DeepSeek', contextWindow: 1048576 },
 ];
 
 export const V9_SUPPLIERS = [

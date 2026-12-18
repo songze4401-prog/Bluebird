@@ -97,12 +97,22 @@ export function OfficePageReader({
   resolvedTheme,
   onClose,
   onToast,
+  embedded = false,
+  containerWidth,
 }: {
   request: V9OfficeReaderRequest;
   colors: V9Colors;
   resolvedTheme: V9ThemeMode;
   onClose: () => void;
   onToast?: (message: string) => void;
+  /** 嵌入桌面右侧面板：不再占满窗口、不出返回按钮，由宿主头部负责关闭。 */
+  embedded?: boolean;
+  /**
+   * 宿主给定的可用宽度（桌面面板实际只有几百像素，比窗口窄很多）。
+   * onLayout 首帧不一定送达，窄容器下会退回窗口宽度，页面按 880 渲染后只能看到左侧一角；
+   * 有值时以宿主宽度为准。
+   */
+  containerWidth?: number;
 }) {
   const controller = useMemo(
     () =>
@@ -227,7 +237,9 @@ export function OfficePageReader({
   } | null>(null);
   const measured = bodySize?.windowWidth === windowWidth && bodySize.windowHeight === windowHeight
     ? bodySize : null;
-  const viewportWidth = measured?.width || windowWidth || 390;
+  const viewportWidth = containerWidth && containerWidth > 0
+    ? containerWidth
+    : measured?.width || windowWidth || 390;
   const viewportHeight = measured?.height || windowHeight || 640;
   const narrow = viewportWidth < 560;
   const dark = resolvedTheme === 'dark';
@@ -353,8 +365,9 @@ export function OfficePageReader({
     controller.setMenuOpen(false);
     if (!request.onRequestSave) return;
     request.onRequestSave();
-    onClose();
-  }, [controller, onClose, request]);
+    // 嵌入面板时另存不关闭宿主：用户还要在面板里的输入条继续改名。
+    if (!embedded) onClose();
+  }, [controller, embedded, onClose, request]);
 
   const handleJump = useCallback(() => {
     const value = parseInt(jumpText.trim(), 10);
@@ -826,7 +839,7 @@ export function OfficePageReader({
         >
           <Text style={[styles.navButtonText, { color: colors.ink }]}>下一页</Text>
         </Pressable>
-        {!narrow ? (
+        {!narrow || embedded ? (
           <View testID="office:reader:zoom-controls" style={styles.zoomGroup}>
             <Pressable
               testID="office:reader:fit"
@@ -873,37 +886,43 @@ export function OfficePageReader({
   return (
     <View
       testID="office:reader"
-      accessibilityViewIsModal
-      style={[styles.overlay, { backgroundColor: neutralBg }]}
+      accessibilityViewIsModal={!embedded}
+      style={[embedded ? styles.embedded : styles.overlay, { backgroundColor: neutralBg }]}
     >
       <View
         style={[
           styles.topBar,
           {
-            paddingTop: Math.max(8, insets.top + 6),
+            paddingTop: embedded ? 0 : Math.max(8, insets.top + 6),
             backgroundColor: barBg,
             borderBottomColor: colors.line,
           },
         ]}
       >
-        <Pressable
-          testID="office:reader:back"
-          accessibilityRole="button"
-          accessibilityLabel="返回"
-          onPress={onClose}
-          style={[styles.iconButton, { backgroundColor: colors.soft }]}
-        >
-          <View style={styles.backIcon}>
-            <V9Icon name="chevron" size={18} color={colors.ink} />
-          </View>
-        </Pressable>
-        <Text
-          testID="office:reader:title"
-          style={[styles.title, { color: colors.ink }]}
-          numberOfLines={1}
-        >
-          {request.file.name}
-        </Text>
+        {embedded ? null : (
+          <Pressable
+            testID="office:reader:back"
+            accessibilityRole="button"
+            accessibilityLabel="返回"
+            onPress={onClose}
+            style={[styles.iconButton, { backgroundColor: colors.soft }]}
+          >
+            <View style={styles.backIcon}>
+              <V9Icon name="chevron" size={18} color={colors.ink} />
+            </View>
+          </Pressable>
+        )}
+        {embedded ? (
+          <View style={styles.titleSpacer} />
+        ) : (
+          <Text
+            testID="office:reader:title"
+            style={[styles.title, { color: colors.ink }]}
+            numberOfLines={1}
+          >
+            {request.file.name}
+          </Text>
+        )}
         {searchCapable ? (
           <Pressable
             testID="office:reader:search-toggle"
@@ -965,7 +984,7 @@ export function OfficePageReader({
             style={[
               styles.menu,
               {
-                top: Math.max(52, insets.top + 50),
+                top: embedded ? 46 : Math.max(52, insets.top + 50),
                 backgroundColor: colors.surface,
                 borderColor: colors.line,
               },
@@ -1025,6 +1044,14 @@ const styles = StyleSheet.create({
   overlay: {
     ...FILL,
     zIndex: 60,
+  },
+  embedded: {
+    flex: 1,
+    minHeight: 0,
+  },
+  titleSpacer: {
+    flex: 1,
+    minWidth: 0,
   },
   flex: {
     flex: 1,

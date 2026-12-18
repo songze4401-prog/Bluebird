@@ -530,6 +530,7 @@ const {
   listToolMetadata,
   MAX_ROUNDS,
   TOOL_TIMEOUT_DEFAULT,
+  ensureWebTools,
 } = require('./agent-runtime');
 
 // Context Runtime v3：唯一上下文链路（无兼容双路径）。
@@ -719,8 +720,100 @@ const docContext = createDocContext({
   },
   searchForContext: retrieval.searchForContext,
 });
+
+// 已上传资料清单：文件正文只在当轮注入（见聊天路由的文件附件块），后续轮次
+// 模型上下文里没有正文。这里把「用户已上传过哪些资料」作为独立上下文注入，
+// 让模型用 knowledge_search 检索，而不是以「工作区里没有」为由要求用户重传。
+const UPLOADED_FILES_NOTE_MAX = 6;
+const UPLOADED_FILES_NOTE_TTL_DAYS = 30;
+
+function buildUploadedFilesNote({ storedItems, currentFiles, docLibrary: library }) {
+  const entries = [];
+  const seenId = new Set();
+  const seenName = new Set();
+
+  const push = (id, name, mime, size, pages, status) => {
+    const cleanName = String(name || '').replace(/[\r\n\t]+/g, ' ').trim().slice(0, 80);
+    if (!cleanName) return;
+    if (id && seenId.has(id)) return;
+    const nameKey = `${cleanName}:${Number(size) || 0}`;
+    if (seenName.has(nameKey)) return;
+    if (id) seenId.add(id);
+    seenName.add(nameKey);
+    entries.push({
+      name: cleanName,
+      mime: String(mime || ''),
+      pages: Number(pages) || 0,
+      status: String(status || ''),
+    });
+  };
+
+  const recordOf = id => {
+    if (!id || !library || typeof library.getDocument !== 'function') return null;
+    try {
+      return library.getDocument(id);
+    } catch (_) {
+      return null;
+    }
+  };
+
+  for (const item of Array.isArray(storedItems) ? storedItems : []) {
+    if (!item || item.role !== 'user' || !Array.isArray(item.files)) continue;
+    for (const file of item.files) {
+      if (!file || typeof file.id !== 'string') continue;
+      const record = recordOf(file.id);
+      push(file.id, file.name, file.mime, file.size, record && record.pages, record && record.status);
+    }
+  }
+  for (const file of Array.isArray(currentFiles) ? currentFiles : []) {
+    if (!file || typeof file.id !== 'string') continue;
+    const record = recordOf(file.id);
+    push(file.id, file.name, file.mime, file.size, record && record.pages, record && record.status);
+  }
+
+  // 旧消息没有 files 元数据时的兜底：最近解析完成的文档（单用户本机应用，
+  // 全局索引即本人上传的资料）。_records 是普通对象（documents/index.json），
+  // 不是 Map；按名称+大小去重，最多列 6 条。
+  if (entries.length < UPLOADED_FILES_NOTE_MAX && library && library._records) {
+    const rawRecords = library._records;
+    const recordList = rawRecords instanceof Map
+      ? [...rawRecords.values()]
+      : Object.values(rawRecords);
+    const cutoff = Date.now() - UPLOADED_FILES_NOTE_TTL_DAYS * 24 * 60 * 60 * 1000;
+    const recent = recordList
+      .filter(record => record && record.status === 'ready' && record.name)
+      .filter(record => {
+        const at = Date.parse(record.updatedAt || record.createdAt || '');
+        return Number.isFinite(at) ? at >= cutoff : true;
+      })
+      .sort((a, b) => Date.parse(b.updatedAt || 0) - Date.parse(a.updatedAt || 0));
+    for (const record of recent) {
+      push(record.fileId, record.name, record.mime, record.bytes, record.pages, record.status);
+    }
+  }
+
+  const picked = entries.slice(0, UPLOADED_FILES_NOTE_MAX);
+  if (!picked.length) return '';
+
+  const describe = entry => {
+    const meta = [];
+    if (entry.mime) meta.push(entry.mime);
+    if (entry.pages > 0) meta.push(`${entry.pages} 页`);
+    if (entry.status === 'ready') meta.push('已解析入库');
+    else if (entry.status === 'failed') meta.push('解析失败');
+    else if (entry.status) meta.push('解析中');
+    return `- ${entry.name}${meta.length ? `（${meta.join('，')}）` : ''}`;
+  };
+
+  return [
+    '【上下文 · 用户已上传的资料】用户此前已经上传过下列文件，资料已入库；不要再让用户重新上传。',
+    ...picked.map(describe),
+    '需要这些资料的原文时，先调用 knowledge_search（sources 可包含 document）检索；仅凭工作区目录里没有这个文件就断言“资料不存在”是错误的。',
+    '用户问起「之前发的资料 / 你能看见吗」时，先检索这些文档再回答，不要直接说没见过。',
+  ].join('\n');
+}
 app.use(createUploadsRouter({ requireAuth, auditAction, docLibrary }));
-app.use(createModelProvidersRouter({ requireAuth, auditAction }));
+app.use(createModelProvidersRouter({ requireAuth, auditAction, ensureWebTools }));
 app.use(createMemoryRouter({
   requireAuth,
   resolveUserId,
@@ -1598,6 +1691,35 @@ async function prepareChatRequest(req) {
       });
     }
   }
+  // 已上传资料清单：每轮注入（同样不写 history）。文件正文只在当轮存在，
+  // 没有这份清单，模型下一轮会以为资料不存在并要求用户重传。
+  const uploadedFilesNote = buildUploadedFilesNote({
+    storedItems,
+    currentFiles: files,
+    docLibrary,
+  });
+  if (uploadedFilesNote) {
+    const noteBlock = { role: 'user', content: uploadedFilesNote };
+    if (userText || attachments.length) {
+      let insertAt = requestMessages.length;
+
+      for (let i = requestMessages.length - 1; i >= 0; i--) {
+        if (requestMessages[i] && requestMessages[i].role === 'user') {
+          insertAt = i;
+          break;
+        }
+      }
+
+      requestMessages.splice(insertAt, 0, noteBlock);
+    } else {
+      requestMessages.push(noteBlock);
+    }
+    if (contextTrace) {
+      contextTrace.uploadedFiles = uploadedFilesNote.length;
+    }
+    // 只记长度，不记文件名：用来确认资料清单确实进了本轮上下文。
+    console.log(`[uploaded-files] session=${sessionId} chars=${uploadedFilesNote.length}`);
+  }
   // 设备上下文（日历/通讯录/位置/文件名）：与视频分析同样只存在于本次请求的
   // messages，不写 history、不进标题。空值或未授权时原样返回。
   injectDeviceContext(requestMessages, req.body.deviceContext);
@@ -1775,7 +1897,7 @@ function completeChatTurn({
   toolSteps,
   receiptStatus = null,
 }) {
-  const { sessionId, userText, userMessageId, attachments, personaConfig } = ctx;
+  const { sessionId, userText, userMessageId, attachments, files = [], personaConfig } = ctx;
 
   // W2：交付前最后一道校验。即使用户可见内容只保留模型回复，也要把
   // 未获回执支持的完成声明记进监控，避免“看起来正常”的假完成无人发现。
@@ -1917,6 +2039,17 @@ function completeChatTurn({
           content: userText,
           createdAt: now,
           ...(attachments.length ? { attachments } : {}),
+          // 文件附件只落元数据：下一轮靠它提醒模型「资料已上传过」，正文不落库
+          ...(files.length
+            ? {
+                files: files.map(({ id: fileId, name: fileName, mime, size }) => ({
+                  id: fileId,
+                  name: fileName,
+                  mime,
+                  size,
+                })),
+              }
+            : {}),
         },
         ...assistantMessages,
       ];
@@ -3116,7 +3249,8 @@ console.log(
     `prunedAsks=${videoRecovery.prunedAsks} prunedSources=${videoRecovery.prunedSources}`
 );
 
-const server = app.listen(PORT, '0.0.0.0', () => {
+const bindHost = process.env.BLUEBIRD_BIND_HOST === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0';
+const server = app.listen(PORT, bindHost, () => {
   // PORT 为 0 时由操作系统分配空闲端口，日志回显真实端口
   console.log(`Bluebird API running on port ${server.address().port}`);
 

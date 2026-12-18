@@ -29,9 +29,9 @@ export type LiveFileEntry = {
   mtime?: string;
 };
 
-export type V9FileType = 'MD' | 'PNG' | 'JSON' | 'FILE';
+export type V9FileType = 'MD' | 'PNG' | 'JSON' | 'FILE' | 'DIR';
 
-/** 目录条目 → 列表项；只保留文件（目录不渲染），扩展名归一化。 */
+/** 目录条目 → 列表项；目录排在最前，其余按服务端顺序（mtime 倒序）。 */
 export function toFileEntry(row: LiveFileEntry): {
   id: string;
   title: string;
@@ -39,6 +39,15 @@ export function toFileEntry(row: LiveFileEntry): {
   size: string;
   date: string;
 } {
+  if (row.type === 'dir') {
+    return {
+      id: row.path ?? row.name ?? '',
+      title: row.name ?? '',
+      type: 'DIR',
+      size: '',
+      date: formatFileDate(row.mtime ?? ''),
+    };
+  }
   const ext = (row.name ?? '').split('.').pop()?.toUpperCase() ?? 'FILE';
   return {
     id: row.path ?? row.name ?? '',
@@ -52,11 +61,15 @@ export function toFileEntry(row: LiveFileEntry): {
 export function createWorkspaceFileSource(): V9FileSource | undefined {
   if (!isLive()) return undefined;
   return {
-    async list() {
-      const response = await apiFetch(API_PATHS.workspaceFiles());
+    async list(path = '.') {
+      const response = await apiFetch(API_PATHS.workspaceFiles(path));
       const payload: unknown = await response.json();
       const rows = (payload as { entries?: LiveFileEntry[] })?.entries ?? [];
-      return rows.filter((row) => row.type === 'file' && row.name).map(toFileEntry);
+      const entries = rows
+        .filter((row) => (row.type === 'file' || row.type === 'dir') && row.name)
+        .map(toFileEntry);
+      // 目录优先，文件保持服务端 mtime 倒序。
+      return entries.sort((a, b) => (a.type === 'DIR' ? 0 : 1) - (b.type === 'DIR' ? 0 : 1));
     },
     async read(id) {
       const result = await readWorkspaceText(id);

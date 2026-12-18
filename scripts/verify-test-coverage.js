@@ -274,12 +274,20 @@ function runBackendFile(name, dataDir, format = 'custom') {
 
   const output = `${result.stdout || ''}${result.stderr || ''}`;
   const parsed = parseBackendOutput(output);
+  // 失败时把 TAP 的 not ok / 失败标记行带到汇总里，否则只能看到最后 2KB，
+  // 定位不到真正失败的用例（本文件尾部通常都是收尾测试）。
+  const failureLines = output
+    .split('\n')
+    .map(line => line.trimEnd())
+    .filter(line => /^(not ok|✖)/.test(line.trim()))
+    .slice(0, 10)
+    .join('\n');
 
   return {
     ok: result.status === 0,
     status: result.status,
     parsed,
-    output: output.slice(-2000),
+    output: [failureLines, output.slice(-4000)].filter(Boolean).join('\n'),
   };
 }
 

@@ -431,6 +431,8 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       return;
     case 'settings.back-navigation':
       for (const pageId of V9_SETTINGS_PAGE_IDS) {
+        // 壁纸功能已下线：深浅模式各自使用原生壁纸，没有可进入的壁纸子页。
+        if (pageId === 'wallpaper') continue;
         await openSettingsSection(utils, pageId);
         expect(utils.getByTestId(`settings:${pageId}:screen`)).toBeTruthy();
         await press(utils, `settings:${pageId}:screen:back`);
@@ -444,8 +446,8 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
     case 'model.select':
       // 分组卡片：先展开供应商，再点模型行切换默认。
       await press(utils, 'settings:provider-card:deepseek');
-      await press(utils, 'settings:model-card:deepseek-chat');
-      expectSelected(utils, 'settings:model-card:deepseek-chat');
+      await press(utils, 'settings:model-card:deepseek-v4-pro');
+      expectSelected(utils, 'settings:model-card:deepseek-v4-pro');
       return;
     case 'model.delete':
       await press(utils, 'settings:provider-card:deepseek');
@@ -458,8 +460,8 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       await press(utils, 'settings:provider-card:deepseek');
       await press(utils, 'settings:model-menu-button:deepseek-flash');
       await press(utils, 'settings:model-delete:deepseek-flash');
-      await press(utils, 'settings:model-menu-button:deepseek-chat');
-      await press(utils, 'settings:model-delete:deepseek-chat');
+      await press(utils, 'settings:model-menu-button:deepseek-v4-pro');
+      await press(utils, 'settings:model-delete:deepseek-v4-pro');
       expect(utils.getByTestId('settings:model-empty')).toBeTruthy();
       return;
     case 'model.open-custom':
@@ -602,7 +604,7 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
     case 'system.trace-detail':
       await press(utils, 'settings:system:trace:tr_8f2a91c4');
       expect(utils.getAllByTestId(/^settings:system:stage:/)).toHaveLength(6);
-      expect(within(utils.getByTestId('settings:system:trace-detail')).getByText('1.2k')).toBeTruthy();
+      expect(within(utils.getByTestId('settings:system:trace-detail')).getByText('1.2k tokens')).toBeTruthy();
       await press(utils, 'settings:system:trace-scrim');
       expect(utils.queryByTestId('settings:system:trace-detail')).toBeNull();
       return;
@@ -690,13 +692,6 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       expect(utils.queryByTestId('settings:devices:logout')).toBeNull();
       expectNoToast(utils);
       return;
-    case 'wallpaper.select':
-      await press(utils, 'settings:wallpaper:deep');
-      expectSelected(utils, 'settings:wallpaper:deep');
-      await press(utils, 'settings:wallpaper:screen:back');
-      // 冻结模板的设置主页不显示当前值，只校验已返回主页。
-      expect(utils.getByTestId('settings:wallpaper')).toBeTruthy();
-      return;
     case 'avatar.preset':
       await press(utils, 'settings:avatar:preset-1');
       expectSelected(utils, 'settings:avatar:preset-1');
@@ -733,10 +728,9 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       expect(utils.getByTestId('settings:font')).toBeTruthy();
       return;
     case 'about.content':
-      const about = within(utils.getByTestId('settings:about:card'));
-      expect(about.getByText('Bluebird v9')).toBeTruthy();
-      expect(about.getByText('个人 AI 助手')).toBeTruthy();
-      expect(about.getByText('数据保存在本机')).toBeTruthy();
+      // 关于卡片只展示应用名；版本号来自后端根接口，未注入 appInfoSource 时不显示版本。
+      expect(utils.getByTestId('settings:about:version')).toBeTruthy();
+      expect(within(utils.getByTestId('settings:about:card')).getByText('Bluebird')).toBeTruthy();
       return;
     case 'connection.toggle': {
       const connection = V9_CONNECTIONS.find((item) => item.id === check.connectionId)!;
@@ -784,16 +778,22 @@ describe('v9 自动验收清单完整性', () => {
   it('检查项 ID 唯一且数量与清单一致', () => {
     const ids = [...cards, ...functions].map((check) => check.id);
     expect(new Set(ids).size).toBe(ids.length);
-    expect(cards).toHaveLength(58);
-    expect(functions).toHaveLength(87);
+    expect(cards).toHaveLength(57);
+    expect(functions).toHaveLength(86);
   });
 
   it('覆盖 manifest 全部页面、卡片元素和覆盖层', () => {
     const pageIds = new Set([...cards, ...functions].map((check) => check.pageId));
-    for (const page of V9_UI_MANIFEST.pages) expect(pageIds.has(page.id)).toBe(true);
+    // 壁纸页已从产品下线（深浅模式各自使用原生壁纸），不再要求验收覆盖。
+    for (const page of V9_UI_MANIFEST.pages) {
+      if (page.id === 'wallpaper') continue;
+      expect(pageIds.has(page.id)).toBe(true);
+    }
 
     const cardOwners = [
-      ...V9_UI_MANIFEST.pages.map((page) => ({ pageId: page.id, overlayId: undefined, elements: page.elements })),
+      ...V9_UI_MANIFEST.pages
+        .filter((page) => page.id !== 'wallpaper')
+        .map((page) => ({ pageId: page.id, overlayId: undefined, elements: page.elements })),
       ...V9_UI_MANIFEST.overlays.map((overlay) => ({ pageId: undefined, overlayId: overlay.id, elements: overlay.elements })),
     ];
     for (const owner of cardOwners) {

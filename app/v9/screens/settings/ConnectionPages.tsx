@@ -3,6 +3,8 @@ import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon, type V9IconName } from '../../assets/icons';
 import { SettingsCard, SettingsPage } from '../../components/settings/SettingsPrimitives';
+import { createDarkStyleSheet, useLegacyStyles } from '../../components/settings/legacyStyles';
+import { isV9DesktopLayout } from '../../desktop/detect';
 import type { V9Connection } from '../../data/settings-mock';
 import { useV9 } from '../../V9Provider';
 
@@ -26,42 +28,56 @@ export function ConnectionsPage({
   /** 正在请求系统权限的连接：对应行显示「连接中…」并禁止重复点击。 */
   busyId?: V9Connection['id'] | null;
 }) {
+  const styles = useStyles();
+  const desktop = isV9DesktopLayout();
   const { colors } = useV9();
   const apps = connections.filter((connection) => APP_CONNECTION_IDS.has(connection.id));
-  const system = connections.filter((connection) => !APP_CONNECTION_IDS.has(connection.id));
+  // 系统权限是手机端的能力（日历/短信/定位/通讯录/文件）。电脑端这些权限
+  // 走不到也没法申请，整栏直接不显示，免得给出一排点了没反应的入口。
+  const system = desktop ? [] : connections.filter((connection) => !APP_CONNECTION_IDS.has(connection.id));
 
   return (
     <SettingsPage
       testID="settings:connections:screen"
       title="连接"
+      subtitle={desktop ? '微信、GitHub、邮箱' : '微信、GitHub、邮箱与系统权限'}
       onBack={onBack}
       right={<Pressable testID="settings:connections:add" accessibilityRole="button" accessibilityLabel="添加连接" onPress={onAdd} style={styles.add}><V9Icon name="plus" size={20} color={colors.ink} /></Pressable>}
     >
+      {desktop && <Text style={[styles.desktopGroupLabel, { color: colors.mut }]}>应用</Text>}
       <SettingsCard testID="settings:connections:apps-card" style={styles.card}>
         {apps.map((connection) => (
           <ConnectionRow key={connection.id} connection={connection} onOpen={() => onOpen(connection.id)} onToggle={() => onToggle(connection.id)} busy={busyId === connection.id} />
         ))}
       </SettingsCard>
-      <SettingsCard testID="settings:connections:system-card" style={styles.card}>
-        {system.map((connection) => (
-          <ConnectionRow key={connection.id} connection={connection} onOpen={() => onOpen(connection.id)} onToggle={() => onToggle(connection.id)} busy={busyId === connection.id} />
-        ))}
-      </SettingsCard>
+      {system.length > 0 && (
+        <>
+          {desktop && <Text style={[styles.desktopGroupLabel, { color: colors.mut }]}>系统权限</Text>}
+          <SettingsCard testID="settings:connections:system-card" style={styles.card}>
+            {system.map((connection) => (
+              <ConnectionRow key={connection.id} connection={connection} onOpen={() => onOpen(connection.id)} onToggle={() => onToggle(connection.id)} busy={busyId === connection.id} />
+            ))}
+          </SettingsCard>
+        </>
+      )}
     </SettingsPage>
   );
 }
 
 function ConnectionRow({ connection, onOpen, onToggle, busy = false }: { connection: V9Connection; onOpen: () => void; onToggle: () => void; busy?: boolean }) {
-  const { colors } = useV9();
+  const styles = useStyles();
+  const { colors, resolvedTheme } = useV9();
   const iconTone = connection.id === 'github' || connection.id === 'qqmail' || connection.id === 'gmail'
     ? connection.id
     : 'system';
   const tone = CONNECTION_ICON_STYLES[iconTone];
+  // 桌面深色下品牌色只剩近黑的字色，换成主题色才看得见；QQ/谷歌邮箱保留品牌色。
+  const toneOnDark = isV9DesktopLayout() && resolvedTheme === 'dark' && (iconTone === 'github' || iconTone === 'system');
   const label = busy ? '连接中…' : connection.connected ? '断开' : '连接';
   return (
     <View style={[styles.row, { borderBottomColor: colors.line }]}>
       <Pressable testID={`settings:connections:row:${connection.id}`} accessibilityRole="button" onPress={onOpen} style={styles.rowMain}>
-        <View style={[styles.brand, { backgroundColor: tone.backgroundColor }]}><V9Icon name={connection.icon as V9IconName} size={20} color={tone.color} /></View>
+        <View style={[styles.brand, { backgroundColor: toneOnDark ? colors.soft : tone.backgroundColor }]}><V9Icon name={connection.icon as V9IconName} size={20} color={toneOnDark ? colors.ink : tone.color} /></View>
         <View style={styles.rowText}>
           <Text style={[styles.name, { color: colors.ink }]}>{connection.name}</Text>
           <Text style={[styles.description, { color: colors.ink }]}>{connection.shortDescription}</Text>
@@ -106,7 +122,8 @@ export function ConnectionDetailPage({
   /** 正在请求系统权限：按钮显示「连接中…」并禁止重复点击。 */
   busy?: boolean;
 }) {
-  const { colors } = useV9();
+  const styles = useStyles();
+  const { colors, resolvedTheme } = useV9();
   const screenId = connection.id.startsWith('system-')
     ? connection.id.replace('system-', '')
     : connection.id === 'qqmail'
@@ -115,6 +132,7 @@ export function ConnectionDetailPage({
   const iconTone = connection.id === 'github' || connection.id === 'qqmail' || connection.id === 'gmail'
     ? connection.id
     : 'system';
+  const toneOnDark = isV9DesktopLayout() && resolvedTheme === 'dark' && (iconTone === 'github' || iconTone === 'system');
   const toggleLabel = busy
     ? '连接中…'
     : connection.connected
@@ -125,12 +143,13 @@ export function ConnectionDetailPage({
     <SettingsPage
       testID={`settings:connection-${screenId}:screen`}
       title={connection.name}
+      subtitle="连接详情与授权状态"
       onBack={onBack}
       right={<Pressable testID={`settings:connection-${connection.id}:add`} accessibilityRole="button" accessibilityLabel="添加连接" onPress={onAdd} style={styles.add}><V9Icon name="plus" size={20} color={colors.ink} /></Pressable>}
     >
       <View testID={`settings:connection-${connection.id}:detail`} style={styles.detailCard}>
-        <View style={[styles.detailIcon, CONNECTION_ICON_STYLES[iconTone]]}>
-          <V9Icon name={connection.icon as V9IconName} size={32} color={CONNECTION_ICON_STYLES[iconTone].color} />
+        <View style={[styles.detailIcon, CONNECTION_ICON_STYLES[iconTone], toneOnDark && { backgroundColor: colors.soft }]}>
+          <V9Icon name={connection.icon as V9IconName} size={32} color={toneOnDark ? colors.ink : CONNECTION_ICON_STYLES[iconTone].color} />
         </View>
         <Text testID={`settings:connection-${connection.id}:title`} style={styles.detailTitle}>{connection.name}</Text>
         <View testID={`settings:connection-${connection.id}:status`} style={styles.detailStatus}>
@@ -166,9 +185,10 @@ export function ConnectionDetailPage({
   );
 }
 
-const styles = StyleSheet.create({
+const lightStyles = StyleSheet.create({
   add: { width: 38, height: 38, alignItems: 'center', justifyContent: 'center', borderRadius: 12, backgroundColor: '#ffffff', shadowColor: '#151715', shadowOpacity: 0.07, shadowRadius: 18, shadowOffset: { width: 0, height: 7 }, elevation: 6 },
   groupLabel: { marginTop: 18, marginBottom: 7, marginLeft: 2, fontSize: 10, fontWeight: '700' },
+  desktopGroupLabel: { marginTop: 14, marginBottom: 8, marginLeft: 2, fontSize: 11.5, fontWeight: '500' },
   card: { marginBottom: 12 },
   row: { minHeight: 64, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 12, borderBottomWidth: 1 },
   rowMain: { flex: 1, flexDirection: 'row', alignItems: 'center', gap: 10 },
@@ -192,3 +212,8 @@ const styles = StyleSheet.create({
   detailButton: { width: '100%', minHeight: 34, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, borderWidth: 1, borderRadius: 9 },
   detailButtonText: { fontSize: 11, fontWeight: '700' },
 });
+
+const darkStyles = createDarkStyleSheet(lightStyles);
+function useStyles() {
+  return useLegacyStyles(lightStyles, darkStyles);
+}

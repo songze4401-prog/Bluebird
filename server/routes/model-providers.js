@@ -18,6 +18,7 @@ const {
   deleteModelFromProvider,
   setDefaultModel,
   setProviderEnabled,
+  setBuiltinKey,
 } = require('../api-configs');
 const {
   assertPublicUrl,
@@ -30,6 +31,7 @@ function createModelProvidersRouter(deps) {
   const {
     requireAuth,
     auditAction,
+    ensureWebTools,
   } = deps;
 
   const router = express.Router();
@@ -158,6 +160,27 @@ router.delete('/model-providers/:providerId/models/:modelId', requireAuth, (req,
     reason: 'configuration_changed',
   });
   res.json({ ok: true });
+});
+
+// 内置 DeepSeek Key：打包版没有 .env，联网搜索（DeepSeek Tools API）需要
+// 在设置里单独录入；保存后立即补注册 web_search / web_fetch，无需重启。
+router.put('/model-providers/builtin-key', requireAuth, (req, res) => {
+  const body = req.body || {};
+  const result = setBuiltinKey(body.apiKey);
+  if (result.error) {
+    return res.status(400).json({ error: result.error });
+  }
+  let webToolsReady = false;
+  try {
+    webToolsReady = typeof ensureWebTools === 'function' ? ensureWebTools() === true : false;
+  } catch {
+    webToolsReady = false;
+  }
+  auditAction(req, 'model_provider.builtin_key', {
+    target: 'model_provider',
+    reason: 'configuration_changed',
+  });
+  res.json({ ok: true, apiKeySet: result.apiKeySet, webToolsReady });
 });
 
 // 设置默认服务商 + 默认模型：{ providerId, modelId }
