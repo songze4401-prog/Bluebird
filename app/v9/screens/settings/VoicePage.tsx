@@ -199,6 +199,150 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
     setProfileSheet({ mode: 'edit', profile });
   }
 
+  /** 桌面：编辑区折在模型列表卡片内，点行展开、再点同一行收起。 */
+  function toggleEdit(profile: V9VoiceProfile) {
+    if (profileSheet?.mode === 'edit' && profileSheet.profile.id === profile.id) {
+      setProfileSheet(null);
+      return;
+    }
+    openEdit(profile);
+  }
+
+  /** 桌面：「添加模型」同样可再次点击收起新建表单。 */
+  function toggleCreate() {
+    if (profileSheet?.mode === 'create') {
+      setProfileSheet(null);
+      return;
+    }
+    openCreate();
+  }
+
+  /** 桌面端内联编辑区：合并在模型列表卡片内，默认折叠（未选中模型时不渲染）。 */
+  function renderInlineEditor() {
+    if (!profileSheet) return null;
+    return (
+      <View
+        testID="settings:voice:model-detail"
+        style={[styles.inlineEditor, { borderTopColor: colors.line }]}
+      >
+        <View style={styles.detailHead}>
+          <Text style={[styles.detailTitle, { color: colors.ink }]}>
+            {profileSheet.mode === 'edit' ? '编辑模型' : '新建模型'}
+          </Text>
+          <View style={styles.detailHeadRight}>
+            {profileSheet.mode === 'edit' &&
+            profileSheet.profile.id === config.activeProfileId ? (
+              <Text style={[styles.detailBadge, { color: colors.mut }]}>使用中</Text>
+            ) : null}
+            <Pressable
+              testID="settings:voice:model-close"
+              accessibilityRole="button"
+              accessibilityLabel="收起编辑面板"
+              onPress={() => setProfileSheet(null)}
+              hitSlop={8}
+            >
+              <Text style={[styles.detailClose, { color: colors.mut }]}>收起</Text>
+            </Pressable>
+          </View>
+        </View>
+        <Text style={[styles.label, { color: colors.ink }]}>名称</Text>
+        <TextInput
+          testID="settings:voice:profile-name"
+          accessibilityLabel="语音模型名称"
+          value={form.name}
+          onChangeText={(value) => setForm((previous) => ({ ...previous, name: value }))}
+          placeholder="例如：男声播报"
+          placeholderTextColor={colors.mut}
+          maxLength={20}
+          style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.soft }]}
+        />
+        <Text style={[styles.label, { color: colors.ink }]}>模型</Text>
+        <TextInput
+          testID="settings:voice:profile-model"
+          accessibilityLabel="语音模型"
+          autoCapitalize="none"
+          autoCorrect={false}
+          value={form.model}
+          onChangeText={(value) => setForm((previous) => ({ ...previous, model: value }))}
+          placeholder="qwen3-tts-flash"
+          placeholderTextColor={colors.mut}
+          style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.soft }]}
+        />
+        <Text style={[styles.label, { color: colors.ink }]}>音色</Text>
+        <View testID="settings:voice:profile-voice" style={styles.voiceWrap}>
+          {voices.map((voice) => {
+            const selected = voice.id === form.voice;
+            return (
+              <Pressable
+                key={voice.id}
+                testID={`settings:voice:profile-voice:${voice.id}`}
+                accessibilityRole="button"
+                accessibilityState={{ selected }}
+                onPress={() => setForm((previous) => ({ ...previous, voice: voice.id }))}
+                style={[
+                  styles.voiceChip,
+                  {
+                    borderColor: selected ? colors.ink : colors.line,
+                    backgroundColor: selected ? colors.soft : 'transparent',
+                  },
+                ]}
+              >
+                <Text style={[styles.voiceChipText, { color: selected ? colors.ink : colors.mut }, selected && styles.voiceChipTextActive]}>
+                  {voice.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+        <View style={styles.actions}>
+          {profileSheet.mode === 'edit' && (
+            <Pressable
+              testID="settings:voice:preview"
+              accessibilityRole="button"
+              onPress={() => void preview(profileSheet.profile)}
+              style={[styles.action, { borderColor: colors.line }]}
+            >
+              <Text style={[styles.actionText, { color: colors.ink }]}>试听</Text>
+            </Pressable>
+          )}
+          {profileSheet.mode === 'edit' &&
+          profileSheet.profile.id !== config.activeProfileId ? (
+            <Pressable
+              testID="settings:voice:use"
+              accessibilityRole="button"
+              onPress={() => void activate(profileSheet.profile)}
+              style={[styles.action, { borderColor: colors.line }]}
+            >
+              <Text style={[styles.actionText, { color: colors.ink }]}>设为使用</Text>
+            </Pressable>
+          ) : null}
+          <Pressable
+            testID="settings:voice:profile-save"
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void submitProfile()}
+            style={[styles.action, styles.actionPrimary, busy && styles.disabled]}
+          >
+            <Text style={styles.actionPrimaryText}>保存</Text>
+          </Pressable>
+        </View>
+        {profileSheet.mode === 'edit' && (
+          <Pressable
+            testID="settings:voice:profile-delete"
+            accessibilityRole="button"
+            disabled={busy}
+            onPress={() => void deleteProfile()}
+            style={[styles.clearKey, { borderColor: confirmDelete ? colors.down : colors.line }]}
+          >
+            <Text style={[styles.clearKeyText, { color: confirmDelete ? colors.down : colors.ink }]}>
+              {confirmDelete ? '确认删除（不可恢复）' : '删除这个语音模型'}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  }
+
   async function submitProfile() {
     if (!profileSheet) return;
     if (!voiceSource) {
@@ -267,7 +411,7 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
 
   const desktop = isV9DesktopLayout();
 
-  // 桌面版：设置全屏页里横向排布，模型列表与编辑面板常驻，不再用手机端底部弹层。
+  // 桌面版：设置全屏页里纵向排布，模型编辑区折叠在列表卡片内（未选中模型时收起）。
   if (desktop) {
     return (
       <SettingsPage
@@ -336,24 +480,21 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
 
         <View style={styles.field}>
           <Text style={[styles.sectionLabel, { color: colors.ink }]}>语音模型</Text>
-          <View style={styles.modelGrid}>
-            <SettingsCard testID="settings:voice:profiles" style={styles.modelList}>
-              {config.profiles.map((profile) => {
-                const active = profile.id === config.activeProfileId;
-                const selected =
-                  profileSheet?.mode === 'edit' && profileSheet.profile.id === profile.id;
-                return (
-                  // 试听按钮与行选择是兄弟节点：嵌套 Pressable 在 Web 上会渲染成
-                  // <button> 套 <button>，既是非法 DOM 也会让试听顺带触发行编辑。
-                  <View
-                    key={profile.id}
-                    style={[styles.profileRow, selected && { backgroundColor: colors.soft }]}
-                  >
+          <SettingsCard testID="settings:voice:profiles">
+            {config.profiles.map((profile) => {
+              const active = profile.id === config.activeProfileId;
+              const editing =
+                profileSheet?.mode === 'edit' && profileSheet.profile.id === profile.id;
+              return (
+                <View key={profile.id}>
+                  {/* 试听按钮与行选择是兄弟节点：嵌套 Pressable 在 Web 上会渲染成
+                      <button> 套 <button>，既是非法 DOM 也会让试听顺带触发行编辑。 */}
+                  <View style={[styles.profileRow, editing && { backgroundColor: colors.soft }]}>
                     <Pressable
                       testID={`settings:voice:profile:${profile.id}`}
                       accessibilityRole="button"
-                      accessibilityState={{ selected: active }}
-                      onPress={() => openEdit(profile)}
+                      accessibilityState={{ selected: active, expanded: editing }}
+                      onPress={() => toggleEdit(profile)}
                       style={styles.profileMain}
                     >
                       <View style={[styles.ringOuter, { borderColor: active ? colors.ink : colors.line }]}>
@@ -378,147 +519,22 @@ export function VoicePage({ onBack, voiceSource }: { onBack: () => void; voiceSo
                       <Text style={[styles.playText, { color: colors.ink }]}>▶</Text>
                     </Pressable>
                   </View>
-                );
-              })}
-              <Pressable
-                testID="settings:voice:profile-add"
-                accessibilityRole="button"
-                onPress={openCreate}
-                style={[styles.listAddRow, { borderTopColor: colors.line }]}
-              >
-                <V9Icon name="plus" size={14} color={colors.ink} />
-                <Text style={[styles.listAddText, { color: colors.ink }]}>添加模型</Text>
-              </Pressable>
-            </SettingsCard>
-
-            <SettingsCard testID="settings:voice:model-detail" style={styles.modelDetail}>
-              {profileSheet ? (
-                <View style={styles.cardBody}>
-                  <View style={styles.detailHead}>
-                    <Text style={[styles.detailTitle, { color: colors.ink }]}>
-                      {profileSheet.mode === 'edit' ? '编辑模型' : '新建模型'}
-                    </Text>
-                    <View style={styles.detailHeadRight}>
-                      {profileSheet.mode === 'edit' &&
-                      profileSheet.profile.id === config.activeProfileId ? (
-                        <Text style={[styles.detailBadge, { color: colors.mut }]}>使用中</Text>
-                      ) : null}
-                      <Pressable
-                        testID="settings:voice:model-close"
-                        accessibilityRole="button"
-                        accessibilityLabel="关闭编辑面板"
-                        onPress={() => setProfileSheet(null)}
-                        hitSlop={8}
-                      >
-                        <Text style={[styles.detailClose, { color: colors.mut }]}>关闭</Text>
-                      </Pressable>
-                    </View>
-                  </View>
-                  <Text style={[styles.label, { color: colors.ink }]}>名称</Text>
-                  <TextInput
-                    testID="settings:voice:profile-name"
-                    accessibilityLabel="语音模型名称"
-                    value={form.name}
-                    onChangeText={(value) => setForm((previous) => ({ ...previous, name: value }))}
-                    placeholder="例如：男声播报"
-                    placeholderTextColor={colors.mut}
-                    maxLength={20}
-                    style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.soft }]}
-                  />
-                  <Text style={[styles.label, { color: colors.ink }]}>模型</Text>
-                  <TextInput
-                    testID="settings:voice:profile-model"
-                    accessibilityLabel="语音模型"
-                    autoCapitalize="none"
-                    autoCorrect={false}
-                    value={form.model}
-                    onChangeText={(value) => setForm((previous) => ({ ...previous, model: value }))}
-                    placeholder="qwen3-tts-flash"
-                    placeholderTextColor={colors.mut}
-                    style={[styles.input, { color: colors.ink, borderColor: colors.line, backgroundColor: colors.soft }]}
-                  />
-                  <Text style={[styles.label, { color: colors.ink }]}>音色</Text>
-                  {/* 桌面详情面板比手机窄不到哪去，但 4 个音色名更长：用可换行的标签，不挤成一条省略号。 */}
-                  <View testID="settings:voice:profile-voice" style={styles.voiceWrap}>
-                    {voices.map((voice) => {
-                      const selected = voice.id === form.voice;
-                      return (
-                        <Pressable
-                          key={voice.id}
-                          testID={`settings:voice:profile-voice:${voice.id}`}
-                          accessibilityRole="button"
-                          accessibilityState={{ selected }}
-                          onPress={() => setForm((previous) => ({ ...previous, voice: voice.id }))}
-                          style={[
-                            styles.voiceChip,
-                            {
-                              borderColor: selected ? colors.ink : colors.line,
-                              backgroundColor: selected ? colors.soft : 'transparent',
-                            },
-                          ]}
-                        >
-                          <Text style={[styles.voiceChipText, { color: selected ? colors.ink : colors.mut }, selected && styles.voiceChipTextActive]}>
-                            {voice.label}
-                          </Text>
-                        </Pressable>
-                      );
-                    })}
-                  </View>
-                  <View style={styles.actions}>
-                    {profileSheet.mode === 'edit' && (
-                      <Pressable
-                        testID="settings:voice:preview"
-                        accessibilityRole="button"
-                        onPress={() => void preview(profileSheet.profile)}
-                        style={[styles.action, { borderColor: colors.line }]}
-                      >
-                        <Text style={[styles.actionText, { color: colors.ink }]}>试听</Text>
-                      </Pressable>
-                    )}
-                    {profileSheet.mode === 'edit' &&
-                    profileSheet.profile.id !== config.activeProfileId ? (
-                      <Pressable
-                        testID="settings:voice:use"
-                        accessibilityRole="button"
-                        onPress={() => void activate(profileSheet.profile)}
-                        style={[styles.action, { borderColor: colors.line }]}
-                      >
-                        <Text style={[styles.actionText, { color: colors.ink }]}>设为使用</Text>
-                      </Pressable>
-                    ) : null}
-                    <Pressable
-                      testID="settings:voice:profile-save"
-                      accessibilityRole="button"
-                      disabled={busy}
-                      onPress={() => void submitProfile()}
-                      style={[styles.action, styles.actionPrimary, busy && styles.disabled]}
-                    >
-                      <Text style={styles.actionPrimaryText}>保存</Text>
-                    </Pressable>
-                  </View>
-                  {profileSheet.mode === 'edit' && (
-                    <Pressable
-                      testID="settings:voice:profile-delete"
-                      accessibilityRole="button"
-                      disabled={busy}
-                      onPress={() => void deleteProfile()}
-                      style={[styles.clearKey, { borderColor: confirmDelete ? colors.down : colors.line }]}
-                    >
-                      <Text style={[styles.clearKeyText, { color: confirmDelete ? colors.down : colors.ink }]}>
-                        {confirmDelete ? '确认删除（不可恢复）' : '删除这个语音模型'}
-                      </Text>
-                    </Pressable>
-                  )}
+                  {editing ? renderInlineEditor() : null}
                 </View>
-              ) : (
-                <View style={styles.detailEmpty}>
-                  <Text style={[styles.detailEmptyText, { color: colors.mut }]}>
-                    从左侧选择一个模型进行编辑，或点「添加模型」新建一个。
-                  </Text>
-                </View>
-              )}
-            </SettingsCard>
-          </View>
+              );
+            })}
+            <Pressable
+              testID="settings:voice:profile-add"
+              accessibilityRole="button"
+              accessibilityState={{ expanded: profileSheet?.mode === 'create' }}
+              onPress={toggleCreate}
+              style={[styles.listAddRow, { borderTopColor: colors.line }]}
+            >
+              <V9Icon name="plus" size={14} color={colors.ink} />
+              <Text style={[styles.listAddText, { color: colors.ink }]}>添加模型</Text>
+            </Pressable>
+            {profileSheet?.mode === 'create' ? renderInlineEditor() : null}
+          </SettingsCard>
         </View>
 
         <View style={styles.field}>
@@ -941,10 +957,14 @@ const lightStyles = StyleSheet.create({
   advancedLabel: { fontSize: 12, fontWeight: '700' },
   chevronOpen: { transform: [{ rotate: '90deg' }] },
   sheetBody: { gap: 10, paddingBottom: 10 },
-  // 桌面：模型列表 + 编辑面板并排，列表定宽、详情吃掉剩余空间。
-  modelGrid: { flexDirection: 'row', gap: 14, alignItems: 'flex-start' },
-  modelList: { flexBasis: 300, flexGrow: 0, flexShrink: 0 },
-  modelDetail: { flex: 1, minWidth: 0 },
+  // 桌面：编辑区折叠在模型列表卡片内，选中模型或新建时才展开。
+  inlineEditor: {
+    gap: 10,
+    paddingHorizontal: 14,
+    paddingTop: 10,
+    paddingBottom: 12,
+    borderTopWidth: 1,
+  },
   listAddRow: {
     minHeight: 48,
     flexDirection: 'row',
@@ -959,8 +979,6 @@ const lightStyles = StyleSheet.create({
   detailClose: { fontSize: 12, fontWeight: '600' },
   detailTitle: { fontSize: 13, fontWeight: '800' },
   detailBadge: { fontSize: 10, fontWeight: '700' },
-  detailEmpty: { paddingHorizontal: 16, paddingVertical: 48, alignItems: 'center' },
-  detailEmptyText: { fontSize: 12, lineHeight: 18, textAlign: 'center' },
   voiceWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
   voiceChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 9, borderWidth: 1 },
   voiceChipText: { fontSize: 12 },
