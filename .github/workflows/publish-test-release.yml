@@ -1,0 +1,38 @@
+name: Publish test release
+
+on:
+  push:
+    paths:
+      - '.github/release-trigger/*.json'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Publish prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CONFIG: .github/release-trigger/v0.5.6.json
+        run: |
+          set -euo pipefail
+          TAG=$(jq -r '.tag' "$CONFIG")
+          TARGET=$(jq -r '.target' "$CONFIG")
+          TITLE=$(jq -r '.title' "$CONFIG")
+          NOTES=$(jq -r '.notes_file' "$CONFIG")
+          mkdir -p dist
+          jq -r '.assets[] | [.name, .url] | @tsv' "$CONFIG" | while IFS=$'\t' read -r name url; do
+            echo "Downloading $name"
+            curl -fL --retry 3 --retry-delay 5 --max-time 1200 -o "dist/$name" "$url"
+            ls -la "dist/$name"
+          done
+          gh release create "$TAG" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$TARGET" \
+            --title "$TITLE" \
+            --notes-file "$NOTES" \
+            --prerelease
