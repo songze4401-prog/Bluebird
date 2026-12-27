@@ -15,6 +15,7 @@ function getAgentRuntime() {
 }
 const { classifyError } = require('../model-adapter');
 const { getManifest, prioritizeTaskTools } = require('./manifest');
+const { extractWebSources } = require('./web-sources');
 const { assertRunnable } = require('./registry');
 const sessions = require('./sessions');
 const tasks = require('./tasks');
@@ -753,7 +754,8 @@ async function execute({
     goal,
   });
   const policy = buildPolicy({ config, allowedTools, toolsSupported, budget, taskType });
-  const collector = partialCollector || { toolSteps: [], evidence: [], changes: [], writes: [] };
+  const collector = partialCollector || { toolSteps: [], evidence: [], changes: [], writes: [], webSources: [] };
+  if (!Array.isArray(collector.webSources)) collector.webSources = [];
   const evidence = [];
   const changes = [];
   const artifactInputs = [];
@@ -865,6 +867,7 @@ async function execute({
         progressToolCalls += 1;
         // W5：并行沉淀部分结果，失败收口时不再交空壳。
         extractEvidence(result.name, result.result, collector.evidence, collector.changes);
+        extractWebSources(result.name, result.result, collector.webSources);
         if (result.ok === true && result.name === 'workspace_write') {
           const writePath =
             result.result && result.result.path
@@ -1006,6 +1009,7 @@ async function execute({
     evidence: dedupeById(evidence),
     changes,
     artifacts: artifactInputs,
+    webSources: collector.webSources,
     requiresConfirmation: changes.some(item => item.kind === 'memory.pending'),
     model: {
       providerId: config.modelProfile.providerId,

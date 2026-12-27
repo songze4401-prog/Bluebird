@@ -23,6 +23,46 @@ export type V9DesktopVersions = {
   chrome?: string;
 };
 
+/** 网页视图布局矩形（相对主窗口内容区，CSS 像素）。 */
+export type V9WebPreviewBounds = { x: number; y: number; width: number; height: number };
+
+/** 主进程回传的网页视图状态。 */
+export type V9WebPreviewState = {
+  active: boolean;
+  viewId: number | null;
+  url?: string;
+  title?: string;
+  domain?: string;
+  status?: 'loading' | 'ready' | 'error';
+  canGoBack?: boolean;
+  hidden?: boolean;
+  reason?: string | null;
+};
+
+/** 打开网页视图的请求参数。 */
+export type V9WebPreviewOpen = {
+  url: string;
+  title?: string;
+  bounds: V9WebPreviewBounds;
+};
+
+type V9WebPreviewBridge = {
+  open: (payload: V9WebPreviewOpen) => Promise<{
+    ok: boolean;
+    viewId?: number;
+    url?: string;
+    domain?: string;
+    reason?: string;
+  }>;
+  layout: (payload: { viewId: number; bounds: V9WebPreviewBounds }) => void;
+  back: (viewId: number) => void;
+  reload: (viewId: number) => void;
+  close: (viewId: number) => void;
+  openExternal: (viewId: number) => void;
+  setHidden: (viewId: number, hidden: boolean) => void;
+  onState: (listener: (state: V9WebPreviewState) => void) => () => void;
+};
+
 type V9DesktopBridge = {
   isDesktop?: boolean;
   versions?: { electron?: string; chrome?: string };
@@ -30,6 +70,7 @@ type V9DesktopBridge = {
   performWindowAction?: (action: V9DesktopWindowAction) => void;
   performEdit?: (command: V9DesktopEditCommand) => void;
   getAppVersion?: () => Promise<string | null>;
+  webPreview?: V9WebPreviewBridge;
 };
 
 function desktopBridge(): V9DesktopBridge | undefined {
@@ -103,6 +144,16 @@ export function performDesktopEditCommand(command: V9DesktopEditCommand): void {
   if (Platform.OS !== 'web' || typeof document === 'undefined') return;
   if (command === 'paste') return;
   document.execCommand(command);
+}
+
+/** 是否具备内置网页视图桥接（仅真实 Electron 壳，浏览器 ?desktop=1 没有）。 */
+export function hasWebPreviewBridge(): boolean {
+  return Boolean(desktopBridge()?.webPreview);
+}
+
+/** 网页视图桥接；无桌面桥接时返回 undefined，调用方须自行降级。 */
+export function webPreviewBridge(): V9WebPreviewBridge | undefined {
+  return desktopBridge()?.webPreview;
 }
 
 /** 读取桌面壳版本信息；浏览器预览返回 null。 */

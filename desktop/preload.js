@@ -16,4 +16,21 @@ contextBridge.exposeInMainWorld('bluebirdDesktop', {
   // 顶栏「编辑」菜单：撤销/重做/剪切/复制/粘贴/全选，交给 WebContents 执行。
   performEdit: (command) => ipcRenderer.send('desktop:edit', command),
   getAppVersion: () => ipcRenderer.invoke('desktop:app-version'),
+
+  // 内置网页视图：只暴露命令白名单。外部网页运行在独立 session、不挂本 preload，
+  // 因此拿不到这些能力；主进程还会再校验 event.sender 必须是主窗口。
+  webPreview: {
+    open: (payload) => ipcRenderer.invoke('web-preview:open', payload),
+    layout: (payload) => ipcRenderer.send('web-preview:layout', payload),
+    back: (viewId) => ipcRenderer.send('web-preview:back', { viewId }),
+    reload: (viewId) => ipcRenderer.send('web-preview:reload', { viewId }),
+    close: (viewId) => ipcRenderer.send('web-preview:close', { viewId }),
+    openExternal: (viewId) => ipcRenderer.send('web-preview:open-external', { viewId }),
+    setHidden: (viewId, hidden) => ipcRenderer.send('web-preview:set-hidden', { viewId, hidden }),
+    onState: (listener) => {
+      const handler = (_event, payload) => listener(payload);
+      ipcRenderer.on('web-preview:state', handler);
+      return () => ipcRenderer.removeListener('web-preview:state', handler);
+    },
+  },
 });

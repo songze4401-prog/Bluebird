@@ -1900,6 +1900,7 @@ function completeChatTurn({
   isClientGone,
   userMessageReceivedAt,
   toolSteps,
+  webSources = [],
   receiptStatus = null,
 }) {
   const { sessionId, userText, userMessageId, attachments, files = [], personaConfig } = ctx;
@@ -2023,6 +2024,7 @@ function completeChatTurn({
   // 「先文字后表情」的自然节奏一致，历史读回时也在同一条消息里
   // Agent 工具摘要同理：只在最后一格带，前端可据此展示执行痕迹。
   const hasToolSteps = Array.isArray(toolSteps) && toolSteps.length > 0;
+  const hasWebSources = Array.isArray(webSources) && webSources.length > 0;
   const assistantMessages = segments.map((content, index) => ({
     id: crypto.randomUUID(),
     role: 'assistant',
@@ -2032,6 +2034,7 @@ function completeChatTurn({
       ? { attachments: replyAttachments }
       : {}),
     ...(index === segments.length - 1 && hasToolSteps ? { toolSteps } : {}),
+    ...(index === segments.length - 1 && hasWebSources ? { webSources } : {}),
     ...(index === segments.length - 1 && receiptStatus ? { receiptStatus } : {}),
   }));
 
@@ -2166,13 +2169,15 @@ function completeChatTurn({
     reply,
     // 分条后的气泡数组：新客户端按此逐条展示；每条都是已落盘的独立消息
     replies: assistantMessages.map(
-      ({ id, content, createdAt, attachments: att, toolSteps: steps, receiptStatus: status }) => ({
+      ({ id, content, createdAt, attachments: att, toolSteps: steps, webSources: sources, receiptStatus: status }) => ({
         id,
         content,
         createdAt,
         ...(att ? { attachments: att } : {}),
         // Agent 工具执行摘要（仅最后一格可能出现）：独立字段，不含敏感内容
         ...(steps ? { toolSteps: steps } : {}),
+        // 桌面内置浏览器：本轮搜索/抓取的结构化出处（仅最后一格）
+        ...(sources ? { webSources: sources } : {}),
         ...(status ? { receiptStatus: status } : {}),
       })
     ),
@@ -2186,6 +2191,8 @@ function completeChatTurn({
     assistantAttachments: replyAttachments,
     // Agent 工具执行摘要：有则随响应返回，无则整个字段不出现（旧响应零变化）
     ...(hasToolSteps ? { toolSteps } : {}),
+    // 桌面内置浏览器：结构化出处（标题+URL），无则不出现
+    ...(hasWebSources ? { webSources } : {}),
     // W1：本轮回执状态（executed/failed/pending/no_tool_calls/not_applicable）
     ...(receiptStatus ? { receiptStatus } : {}),
     // W6-4：记忆已生效/待确认的显式交付状态
@@ -2446,6 +2453,7 @@ app.post('/chat', requireAuth, async (req, res) => {
       isClientGone: () => clientGone,
       userMessageReceivedAt,
       ...(toolSteps ? { toolSteps } : {}),
+      webSources: outcome.webSources || [],
       receiptStatus: receiptStatusFor(agentOn, toolSteps),
     });
 
@@ -2965,6 +2973,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
       isClientGone: () => clientGone,
       userMessageReceivedAt,
       ...(toolSteps ? { toolSteps } : {}),
+      webSources: streamOutcome && streamOutcome.webSources ? streamOutcome.webSources : [],
       receiptStatus: receiptStatusFor(agentOn, toolSteps),
     });
   } catch (error) {

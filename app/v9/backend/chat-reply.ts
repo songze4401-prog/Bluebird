@@ -19,6 +19,12 @@ export type ParsedReplyImage = {
   name: string;
 };
 
+/** 结构化网页出处（标题 + 公开 URL），桌面内置浏览器点击后右栏打开。 */
+export type ParsedWebSource = {
+  title: string;
+  url: string;
+};
+
 export type ParsedChatReply = {
   id: string;
   text: string;
@@ -32,6 +38,8 @@ export type ParsedChatReply = {
   images?: ParsedReplyImage[];
   /** Agent 工具执行摘要：完成后折叠展示，历史消息同样可展开。 */
   toolSteps?: V9AgentStep[];
+  /** 本轮 web_search/web_fetch 的结构化出处（标题+URL），桌面可点击预览。 */
+  webSources?: ParsedWebSource[];
 };
 
 /**
@@ -42,6 +50,28 @@ export type ParsedChatReply = {
  * 转成附件落盘，之前的实现只取 reply/replies/voice，把这些附件整个丢掉，
  * 导致 AI 主动发表情包时气泡里只剩文字。
  */
+/** 结构化出处解析：只收公开 http(s) 的 {title,url}，去重限量；不解析正文。 */
+export function toWebSources(raw: unknown): ParsedWebSource[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: ParsedWebSource[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const url = (item as { url?: unknown }).url;
+    if (typeof url !== 'string') continue;
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { continue; }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') continue;
+    if (out.some(entry => entry.url === parsed.href)) continue;
+    const title = (item as { title?: unknown }).title;
+    out.push({
+      title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 200) : parsed.hostname,
+      url: parsed.href,
+    });
+    if (out.length >= 20) break;
+  }
+  return out.length ? out : undefined;
+}
+
 export function parseChatReply(payload: unknown): ParsedChatReply {
   const result = payload as {
     reply?: string;
@@ -50,9 +80,11 @@ export function parseChatReply(payload: unknown): ParsedChatReply {
     code?: string;
     status?: number;
     persisted?: boolean;
-    replies?: Array<{ id?: unknown; content?: unknown; toolSteps?: unknown }>;
+    replies?: Array<{ id?: unknown; content?: unknown; toolSteps?: unknown; webSources?: unknown }>;
     /** 顶层工具摘要；分段回复时最后一段也会带一份同值副本。 */
     toolSteps?: unknown;
+    /** 顶层结构化出处；分段回复时最后一段也会带一份同值副本。 */
+    webSources?: unknown;
     voice?: { url?: unknown };
     assistantAttachments?: Array<{
       id?: unknown;
@@ -104,6 +136,7 @@ export function parseChatReply(payload: unknown): ParsedChatReply {
     ? result.replies[result.replies.length - 1]
     : undefined;
   const toolSteps = toAgentSteps(result.toolSteps) ?? toAgentSteps(lastReply?.toolSteps);
+  const webSources = toWebSources(result.webSources) ?? toWebSources(lastReply?.webSources);
 
   return {
     id: result.assistantMessageId ?? '',
@@ -114,5 +147,6 @@ export function parseChatReply(payload: unknown): ParsedChatReply {
     ...(voice ? { voice } : {}),
     ...(attachments && attachments.length ? { attachments } : {}),
     ...(toolSteps ? { toolSteps } : {}),
+    ...(webSources ? { webSources } : {}),
   };
 }

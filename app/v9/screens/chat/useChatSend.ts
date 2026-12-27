@@ -166,6 +166,10 @@ export function useChatSend({
       ...(index === segments.length - 1 && reply.toolSteps?.length
         ? { steps: reply.toolSteps }
         : {}),
+      // 结构化出处随最后一段展示（与服务端落盘规则一致）。
+      ...(index === segments.length - 1 && reply.webSources?.length
+        ? { webSources: reply.webSources }
+        : {}),
     }));
     setMessages((previous) => [
       ...previous.map((message) =>
