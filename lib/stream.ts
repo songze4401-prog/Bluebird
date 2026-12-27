@@ -6,8 +6,8 @@
 // 这里用 XMLHttpRequest 的 onprogress 增量读 responseText（RN 全版本含
 // Expo Go 均支持，不新增依赖），按 SSE 的 \n\n 分帧、解析 data: 行 JSON。
 
-import { API_TOKEN } from './constants';
-import { API_BASE, TIMEOUTS } from './api/client';
+import { TIMEOUTS } from './api/client';
+import { getApiBaseUrl, getApiToken, registerApiRequest } from './api/runtime-config';
 import { API_PATHS } from './api/endpoints';
 import type { ChatResponse } from './api/types';
 import type { ToolStreamEvent } from './types';
@@ -107,6 +107,7 @@ export function streamChatRequest(
     let receivedDelta = false;
     let finished = false;
     let aborted = false;
+    let unregisterApiRequest = () => {};
     const externalSignal = handlers.signal;
 
     const finish = (outcome: StreamOutcome) => {
@@ -115,6 +116,7 @@ export function streamChatRequest(
       if (externalSignal) {
         externalSignal.removeEventListener('abort', onAbort);
       }
+      unregisterApiRequest();
       resolve(outcome);
     };
 
@@ -173,6 +175,7 @@ export function streamChatRequest(
     });
 
     const xhr = new XMLHttpRequest();
+    unregisterApiRequest = registerApiRequest(() => onAbort());
     let processed = 0;
 
     if (externalSignal) {
@@ -253,9 +256,10 @@ export function streamChatRequest(
 
     try {
       if (aborted || finished) return;
-      xhr.open('POST', `${API_BASE}${API_PATHS.chatStream}`);
+      xhr.open('POST', `${getApiBaseUrl()}${API_PATHS.chatStream}`);
       xhr.setRequestHeader('Content-Type', 'application/json');
-      xhr.setRequestHeader('Authorization', `Bearer ${API_TOKEN}`);
+      const token = getApiToken();
+      if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
       // XHR 的 timeout 是「整个请求」的总时长，不随 delta 重置；
       // 必须与服务端 Agent 预算对齐，否则长工具轮会被客户端先掐断。
       xhr.timeout = TIMEOUTS.stream;

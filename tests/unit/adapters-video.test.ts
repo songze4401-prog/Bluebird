@@ -1,21 +1,21 @@
 /**
  * 视频数据源适配层测试：纯归一化函数 + uploadVideo 调用形态。
  *
- * uploadAsync 用 jest.mock 替身，不碰真实文件系统与网络；
+ * createUploadTask 用 jest.mock 替身，不碰真实文件系统与网络；
  * getVideoJob / getVideoTimeline 通过 stub global fetch 验证归一化。
  * 注意：本文件不依赖 package.json 的 moduleNameMapper——mock 在文件内声明。
  */
 import { createChatSource, toVideoJobView, toVideoTimelineEvents } from '../../lib/adapters/chat';
-import { API_BASE } from '../../lib/api/client';
+import { getApiBaseUrl } from '../../lib/api/runtime-config';
 
 jest.mock('expo-file-system/legacy', () => ({
-  uploadAsync: jest.fn(),
+  createUploadTask: jest.fn(),
   FileSystemUploadType: { BINARY_CONTENT: 'binary-content' },
 }));
 
-import { uploadAsync } from 'expo-file-system/legacy';
+import { createUploadTask } from 'expo-file-system/legacy';
 
-const uploadAsyncMock = uploadAsync as unknown as jest.Mock;
+const createUploadTaskMock = createUploadTask as unknown as jest.Mock;
 
 describe('toVideoJobView', () => {
   it('POST 202 响应 {ok, job} → 收敛出任务视图', () => {
@@ -74,12 +74,14 @@ describe('toVideoTimelineEvents', () => {
 describe('chatSource 视频方法', () => {
   beforeAll(() => {
     process.env.EXPO_PUBLIC_API_URL = 'http://api.test';
+    process.env.EXPO_PUBLIC_BLUEBIRD_API_TOKEN = 'test-token';
   });
   afterAll(() => {
     delete process.env.EXPO_PUBLIC_API_URL;
+    delete process.env.EXPO_PUBLIC_BLUEBIRD_API_TOKEN;
   });
   beforeEach(() => {
-    uploadAsyncMock.mockReset();
+    createUploadTaskMock.mockReset();
   });
 
   function makeSource() {
@@ -89,18 +91,20 @@ describe('chatSource 视频方法', () => {
   }
 
   it('uploadVideo 以二进制裸流 + Authorization 头上传到 /video/jobs?name=…', async () => {
-    uploadAsyncMock.mockResolvedValue({
-      status: 202,
-      body: JSON.stringify({ ok: true, job: { id: 'v-9', status: 'queued' } }),
+    createUploadTaskMock.mockReturnValue({
+      uploadAsync: jest.fn().mockResolvedValue({
+        status: 202,
+        body: JSON.stringify({ ok: true, job: { id: 'v-9', status: 'queued' } }),
+      }),
+      cancelAsync: jest.fn(),
     });
     const source = makeSource();
     const jobId = await source.uploadVideo!('file:///tmp/clip.mp4', 'video/mp4', '我的视频.mp4');
 
     expect(jobId).toBe('v-9');
-    expect(uploadAsyncMock).toHaveBeenCalledTimes(1);
-    const [url, fileUri, options] = uploadAsyncMock.mock.calls[0];
-    // API_BASE 在模块导入时固化，用导入值拼接期望，不假设测试环境变量时序。
-    expect(url).toBe(`${API_BASE}/video/jobs?name=` + encodeURIComponent('我的视频.mp4'));
+    expect(createUploadTaskMock).toHaveBeenCalledTimes(1);
+    const [url, fileUri, options] = createUploadTaskMock.mock.calls[0];
+    expect(url).toBe(`${getApiBaseUrl()}/video/jobs?name=` + encodeURIComponent('我的视频.mp4'));
     expect(fileUri).toBe('file:///tmp/clip.mp4');
     expect(options.uploadType).toBe('binary-content');
     expect(options.headers.Authorization).toMatch(/^Bearer /);
@@ -108,7 +112,10 @@ describe('chatSource 视频方法', () => {
   });
 
   it('uploadVideo 非成功状态码抛错', async () => {
-    uploadAsyncMock.mockResolvedValue({ status: 413, body: JSON.stringify({ error: 'too large' }) });
+    createUploadTaskMock.mockReturnValue({
+      uploadAsync: jest.fn().mockResolvedValue({ status: 413, body: JSON.stringify({ error: 'too large' }) }),
+      cancelAsync: jest.fn(),
+    });
     const source = makeSource();
     await expect(source.uploadVideo!('file:///tmp/clip.mp4', 'video/mp4', 'c.mp4')).rejects.toThrow(
       'video upload failed (413)'
@@ -136,8 +143,8 @@ describe('chatSource 视频方法', () => {
       expect(job).toMatchObject({ id: 'v-9', status: 'analyzing', progress: 40 });
       const timeline = await source.getVideoTimeline!('v-9');
       expect(timeline.timeline).toHaveLength(1);
-      expect(fetchMock.mock.calls[0][0]).toBe(`${API_BASE}/video/jobs/v-9`);
-      expect(fetchMock.mock.calls[1][0]).toBe(`${API_BASE}/video/jobs/v-9/timeline`);
+      expect(fetchMock.mock.calls[0][0]).toBe(`${getApiBaseUrl()}/video/jobs/v-9`);
+      expect(fetchMock.mock.calls[1][0]).toBe(`${getApiBaseUrl()}/video/jobs/v-9/timeline`);
     } finally {
       global.fetch = originalFetch;
     }

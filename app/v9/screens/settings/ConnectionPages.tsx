@@ -1,5 +1,5 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import { Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { V9Icon, type V9IconName } from '../../assets/icons';
 import { SettingsCard, SettingsPage } from '../../components/settings/SettingsPrimitives';
@@ -19,12 +19,18 @@ export function ConnectionsPage({
   onToggle,
   onAdd,
   busyId = null,
+  onOpenServer,
+  serverConfigured = false,
+  serverLabel,
 }: {
   onBack: () => void;
   connections: V9Connection[];
   onOpen: (id: V9Connection['id']) => void;
   onToggle: (id: V9Connection['id']) => void;
   onAdd: () => void;
+  onOpenServer?: () => void;
+  serverConfigured?: boolean;
+  serverLabel?: string;
   /** 正在请求系统权限的连接：对应行显示「连接中…」并禁止重复点击。 */
   busyId?: V9Connection['id'] | null;
 }) {
@@ -45,6 +51,27 @@ export function ConnectionsPage({
       right={<Pressable testID="settings:connections:add" accessibilityRole="button" accessibilityLabel="添加连接" onPress={onAdd} style={styles.add}><V9Icon name="plus" size={20} color={colors.ink} /></Pressable>}
     >
       {desktop && <Text style={[styles.desktopGroupLabel, { color: colors.mut }]}>应用</Text>}
+      {Platform.OS === 'android' && onOpenServer && (
+        <>
+          <Text style={[styles.desktopGroupLabel, { color: colors.mut }]}>Bluebird 后端</Text>
+          <SettingsCard testID="settings:connections:server-card" style={styles.card}>
+            <Pressable
+              testID="settings:connections:server"
+              accessibilityRole="button"
+              onPress={onOpenServer}
+              style={[styles.row, { borderBottomColor: colors.line }]}
+            >
+              <View style={[styles.brand, { backgroundColor: colors.soft }]}><V9Icon name="connect" size={20} color={colors.ink} /></View>
+              <View style={styles.rowText}>
+                <Text style={[styles.name, { color: colors.ink }]}>服务器连接</Text>
+                <Text style={[styles.description, { color: colors.ink }]}>配置远程 Bluebird API 地址与访问令牌</Text>
+                <Text style={[styles.state, { color: colors.ink }]}>{serverConfigured ? serverLabel || '已保存' : '未配置'}</Text>
+              </View>
+              <Text style={[styles.connectText, { color: colors.ink }]}>设置</Text>
+            </Pressable>
+          </SettingsCard>
+        </>
+      )}
       <SettingsCard testID="settings:connections:apps-card" style={styles.card}>
         {apps.map((connection) => (
           <ConnectionRow key={connection.id} connection={connection} onOpen={() => onOpen(connection.id)} onToggle={() => onToggle(connection.id)} busy={busyId === connection.id} />

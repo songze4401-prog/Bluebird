@@ -17,6 +17,7 @@ export type ParsedReplyAttachment = {
 export type ParsedReplyImage = {
   uri: string;
   name: string;
+  headers?: Record<string, string>;
 };
 
 /** 结构化网页出处（标题 + 公开 URL），桌面内置浏览器点击后右栏打开。 */

@@ -75,5 +75,5 @@ test('未连接后端时给出明确提示，不展示可录音按钮状态', as
       <CallOverlay sessionId="s1" onClose={() => {}} />
     </V9Provider>
   );
-  expect(view.getByText('通话服务未连接：配置 EXPO_PUBLIC_API_URL 后可用。')).toBeTruthy();
+  expect(view.getByText('通话服务未连接：请在「设置 → 连接」中配置 Bluebird 服务器。')).toBeTruthy();
 });

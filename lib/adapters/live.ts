@@ -1,3 +1,5 @@
+import { getApiBaseUrl } from '../api/runtime-config';
+
 /**
  * 数据源启停开关。
  *
@@ -6,5 +8,5 @@
  * 但界面上必须能看出是演示数据（见 F7，待办）。
  */
 export function isLive(): boolean {
-  return Boolean(process.env.EXPO_PUBLIC_API_URL);
+  return Boolean(getApiBaseUrl());
 }

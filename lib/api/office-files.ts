@@ -6,12 +6,14 @@
  *   - 交付状态 empty / confirming / unavailable / ready 由服务端现算，客户端只展示；
  *   - 下载走与工作区文件相同的鉴权与缓存机制；正文不写进聊天历史。
  */
-import { File, Paths } from 'expo-file-system';
+import { File } from 'expo-file-system';
+import { createDownloadResumable } from 'expo-file-system/legacy';
 
-import { API_TOKEN } from '../constants';
 import { API_PATHS } from './endpoints';
 import { apiErrorFromPayload } from './errors';
-import { apiFetch, API_BASE, TIMEOUTS } from './client';
+import { apiFetch, TIMEOUTS } from './client';
+import { getApiBaseUrl, getApiToken, registerApiRequest } from './runtime-config';
+import { getServerCacheDirectory, getServerCacheFileName } from './server-cache';
 
 export interface OfficeFileDto {
   fileId: string;
@@ -173,16 +175,33 @@ export async function downloadTaskOfficeFileToCache(
   fileId: string,
   fileName: string
 ): Promise<File> {
-  const destination = new File(Paths.cache, fileName);
-  return File.downloadFileAsync(
-    `${API_BASE}${API_PATHS.agentTaskOfficeFileDownload(taskId, fileId)}`,
-    destination,
-    {
-      headers: { Authorization: `Bearer ${API_TOKEN}` },
-      // 允许覆盖同名缓存文件，重复打开不会因 DestinationAlreadyExists 失败
-      idempotent: true,
-    }
+  const directory = await getServerCacheDirectory();
+  directory.create({ intermediates: true, idempotent: true });
+  const destination = new File(directory, getServerCacheFileName(fileName));
+  const partial = new File(directory, `${destination.name}.part-${Date.now()}-${Math.random().toString(36).slice(2)}`);
+  const token = getApiToken();
+  const task = createDownloadResumable(
+    `${getApiBaseUrl()}${API_PATHS.agentTaskOfficeFileDownload(taskId, fileId)}`,
+    partial.uri,
+    { headers: token ? { Authorization: `Bearer ${token}` } : {} }
   );
+  const unregisterApiRequest = registerApiRequest(() => { void task.cancelAsync(); });
+  let completed = false;
+  try {
+    const result = await task.downloadAsync();
+    if (!result) throw new Error('下载已取消');
+    if (result.status < 200 || result.status >= 300) {
+      throw apiErrorFromPayload(null, result.status, '下载文件失败');
+    }
+    await partial.move(destination, { overwrite: true });
+    completed = true;
+    return destination;
+  } finally {
+    unregisterApiRequest();
+    if (!completed) {
+      try { partial.delete(); } catch { /* Remove only the incomplete transfer. */ }
+    }
+  }
 }
 
 /**

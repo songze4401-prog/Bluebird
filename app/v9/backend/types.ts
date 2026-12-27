@@ -177,6 +177,33 @@ export interface V9AppInfoSource {
   info(): Promise<V9AppInfo | null>;
 }
 
+export type V9ServerConnectionFailureKind =
+  | 'invalid_url'
+  | 'cleartext_confirmation'
+  | 'network'
+  | 'certificate'
+  | 'authentication'
+  | 'service';
+
+export interface V9SavedServerConnection {
+  baseUrl: string;
+  configured: boolean;
+}
+
+export type V9ServerTestResult =
+  | { ok: true; baseUrl: string; serverName: string; version: string }
+  | { ok: false; kind: V9ServerConnectionFailureKind; message: string };
+
+/** Android-only settings bridge; credentials are only accepted at save/test time. */
+export interface V9ServerConnectionSource {
+  getSaved(): Promise<V9SavedServerConnection | null>;
+  normalizeUrl(input: string): string;
+  authorizeCleartext(baseUrl: string): void;
+  test(baseUrl: string, token: string): Promise<V9ServerTestResult>;
+  save(baseUrl: string, token: string): Promise<void>;
+  disconnect(): Promise<void>;
+}
+
 /** 聊天主体数据源：加载真实历史 + 发送 + 新建独立会话。 */
 /** 语音模块配置（对外不含 API Key 明文）。 */
 /** 语音模型档案：一套可并存的「模型 + 音色」组合，切换不影响其他档案。 */
@@ -300,7 +327,7 @@ export interface V9ChatReplyView {
   replies?: Array<{ id: string; text: string }>;
   voice?: V9VoiceResult;
   /** 回复附带的图片/表情包，已由数据源层解析成可渲染地址。 */
-  images?: Array<{ uri: string; name: string }>;
+  images?: Array<{ uri: string; name: string; headers?: Record<string, string> }>;
   /** Agent 工具执行摘要：只挂在最后一段气泡上。 */
   toolSteps?: V9AgentStep[];
   /** 本轮 web_search/web_fetch 的结构化出处（标题+URL），桌面可点击预览。 */

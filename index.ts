@@ -1,4 +1,4 @@
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { registerRootComponent } from 'expo';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
@@ -11,6 +11,8 @@ import { SettingsScreen } from './app/v9/screens/settings/SettingsScreen';
 import type { V9MainPageId } from './app/v9/navigation';
 import { createLiveSources, type LiveSources } from './lib/adapters';
 import { useDeviceHeartbeat } from './lib/device-heartbeat';
+import { restoreSavedServerConnection } from './lib/api/server-connection';
+import { getApiConfigRevision, subscribeApiConfigChanges } from './lib/api/runtime-config';
 
 // v9 为默认 UI。SafeAreaProvider 必须位于最外层：
 // 原生端是官方推荐做法，web 端则是必需 —— 缺少它时 SafeAreaView 会抛
@@ -53,13 +55,40 @@ function renderPage(id: V9MainPageId, sources: LiveSources) {
       wechatSource: sources.wechatSource,
       // 关于页的版本号取后端根接口，和左栏版本号同源。
       appInfoSource: sources.appInfoSource,
+      serverConnectionSource: sources.serverConnectionSource,
     });
   }
   return null;
 }
 
 function Root() {
+  const [ready, setReady] = useState(false);
+  const [configRevision, setConfigRevision] = useState(getApiConfigRevision());
+
+  useEffect(() => {
+    let active = true;
+    const unsubscribe = subscribeApiConfigChanges((revision) => setConfigRevision(revision));
+    restoreSavedServerConnection().catch(() => {
+      // Secure storage unavailable: continue with the existing environment fallback.
+    }).finally(() => {
+      if (active) {
+        setConfigRevision(getApiConfigRevision());
+        setReady(true);
+      }
+    });
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
+  if (!ready) return null;
+  return React.createElement(RootApplication, { key: configRevision });
+}
+
+function RootApplication() {
   // 装配一次，避免每次渲染重建数据源导致 MemoryPage 反复拉取。
+  // Runtime API 配置变化后由 Root remount，旧连接的会话/任务/记忆状态不会串用。
   const sources = useMemo(() => createLiveSources(), []);
   // 设备心跳独立于页面：前台 30 秒一次，后台立即停止；失败静默。
   useDeviceHeartbeat();

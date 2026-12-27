@@ -6,10 +6,15 @@
 //     其余 20+ 个请求没有超时，网络卡住会永久停在 loading/saving
 //   - 外部 AbortSignal 合并：调用方取消（切换会话 / 卸载）时内部请求一起中止
 
-import { API_TOKEN } from '../constants';
 import { apiErrorFromPayload } from './errors';
+import {
+  API_BASE,
+  getApiBaseUrl,
+  getApiToken,
+  registerApiRequest,
+} from './runtime-config';
 
-export const API_BASE = process.env.EXPO_PUBLIC_API_URL ?? '';
+export { API_BASE };
 
 // 各接口的超时预算（毫秒）。默认 15s，presence 10s，上传 60s。
 //
@@ -39,7 +44,8 @@ export type ApiRequestInit = RequestInit & {
 function withBodyTimeout(
   response: Response,
   controller: AbortController,
-  timeoutMs: number
+  timeoutMs: number,
+  onBodyConsumed: () => void
 ): Response {
   return new Proxy(response, {
     get(target, prop, receiver) {
@@ -53,6 +59,7 @@ function withBodyTimeout(
             return await original.apply(target, args);
           } finally {
             clearTimeout(timer);
+            onBodyConsumed();
           }
         };
       }
@@ -76,8 +83,9 @@ export async function apiFetch(
   } = init;
 
   const headers = new Headers(rest.headers);
-
-  headers.set('Authorization', `Bearer ${API_TOKEN}`);
+  const token = getApiToken();
+  if (token) headers.set('Authorization', `Bearer ${token}`);
+  else headers.delete('Authorization');
 
   const isFormData =
     typeof FormData !== 'undefined' && rest.body instanceof FormData;
@@ -87,6 +95,19 @@ export async function apiFetch(
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  let unregisterRequest = () => {};
+  let settled = false;
+  const cleanup = () => {
+    if (settled) return;
+    settled = true;
+    clearTimeout(timer);
+    unregisterRequest();
+    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
+  };
+  unregisterRequest = registerApiRequest(() => {
+    controller.abort();
+    cleanup();
+  });
 
   // 外部 signal 与内部超时合并：任一触发都中止底层请求
   const onExternalAbort = () => controller.abort();
@@ -97,7 +118,7 @@ export async function apiFetch(
   }
 
   try {
-    const response = await fetch(`${API_BASE}${path}`, {
+    const response = await fetch(`${getApiBaseUrl()}${path}`, {
       ...rest,
       headers,
       signal: controller.signal,
@@ -122,12 +143,10 @@ export async function apiFetch(
       );
     }
 
-    return withBodyTimeout(response, controller, timeoutMs);
-  } finally {
     clearTimeout(timer);
-
-    if (externalSignal) {
-      externalSignal.removeEventListener('abort', onExternalAbort);
-    }
+    return withBodyTimeout(response, controller, timeoutMs, cleanup);
+  } catch (error) {
+    cleanup();
+    throw error;
   }
 }

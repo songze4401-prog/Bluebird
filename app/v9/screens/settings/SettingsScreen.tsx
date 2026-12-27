@@ -5,7 +5,8 @@ import { ConnectionDetailPage, ConnectionsPage } from './ConnectionPages';
 import { MemoryPage } from './MemoryPage';
 import { VoicePage } from './VoicePage';
 import { WechatClawBotPage } from './WechatPage';
-import type { V9AppInfoSource, V9DeviceSource, V9MemorySource, V9ModelSource, V9MonitoringSource, V9ProfileSource, V9UsageSource, V9VoiceSource, V9WechatSource, V9WechatStatus } from '../../backend/types';
+import { ServerConnectionPage } from './ServerConnectionPage';
+import type { V9AppInfoSource, V9DeviceSource, V9MemorySource, V9ModelSource, V9MonitoringSource, V9ProfileSource, V9SavedServerConnection, V9ServerConnectionSource, V9UsageSource, V9VoiceSource, V9WechatSource, V9WechatStatus } from '../../backend/types';
 import { SystemPage } from './MemorySystemPages';
 import { CustomModelPage, ModelPage, SearchMcpPage } from './ModelPages';
 import {
@@ -72,7 +73,7 @@ function applyDeviceState(list: V9Connection[], state: DeviceConnections): V9Con
   });
 }
 
-export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource, wechatSource, monitoringSource, usageSource, appInfoSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource; wechatSource?: V9WechatSource; monitoringSource?: V9MonitoringSource; usageSource?: V9UsageSource; appInfoSource?: V9AppInfoSource }) {
+export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource, wechatSource, monitoringSource, usageSource, appInfoSource, serverConnectionSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource; wechatSource?: V9WechatSource; monitoringSource?: V9MonitoringSource; usageSource?: V9UsageSource; appInfoSource?: V9AppInfoSource; serverConnectionSource?: V9ServerConnectionSource }) {
   const {
     colors,
     resolvedTheme,
@@ -94,6 +95,8 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
   const [notify, setNotify] = useState(true);
   const [connections, setConnections] = useState<V9Connection[]>(V9_CONNECTIONS);
   const [connectionId, setConnectionId] = useState<V9ConnectionId | null>(null);
+  const [serverConnectionOpen, setServerConnectionOpen] = useState(false);
+  const [savedServer, setSavedServer] = useState<V9SavedServerConnection | null>(null);
   // 正在请求系统权限的连接 id：用于把「连接」按钮切成「连接中…」并防重复点击。
   const [connectingId, setConnectingId] = useState<V9ConnectionId | null>(null);
 
@@ -155,12 +158,28 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     };
   }, []);
 
+  useEffect(() => {
+    if (!serverConnectionSource || serverConnectionOpen) return;
+    let alive = true;
+    serverConnectionSource.getSaved().then((saved) => {
+      if (alive) setSavedServer(saved);
+    }).catch(() => {
+      if (alive) setSavedServer(null);
+    });
+    return () => { alive = false; };
+  }, [serverConnectionSource, serverConnectionOpen]);
+
   function openSection(next: Section) {
     setConnectionId(null);
+    setServerConnectionOpen(false);
     setSection(next);
   }
 
   function back() {
+    if (serverConnectionOpen) {
+      setServerConnectionOpen(false);
+      return;
+    }
     if (connectionId) {
       setConnectionId(null);
       return;
@@ -250,6 +269,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
 
   // 连接详情与各设置子页：手机端直接铺满整页；桌面端嵌进全屏设置壳的内容区。
   function renderSubPage(): React.ReactNode {
+    if (serverConnectionOpen && serverConnectionSource) return <ServerConnectionPage onBack={back} source={serverConnectionSource} />;
     if (connectionId === 'wechat') {
       return (
         <WechatClawBotPage
@@ -270,7 +290,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} profileSource={profileSource} />;
     if (section === 'system') return <SystemPage onBack={back} notify={notify} onToggleNotify={() => setNotify((value) => !value)} monitoringSource={monitoringSource} />;
     if (section === 'skills') return <SkillsPage onBack={back} />;
-    if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} busyId={connectingId} />;
+    if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} busyId={connectingId} onOpenServer={serverConnectionSource ? () => setServerConnectionOpen(true) : undefined} serverConfigured={savedServer?.configured ?? false} serverLabel={savedServer?.configured ? '已保存' : undefined} />;
     if (section === 'profile') return <ProfilePage onBack={back} onOpenAvatar={() => openSection('avatar')} onSaved={() => { if (!isV9DesktopLayout()) setSection('main'); }} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;
     if (section === 'devices') return <DevicesPage onBack={back} deviceSource={deviceSource} />;
     if (section === 'avatar') return <AvatarPage onBack={back} avatarUri={avatarUri} onAvatarPicked={setAvatarUri} />;

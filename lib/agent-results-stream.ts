@@ -2,8 +2,7 @@
 // 职责、复用计划与删除条件：docs/legacy-chat-stack.md
 // 主控结果 SSE 客户端：任务完成后由服务端 push 到当前主控会话。
 // 与任务页轮询解耦；snapshot 用于断线重连，客户端按消息 id 去重。
-import { API_BASE } from './api/client';
-import { API_TOKEN } from './constants';
+import { getApiBaseUrl, getApiToken, registerApiRequest } from './api/runtime-config';
 import { API_PATHS } from './api/endpoints';
 import type { AgentChatMessage } from './api/types';
 
@@ -68,12 +67,14 @@ export function subscribeAgentResults(
     let finished = false;
     let processed = 0;
     let buffer = '';
+    let unregisterApiRequest = () => {};
     const externalSignal = handlers.signal;
 
     const finish = (outcome: AgentResultStreamOutcome) => {
       if (finished) return;
       finished = true;
       if (externalSignal) externalSignal.removeEventListener('abort', onAbort);
+      unregisterApiRequest();
       resolve(outcome);
     };
     const onAbort = () => {
@@ -114,8 +115,10 @@ export function subscribeAgentResults(
     };
 
     const xhr = new XMLHttpRequest();
-    xhr.open('GET', `${API_BASE}${API_PATHS.agentResultsStream(sessionId)}`);
-    xhr.setRequestHeader('Authorization', `Bearer ${API_TOKEN}`);
+    unregisterApiRequest = registerApiRequest(() => onAbort());
+    xhr.open('GET', `${getApiBaseUrl()}${API_PATHS.agentResultsStream(sessionId)}`);
+    const token = getApiToken();
+    if (token) xhr.setRequestHeader('Authorization', `Bearer ${token}`);
     xhr.setRequestHeader('Accept', 'text/event-stream');
     xhr.onprogress = () => {
       const text = xhr.responseText || '';

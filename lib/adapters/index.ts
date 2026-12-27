@@ -17,6 +17,7 @@ import type {
   V9OfficeSource,
   V9MonitoringSource,
   V9ProfileSource,
+  V9ServerConnectionSource,
   V9TaskSource,
   V9UsageSource,
   V9VoiceSource,
@@ -34,6 +35,7 @@ import { createOfficeTaskSource } from './office-files';
 import { createModelSource } from './models';
 import { createMonitoringSource } from './monitoring';
 import { createProfileSource } from './profile';
+import { createServerConnectionSource } from './server-connection';
 import { createApprovalSource, createTaskSource } from './tasks';
 import { createUsageSource } from './usage';
 import { createVoiceSource } from './voice';
@@ -56,6 +58,7 @@ export type LiveSources = {
   deviceSource?: V9DeviceSource;
   wechatSource?: V9WechatSource;
   officeSource?: V9OfficeSource;
+  serverConnectionSource?: V9ServerConnectionSource;
 };
 
 export function createLiveSources(): LiveSources {
@@ -76,6 +79,7 @@ export function createLiveSources(): LiveSources {
     deviceSource: createDeviceSource(),
     wechatSource: createWechatSource(),
     officeSource: createOfficeTaskSource(),
+    serverConnectionSource: createServerConnectionSource(),
   };
 }
 
@@ -120,6 +124,7 @@ export {
   toTrendView,
 } from './monitoring';
 export { createProfileSource, toProfileView } from './profile';
+export { createServerConnectionSource } from './server-connection';
 export { buildUsageWindow, createUsageSource, toUsageSnapshot } from './usage';
 export {
   APPROVAL_LABEL,
