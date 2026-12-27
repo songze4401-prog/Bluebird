@@ -20,7 +20,7 @@
 
 'use strict';
 
-const { isPrivateAddress } = require('../server/model-adapter');
+const { createPublicSocksProxy, isNonPublicAddress } = require('./public-socks-proxy');
 
 const BLOCKED_HOSTNAMES = new Set([
   'localhost',
@@ -60,13 +60,11 @@ function validateWebUrl(raw, appOrigins) {
   })) {
     return { ok: false, reason: 'app_origin' };
   }
-  // 字面量 IP（IPv4/IPv6）直接判私网/保留；域名不在此处做 DNS 预解析，
-  // 由 webRequest 的 onBeforeRequest 对解析后的目标 IP 再校验一层。
+  // 字面量 IP（IPv4/IPv6）直接判私网/保留；域名不在此处预解析，
+  // 每条连接由会话独占代理解析并连接到已校验的 IP。
   if (isIpLiteral(hostname)) {
-    let literal = hostname;
-    if (literal.startsWith('::ffff:')) literal = literal.slice(7);
     try {
-      if (isPrivateAddress(literal)) return { ok: false, reason: 'private_address' };
+      if (isNonPublicAddress(hostname)) return { ok: false, reason: 'private_address' };
     } catch (_) {
       return { ok: false, reason: 'invalid_url' };
     }
@@ -75,7 +73,8 @@ function validateWebUrl(raw, appOrigins) {
 }
 
 function isIpLiteral(hostname) {
-  return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.includes(':');
+  const net = require('node:net');
+  return net.isIP(hostname) !== 0;
 }
 
 /** 从 URL 取可读域名，失败时给安全占位。 */
@@ -109,16 +108,14 @@ function saneBounds(bounds) {
  * @param {string[]} deps.appOrigins 应用自身 origin 列表（禁止回指）
  * @param {(payload:object)=>void} deps.emit 向主窗口渲染进程发状态事件
  */
-function createWebPreviewManager({ window, electron, appOrigins = [], emit = () => {} }) {
+function createWebPreviewManager({ window, electron, appOrigins = [], emit = () => {}, startSocksProxy = createPublicSocksProxy }) {
   const { WebContentsView, session, shell } = electron;
-  let active = null; // { id, view, webSession, url, title, domain, status, bounds, hidden }
+  let active = null; // { id, view, webSession, proxy, url, title, domain, status, bounds, hidden }
   let nextId = 1;
   let disposed = false;
-  // 域名 → 是否解析到私网。只缓存结论，避免每个子资源都触发 DNS 查询。
-  const dnsVerdict = new Map();
 
-  function stateOf(reason) {
-    if (!active) return { active: false, viewId: null, reason: reason || null };
+  function stateOf(reason, inactiveViewId = null) {
+    if (!active) return { active: false, viewId: inactiveViewId, reason: reason || null };
     return {
       active: true,
       viewId: active.id,
@@ -132,9 +129,9 @@ function createWebPreviewManager({ window, electron, appOrigins = [], emit = () 
     };
   }
 
-  function pushState(reason) {
+  function pushState(reason, inactiveViewId = null) {
     if (disposed) return;
-    emit({ type: 'web-preview:state', payload: stateOf(reason) });
+    emit({ type: 'web-preview:state', payload: stateOf(reason, inactiveViewId) });
   }
 
   function destroyActive() {
@@ -147,6 +144,9 @@ function createWebPreviewManager({ window, electron, appOrigins = [], emit = () 
     try {
       current.view.webContents.close();
     } catch (_) { /* 已释放 */ }
+    try {
+      if (current.proxy && typeof current.proxy.close === 'function') current.proxy.close();
+    } catch (_) { /* 代理可能已关闭 */ }
     try {
       // 独立临时会话：卸载视图后清空存储，确保退出即丢、不留 cookie/cache。
       current.webSession.clearStorageData();
@@ -163,7 +163,7 @@ function createWebPreviewManager({ window, electron, appOrigins = [], emit = () 
   }
 
   /** 打开一个新网页视图；同一时刻只允许一个活动视图。 */
-  function open({ url, title, bounds }) {
+  async function open({ url, title, bounds }) {
     if (disposed || !window || window.isDestroyed()) return { ok: false, reason: 'no_window' };
     const checked = validateWebUrl(url, appOrigins);
     if (!checked.ok) return { ok: false, reason: checked.reason };
@@ -189,6 +189,7 @@ function createWebPreviewManager({ window, electron, appOrigins = [], emit = () 
       id,
       view,
       webSession,
+      proxy: null,
       url: checked.url,
       title: typeof title === 'string' && title.trim() ? title.trim().slice(0, 200) : '',
       domain: domainOf(checked.url),
@@ -197,14 +198,14 @@ function createWebPreviewManager({ window, electron, appOrigins = [], emit = () 
       hidden: false,
     };
 
-    // ---- 会话级策略：权限全拒、下载拦截、重定向与子资源再校验 ----
+    // ---- 会话级策略：权限全拒、下载拦截；所有 URL 请求都做早期校验 ----
     webSession.setPermissionRequestHandler((_wc, _permission, callback) => callback(false));
     webSession.setPermissionCheckHandler(() => false);
     webSession.on('will-download', event => event.preventDefault());
 
-    // 统一拦截：初始地址、重定向、后续导航、子资源都过同一道闸。
-    // 字面量私网/协议/应用自身同步判定；域名解析到私网则异步解析后取消请求。
-    // 只对导航类请求做 DNS 解析（子资源同域，避免每个图片/脚本都查 DNS）。
+    // 统一早期拦截：初始地址、重定向、后续导航和每种子资源都校验协议、
+    // 字面量地址及应用 origin。DNS/实际 TCP 目标由下方强制代理负责，
+    // 此处不能代替连接层的 DNS rebinding 防护。
     function decideRequest(details, callback) {
       const check = validateWebUrl(details.url, appOrigins);
       if (!check.ok) {
@@ -212,36 +213,9 @@ function createWebPreviewManager({ window, electron, appOrigins = [], emit = () 
         callback({ cancel: true });
         return;
       }
-      let host = '';
-      try { host = new URL(details.url).hostname.replace(/^\[|\]$/g, ''); } catch (_) { /* ignore */ }
-      const isNavigation = details.resourceType === 'mainFrame' || details.resourceType === 'subFrame';
-      if (!host || isIpLiteral(host) || !isNavigation) {
-        callback({ cancel: false });
-        return;
-      }
-      if (dnsVerdict.has(host)) {
-        callback({ cancel: dnsVerdict.get(host) === 'private' });
-        return;
-      }
-      try {
-        require('node:dns').lookup(host, { all: true }, (err, addresses) => {
-          if (err || !Array.isArray(addresses)) {
-            dnsVerdict.set(host, 'unknown');
-            callback({ cancel: false }); // 解析失败依赖字面闸与渲染层导航守卫兜底
-            return;
-          }
-          const privateHit = addresses.some(a => {
-            try { return isPrivateAddress(a.address); } catch (_) { return false; }
-          });
-          dnsVerdict.set(host, privateHit ? 'private' : 'public');
-          if (privateHit && details.resourceType === 'mainFrame') pushState('private_address');
-          callback({ cancel: privateHit });
-        });
-      } catch (_) {
-        callback({ cancel: false });
-      }
+      callback({ cancel: false });
     }
-    webSession.webRequest.onBeforeRequest({ urls: ['*://*/*'] }, decideRequest);
+    webSession.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, decideRequest);
     webSession.webRequest.onBeforeRedirect({ urls: ['*://*/*'] }, details => {
       const check = validateWebUrl(details.redirectURL, appOrigins);
       if (!check.ok) {
@@ -286,7 +260,35 @@ function createWebPreviewManager({ window, electron, appOrigins = [], emit = () 
 
     window.contentView.addChildView(view);
     applyBounds(view, active.bounds);
-    try { contents.loadURL(checked.url); } catch (_) { /* 状态由 did-fail-load 反映 */ }
+    try {
+      // A unique loopback SOCKS5 proxy is the session's only network route.
+      // It resolves each hostname and connects to the validated IP itself.
+      // Await proxy activation before the first navigation; never fall back direct.
+      const proxy = await startSocksProxy();
+      if (disposed || !active || active.id !== id) {
+        proxy.close();
+        return { ok: false, reason: 'superseded' };
+      }
+      active.proxy = proxy;
+      await webSession.setProxy({
+        mode: 'fixed_servers',
+        proxyRules: `socks5://127.0.0.1:${proxy.port}`,
+        proxyBypassRules: '<-loopback>',
+      });
+      if (disposed || !active || active.id !== id) {
+        proxy.close();
+        return { ok: false, reason: 'superseded' };
+      }
+      contents.loadURL(checked.url);
+    } catch (_) {
+      if (active && active.id === id) {
+        const failedId = active.id;
+        active.status = 'error';
+        destroyActive();
+        pushState('proxy_setup_failed', failedId);
+      }
+      return { ok: false, reason: 'proxy_setup_failed' };
+    }
     pushState();
     return { ok: true, viewId: id, url: checked.url, domain: active.domain };
   }
@@ -346,8 +348,9 @@ function createWebPreviewManager({ window, electron, appOrigins = [], emit = () 
   /** 关闭：必须带当前视图身份，避免旧视图的迟到 close 误杀新视图。 */
   function close({ viewId }) {
     if (!active || active.id !== viewId) return false;
+    const closedId = active.id;
     destroyActive();
-    pushState();
+    pushState(null, closedId);
     return true;
   }
 

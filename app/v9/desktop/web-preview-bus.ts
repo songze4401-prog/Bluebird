@@ -37,6 +37,7 @@ let state: V9WebPreviewState | null = null;
 let revision = 0;
 let contextEpoch = 0;
 let disposed = false;
+let pendingOpenRevision: number | null = null;
 
 const requestListeners = new Set<RequestListener>();
 const stateListeners = new Set<StateListener>();
@@ -59,11 +60,14 @@ function ensureBridgeSubscription(): void {
   const bridge = webPreviewBridge();
   if (!bridge?.onState) return;
   unsubBridgeState = bridge.onState((next) => {
+    // An open request has already superseded the previous view. Its delayed
+    // loading/closed events must not cancel or overwrite that newer intent.
+    if (pendingOpenRevision !== null) return;
     // 视图身份：状态里的 viewId 必须匹配当前记录的 viewId；
     // 首个状态（尚未记录 viewId）时要求仍有打开中的请求，避免旧视图迟到状态落空。
     const knownId = state && typeof state.viewId === 'number' ? state.viewId : null;
-    if (knownId !== null && next.viewId !== null && next.viewId !== knownId) return;
-    if (knownId === null && !current) return;
+    if (knownId !== null && next.viewId !== knownId) return;
+    if (knownId === null && (!current || typeof next.viewId !== 'number')) return;
     state = next.active ? next : null;
     emitState();
     if (!next.active && current) {
@@ -87,13 +91,22 @@ export async function openWebPreview(
   const bridge = webPreviewBridge();
   if (!bridge) return 'no_bridge';
   const myRevision = ++revision;
+  pendingOpenRevision = myRevision;
   ensureBridgeSubscription();
   try {
     const result = await bridge.open({ url, title, bounds });
     if (myRevision !== revision) {
+      if (pendingOpenRevision === myRevision) pendingOpenRevision = null;
       // 期间又发起了新打开：关掉这个迟到的视图，避免串台。
       if (result.ok && typeof result.viewId === 'number') bridge.close(result.viewId);
       return 'error';
+    }
+    pendingOpenRevision = null;
+    if (!result.ok && result.reason === 'proxy_setup_failed') {
+      current = null;
+      state = null;
+      emitRequest();
+      emitState();
     }
     if (!result.ok) return result.reason === 'invalid_url' || result.reason === 'blocked_host' || result.reason === 'unsupported_protocol' || result.reason === 'app_origin' || result.reason === 'private_address' ? 'invalid' : 'error';
     const request: V9WebPreviewRequest = { openId: myRevision, url: result.url || url, title };
@@ -104,16 +117,18 @@ export async function openWebPreview(
     emitState();
     return 'opened';
   } catch {
+    if (pendingOpenRevision === myRevision) pendingOpenRevision = null;
     return 'error';
   }
 }
 
 /** 用户关闭网页预览：释放原生视图（关闭即销毁），清挂载但保留最近地址供重开。 */
 export function collapseWebPreview(): void {
-  if (!current) return;
+  if (!current && pendingOpenRevision === null) return;
   revision += 1;
+  pendingOpenRevision = null;
   const bridge = webPreviewBridge();
-  if (bridge && state && typeof state.viewId === 'number') {
+  if (current && bridge && state && typeof state.viewId === 'number') {
     try { bridge.close(state.viewId); } catch { /* ignore */ }
   }
   current = null;
@@ -126,6 +141,7 @@ export function collapseWebPreview(): void {
 export function invalidateWebPreview(): void {
   contextEpoch += 1;
   revision += 1;
+  pendingOpenRevision = null;
   const bridge = webPreviewBridge();
   if (bridge && state && typeof state.viewId === 'number') {
     try { bridge.close(state.viewId); } catch { /* ignore */ }
@@ -183,6 +199,8 @@ export function subscribeWebPreviewEpoch(listener: EpochListener): () => void {
 /** 宿主卸载：释放桥接订阅；不会主动 close（由 invalidate 负责）。 */
 export function disposeWebPreviewBus(): void {
   disposed = true;
+  revision += 1;
+  pendingOpenRevision = null;
   if (unsubBridgeState) {
     unsubBridgeState();
     unsubBridgeState = null;

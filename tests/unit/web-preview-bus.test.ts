@@ -135,4 +135,28 @@ describe('web-preview-bus', () => {
     expect(getWebPreviewState()).toBeNull();
     expect(hasReopenableWebPreview()).toBe(true);
   });
+
+  it('无 viewId 的迟到关闭状态不能清掉当前视图', async () => {
+    detectMock.__bridge.open.mockResolvedValue({ ok: true, viewId: 7, url: 'https://current.com/', domain: 'current.com' });
+    await openWebPreview('https://current.com/', 'Current', bounds);
+
+    detectMock.__emit({ active: false, viewId: null });
+    expect(getWebPreviewState()?.viewId).toBe(7);
+    expect(getLastWebPreviewRequest()?.url).toBe('https://current.com/');
+  });
+
+  it('新打开待处理时旧视图关闭事件不能使新请求失效', async () => {
+    detectMock.__bridge.open.mockResolvedValueOnce({ ok: true, viewId: 8, url: 'https://old.com/', domain: 'old.com' });
+    await openWebPreview('https://old.com/', 'Old', bounds);
+
+    const second = deferred<any>();
+    detectMock.__bridge.open.mockReturnValueOnce(second.promise);
+    const pendingOpen = openWebPreview('https://new.com/', 'New', bounds);
+    detectMock.__emit({ active: false, viewId: 8 });
+    expect(getWebPreviewState()?.viewId).toBe(8);
+
+    second.resolve({ ok: true, viewId: 9, url: 'https://new.com/', domain: 'new.com' });
+    expect(await pendingOpen).toBe('opened');
+    expect(getWebPreviewState()?.viewId).toBe(9);
+  });
 });

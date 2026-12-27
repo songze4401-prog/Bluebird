@@ -12,6 +12,8 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const net = require('node:net');
+const { Duplex } = require('node:stream');
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'bluebird-web-preview-'));
 process.env.BLUEBIRD_DATA_DIR = TMP;
@@ -23,6 +25,7 @@ const {
   saneBounds,
   createWebPreviewManager,
 } = require('../desktop/web-preview');
+const { createPublicSocksProxy, isNonPublicAddress } = require('../desktop/public-socks-proxy');
 const { extractWebSources } = require('../server/agents/web-sources');
 
 const APP_ORIGINS = ['http://localhost:8081', 'http://127.0.0.1:51234'];
@@ -38,7 +41,141 @@ function check(name, ok, extra = '') {
   }
 }
 
-function main() {
+function readSocketBytes(socket, size) {
+  return new Promise((resolve, reject) => {
+    let received = Buffer.alloc(0);
+    const timer = setTimeout(() => finish(new Error('socket_read_timeout')), 3000);
+    const onData = chunk => {
+      received = Buffer.concat([received, chunk]);
+      if (received.length < size) return;
+      const result = received.subarray(0, size);
+      const remainder = received.subarray(size);
+      finish(null, result, remainder);
+    };
+    const onError = error => finish(error);
+    function finish(error, result, remainder = Buffer.alloc(0)) {
+      clearTimeout(timer);
+      socket.off('data', onData);
+      socket.off('error', onError);
+      if (error) reject(error);
+      else {
+        if (remainder.length) socket.unshift(remainder);
+        resolve(result);
+      }
+    }
+    socket.on('data', onData);
+    socket.once('error', onError);
+  });
+}
+
+async function socksConnect(proxy, hostname, port) {
+  const socket = net.connect({ host: '127.0.0.1', port: proxy.port });
+  await new Promise((resolve, reject) => {
+    socket.once('connect', resolve);
+    socket.once('error', reject);
+  });
+  socket.write(Buffer.from([0x05, 0x01, 0x00]));
+  const method = await readSocketBytes(socket, 2);
+  if (method[0] !== 0x05 || method[1] !== 0x00) throw new Error('socks_no_auth_rejected');
+  const host = Buffer.from(hostname, 'ascii');
+  const request = Buffer.alloc(7 + host.length);
+  request.set([0x05, 0x01, 0x00, 0x03, host.length], 0);
+  host.copy(request, 5);
+  request.writeUInt16BE(port, 5 + host.length);
+  socket.write(request);
+  const response = await readSocketBytes(socket, 10);
+  return { socket, replyCode: response[1] };
+}
+
+function fakeConnectedSocket() {
+  const socket = new Duplex({
+    read() {},
+    write(_chunk, _encoding, callback) { callback(); },
+  });
+  process.nextTick(() => socket.emit('connect'));
+  return socket;
+}
+
+async function testPublicSocksProxy() {
+  check('拒绝 IPv4-mapped、IPv6 文档与 NAT64 特殊地址',
+    isNonPublicAddress('::ffff:7f00:1') &&
+    isNonPublicAddress('203.0.113.9') &&
+    isNonPublicAddress('3fff::1') &&
+    isNonPublicAddress('64:ff9b::7f00:1') &&
+    isNonPublicAddress('64:ff9b:1::7f00:1'));
+  check('允许公开 IPv4 地址', !isNonPublicAddress('1.1.1.1'));
+
+  let privateConnections = 0;
+  const privateServer = net.createServer(() => { privateConnections += 1; });
+  await new Promise(resolve => privateServer.listen(0, '127.0.0.1', resolve));
+  const privatePort = privateServer.address().port;
+  let forbiddenConnectCalls = 0;
+  const privateProxy = await createPublicSocksProxy({
+    lookup: async () => [{ address: '127.0.0.1', family: 4 }],
+    connect: () => { forbiddenConnectCalls += 1; throw new Error('must_not_connect'); },
+  });
+  try {
+    const result = await socksConnect(privateProxy, 'pixel.example.test', privatePort);
+    check('子资源域名解析到 loopback 时 SOCKS 代理拒绝连接', result.replyCode !== 0);
+    result.socket.destroy();
+    check('私网 DNS 答案未触达本机服务', forbiddenConnectCalls === 0 && privateConnections === 0);
+  } finally {
+    privateProxy.close();
+    await new Promise(resolve => privateServer.close(resolve));
+  }
+
+  let lookupCount = 0;
+  const connectedHosts = [];
+  const rebindingProxy = await createPublicSocksProxy({
+    lookup: async () => {
+      lookupCount += 1;
+      return [{ address: lookupCount === 1 ? '1.1.1.1' : '127.0.0.1', family: 4 }];
+    },
+    connect: options => { connectedHosts.push(options.host); return fakeConnectedSocket(); },
+  });
+  try {
+    const first = await socksConnect(rebindingProxy, 'rebinding.example.test', 443);
+    first.socket.destroy();
+    const second = await socksConnect(rebindingProxy, 'rebinding.example.test', 443);
+    second.socket.destroy();
+    check('DNS rebinding 的首次连接固定到本次已校验 IP', first.replyCode === 0 && connectedHosts[0] === '1.1.1.1');
+    check('下一次 DNS 改为私网时重新解析并拒绝', second.replyCode !== 0 && lookupCount === 2 && connectedHosts.length === 1);
+  } finally {
+    rebindingProxy.close();
+  }
+
+  let dnsFailureConnectCalls = 0;
+  const dnsFailureProxy = await createPublicSocksProxy({
+    lookup: async () => { throw new Error('dns_unavailable'); },
+    connect: () => { dnsFailureConnectCalls += 1; return fakeConnectedSocket(); },
+  });
+  try {
+    const failed = await socksConnect(dnsFailureProxy, 'dns-failure.example.test', 443);
+    failed.socket.destroy();
+    check('DNS 解析失败时 fail closed 且不创建目标连接', failed.replyCode !== 0 && dnsFailureConnectCalls === 0);
+  } finally {
+    dnsFailureProxy.close();
+  }
+
+  let mixedConnectCalls = 0;
+  const mixedProxy = await createPublicSocksProxy({
+    lookup: async () => [
+      { address: '1.1.1.1', family: 4 },
+      { address: '192.168.1.2', family: 4 },
+    ],
+    connect: () => { mixedConnectCalls += 1; return fakeConnectedSocket(); },
+  });
+  try {
+    const mixed = await socksConnect(mixedProxy, 'mixed.example.test', 443);
+    mixed.socket.destroy();
+    check('混合公网与私网 DNS 答案整体拒绝', mixed.replyCode !== 0 && mixedConnectCalls === 0);
+  } finally {
+    mixedProxy.close();
+  }
+}
+
+async function main() {
+  await testPublicSocksProxy();
   // ---- 公开地址放行 ----
   for (const url of [
     'https://example.com/',
@@ -89,7 +226,7 @@ function main() {
     canGoBack: () => false,
     getURL: () => 'https://example.com/',
     getTitle: () => 'Example',
-    loadURL: () => {},
+    loadURL: () => { events.push('load'); },
     goBack: () => { events.push('back'); },
     reload: () => { events.push('reload'); },
     close: () => {},
@@ -99,14 +236,22 @@ function main() {
     setBounds: () => {},
     setVisible: () => {},
   };
+  const proxyConfigs = [];
+  const requestFilters = [];
+  let failProxySetup = false;
   const fakeElectron = {
     WebContentsView: class { constructor() { return fakeView; } },
     session: {
       fromPartition: () => ({
         setPermissionRequestHandler: () => {},
         setPermissionCheckHandler: () => {},
+        setProxy: async config => {
+          proxyConfigs.push(config);
+          events.push('proxy');
+          if (failProxySetup) throw new Error('proxy_setup_failed');
+        },
         on: () => {},
-        webRequest: { onBeforeRequest: () => {}, onBeforeRedirect: () => {} },
+        webRequest: { onBeforeRequest: filter => requestFilters.push(filter), onBeforeRedirect: () => {} },
         clearStorageData: () => {},
       }),
     },
@@ -122,10 +267,13 @@ function main() {
     window: fakeWindow,
     electron: fakeElectron,
     appOrigins: APP_ORIGINS,
+    startSocksProxy: async () => ({ port: 45678, close: () => events.push('proxy-close') }),
   });
 
-  const open1 = manager.open({ url: 'https://example.com/', title: 'Example', bounds: saneBounds({ x: 0, y: 40, width: 400, height: 600 }) });
+  const open1 = await manager.open({ url: 'https://example.com/', title: 'Example', bounds: saneBounds({ x: 0, y: 40, width: 400, height: 600 }) });
   check('打开返回 ok', open1.ok === true, JSON.stringify(open1));
+  check('所有 URL scheme 都安装安全过滤并设置强制 SOCKS 代理', requestFilters[0]?.urls?.includes('<all_urls>') === true && proxyConfigs[0]?.proxyRules === 'socks5://127.0.0.1:45678' && proxyConfigs[0]?.proxyBypassRules === '<-loopback>');
+  check('代理配置成功后才加载页面', events.indexOf('proxy') >= 0 && events.indexOf('load') > events.indexOf('proxy'));
   const id1 = open1.viewId;
   check('back 对当前视图生效', manager.back({ viewId: id1 }) === true && events.includes('back'));
   check('reload 对当前视图生效', manager.reload({ viewId: id1 }) === true && events.includes('reload'));
@@ -135,12 +283,16 @@ function main() {
   check('系统浏览器打开当前地址', manager.openExternal({ viewId: id1 }).ok === true && events.includes('external'));
 
   // 打开第二个视图：旧 id 全部失效
-  const open2 = manager.open({ url: 'https://example.org/', title: 'Example2', bounds: saneBounds({ x: 0, y: 40, width: 400, height: 600 }) });
+  const open2 = await manager.open({ url: 'https://example.org/', title: 'Example2', bounds: saneBounds({ x: 0, y: 40, width: 400, height: 600 }) });
   check('打开第二个视图成功', open2.ok === true && open2.viewId !== id1);
   check('旧视图 id 的 close 被拒绝', manager.close({ viewId: id1 }) === false);
   check('当前视图 id 的 back 生效', manager.back({ viewId: open2.viewId }) === true);
   manager.close({ viewId: open2.viewId });
   check('关闭后活动视图为空', manager._internals.active() === null);
+  const loadsBeforeFailure = events.filter(event => event === 'load').length;
+  failProxySetup = true;
+  const failedOpen = await manager.open({ url: 'https://example.net/', title: 'Example3', bounds: saneBounds({ x: 0, y: 40, width: 400, height: 600 }) });
+  check('代理配置失败时不加载页面并销毁视图', !failedOpen.ok && manager._internals.active() === null && events.filter(event => event === 'load').length === loadsBeforeFailure);
   manager.dispose();
 
   // ---- 后端结构化出处收集 ----
@@ -166,4 +318,7 @@ function main() {
   process.exitCode = failed ? 1 : 0;
 }
 
-main();
+main().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});
