@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 
-const { stripRemindTags, createRemindTagStripper, parseRemindTime } = require('../server/remind-strip');
+const { stripRemindTags, createRemindTagStripper, parseRemindTime, extractRemindTime, registerReplyReminders } = require('../server/remind-strip');
 
 // 必须在 require proactive-reminders 之前设好数据目录
 const DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'bluebird-proactive-'));
@@ -99,16 +99,137 @@ test('parseRemindTime 的凌晨不会被加成下午', () => {
   assert.equal(minute && minute.toISOString(), '2026-12-02T17:56:00.000Z');
 });
 
+test('parseRemindTime 支持中文分钟与只给分钟的口语说法', () => {
+  // NOW 是北京时间 12-03 07:00；"两点四十五" 按下午两点算（与现有“八点默认晚上”规则一致）。
+  const cases = [
+    ['两点四十五', '2026-12-03T06:45:00.000Z'],
+    ['两点四十五分', '2026-12-03T06:45:00.000Z'],
+    ['2点45', '2026-12-03T06:45:00.000Z'],
+    ['下午两点四十五', '2026-12-03T06:45:00.000Z'],
+    ['2:45 的时候', '2026-12-03T06:45:00.000Z'],
+    ['45 的时候', '2026-12-02T23:45:00.000Z'],
+    ['45分', '2026-12-02T23:45:00.000Z'],
+  ];
+  for (const [text, expected] of cases) {
+    const d = parseRemindTime(text, NOW, 'Asia/Shanghai');
+    assert.equal(d && d.toISOString(), expected, text);
+  }
+  // 当前已过 45 分：顺延到下一小时（07:50 → 08:45）
+  const later = new Date('2026-12-02T23:50:00.000Z');
+  const next = parseRemindTime('45 的时候', later, 'Asia/Shanghai');
+  assert.equal(next && next.toISOString(), '2026-12-03T00:45:00.000Z');
+});
+
+test('extractRemindTime 从回复/用户原话里找最近的未来时间', () => {
+  // 截图场景：北京时间 14:40，回复里同时出现“2:45”和“2:40”，要取最近的未来时间 14:45。
+  const NOW_1440 = new Date('2026-12-03T06:40:00.000Z');
+  const reply = '好，2:45 提醒你出门。现在 2:40，还有 5 分钟，可以先换鞋、拿钥匙。';
+  const fromReply = extractRemindTime(reply, NOW_1440, 'Asia/Shanghai');
+  assert.equal(fromReply && fromReply.toISOString(), '2026-12-03T06:45:00.000Z');
+  const fromUser = extractRemindTime('2:45 的时候提醒我一下出门', NOW_1440, 'Asia/Shanghai');
+  assert.equal(fromUser && fromUser.toISOString(), '2026-12-03T06:45:00.000Z');
+  const minuteOnly = extractRemindTime('45 的时候提醒我一下出门', NOW_1440, 'Asia/Shanghai');
+  assert.equal(minuteOnly && minuteOnly.toISOString(), '2026-12-03T06:45:00.000Z');
+  const tomorrow = extractRemindTime('明天早上八点提醒我面试', NOW_1440, 'Asia/Shanghai');
+  assert.equal(tomorrow && tomorrow.toISOString(), '2026-12-04T00:00:00.000Z');
+  assert.equal(extractRemindTime('改天吧', NOW_1440, 'Asia/Shanghai'), null);
+});
+
 test('parseRemindTime 解析不了返回 null', () => {
   assert.equal(parseRemindTime('', NOW), null);
   assert.equal(parseRemindTime('改天吧', NOW), null);
 });
 
+test('registerReplyReminders：漏标签但正文承诺了提醒时自动补设，不给用户看技术提示', () => {
+  const NOW_1440 = new Date('2026-12-03T06:40:00.000Z');
+  const calls = [];
+  const schedule = (input) => {
+    calls.push(input);
+    return { ok: true, reminder: { id: 'r1' } };
+  };
+  const reply = '好，2:45 提醒你出门。现在 2:40，还有 5 分钟，可以先换鞋、拿钥匙。';
+  const result = registerReplyReminders({
+    sessionId: 's1',
+    userText: '2:45 的时候提醒我一下出门',
+    replyText: reply,
+    parsedReminders: [],
+    claimedUnbacked: true,
+    schedule,
+    now: NOW_1440,
+  });
+  assert.equal(result.scheduled, true);
+  assert.equal(result.unbacked, false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].fireAt.toISOString(), '2026-12-03T06:45:00.000Z');
+  assert.equal(calls[0].task, '2:45 的时候提醒我一下出门');
+  assert.equal(calls[0].sessionId, 's1');
+});
+
+test('registerReplyReminders：标签时间写坏时用用户原话兜底', () => {
+  const NOW_1440 = new Date('2026-12-03T06:40:00.000Z');
+  const calls = [];
+  const result = registerReplyReminders({
+    sessionId: 's1',
+    userText: '2:45 的时候提醒我一下出门',
+    replyText: '好，到点提醒你。',
+    parsedReminders: [{ when: '待会儿', task: '提醒出门' }],
+    claimedUnbacked: false,
+    schedule: (input) => {
+      calls.push(input);
+      return { ok: true };
+    },
+    now: NOW_1440,
+  });
+  assert.equal(result.scheduled, true);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].fireAt.toISOString(), '2026-12-03T06:45:00.000Z');
+});
+
+test('registerReplyReminders：正常标签直接登记；实在设不上才标记 unbacked', () => {
+  const NOW_1440 = new Date('2026-12-03T06:40:00.000Z');
+  const calls = [];
+  const okResult = registerReplyReminders({
+    sessionId: 's1',
+    userText: '2:45 提醒我出门',
+    replyText: '好，2:45 提醒你出门。',
+    parsedReminders: [{ when: '2:45', task: '提醒出门' }],
+    claimedUnbacked: false,
+    schedule: (input) => {
+      calls.push(input);
+      return { ok: true };
+    },
+    now: NOW_1440,
+  });
+  assert.equal(okResult.scheduled, true);
+  assert.equal(okResult.unbacked, false);
+  assert.equal(calls[0].task, '提醒出门');
+
+  const failResult = registerReplyReminders({
+    sessionId: 's1',
+    userText: '到时候提醒我一下',
+    replyText: '好，到时提醒你。',
+    parsedReminders: [],
+    claimedUnbacked: true,
+    schedule: () => ({ ok: false, reason: 'too_far' }),
+    now: NOW_1440,
+  });
+  assert.equal(failResult.scheduled, false);
+  assert.equal(failResult.unbacked, true);
+});
+
 test('schedule 拒绝太近/太远/空任务', () => {
   reminders.resetForTest();
-  assert.equal(reminders.schedule({ fireAt: new Date(Date.now() + 1000), task: 'x' }).reason, 'too_soon');
+  assert.equal(reminders.schedule({ fireAt: new Date(Date.now() + 500), task: 'x' }).reason, 'too_soon');
   assert.equal(reminders.schedule({ fireAt: new Date(Date.now() + 40 * 86400000), task: 'x' }).reason, 'too_far');
   assert.equal(reminders.schedule({ fireAt: new Date(Date.now() + 3600000), task: '  ' }).reason, 'empty_task');
+});
+
+test('schedule 接受只剩几秒的提醒（不再卡 5 分钟提前量）', () => {
+  reminders.resetForTest();
+  const fireAt = new Date(Date.now() + 5000);
+  const result = reminders.schedule({ fireAt, task: '马上出门', sessionId: 's1' });
+  assert.equal(result.ok, true);
+  reminders.cancel(result.reminder.id);
 });
 
 test('schedule 落盘并列出 pending', () => {

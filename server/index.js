@@ -550,7 +550,11 @@ const historySummary = require('./history-summary');
 // 情绪标签剥离：全量（/chat）与增量（/chat/stream）共用同一套规则。
 const { stripMoodTags, createMoodTagStripper } = require('./stream-strip');
 // 定时提醒标签：提取 + 隐藏 + 时间解析；到点生成走 proactive-reminders。
-const { stripRemindTags, createRemindTagStripper, parseRemindTime } = require('./remind-strip');
+const {
+  stripRemindTags,
+  createRemindTagStripper,
+  registerReplyReminders,
+} = require('./remind-strip');
 const proactiveReminders = require('./proactive-reminders');
 const { stripToolProtocolText, looksLikeToolProtocol } = require('./textual-tool-calls');
 
@@ -1954,38 +1958,29 @@ function completeChatTurn({
   }
 
   const { reply: moodStripped, mood } = stripMoodTags(rawReply);
-  // 定时提醒标签：提取后从可见回复擦掉，注册到点任务。解析失败的时间静默丢弃，
-  // 绝不让标签出现在用户可见的气泡里。
+  // 定时提醒标签：提取后从可见回复擦掉，注册到点任务。标签里时间解析不了时，
+  // 先用用户原话里的时间兜底，仍不行才放弃，绝不让标签出现在用户可见的气泡里。
   const { reply: remindStripped0, reminders: parsedReminders } = stripRemindTags(moodStripped);
 
-  // 提醒承诺校验：正文说"13:55叫你喝水"但本轮没输出 [remind:] 标签，
-  // 就是没真正设置。只追加一句提示，绝不整条替换：实测用户上传 PDF 问
-  // 「总结这个文档」，模型正文里顺带提了句到点提醒，整条总结被这一句吞掉，
-  // 用户看到的是"本轮没有真正设置提醒"，误以为文档没解析。
-  // 只改可见文本——rawReply / mood / 标签注册保持原样。
-  let reminderClaimUnbacked = false;
-  if (
+  // 注册提醒：模型漏写 [remind:] 标签、但正文已经向用户承诺“几点提醒你”时，
+  // 不再只贴一句“未设置”的技术提示，而是直接从用户原话/回复正文里取时间
+  // 自动补设，让提醒真正生效；只有实在补不上时才给一句自然说明。
+  const claimedUnbacked =
     claimGuard.claimGuardEnabled() &&
-    claimGuard.detectUnbackedReminderClaim(moodStripped, parsedReminders.length)
-  ) {
+    claimGuard.detectUnbackedReminderClaim(moodStripped, parsedReminders.length);
+  if (claimedUnbacked) {
     console.warn(`[reminder-claim-guard] session=${sessionId} promised-but-no-tag`);
-    reminderClaimUnbacked = true;
   }
-
-  if (parsedReminders.length) {
-    for (const reminder of parsedReminders) {
-      const fireAt = parseRemindTime(reminder.when, new Date(), 'Asia/Shanghai');
-      if (!fireAt) continue;
-      const outcome = proactiveReminders.schedule({
-        fireAt,
-        task: reminder.task,
-        sessionId,
-      });
-      if (!outcome.ok) {
-        console.warn(`[proactive-reminders] schedule skipped: ${outcome.reason}`);
-      }
-    }
-  }
+  const reminderResult = registerReplyReminders({
+    sessionId,
+    userText,
+    replyText: moodStripped,
+    parsedReminders,
+    claimedUnbacked,
+    schedule: (input) => proactiveReminders.schedule(input),
+  });
+  // 已成功补设就不再提示；只有承诺了提醒却始终没设上时才给一句自然说明。
+  const reminderClaimUnbacked = reminderResult.unbacked;
   // 工具协议文本兜底（2026-11-22）：工具未启用（如视觉模型轮次）或模型把
   // 调用写成正文时，<tool_call>…</tool_call> 绝不能进入气泡或落盘历史。
   const protocolMarkup = looksLikeToolProtocol(remindStripped0);
@@ -1996,9 +1991,10 @@ function completeChatTurn({
       ? '（原本是一条工具调用，但这次没有执行成功）'
       : strippedReply;
 
-  // 提醒未真正设置：正文保留，末尾追加一句如实说明，避免用户以为到点会被叫。
+  // 提醒实在没设上（解析不出时间/超上限等少见情况）：正文保留，末尾补一句
+  // 自然说明，不向用户暴露“提醒标签”这类技术细节。
   const replyWithReminderNote = reminderClaimUnbacked
-    ? `${cleanedReply}${cleanedReply ? '\n\n' : ''}（提醒未真正设置：这条回复没有输出提醒标签，到点不会通知你。）`
+    ? `${cleanedReply}${cleanedReply ? '\n\n' : ''}（这次提醒没能设上，到点你自己留意下时间。）`
     : cleanedReply;
 
   // 图片/表情包声明解析（[sticker:ID] / [image:ID]）在情绪标签清洗之后：

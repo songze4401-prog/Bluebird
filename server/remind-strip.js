@@ -72,7 +72,7 @@ function cnNumber(text) {
   if (!text) return null;
   if (/^\d+$/.test(text)) return Number(text);
   if (Object.prototype.hasOwnProperty.call(CN_NUM, text)) return CN_NUM[text];
-  const tens = text.match(/^([二三五六七八九])?十([一二三四五六七八九])?$/);
+  const tens = text.match(/^([一二三四五六七八九])?十([一二三四五六七八九])?$/);
   if (tens) {
     const high = tens[1] ? CN_NUM[tens[1]] : 1;
     const low = tens[2] ? CN_NUM[tens[2]] : 0;
@@ -108,8 +108,8 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
     .replace(/明早|明晚|明天|明日|后天|今晚|今夜|今天/g, '')
     .replace(/(上午|早上|早晨|下午|晚上|晚|中午|凌晨|半夜)/g, '');
 
-  // 时刻：支持 八点 / 八点半 / 8:30 / 20:00
-  const timeMatch = timeText.match(/(\d{1,2}|[一二三四五六七八九十]+)\s*[:：]?\s*(\d{1,2})?\s*(点|时)/);
+  // 时刻：支持 八点 / 八点半 / 两点四十五 / 2点45 / 8:30 / 20:00
+  const timeMatch = timeText.match(/(\d{1,2}|[一二三四五六七八九十两]+)\s*[:：]?\s*(\d{1,2})?\s*(点|时)/);
   let hour = null;
   let minute = 0;
   if (timeMatch) {
@@ -117,8 +117,8 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
     if (timeMatch[2] != null) minute = Number(timeMatch[2]);
     else if (/点半|时半/.test(timeText)) minute = 30;
     else {
-      // "凌晨1点56分"：分钟在“点”之后，timeMatch 的第二组是空的。
-      const minuteMatch = timeText.match(/(?:点|时)\s*(\d{1,2}|[一二三四五六七八九十]+)\s*分/);
+      // 分钟在“点”之后："凌晨1点56分" / "两点四十五" / "2点45"（“分”可省略）。
+      const minuteMatch = timeText.match(/(?:点|时)\s*(\d{1,2}|[一二三四五六七八九十两]+)\s*分?/);
       if (minuteMatch) minute = cnNumber(minuteMatch[1]) ?? 0;
     }
   } else {
@@ -128,7 +128,19 @@ function parseRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
       minute = Number(hmMatch[2]);
     }
   }
-  if (hour == null || hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
+  if (hour == null) {
+    // 只说了分钟（"45 的时候" / "45分"）：取下一个该分钟时刻，最多顺延 1 小时。
+    const minuteOnly =
+      raw.match(/^(\d{1,2})\s*(?:分)?\s*(?:的)?\s*(?:时候|时)$/) || raw.match(/^(\d{1,2})\s*分$/);
+    if (minuteOnly) {
+      const targetMinute = Number(minuteOnly[1]);
+      if (targetMinute >= 0 && targetMinute <= 59) {
+        return nextMinuteOccurrence(targetMinute, now, timeZone);
+      }
+    }
+    return null;
+  }
+  if (hour < 0 || hour > 23 || minute < 0 || minute > 59) return null;
 
   if ((periodInRaw === '下午' || periodInRaw === '晚上' || periodInRaw === '晚') && hour < 12) hour += 12;
   if (periodInRaw === '中午' && hour < 11) hour += 12;
@@ -237,9 +249,144 @@ function zonedParts(date, timeZone) {
   }
 }
 
+function zonedDateTimeParts(date, timeZone) {
+  try {
+    const parts = new Intl.DateTimeFormat('zh-CN', {
+      timeZone,
+      hourCycle: 'h23',
+      year: 'numeric', month: '2-digit', day: '2-digit',
+      hour: '2-digit', minute: '2-digit',
+    }).formatToParts(date);
+    const v = Object.fromEntries(parts.filter(p => p.type !== 'literal').map(p => [p.type, p.value]));
+    return {
+      year: Number(v.year),
+      month: Number(v.month),
+      day: Number(v.day),
+      hour: Number(v.hour),
+      minute: Number(v.minute),
+    };
+  } catch (_) {
+    return {
+      year: date.getFullYear(),
+      month: date.getMonth() + 1,
+      day: date.getDate(),
+      hour: date.getHours(),
+      minute: date.getMinutes(),
+    };
+  }
+}
+
+// 只给了分钟时取“下一个该分钟”：当前小时还没过就本小时，过了就下一小时（跨天自动进位）。
+function nextMinuteOccurrence(minute, now, timeZone) {
+  const p = zonedDateTimeParts(now, timeZone);
+  let candidate = zonedWallTimeToUtc(p.year, p.month, p.day, p.hour, minute, timeZone);
+  if (candidate.getTime() > now.getTime()) return candidate;
+  let hour = p.hour + 1;
+  let y = p.year;
+  let m = p.month;
+  let d = p.day;
+  if (hour >= 24) {
+    hour = 0;
+    const next = new Date(Date.UTC(y, m - 1, d + 1));
+    y = next.getUTCFullYear();
+    m = next.getUTCMonth() + 1;
+    d = next.getUTCDate();
+  }
+  candidate = zonedWallTimeToUtc(y, m, d, hour, minute, timeZone);
+  return candidate;
+}
+
+// 从一段自然语言里找最合适的提醒时间（HH:MM / 中文钟点 / 相对时间 / “45 的时候”）。
+// 模型漏写 [remind:] 标签或标签里时间写坏时，用它从用户原话/回复正文里兜底补设。
+function extractRemindTime(text, now = new Date(), timeZone = 'Asia/Shanghai') {
+  const raw = String(text == null ? '' : text);
+  if (!raw.trim()) return null;
+  const candidates = [];
+  for (const match of raw.matchAll(/(\d{1,2})\s*[:：]\s*(\d{2})/g)) {
+    candidates.push(`${match[1]}:${match[2]}`);
+  }
+  const cnTimeRe =
+    /(?:(?:今天|明天|明早|明晚|今晚|后天|下周[一二三四五六日天]|(?:[一二三四五六七八九十两\d]{1,3})\s*月\s*[一二三四五六七八九十两\d]{1,3}\s*[日号]))?\s*(?:上午|早上|早晨|下午|晚上|晚|中午|凌晨|半夜)?\s*(?:\d{1,2}|[一二三四五六七八九十两]+)\s*[点时]\s*(?:\d{1,2}|[一二三四五六七八九十两]+)?\s*(?:分|半)?/g;
+  for (const match of raw.matchAll(cnTimeRe)) {
+    const candidate = match[0].trim();
+    if (candidate) candidates.push(candidate);
+  }
+  for (const match of raw.matchAll(
+    /(?:\d{1,4}|[一二三四五六七八九十两]+|半)\s*个?\s*(?:分钟|分|小时|钟头|钟)\s*(?:以)?后|一刻钟(?:以)?后/g
+  )) {
+    candidates.push(match[0]);
+  }
+  for (const match of raw.matchAll(/(\d{1,2})\s*(?:分)?\s*的?\s*时候/g)) {
+    candidates.push(`${match[1]} 的时候`);
+  }
+  // 同一段话里可能有多个时刻（如“现在 2:40……2:45 提醒你”），取最近的那个未来时间。
+  let best = null;
+  for (const candidate of candidates) {
+    const parsed = parseRemindTime(candidate, now, timeZone);
+    if (!parsed) continue;
+    const lead = parsed.getTime() - now.getTime();
+    if (lead <= 0 || lead > 30 * 24 * 60 * 60 * 1000) continue;
+    if (!best || lead < best.lead) best = { lead, parsed };
+  }
+  return best ? best.parsed : null;
+}
+
+// 回复里的提醒登记：先按 [remind:] 标签登记；标签时间解析不了时用用户原话兜底；
+// 模型漏标签但正文承诺了提醒（claimedUnbacked）时，直接从原话/正文提取时间自动补设。
+// 返回 { scheduled, failed, unbacked }：unbacked=true 表示承诺了提醒却没设上。
+function registerReplyReminders({
+  sessionId,
+  userText,
+  replyText,
+  parsedReminders = [],
+  claimedUnbacked = false,
+  schedule,
+  now = new Date(),
+  timeZone = 'Asia/Shanghai',
+}) {
+  const targets = parsedReminders.map((reminder) => ({
+    fireAt: parseRemindTime(reminder.when, now, timeZone),
+    task: reminder.task,
+  }));
+  if (claimedUnbacked) {
+    targets.push({
+      fireAt:
+        extractRemindTime(userText, now, timeZone) ||
+        extractRemindTime(replyText, now, timeZone),
+      task: String(userText || replyText || '').trim().slice(0, 200),
+    });
+  }
+  let scheduled = false;
+  let failed = false;
+  for (const target of targets) {
+    let fireAt = target.fireAt;
+    if (!fireAt) {
+      fireAt =
+        extractRemindTime(userText, now, timeZone) ||
+        extractRemindTime(replyText, now, timeZone);
+    }
+    if (!fireAt) {
+      failed = true;
+      continue;
+    }
+    const outcome = schedule({ fireAt, task: target.task, sessionId });
+    if (outcome && outcome.ok) {
+      scheduled = true;
+    } else {
+      failed = true;
+      if (outcome && outcome.reason) {
+        console.warn(`[proactive-reminders] schedule skipped: ${outcome.reason}`);
+      }
+    }
+  }
+  return { scheduled, failed, unbacked: claimedUnbacked ? !scheduled : failed };
+}
+
 module.exports = {
   stripRemindTags,
   createRemindTagStripper,
   parseRemindTime,
+  extractRemindTime,
+  registerReplyReminders,
   REMIND_TAG_RE,
 };

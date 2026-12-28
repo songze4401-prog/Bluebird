@@ -4,7 +4,8 @@
 //
 // 安全边界：
 //   - 待发上限 50 条，超了明确拒绝，不静默丢
-//   - 只接受未来 5 分钟 ~ 30 天内的触发时间（过期不补发）
+//   - 只接受未来 1 秒 ~ 30 天内的触发时间（“2:45 提醒我”这种只剩几十秒的也要能设）
+//   - 错过触发超过 5 分钟不再补发（进程休眠/重启恢复时过期直接取消）
 //   - 数据文件损坏时进入只读保护，绝不用空库覆盖原文件
 
 const fs = require('fs');
@@ -17,7 +18,10 @@ const { DATA_DIR } = require('./data-dir');
 const STORE_FILE = path.join(DATA_DIR, 'proactive-reminders.json');
 
 const MAX_PENDING = 50;
-const MIN_LEAD_MS = 5 * 60 * 1000;
+// 预约时允许的最短提前量：只要求“还没到点”，1 秒就够，不再卡 5 分钟。
+const MIN_LEAD_MS = 1000;
+// 错过触发后的补发窗口：超过 5 分钟视为过期，不再补发。
+const STALE_TOLERANCE_MS = 5 * 60 * 1000;
 const MAX_LEAD_MS = 30 * 24 * 60 * 60 * 1000;
 const STORE_VERSION = 1;
 
@@ -184,7 +188,7 @@ async function fire(id) {
   if (!record || record.status !== 'pending') return { ok: false, reason: 'not_pending' };
 
   // 过期太久不补发（进程睡了 / 定时器漂移）
-  if (Date.parse(record.fireAt) < Date.now() - MIN_LEAD_MS) {
+  if (Date.parse(record.fireAt) < Date.now() - STALE_TOLERANCE_MS) {
     record.status = 'cancelled';
     save();
     return { ok: false, reason: 'expired' };
@@ -222,7 +226,7 @@ function start() {
   let expired = 0;
   for (const record of current.reminders) {
     if (record.status !== 'pending') continue;
-    if (Date.parse(record.fireAt) < Date.now() - MIN_LEAD_MS) {
+    if (Date.parse(record.fireAt) < Date.now() - STALE_TOLERANCE_MS) {
       record.status = 'cancelled';
       expired += 1;
       continue;
