@@ -179,6 +179,7 @@ export interface V9AppInfoSource {
 
 export type V9ServerConnectionFailureKind =
   | 'invalid_url'
+  | 'cleartext_disallowed'
   | 'cleartext_confirmation'
   | 'network'
   | 'certificate'
@@ -198,6 +199,7 @@ export type V9ServerTestResult =
 export interface V9ServerConnectionSource {
   getSaved(): Promise<V9SavedServerConnection | null>;
   normalizeUrl(input: string): string;
+  canUseCleartext(baseUrl: string): boolean;
   authorizeCleartext(baseUrl: string): void;
   test(baseUrl: string, token: string): Promise<V9ServerTestResult>;
   save(baseUrl: string, token: string): Promise<void>;

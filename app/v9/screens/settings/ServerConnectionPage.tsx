@@ -62,6 +62,14 @@ export function ServerConnectionPage({ onBack, source }: { onBack: () => void; s
   }
 
   async function testConnection() {
+    if (isCleartext && !source.canUseCleartext(serverUrl)) {
+      setTestResult({
+        ok: false,
+        kind: 'cleartext_disallowed',
+        message: '此正式构建仅允许 HTTPS；Android 开发构建中的 HTTP 仅限本机或私网地址。',
+      });
+      return;
+    }
     if (isCleartext && cleartextConfirmedFor !== normalizedUrl) {
       const approved = await confirmHttpRisk();
       if (!approved) return;
@@ -141,9 +149,13 @@ export function ServerConnectionPage({ onBack, source }: { onBack: () => void; s
             setServerUrl(value);
             setTestResult(null);
             try {
-              if (source.normalizeUrl(value) !== normalizedUrl) setCleartextConfirmedFor(null);
+              if (source.normalizeUrl(value) !== normalizedUrl) {
+                setCleartextConfirmedFor(null);
+                setToken('');
+              }
             } catch {
               setCleartextConfirmedFor(null);
+              setToken('');
             }
           }}
           placeholder="https://your-server.example"
@@ -172,7 +184,7 @@ export function ServerConnectionPage({ onBack, source }: { onBack: () => void; s
           editable={!busy}
           style={[styles.input, { color: colors.ink, backgroundColor: colors.soft, borderColor: colors.line }]}
         />
-        <Text style={[styles.help, { color: colors.mut }]}>令牌不会回显；Android 上使用系统安全存储。更换服务器时请输入对应的新令牌。</Text>
+        <Text style={[styles.help, { color: colors.mut }]}>令牌不会回显；Android 上使用系统安全存储。更换服务器地址会清除未保存令牌；正式构建仅允许 HTTPS。</Text>
         {isCleartext && (
           <Text testID="settings:server-connection:http-warning" style={[styles.warning, { color: colors.down }]}>HTTP 不加密，访问令牌可能被网络中的其他人截获。建议使用 HTTPS。</Text>
         )}

@@ -1,5 +1,7 @@
 import { Platform } from 'react-native';
 
+import { canUseCleartextServerInCurrentBuild } from './server-connection-policy';
+
 export interface ApiRuntimeConfig {
   baseUrl: string;
   token?: string;
@@ -32,7 +34,7 @@ function canonicalizeBaseUrl(baseUrl: string): string {
 }
 
 export function approveCleartextApiBaseUrl(baseUrl: string): void {
-  if (/^http:\/\//i.test(baseUrl.trim())) {
+  if (/^http:\/\//i.test(baseUrl.trim()) && canUseCleartextServerInCurrentBuild(baseUrl)) {
     const next = canonicalizeBaseUrl(baseUrl);
     if (approvedCleartextBaseUrl !== next) cancelInFlightApiRequests();
     approvedCleartextBaseUrl = next;
@@ -45,8 +47,9 @@ export function revokeCleartextApiApproval(): void {
 }
 
 export function isCleartextApiBaseUrlAllowed(baseUrl: string): boolean {
-  return Platform.OS !== 'android' || !/^http:\/\//i.test(baseUrl.trim()) ||
-    approvedCleartextBaseUrl === canonicalizeBaseUrl(baseUrl);
+  if (!/^http:\/\//i.test(baseUrl.trim())) return true;
+  if (!canUseCleartextServerInCurrentBuild(baseUrl)) return false;
+  return Platform.OS !== 'android' || approvedCleartextBaseUrl === canonicalizeBaseUrl(baseUrl);
 }
 
 export function getApiRuntimeConfig(): ApiRuntimeConfig {

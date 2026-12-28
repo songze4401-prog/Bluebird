@@ -11,6 +11,7 @@ import {
   saveServerConnection,
   testServerConnection,
 } from '../../lib/api/server-connection';
+import { isHttpServerAllowedForBuild } from '../../lib/api/server-connection-policy';
 import { apiFetch } from '../../lib/api/client';
 import {
   approveCleartextApiBaseUrl,
@@ -83,6 +84,50 @@ afterAll(() => {
   else delete (globalThis as { fetch?: typeof fetch }).fetch;
 });
 
+describe('Android cleartext 构建策略', () => {
+  it('正式构建只允许 HTTPS；开发构建的 HTTP 限于本机与私网地址', () => {
+    expect(isHttpServerAllowedForBuild('https://api.example.test', 'android', false)).toBe(true);
+    expect(isHttpServerAllowedForBuild('http://localhost:3000', 'android', true)).toBe(true);
+    expect(isHttpServerAllowedForBuild('http://10.0.2.2:3000', 'android', true)).toBe(true);
+    expect(isHttpServerAllowedForBuild('http://192.168.1.20:3000', 'android', true)).toBe(true);
+    expect(isHttpServerAllowedForBuild('http://172.20.10.4:3000', 'android', true)).toBe(true);
+    expect(isHttpServerAllowedForBuild('http://192.0.2.10:3000', 'android', true)).toBe(false);
+    expect(isHttpServerAllowedForBuild('http://api.example.test', 'android', true)).toBe(false);
+    expect(isHttpServerAllowedForBuild('http://192.168.1.20:3000', 'android', false)).toBe(false);
+    expect(isHttpServerAllowedForBuild('http://127.0.0.1:3000', 'windows', false)).toBe(true);
+  });
+
+  it('Android 原生配置默认及 production profile 关闭 cleartext，仅 development profile 开启', () => {
+    const originalProfile = process.env.EAS_BUILD_PROFILE;
+    const originalVariant = process.env.APP_VARIANT;
+    const appConfig = require('../../app.config.js') as (input?: { config: { android?: object } }) => {
+      android: { usesCleartextTraffic: boolean };
+    };
+    const staticExpoConfig = (require('../../app.json') as { expo: { android?: object } }).expo;
+    const resolveConfig = () => appConfig({ config: staticExpoConfig });
+
+    try {
+      delete process.env.EAS_BUILD_PROFILE;
+      delete process.env.APP_VARIANT;
+      expect(resolveConfig().android.usesCleartextTraffic).toBe(false);
+
+      process.env.EAS_BUILD_PROFILE = 'production';
+      expect(resolveConfig().android.usesCleartextTraffic).toBe(false);
+
+      process.env.APP_VARIANT = 'development';
+      expect(resolveConfig().android.usesCleartextTraffic).toBe(false);
+
+      process.env.EAS_BUILD_PROFILE = 'development';
+      expect(resolveConfig().android.usesCleartextTraffic).toBe(true);
+    } finally {
+      if (originalProfile === undefined) delete process.env.EAS_BUILD_PROFILE;
+      else process.env.EAS_BUILD_PROFILE = originalProfile;
+      if (originalVariant === undefined) delete process.env.APP_VARIANT;
+      else process.env.APP_VARIANT = originalVariant;
+    }
+  });
+});
+
 describe('服务器地址与连通性验证', () => {
   it('规范化尾部斜杠并拒绝凭据、查询参数与非 HTTP(S) 协议', () => {
     expect(normalizeServerBaseUrl(' https://example.test/api/// ')).toBe('https://example.test/api');
@@ -92,7 +137,7 @@ describe('服务器地址与连通性验证', () => {
   });
 
   it('Android 未确认 HTTP 风险前拒绝连接测试，不向地址发送请求', async () => {
-    await expect(testServerConnection('http://192.0.2.10:8000', 'secret-token')).resolves.toMatchObject({
+    await expect(testServerConnection('http://192.168.1.10:8000', 'secret-token')).resolves.toMatchObject({
       ok: false,
       kind: 'cleartext_confirmation',
     });
@@ -203,13 +248,21 @@ describe('服务器地址与连通性验证', () => {
 
 describe('Android 连接配置安全与生命周期', () => {
   it('构建环境里的 HTTP URL 与令牌在用户授权前不会对 API getter 暴露', () => {
-    setApiRuntimeConfig({ baseUrl: 'http://192.0.2.10:8000/', token: 'environment-token' });
+    setApiRuntimeConfig({ baseUrl: 'http://192.168.1.10:8000/', token: 'environment-token' });
     expect(getApiBaseUrl()).toBe('');
     expect(getApiToken()).toBeUndefined();
 
-    approveCleartextApiBaseUrl('http://192.0.2.10:8000');
-    expect(getApiBaseUrl()).toBe('http://192.0.2.10:8000/');
+    approveCleartextApiBaseUrl('http://192.168.1.10:8000');
+    expect(getApiBaseUrl()).toBe('http://192.168.1.10:8000/');
     expect(getApiToken()).toBe('environment-token');
+  });
+
+  it('即使请求用户确认，Android 开发 HTTP 也不能授权公网主机', () => {
+    setApiRuntimeConfig({ baseUrl: 'http://api.example.test', token: 'environment-token' });
+    approveCleartextApiBaseUrl('http://api.example.test');
+
+    expect(getApiBaseUrl()).toBe('');
+    expect(getApiToken()).toBeUndefined();
   });
 
   it('令牌仅写入按服务器地址派生的 SecureStore key，普通存储只保留地址且不回显令牌', async () => {
@@ -245,8 +298,8 @@ describe('Android 连接配置安全与生命周期', () => {
     process.env.EXPO_PUBLIC_API_URL = 'https://environment.example.test';
     process.env.EXPO_PUBLIC_BLUEBIRD_API_TOKEN = 'environment-token';
     try {
-      await AsyncStorage.setItem('bluebird.remote-server.url.v1', 'http://192.0.2.10:8000');
-      await secureStore.setItemAsync(await secureTokenKey('http://192.0.2.10:8000'), 'saved-token');
+      await AsyncStorage.setItem('bluebird.remote-server.url.v1', 'http://192.168.1.10:8000');
+      await secureStore.setItemAsync(await secureTokenKey('http://192.168.1.10:8000'), 'saved-token');
 
       await restoreSavedServerConnection();
 

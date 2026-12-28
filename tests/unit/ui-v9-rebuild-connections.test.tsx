@@ -256,6 +256,7 @@ test('服务器连接保存或断开后返回连接列表会刷新配置状态',
   const connectionSource: V9ServerConnectionSource = {
     getSaved: jest.fn(async () => saved),
     normalizeUrl: (input) => new URL(input).origin,
+    canUseCleartext: jest.fn(() => true),
     authorizeCleartext: jest.fn(),
     test: jest.fn(async (baseUrl) => ({
       ok: true as const,

@@ -10,6 +10,7 @@ import {
   setApiRuntimeConfig,
   type ApiRuntimeConfig,
 } from './runtime-config';
+import { canUseCleartextServerInCurrentBuild } from './server-connection-policy';
 
 const URL_STORAGE_KEY = 'bluebird.remote-server.url.v1';
 const TOKEN_STORAGE_KEY = 'bluebird.remote-server.token.v1';
@@ -38,6 +39,7 @@ async function deleteSecureToken(baseUrl: string): Promise<void> {
 
 export type ConnectionFailureKind =
   | 'invalid_url'
+  | 'cleartext_disallowed'
   | 'cleartext_confirmation'
   | 'network'
   | 'certificate'
@@ -82,6 +84,7 @@ export function normalizeServerBaseUrl(input: string): string {
 function connectionError(kind: ConnectionFailureKind): ServerTestResult {
   const messages: Record<ConnectionFailureKind, string> = {
     invalid_url: '请输入有效的 http:// 或 https:// 服务器地址，不要包含查询参数。',
+    cleartext_disallowed: '此正式构建仅允许 HTTPS；Android 开发构建中的 HTTP 仅限本机或私网地址。',
     cleartext_confirmation: '请先确认 HTTP 连接风险，再测试服务器。',
     network: '无法连接服务器，请检查网络、地址与端口后重试。',
     certificate: 'TLS 证书验证失败，请检查证书链及证书主机名。',
@@ -144,6 +147,9 @@ export async function testServerConnection(
     baseUrl = normalizeServerBaseUrl(rawBaseUrl);
   } catch {
     return connectionError('invalid_url');
+  }
+  if (baseUrl.startsWith('http://') && !canUseCleartextServerInCurrentBuild(baseUrl)) {
+    return connectionError('cleartext_disallowed');
   }
   if (!isCleartextApiBaseUrlAllowed(baseUrl)) {
     return connectionError('cleartext_confirmation');
@@ -266,6 +272,10 @@ export async function saveServerConnection(
 ): Promise<void> {
   if (Platform.OS !== 'android') throw new Error('android_only');
   const baseUrl = normalizeServerBaseUrl(rawBaseUrl);
+  if (baseUrl.startsWith('http://') && !canUseCleartextServerInCurrentBuild(baseUrl)) {
+    throw new Error('cleartext_disallowed');
+  }
+  if (!isCleartextApiBaseUrlAllowed(baseUrl)) throw new Error('cleartext_confirmation');
   let token = typedToken.trim();
   if (!token) token = (await readSavedTokenFor(baseUrl)) || '';
   if (!token) throw new Error('token_required');

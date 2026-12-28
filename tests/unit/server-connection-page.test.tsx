@@ -9,6 +9,8 @@ import { ServerConnectionPage } from '../../app/v9/screens/settings/ServerConnec
 import { V9Provider } from '../../app/v9/V9Provider';
 
 function source(): V9ServerConnectionSource & {
+  canUseCleartext: jest.Mock;
+  authorizeCleartext: jest.Mock;
   getSaved: jest.Mock;
   test: jest.Mock;
   save: jest.Mock;
@@ -18,6 +20,7 @@ function source(): V9ServerConnectionSource & {
   return {
     getSaved: jest.fn(async () => saved),
     normalizeUrl: (input) => new URL(input).origin,
+    canUseCleartext: jest.fn(() => true),
     authorizeCleartext: jest.fn(),
     test: jest.fn(async (baseUrl, token) => ({
       ok: true as const,
@@ -68,6 +71,24 @@ test('连接页以隐藏字段测试并保存配置', async () => {
   expect(view.getByTestId('settings:server-connection:token').props.value).toBe('');
 });
 
+test('修改服务器地址会清除尚未保存的令牌，测试新地址时只传空令牌', async () => {
+  const connectionSource = source();
+  const view = await page(connectionSource);
+  const urlInput = view.getByTestId('settings:server-connection:url');
+  const tokenInput = view.getByTestId('settings:server-connection:token');
+
+  await fireEvent.changeText(urlInput, 'https://old.example.test');
+  await fireEvent.changeText(tokenInput, 'unsaved-old-server-token');
+  await fireEvent.changeText(urlInput, 'https://new.example.test');
+
+  expect(view.getByTestId('settings:server-connection:token').props.value).toBe('');
+  await fireEvent.press(view.getByTestId('settings:server-connection:test'));
+  await waitFor(() => expect(connectionSource.test).toHaveBeenCalledWith(
+    'https://new.example.test', ''
+  ));
+  expect(connectionSource.test.mock.calls.flat()).not.toContain('unsaved-old-server-token');
+});
+
 test('HTTP 连接在发送令牌前要求明确确认，取消后不测试', async () => {
   const connectionSource = source();
   const alert = jest.spyOn(Alert, 'alert').mockImplementation((_title, _message, buttons) => {
@@ -75,7 +96,7 @@ test('HTTP 连接在发送令牌前要求明确确认，取消后不测试', asy
   });
   const view = await page(connectionSource);
 
-  await fireEvent.changeText(view.getByTestId('settings:server-connection:url'), 'http://192.0.2.10:8000');
+  await fireEvent.changeText(view.getByTestId('settings:server-connection:url'), 'http://192.168.1.10:8000');
   await fireEvent.changeText(view.getByTestId('settings:server-connection:token'), 'test-bearer-token');
   expect(view.getByTestId('settings:server-connection:http-warning')).toBeTruthy();
   await fireEvent.press(view.getByTestId('settings:server-connection:test'));
@@ -88,4 +109,20 @@ test('HTTP 连接在发送令牌前要求明确确认，取消后不测试', asy
   ));
   expect(connectionSource.test).not.toHaveBeenCalled();
   expect(connectionSource.authorizeCleartext).not.toHaveBeenCalled();
+});
+
+test('正式构建不弹 HTTP 确认框，也不会把令牌发往 HTTP 地址', async () => {
+  const connectionSource = source();
+  connectionSource.canUseCleartext.mockReturnValue(false);
+  const alert = jest.spyOn(Alert, 'alert');
+  const view = await page(connectionSource);
+
+  await fireEvent.changeText(view.getByTestId('settings:server-connection:url'), 'http://api.example.test');
+  await fireEvent.changeText(view.getByTestId('settings:server-connection:token'), 'must-not-send');
+  await fireEvent.press(view.getByTestId('settings:server-connection:test'));
+
+  expect(alert).not.toHaveBeenCalled();
+  expect(connectionSource.test).not.toHaveBeenCalled();
+  expect(connectionSource.authorizeCleartext).not.toHaveBeenCalled();
+  expect(view.getAllByText(/正式构建仅允许 HTTPS/).length).toBeGreaterThan(0);
 });
