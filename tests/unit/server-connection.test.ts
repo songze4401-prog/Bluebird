@@ -280,6 +280,21 @@ describe('Android 连接配置安全与生命周期', () => {
     expect(JSON.stringify(await AsyncStorage.getAllKeys())).not.toContain('do-not-expose');
   });
 
+  it('切换到新地址且未提供新令牌时不会复用或发送旧服务器令牌', async () => {
+    await saveServerConnection('https://old.example.test', 'old-secret');
+    const fetchMock = global.fetch as unknown as jest.Mock;
+    fetchMock.mockClear();
+
+    await expect(saveServerConnection('https://new.example.test', '')).rejects.toThrow('token_required');
+    await expect(testServerConnection('https://new.example.test', '')).resolves.toMatchObject({
+      ok: false,
+      kind: 'authentication',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(AsyncStorage.getItem('bluebird.remote-server.url.v1')).resolves.toBe('https://old.example.test');
+    expect(getApiRuntimeConfig()).toEqual({ baseUrl: 'https://old.example.test', token: 'old-secret' });
+  });
+
   it('启动时恢复 SecureStore 令牌和服务器地址到运行时配置', async () => {
     await AsyncStorage.setItem('bluebird.remote-server.url.v1', 'https://saved.example.test');
     await secureStore.setItemAsync(await secureTokenKey('https://saved.example.test'), 'saved-token');

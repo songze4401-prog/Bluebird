@@ -91,11 +91,14 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
   } = useV9();
   // 从聊天头像进入时直接落在编辑页；桌面从账号页开始（已无「常规」聚合页），手机仍从设置主页开始。
   // 桌面用户菜单可以直接指定分区（例如「外观」）。
-  const [section, setSection] = useState<Section>(settingsSection ?? (profileFromChat ? 'profile' : (isV9DesktopLayout() ? 'account' : 'main')));
+  // 「未连接服务器」提示条直达服务器连接页：设置页直接以连接分区 + 已打开子页起步。
+  const openServerConnectionDirectly = settingsSection === 'server-connection' && Boolean(serverConnectionSource);
+  const initialSettingsSection: Section = settingsSection === 'server-connection' ? 'connections' : settingsSection ?? (profileFromChat ? 'profile' : (isV9DesktopLayout() ? 'account' : 'main'));
+  const [section, setSection] = useState<Section>(initialSettingsSection);
   const [notify, setNotify] = useState(true);
   const [connections, setConnections] = useState<V9Connection[]>(V9_CONNECTIONS);
   const [connectionId, setConnectionId] = useState<V9ConnectionId | null>(null);
-  const [serverConnectionOpen, setServerConnectionOpen] = useState(false);
+  const [serverConnectionOpen, setServerConnectionOpen] = useState(openServerConnectionDirectly);
   const [savedServer, setSavedServer] = useState<V9SavedServerConnection | null>(null);
   // 正在请求系统权限的连接 id：用于把「连接」按钮切成「连接中…」并防重复点击。
   const [connectingId, setConnectingId] = useState<V9ConnectionId | null>(null);
@@ -304,7 +307,9 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     // 桌面：全屏设置壳。导航高亮跟随真实子页（自定义模型算模型、换头像算编辑）。
     const active: V9SettingsSection = section === 'custom-model'
       ? 'model'
-      : section === 'avatar'
+      : section === 'server-connection'
+        ? 'connections'
+        : section === 'avatar'
         ? 'profile'
         : connectionId
           ? 'connections'
