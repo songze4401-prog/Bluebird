@@ -56,6 +56,10 @@ export function useChatSessionFlow({
   nextId: (prefix: string) => string;
 }) {
   const navigation = useRef(0);
+  // 本挂载周期是否已经做过「定位最近会话」：任何主动切换会话都算已定位，
+  // 否则 beginSession 把 loadedSessionId 置空后，首屏定位 effect 会再次触发，
+  // 把用户刚点开的旧会话又覆盖成服务端列表的第一条（最新会话）。
+  const locatedRef = useRef(false);
   // 历史向前翻页：服务端一页最多 200 条，更早的要用 before 游标逐页取。
   const [hasMoreHistory, setHasMoreHistory] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
@@ -86,6 +90,7 @@ export function useChatSessionFlow({
   const beginSession = useCallback((id: string) => {
     generationRef.current++;
     navigation.current++;
+    locatedRef.current = true;
     resetSessionExtras(sessionIdRef.current !== id);
     sessionIdRef.current = id;
     // P1-2：切换会话立即清空旧交付列表，并把上一个会话的在途查询按代次作废。
@@ -243,8 +248,10 @@ export function useChatSessionFlow({
   // 会话，不能再拉一次最近会话——那会把用户刚点开的会话覆盖掉，并清空消息列表。
   useEffect(() => {
     if (!chatSource) return;
+    if (locatedRef.current) return;
     if (loadedSessionId !== null || loadedSessionIdRef.current !== null) return;
     if (desktopActionConsumedRef.current) return;
+    locatedRef.current = true;
     const ticket = ++navigation.current;
     chatSource.latestSessionId().then((id) => {
       if (ticket === navigation.current) loadSession(id ?? 'default');
