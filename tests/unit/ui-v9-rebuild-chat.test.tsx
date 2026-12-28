@@ -399,6 +399,27 @@ describe('真实会话请求归属', () => {
     expect(u.queryByTestId('chat:message:old')).toBeNull();
   });
 
+  it('点开旧会话后不会被「最近会话」定位覆盖回最新会话', async () => {
+    const source = makeChatSource();
+    const page = source.loadHistoryPage as jest.Mock;
+    page.mockImplementation(async (id: string) => ({
+      messages: [{ id: `m-${id}`, role: 'assistant', text: `会话 ${id}`, time: '12:00' }],
+      hasMore: false,
+      nextCursor: null,
+    }));
+    const u = await live(source);
+    await waitFor(() => expect(u.getByTestId('chat:message:m-s1')).toBeTruthy());
+    expect(source.latestSessionId).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(u.getByTestId('chat:history-button'));
+    await fireEvent.press(u.getByTestId('chat:history-item:B'));
+
+    // 旧会话历史落地后不能被首屏「定位最近会话」重新拉回 s1。
+    await waitFor(() => expect(u.getByTestId('chat:message:m-B')).toBeTruthy());
+    expect(u.queryByTestId('chat:message:m-s1')).toBeNull();
+    expect(source.latestSessionId).toHaveBeenCalledTimes(1);
+  });
+
   it('切换会话中止在途发送，迟到的成功回调也要忽略', async () => {
     const source = makeChatSource();
     let release!: () => void;
