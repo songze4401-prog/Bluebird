@@ -37,9 +37,23 @@ function createSessionsRouter(deps) {
 
   const router = express.Router();
 
+  // 旧版 Android 客户端（okhttp）切换会话时，会在加载目标历史后再次用
+  // GET /sessions 的第一条覆盖当前会话，导致点开的旧会话被切回最新会话。
+  // 记录该客户端最近打开的会话并在列表里置顶，让它重新选中刚点开的会话。
+  // 仅作用于 okhttp 客户端，桌面端与其它调用方的列表顺序不变。
+  let mobileLastOpened = null;
+  const isMobileClient = (req) => /okhttp/i.test(String(req.headers['user-agent'] || ''));
+
 router.get('/sessions', requireAuth, (req, res) => {
   try {
-    res.json({ sessions: listSessions(resolveUserId(req)) });
+    const sessions = listSessions(resolveUserId(req));
+    if (isMobileClient(req) && mobileLastOpened) {
+      const index = sessions.findIndex((item) => item && item.id === mobileLastOpened);
+      if (index > 0) {
+        sessions.unshift(sessions.splice(index, 1)[0]);
+      }
+    }
+    res.json({ sessions });
   } catch (error) {
     console.error('Sessions API Error:', error);
     res.status(500).json({ error: '读取会话列表失败' });
@@ -55,6 +69,9 @@ router.post('/sessions', requireAuth, (req, res) => {
     if (!session) {
       return storeUnavailable(res, '新建会话失败：聊天存储当前不可写');
     }
+
+    // 移动端新建对话后，列表置顶保持在新会话上（与旧客户端的“最新会话”定位一致）。
+    if (isMobileClient(req)) mobileLastOpened = session.id;
 
     res.status(201).json({ session });
   } catch (error) {
@@ -174,6 +191,9 @@ router.get('/history', requireAuth, (req, res) => {
     if (!getSessionForUser(sessionId, resolveUserId(req))) {
       return res.status(404).json({ error: '会话不存在' });
     }
+
+    // 记录移动端最近打开的会话，供 GET /sessions 置顶（见上方兼容说明）。
+    if (isMobileClient(req)) mobileLastOpened = sessionId;
 
     const limit = Math.min(
       Math.max(parseInt(req.query.limit, 10) || HISTORY_PAGE_DEFAULT, 1),
