@@ -1,10 +1,11 @@
 /// <reference types="jest" />
 
 import React from 'react';
-import { Animated, Alert, StyleSheet } from 'react-native';
+import { Animated, Alert, Platform, StyleSheet } from 'react-native';
 import { fireEvent, render, waitFor, within } from '@testing-library/react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
+import type { V9ServerConnectionSource } from '../../app/v9/backend/types';
 import { ConnectionDetailPage, ConnectionsPage } from '../../app/v9/screens/settings/ConnectionPages';
 import { SettingsScreen } from '../../app/v9/screens/settings/SettingsScreen';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
@@ -245,4 +246,58 @@ describe('v9 连接详情页', () => {
     expect(title).toBe('连接日历失败');
     expect(String(message)).toContain('开发构建');
   });
+});
+
+
+test('服务器连接保存或断开后返回连接列表会刷新配置状态', async () => {
+  const originalPlatform = Object.getOwnPropertyDescriptor(Platform, 'OS');
+  Object.defineProperty(Platform, 'OS', { configurable: true, value: 'android' });
+  let saved: { baseUrl: string; configured: boolean } | null = null;
+  const connectionSource: V9ServerConnectionSource = {
+    getSaved: jest.fn(async () => saved),
+    normalizeUrl: (input) => new URL(input).origin,
+    canUseCleartext: jest.fn(() => true),
+    authorizeCleartext: jest.fn(),
+    test: jest.fn(async (baseUrl) => ({
+      ok: true as const,
+      baseUrl: new URL(baseUrl).origin,
+      serverName: 'Bluebird API',
+      version: '0.5.6',
+    })),
+    save: jest.fn(async (baseUrl) => {
+      saved = { baseUrl: new URL(baseUrl).origin, configured: true };
+    }),
+    disconnect: jest.fn(async () => { saved = null; }),
+  };
+
+  try {
+    const utils = await render(
+      <V9Provider>
+        <SettingsScreen serverConnectionSource={connectionSource} />
+        <V9Toast />
+      </V9Provider>
+    );
+
+    await fireEvent.press(utils.getByTestId('settings:connections'));
+    await waitFor(() => expect(utils.getByTestId('settings:connections:server')).toBeTruthy());
+    expect(utils.getByText('未配置')).toBeTruthy();
+
+    await fireEvent.press(utils.getByTestId('settings:connections:server'));
+    await fireEvent.changeText(utils.getByTestId('settings:server-connection:url'), 'https://bluebird.example');
+    await fireEvent.changeText(utils.getByTestId('settings:server-connection:token'), 'test-token');
+    await fireEvent.press(utils.getByTestId('settings:server-connection:test'));
+    await waitFor(() => expect(connectionSource.test).toHaveBeenCalled());
+    await fireEvent.press(utils.getByTestId('settings:server-connection:save'));
+    await waitFor(() => expect(connectionSource.save).toHaveBeenCalled());
+    await fireEvent.press(utils.getByTestId('settings:server-connection:screen:back'));
+    await waitFor(() => expect(utils.getByText('已保存')).toBeTruthy());
+
+    await fireEvent.press(utils.getByTestId('settings:connections:server'));
+    await fireEvent.press(utils.getByTestId('settings:server-connection:disconnect'));
+    await waitFor(() => expect(connectionSource.disconnect).toHaveBeenCalled());
+    await fireEvent.press(utils.getByTestId('settings:server-connection:screen:back'));
+    await waitFor(() => expect(utils.getByText('未配置')).toBeTruthy());
+  } finally {
+    if (originalPlatform) Object.defineProperty(Platform, 'OS', originalPlatform);
+  }
 });

@@ -19,8 +19,8 @@ import type {
   V9CallTurnResult,
 } from '../../app/v9/backend/types';
 import { API_PATHS } from '../api/endpoints';
-import { API_BASE, apiFetch, TIMEOUTS } from '../api/client';
-import { API_TOKEN } from '../constants';
+import { apiFetch, TIMEOUTS } from '../api/client';
+import { getApiBaseUrl, getApiToken, registerApiRequest } from '../api/runtime-config';
 import { Platform } from 'react-native';
 
 import { subscribeAgentResults } from './tasks';
@@ -112,12 +112,14 @@ export function createCallSource(): V9CallSource | undefined {
      * 原生端用 Authorization 头；Web 端 WebSocket 不支持自定义头，改用 query。
      */
     stream(sessionId: string, handlers: V9CallStreamHandlers): V9CallStream | null {
-      if (!API_BASE) return null;
+      const apiBase = getApiBaseUrl();
+      const token = getApiToken();
+      if (!apiBase) return null;
 
-      const base = API_BASE.replace(/^http/i, 'ws');
+      const base = apiBase.replace(/^http/i, 'ws');
       const useQueryToken = Platform.OS === 'web';
-      const url = useQueryToken
-        ? `${base}/call/stream?token=${encodeURIComponent(API_TOKEN)}`
+      const url = useQueryToken && token
+        ? `${base}/call/stream?token=${encodeURIComponent(token)}`
         : `${base}/call/stream`;
 
       let socket: WebSocket;
@@ -132,11 +134,12 @@ export function createCallSource(): V9CallSource | undefined {
         })(
           url,
           undefined,
-          useQueryToken ? undefined : { headers: { Authorization: `Bearer ${API_TOKEN}` } }
+          useQueryToken || !token ? undefined : { headers: { Authorization: `Bearer ${token}` } }
         );
       } catch (_) {
         return null;
       }
+      const unregisterApiRequest = registerApiRequest(() => socket.close());
 
       socket.onopen = () => {
         socket.send(JSON.stringify({ type: 'start', sessionId }));
@@ -184,6 +187,7 @@ export function createCallSource(): V9CallSource | undefined {
       };
 
       socket.onclose = () => {
+        unregisterApiRequest();
         handlers.onClose();
       };
 

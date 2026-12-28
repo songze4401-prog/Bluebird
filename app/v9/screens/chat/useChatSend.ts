@@ -153,7 +153,7 @@ export function useChatSend({
       ...(index === segments.length - 1 && reply.images?.length
         ? {
             images: reply.images.map((image) => ({
-              source: { uri: image.uri },
+              source: { uri: image.uri, ...(image.headers ? { headers: image.headers } : {}) },
               name: image.name,
               kind: 'sticker' as const,
             })),

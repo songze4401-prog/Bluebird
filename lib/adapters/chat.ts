@@ -4,7 +4,8 @@
  * 发送超时使用 TIMEOUTS.chat（200s），必须覆盖服务端 Agent 预算：
  * 写死 60s 会让长工具轮在客户端先超时，而服务端继续执行并落盘。
  */
-import { FileSystemUploadType, uploadAsync } from 'expo-file-system/legacy';
+import { FileSystemUploadType, createUploadTask } from 'expo-file-system/legacy';
+import { Platform } from 'react-native';
 
 import { parseChatReply, toWebSources, type ParsedChatReply, type ParsedReplyImage } from '../../app/v9/backend/chat-reply';
 import type {
@@ -20,9 +21,9 @@ import { toAgentSteps } from '../../app/v9/data/agent-steps';
 import type { V9ToolStreamEvent } from '../../app/v9/data/agent-steps';
 import type { V9ChatMessage, V9ChatRole } from '../../app/v9/data/chat-mock';
 import { ApiError } from '../api/errors';
-import { apiFetch, API_BASE, TIMEOUTS } from '../api/client';
+import { apiFetch, TIMEOUTS } from '../api/client';
 import { API_PATHS } from '../api/endpoints';
-import { API_TOKEN } from '../constants';
+import { getApiBaseUrl, getApiToken, registerApiRequest } from '../api/runtime-config';
 import { streamChatRequest } from '../stream';
 
 import { formatChatTime } from './format';
@@ -52,12 +53,14 @@ type HistoryRow = {
 const VOICE_URL_RE = /^\/voice\/audio\/[a-f0-9]{64}\.wav$/;
 
 /**
- * 表情包图片地址：走独立只读路由，并把 token 放 query。
- * React Native <Image> 无法带 Authorization Header，实测不带鉴权会 401，
- * 服务端只在这一条只读图片路径接受同名 token。
+ * 原生图片请求使用标准 Bearer header；Web/Electron 保留旧 query 兼容路径，
+ * 因浏览器的 img/WebSocket API 无法设置自定义 Authorization header。
  */
 function stickerImageUrl(id: string): string {
-  return `${API_BASE}${API_PATHS.stickerImage(id)}?token=${encodeURIComponent(API_TOKEN ?? '')}`;
+  const url = `${getApiBaseUrl()}${API_PATHS.stickerImage(id)}`;
+  if (Platform.OS !== 'web') return url;
+  const token = getApiToken();
+  return token ? `${url}?token=${encodeURIComponent(token)}` : url;
 }
 
 /**
@@ -78,6 +81,9 @@ function attachmentsToImages(
     images.push({
       uri: stickerImageUrl(attachment.id),
       name: typeof attachment.name === 'string' && attachment.name ? attachment.name : '表情包',
+      ...(Platform.OS !== 'web' && getApiToken()
+        ? { headers: { Authorization: `Bearer ${getApiToken()}` } }
+        : {}),
     });
   }
   return images;
@@ -357,27 +363,35 @@ export function createChatSource(): V9ChatSource | undefined {
       // 裸流上传：expo-file-system 的 uploadAsync 直接把本地文件以二进制
       // body 发出，不读进 JS 内存；Authorization 必须自带（全局鉴权拦截）。
       // 服务端按 query.name 落任务名，容器魔数在服务端复验，mime 只做初筛。
-      const url = `${API_BASE}${API_PATHS.videoJobs}?name=${encodeURIComponent(name)}`;
-      const upload = uploadAsync(url, uri, {
+      const url = `${getApiBaseUrl()}${API_PATHS.videoJobs}?name=${encodeURIComponent(name)}`;
+      const token = getApiToken();
+      const task = createUploadTask(url, uri, {
         uploadType: FileSystemUploadType.BINARY_CONTENT,
         headers: {
-          Authorization: `Bearer ${API_TOKEN}`,
+          ...(token ? { Authorization: `Bearer ${token}` } : {}),
           ...(mime ? { 'Content-Type': mime } : {}),
         },
       });
+      const unregisterApiRequest = registerApiRequest(() => { void task.cancelAsync(); });
+      const upload = task.uploadAsync();
       let timeoutId: ReturnType<typeof setTimeout> | undefined;
       try {
         const timeout = new Promise<never>((_, reject) => {
-          timeoutId = setTimeout(() => reject(new Error('video upload timeout')), VIDEO_UPLOAD_TIMEOUT_MS);
+          timeoutId = setTimeout(() => {
+            void task.cancelAsync();
+            reject(new Error('video upload timeout'));
+          }, VIDEO_UPLOAD_TIMEOUT_MS);
         });
         const result = await Promise.race([upload, timeout]);
-        if (result.status !== 202 && result.status !== 200) {
-          throw new Error(`video upload failed (${result.status})`);
+        if (!result || (result.status !== 202 && result.status !== 200)) {
+          const status = result?.status ?? 'no response';
+          throw new Error(`video upload failed (${status})`);
         }
         return toVideoJobView(JSON.parse(result.body)).id;
       } finally {
         // 成功路径也要清掉 race 的超时定时器，别留悬挂 timer。
         if (timeoutId !== undefined) clearTimeout(timeoutId);
+        unregisterApiRequest();
       }
     },
     async getVideoJob(jobId) {

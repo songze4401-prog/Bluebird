@@ -1,6 +1,6 @@
 // 跨模块共享的常量（纯数据，不含逻辑）
-
-export const API_TOKEN = process.env.EXPO_PUBLIC_BLUEBIRD_API_TOKEN;
+// API_TOKEN is a live runtime binding so Android can switch servers without a rebuild.
+export { API_TOKEN } from './api/runtime-config';
 
 // 默认会话 id：与后端 sessions.js 的 DEFAULT_SESSION_ID 对齐。
 // 全前端只在此处写死；未传 sessionId 时后端也会落到该会话（旧客户端兼容）。

@@ -5,8 +5,8 @@
  * 原生播放器不会自动带 token，必须把 Authorization 放进音频源，否则静默 401。
  */
 import type { V9VoiceConfig, V9VoiceResult, V9VoiceSource } from '../../app/v9/backend/types';
-import { apiFetch, API_BASE } from '../api/client';
-import { API_TOKEN } from '../constants';
+import { apiFetch } from '../api/client';
+import { getApiBaseUrl, getApiToken } from '../api/runtime-config';
 
 import { isLive } from './live';
 
@@ -77,9 +77,13 @@ export function createVoiceSource(): V9VoiceSource | undefined {
       };
     },
     audioSource(path) {
+      const token = getApiToken();
+      const headers: Record<string, string> = token
+        ? { Authorization: `Bearer ${token}` }
+        : {};
       return {
-        uri: `${API_BASE}${path}`,
-        headers: { Authorization: `Bearer ${API_TOKEN}` },
+        uri: `${getApiBaseUrl()}${path}`,
+        headers,
       };
     },
   };

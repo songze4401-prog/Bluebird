@@ -5,9 +5,9 @@
 // 阶段 3：请求统一走 lib/api/client（带上超时）。上传是 base64 大 body，
 // 沿用原有 60s 预算，不再是无超时请求。
 
-import { API_TOKEN } from './constants';
 import { readJsonResponse } from './utils';
-import { API_BASE, apiFetch, TIMEOUTS } from './api/client';
+import { apiFetch, TIMEOUTS } from './api/client';
+import { getApiBaseUrl, getApiToken } from './api/runtime-config';
 import { API_PATHS } from './api/endpoints';
 import { apiErrorFromPayload } from './api/errors';
 import type {
@@ -21,11 +21,16 @@ import type { Attachment } from './types';
 // 不再拼出 "undefined/uploads/image/..." 这种必然 404 的地址。
 // GET /uploads/image/:id 需鉴权，配合 expo-image 的 source.headers。
 export function imageUrl(id: string): string {
-  return `${API_BASE}${API_PATHS.uploadImage(id)}`;
+  return `${getApiBaseUrl()}${API_PATHS.uploadImage(id)}`;
 }
 
 // expo-image 读取受保护图片时挂在 source.headers 上的鉴权头
-export const IMAGE_AUTH_HEADERS = { Authorization: `Bearer ${API_TOKEN}` };
+export const IMAGE_AUTH_HEADERS = {
+  get Authorization(): string {
+    const token = getApiToken();
+    return token ? `Bearer ${token}` : '';
+  },
+};
 
 // 上传一张图片：服务端做魔数/大小校验与持久化，返回干净附件元数据。
 // kind: 'image'（聊天图片）| 'sticker'（登记进表情包库）
@@ -70,7 +75,7 @@ export async function listStickerRepo(): Promise<Attachment[]> {
 
 // 仓库表情包图片地址：GET /sticker-repo/:id/image（与聊天图片不同路由）
 export function stickerImageUrl(id: string): string {
-  return `${API_BASE}${API_PATHS.stickerImage(id)}`;
+  return `${getApiBaseUrl()}${API_PATHS.stickerImage(id)}`;
 }
 
 // 登记一张图片进表情包仓库（POST /sticker-repo）。

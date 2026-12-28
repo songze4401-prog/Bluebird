@@ -143,7 +143,7 @@ export function CallOverlay({
 
         {!callSource ? (
           <Text style={[styles.hint, { color: colors.mut }]}>
-            通话服务未连接：配置 EXPO_PUBLIC_API_URL 后可用。
+            通话服务未连接：请在「设置 → 连接」中配置 Bluebird 服务器。
           </Text>
         ) : (
           <Text style={[styles.hint, { color: colors.mut }]}>
