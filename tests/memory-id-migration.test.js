@@ -16,6 +16,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { withExplicitMemoryExtractionDefaults } = require('./helpers/explicit-memory-extraction-client');
 
 const origLog = console.log;
 const origErr = console.error;
@@ -63,7 +64,7 @@ function legacy(overrides = {}) {
 }
 
 function fakeClient(reply) {
-  return {
+  return withExplicitMemoryExtractionDefaults({
     chat: {
       completions: {
         create: async () => ({
@@ -71,7 +72,7 @@ function fakeClient(reply) {
         }),
       },
     },
-  };
+  });
 }
 
 function fingerprint(list) {

@@ -37,6 +37,7 @@ const {
   isTemporaryCandidate,
   TEMPORARY_RE: DECISION_TEMPORARY_RE,
 } = require(path.join(__dirname, '..', 'server', 'memory-decision.js'));
+const { resolveSourceQuote } = require(path.join(__dirname, '..', 'server', 'memory-extraction.js'));
 
 function seed(items) {
   fs.writeFileSync(MEMORY_FILE, JSON.stringify(items, null, 2), 'utf8');
@@ -74,6 +75,18 @@ function allMemories() {
   });
 }
 
+function modelClient(candidate) {
+  return {
+    chat: {
+      completions: {
+        create: async () => ({
+          choices: [{ message: { content: JSON.stringify(candidate) } }],
+        }),
+      },
+    },
+  };
+}
+
 beforeEach(() => seed([]));
 
 test('strict：单次偏好进入候选，不直接晋升 active', async () => {
@@ -92,7 +105,7 @@ test('strict：单次偏好进入候选，不直接晋升 active', async () => {
   assert.equal(saved.provenance, 'user_asserted');
   assert.equal(saved.pendingReason, 'single_preference_candidate');
   assert.equal(saved.evidence.persistentIntent, false);
-  assert.equal(saved.policyVersion, 'p2.0');
+  assert.equal(saved.policyVersion, 'p2.1');
 });
 
 test('strict：显式持久意图可直接写入，低模型置信度也可', async () => {
@@ -167,6 +180,8 @@ test('strict：自动抽取的显式持久意图在 0.7 置信度下仍可写入
                   keywords: ['咖啡', '美式'],
                   confidence: 0.7,
                   inferred: false,
+                  provenance: 'user_asserted',
+                  uncertainty: 'none',
                   sourceQuote: '以后我都喜欢喝美式咖啡',
                 }),
               },
@@ -484,6 +499,8 @@ test('自动抽取：原话有不确定语气时保留可能标记、原话和�
                   keywords: ['咖啡', '美式'],
                   confidence: 0.75,
                   inferred: false,
+                  provenance: 'user_asserted',
+                  uncertainty: 'source_hedged',
                   sourceQuote: '我可能喜欢喝美式咖啡',
                 }),
               },
@@ -544,6 +561,8 @@ test('自动抽取：原话有不确定语气时保留可能标记、原话和�
                   keywords: ['咖啡', '美式'],
                   confidence: 0.95,
                   inferred: false,
+                  provenance: 'user_asserted',
+                  uncertainty: 'none',
                   sourceQuote: '我喜欢喝美式咖啡',
                 }),
               },
@@ -615,6 +634,229 @@ test('strict：无显式意图的低置信偏好作为待确认候选保留', as
   assert.equal(allMemories().length, 1);
 });
 
+test('p2.1：低置信准入采用类别阈值，且只接受有接地原话的持久意图', async () => {
+  const cases = [
+    {
+      category: CATEGORY.STABLE_FACT,
+      floor: 0.47,
+      below: 0.46,
+      item: {
+        content: '用户叫宋泽',
+        type: 'identity',
+        keywords: ['名字', '宋泽'],
+        sourceQuote: '我叫宋泽',
+      },
+      userText: '记住，以后我叫宋泽',
+    },
+    {
+      category: CATEGORY.LONG_TERM_PREFERENCE,
+      floor: 0.54,
+      below: 0.53,
+      item: {
+        content: '用户喜欢喝美式咖啡',
+        type: 'preference',
+        keywords: ['咖啡', '美式'],
+        sourceQuote: '我喜欢喝美式咖啡',
+      },
+      userText: '记住，以后我喜欢喝美式咖啡',
+    },
+    {
+      category: CATEGORY.PROJECT_DECISION,
+      floor: 0.5,
+      below: 0.49,
+      item: {
+        content: '项目决定采用 PostgreSQL',
+        type: 'goal',
+        keywords: ['项目', 'PostgreSQL'],
+        sourceQuote: '我们决定采用 PostgreSQL',
+      },
+      userText: '记住，以后我们决定采用 PostgreSQL',
+    },
+  ];
+
+  for (const [index, entry] of cases.entries()) {
+    seed([]);
+    const accepted = await memory.applyCandidate(
+      { ...entry.item, confidence: entry.floor },
+      options(`s-explicit-${index}`, entry.userText, {
+        messageId: `m-p21-explicit-${index}`,
+      })
+    );
+    assert.equal(accepted.status, 'pending', entry.category);
+    assert.notEqual(accepted.reason, 'low_confidence', entry.category);
+    assert.equal(allMemories()[0].category, entry.category);
+
+    seed([]);
+    const rejected = await memory.applyCandidate(
+      { ...entry.item, confidence: entry.below },
+      options(`s-below-${index}`, entry.userText, {
+        messageId: `m-p21-below-${index}`,
+      })
+    );
+    assert.equal(rejected.reason, 'low_confidence', entry.category);
+    assert.deepEqual(allMemories(), [], entry.category);
+  }
+});
+
+test('p2.1：独立会话佐证按类别阈值保留低置信候选', async () => {
+  const cases = [
+    {
+      category: CATEGORY.STABLE_FACT,
+      firstConfidence: 0.55,
+      secondConfidence: 0.45,
+      item: {
+        content: '用户叫宋泽',
+        type: 'identity',
+        keywords: ['名字', '宋泽'],
+      },
+      firstQuote: '我叫宋泽',
+      secondQuote: '我还是叫宋泽',
+    },
+    {
+      category: CATEGORY.LONG_TERM_PREFERENCE,
+      firstConfidence: 0.62,
+      secondConfidence: 0.52,
+      item: {
+        content: '用户喜欢喝美式咖啡',
+        type: 'preference',
+        keywords: ['咖啡', '美式'],
+      },
+      firstQuote: '我喜欢喝美式咖啡',
+      secondQuote: '我也喜欢喝美式咖啡',
+    },
+    {
+      category: CATEGORY.PROJECT_DECISION,
+      firstConfidence: 0.58,
+      secondConfidence: 0.48,
+      item: {
+        content: '项目决定采用 PostgreSQL',
+        type: 'goal',
+        keywords: ['项目', 'PostgreSQL'],
+      },
+      firstQuote: '我们决定采用 PostgreSQL',
+      secondQuote: '项目最终采用 PostgreSQL',
+    },
+  ];
+
+  for (const [index, entry] of cases.entries()) {
+    seed([]);
+    const first = await memory.applyCandidate(
+      { ...entry.item, confidence: entry.firstConfidence, sourceQuote: entry.firstQuote },
+      options(`s-corroboration-a-${index}`, entry.firstQuote, {
+        messageId: `m-p21-corroboration-a-${index}`,
+      })
+    );
+    assert.equal(first.status, 'pending', entry.category);
+
+    const second = await memory.applyCandidate(
+      { ...entry.item, confidence: entry.secondConfidence, sourceQuote: entry.secondQuote },
+      options(`s-corroboration-b-${index}`, entry.secondQuote, {
+        messageId: `m-p21-corroboration-b-${index}`,
+      })
+    );
+    assert.notEqual(second.reason, 'low_confidence', entry.category);
+    assert.equal(second.status, 'pending', entry.category);
+    assert.equal(allMemories()[0].evidence.independentSessions, 2, entry.category);
+  }
+});
+
+test('p2.1：模型推断和犹豫候选不获低置信度折扣', async () => {
+  const inferred = await memory.applyCandidate(
+    candidate({
+      confidence: 0.54,
+      provenance: 'model_inferred',
+      sourceQuote: '我喜欢喝美式咖啡',
+    }),
+    options('s-inferred-low', '记住，以后我喜欢喝美式咖啡', {
+      messageId: 'm-p21-inferred-low',
+    })
+  );
+  assert.equal(inferred.reason, 'low_confidence');
+  assert.deepEqual(allMemories(), []);
+
+  const hedged = await memory.applyCandidate(
+    candidate({
+      confidence: 0.59,
+      content: '用户可能喜欢喝美式咖啡',
+      sourceQuote: '我可能喜欢喝美式咖啡',
+    }),
+    options('s-hedged-low', '以后记住，我可能喜欢喝美式咖啡', {
+      messageId: 'm-p21-hedged-low',
+    })
+  );
+  assert.equal(hedged.reason, 'low_confidence');
+  assert.deepEqual(allMemories(), []);
+});
+
+test('抽取：将规范化引用还原为原话，并隔离同消息中的无关犹豫语气', async () => {
+  const message = '我可能再考虑这个；记一下，我真的喜欢，喝美式咖啡！';
+  const proposedQuote = '我真的喜欢喝美式咖啡';
+  assert.equal(
+    resolveSourceQuote(message, proposedQuote),
+    '我真的喜欢，喝美式咖啡'
+  );
+
+  const outcome = await memory.processMemory(
+    modelClient({
+      content: '用户真的喜欢喝美式咖啡',
+      type: 'preference',
+      keywords: ['真的', '美式', '咖啡'],
+      confidence: 0.95,
+      provenance: 'user_asserted',
+      uncertainty: 'none',
+      sourceQuote: proposedQuote,
+    }),
+    message,
+    's-source-quote',
+    { messageId: 'm-p21-source-quote', userId: 'local-owner' }
+  );
+
+  assert.equal(outcome.reason, 'single_preference_candidate');
+  const [saved] = allMemories();
+  assert.equal(saved.contributions[0].sourceQuote, '我真的喜欢，喝美式咖啡');
+  assert.equal(saved.uncertainty, 'none');
+  assert.equal(saved.category, CATEGORY.LONG_TERM_PREFERENCE);
+  assert.equal(saved.evidence.hedged, false);
+});
+
+test('抽取：缺失 provenance 按推断处理，缺失 uncertainty 必须待确认', async () => {
+  const noProvenance = await memory.processMemory(
+    modelClient({
+      content: '用户叫宋泽',
+      type: 'identity',
+      keywords: ['名字', '宋泽'],
+      confidence: 0.95,
+      inferred: false,
+      uncertainty: 'none',
+      sourceQuote: '我叫宋泽',
+    }),
+    '记住，我叫宋泽',
+    's-missing-provenance',
+    { messageId: 'm-p21-missing-provenance' }
+  );
+  assert.equal(noProvenance.reason, 'model_inference_requires_confirmation');
+  assert.equal(allMemories()[0].provenance, 'model_inferred');
+  assert.notEqual(allMemories()[0].provenance, 'user_asserted');
+
+  seed([]);
+  const noUncertainty = await memory.processMemory(
+    modelClient({
+      content: '用户叫宋泽',
+      type: 'identity',
+      keywords: ['名字', '宋泽'],
+      confidence: 0.95,
+      provenance: 'user_asserted',
+      sourceQuote: '我叫宋泽',
+    }),
+    '记住，我叫宋泽',
+    's-missing-uncertainty',
+    { messageId: 'm-p21-missing-uncertainty' }
+  );
+  assert.equal(noUncertainty.reason, 'uncertainty_unverified');
+  assert.equal(allMemories()[0].uncertainty, 'unspecified');
+  assert.equal(allMemories()[0].status, 'pending');
+});
+
 test('compat：默认保持单次偏好直接 active', async () => {
   process.env.BLUEBIRD_MEMORY_EVIDENCE_POLICY = 'compat';
 
@@ -668,10 +910,10 @@ test('证据向量是分量，且决策记录带策略版本', async () => {
     assert.ok(key in saved.evidence, `缺少证据分量 ${key}`);
   }
   assert.equal('score' in saved.evidence, false);
-  assert.equal(saved.policyVersion, 'p2.0');
-  assert.equal(saved.decisionVersion, 'p2.0');
+  assert.equal(saved.policyVersion, 'p2.1');
+  assert.equal(saved.decisionVersion, 'p2.1');
   assert.ok(saved.observedAt);
-  assert.equal(saved.lastDecision.policyVersion, 'p2.0');
+  assert.equal(saved.lastDecision.policyVersion, 'p2.1');
   assert.ok(saved.lastDecision.evidence);
 });
 

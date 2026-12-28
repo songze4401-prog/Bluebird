@@ -29,6 +29,9 @@ process.env.MEMORY_ENABLED = 'true';
 const ledger = require(path.join(__dirname, '..', 'server', 'memory-observation-ledger.js'));
 const memory = require(path.join(__dirname, '..', 'server', 'memory.js'));
 const { getInstanceUserId } = require(path.join(__dirname, '..', 'server', 'user-scope.js'));
+const {
+  withExplicitMemoryExtractionDefaults,
+} = require('./helpers/explicit-memory-extraction-client');
 
 const MEMORY_FILE = path.join(TMP_DIR, 'memory.json');
 const USER = getInstanceUserId();
@@ -41,7 +44,7 @@ function seed(items) {
 
 /** 造一个可控的假 client，按给定内容返回补全 */
 function fakeClient(replyContent) {
-  return {
+  return withExplicitMemoryExtractionDefaults({
     chat: {
       completions: {
         create: async () => ({
@@ -49,7 +52,7 @@ function fakeClient(replyContent) {
         }),
       },
     },
-  };
+  });
 }
 
 function validReply(overrides = {}) {

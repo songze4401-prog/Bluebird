@@ -339,6 +339,8 @@ test('写入路径仍按会话登记贡献（更正/撤回语义未改）', () =
                       type: 'preference',
                       keywords: ['咖啡', '美式'],
                       confidence: 0.95,
+                      provenance: 'user_asserted',
+                      uncertainty: 'none',
                       sourceQuote: '我只喝美式',
                     }),
                   },

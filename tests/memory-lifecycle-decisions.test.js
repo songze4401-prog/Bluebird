@@ -611,6 +611,8 @@ describe('生命周期与历史查询', { concurrency: 1 }, () => {
                     type: 'fact',
                     keywords: ['车牌'],
                     confidence: 0.95,
+                    provenance: 'user_asserted',
+                    uncertainty: 'none',
                     sourceQuote: '我的车牌是京A12345',
                   }),
                 },

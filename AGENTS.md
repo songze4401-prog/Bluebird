@@ -218,7 +218,7 @@ Run lint and typecheck before declaring any task done.
 
 ### Tests
 
-217 files, 4722 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
+217 files, 4727 checks total. Every `tests/*.test.js` file points `BLUEBIRD_DATA_DIR` at an OS temp directory (override supported by `sessions.js`, `memory.js`, `emotion.js`, `presence.js`, `sticker-repo.js`, `model-calibration.js`, and `api-configs.js`), so tests never read or write the real `server/data`. Set `BLUEBIRD_DATA_DIR` **before** requiring any `server/` module — the data path is resolved once at module load, so setting it afterwards silently falls back to the real directory. Because `server/index.js` acquires the start-up single-instance lock before listening, tests that `require` it get a lock — but it lands in their own temp directory, so separate temp dirs never block each other. Run each file separately:
 
 ```bash
 node --test --test-concurrency=1 tests/memory.test.js tests/emotion.test.js tests/sticker-markers.test.js tests/streaming-segments.test.js tests/backup.test.js tests/context-engine.test.js tests/devices.test.js tests/monitoring.test.js tests/voice-persistence.test.js tests/wechat-ilink.test.js   # node:test suites (286)
@@ -329,7 +329,7 @@ node tests/memory-budget-golden.test.js    # 7 — budget trimming: 10 memories 
 node tests/memory-context-injection.test.js # 11
 node tests/memory-degradation-golden.test.js # 6 — real server with MEMORY_ENABLED=false: chat still works, memoryState=empty, no memory block injected, stable across turns
 node tests/memory-eval-baseline.test.js    # 32
-node tests/memory-evidence-policy.test.js  # 22
+node tests/memory-evidence-policy.test.js  # 27
 node tests/memory-golden-path.test.js      # 12 — golden path: real /chat + stubbed provider, write→recall→inject into final request, session isolation, response memoryState empty→ok, requestId format
 node tests/memory-id-migration.test.js     # 20
 node tests/memory-id-order.test.js         # 10
