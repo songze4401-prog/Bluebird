@@ -1,0 +1,135 @@
+name: Android Release Signing
+
+# workflow_run 从默认分支读取此工作流；上游 tag 作业不含签名 secrets。
+# 运行前必须在 android-release-signing 环境配置 required reviewers、main 部署分支规则和环境级 secrets。
+on:
+  workflow_run:
+    workflows: [Android Release APK]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+
+concurrency:
+  group: android-sign-${{ github.event.workflow_run.id }}
+  cancel-in-progress: false
+
+jobs:
+  sign-apk:
+    name: 审批后签名 Android Release APK
+    if: >-
+      ${{
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
+        (
+          (github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'android-v')) ||
+          (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main')
+        )
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: android-release-signing
+    permissions:
+      actions: read
+      contents: read
+    env:
+      BLUEBIRD_ANDROID_KEYSTORE_BASE64: ${{ secrets.BLUEBIRD_ANDROID_KEYSTORE_BASE64 }}
+      BLUEBIRD_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.BLUEBIRD_ANDROID_KEYSTORE_PASSWORD }}
+      BLUEBIRD_ANDROID_KEY_ALIAS: ${{ secrets.BLUEBIRD_ANDROID_KEY_ALIAS }}
+      BLUEBIRD_ANDROID_KEY_PASSWORD: ${{ secrets.BLUEBIRD_ANDROID_KEY_PASSWORD }}
+    steps:
+      # workflow_run 的代码上下文是默认分支；不检出或运行上游 tag 中的应用代码。
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: 下载指定成功构建运行的未签名 APK
+        uses: actions/download-artifact@v8
+        with:
+          name: bluebird-android-unsigned-${{ github.event.workflow_run.run_number }}
+          path: ${{ runner.temp }}/bluebird-unsigned
+          run-id: ${{ github.event.workflow_run.id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: 校验输入并签名
+        shell: bash
+        run: |
+          set -euo pipefail
+          for name in BLUEBIRD_ANDROID_KEYSTORE_BASE64 BLUEBIRD_ANDROID_KEYSTORE_PASSWORD BLUEBIRD_ANDROID_KEY_ALIAS BLUEBIRD_ANDROID_KEY_PASSWORD; do
+            if [ -z "${!name:-}" ]; then
+              echo "::error::受保护签名环境缺少 $name；中止签名"
+              exit 1
+            fi
+          done
+
+          UNSIGNED_DIR="$RUNNER_TEMP/bluebird-unsigned"
+          mapfile -t APKS < <(find "$UNSIGNED_DIR" -maxdepth 2 -type f -name 'app-release*.apk' -print)
+          if [ "${#APKS[@]}" -ne 1 ]; then
+            echo "::error::签名输入必须恰好包含一个 app-release APK，实际 ${#APKS[@]} 个"
+            exit 1
+          fi
+          UNSIGNED_APK="${APKS[0]}"
+
+          SIGN_DIR="$RUNNER_TEMP/bluebird-signing"
+          OUT_DIR="$RUNNER_TEMP/bluebird-signed"
+          rm -rf "$SIGN_DIR" "$OUT_DIR"
+          mkdir -m 700 -p "$SIGN_DIR" "$OUT_DIR"
+          trap 'rm -rf "$SIGN_DIR"' EXIT
+          printf '%s' "$BLUEBIRD_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$SIGN_DIR/release.keystore"
+          printf '%s' "$BLUEBIRD_ANDROID_KEYSTORE_PASSWORD" > "$SIGN_DIR/store-password"
+          printf '%s' "$BLUEBIRD_ANDROID_KEY_PASSWORD" > "$SIGN_DIR/key-password"
+          chmod 600 "$SIGN_DIR/release.keystore" "$SIGN_DIR/store-password" "$SIGN_DIR/key-password"
+
+          EXPECTED_CERT=$(sed -n "s/^export const ANDROID_SIGNING_CERT_SHA256 = '\\([^']*\\)';$/\\1/p" lib/updates/constants.ts)
+          KEY_CERT=$(keytool -exportcert -keystore "$SIGN_DIR/release.keystore" -storetype PKCS12 \
+            -alias "$BLUEBIRD_ANDROID_KEY_ALIAS" -storepass:env BLUEBIRD_ANDROID_KEYSTORE_PASSWORD \
+            | openssl dgst -sha256 | awk '{print toupper($NF)}' | sed 's/../&:/g; s/:$//')
+          if [ -z "$EXPECTED_CERT" ] || [ "$KEY_CERT" != "$EXPECTED_CERT" ]; then
+            echo '::error::签名 keystore 证书与应用内置可信指纹不一致'
+            exit 1
+          fi
+
+          BUILD_TOOLS=$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -1)
+          if "$BUILD_TOOLS/apksigner" verify "$UNSIGNED_APK" >/dev/null 2>&1; then
+            echo '::error::输入 APK 已签名；只允许签署未签名构建产物'
+            exit 1
+          fi
+
+          VERSION_NAME=$(node -p "require('./app.json').expo.version")
+          if [[ ! "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo '::error::app.json 的 Android versionName 格式不符合签名文件名策略'
+            exit 1
+          fi
+          APK_NAME="Bluebird-v${VERSION_NAME}-android-arm64-v8a.apk"
+          "$BUILD_TOOLS/zipalign" -p -f 4 "$UNSIGNED_APK" "$SIGN_DIR/aligned.apk"
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks "$SIGN_DIR/release.keystore" --ks-type PKCS12 \
+            --ks-key-alias "$BLUEBIRD_ANDROID_KEY_ALIAS" \
+            --ks-pass "file:$SIGN_DIR/store-password" \
+            --key-pass "file:$SIGN_DIR/key-password" \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$OUT_DIR/$APK_NAME" "$SIGN_DIR/aligned.apk"
+
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT_DIR/$APK_NAME" > "$SIGN_DIR/verify.txt"
+          APK_CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$SIGN_DIR/verify.txt" | head -1 | tr '[:lower:]' '[:upper:]')
+          if [ "$APK_CERT" != "$EXPECTED_CERT" ]; then
+            echo '::error::签名后 APK 证书指纹不符合内置可信指纹'
+            exit 1
+          fi
+          "$BUILD_TOOLS/aapt2" dump badging "$OUT_DIR/$APK_NAME" | grep -E '^(package|sdkVersion|targetSdkVersion|native-code)'
+          (cd "$OUT_DIR" && sha256sum "$APK_NAME" > "$APK_NAME.sha256")
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: bluebird-android-signed-${{ github.event.workflow_run.run_number }}
+          path: |
+            ${{ runner.temp }}/bluebird-signed/*.apk
+            ${{ runner.temp }}/bluebird-signed/*.sha256
+          if-no-files-found: error
+          retention-days: 30
