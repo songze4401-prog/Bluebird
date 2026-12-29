@@ -183,8 +183,10 @@ jobs:
             --out "$OUT_DIR/$APK_NAME" "$SIGN_DIR/aligned.apk"
 
           "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT_DIR/$APK_NAME" > "$SIGN_DIR/verify.txt"
-          APK_CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$SIGN_DIR/verify.txt" | head -1 | tr '[:lower:]' '[:upper:]')
-          if [ "$APK_CERT" != "$EXPECTED_CERT" ]; then
+          # apksigner prints the digest without separators; the pinned constant uses colons.
+          APK_CERT=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' "$SIGN_DIR/verify.txt" | head -1 | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')
+          EXPECTED_CERT_HEX=$(printf '%s' "$EXPECTED_CERT" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')
+          if [[ ! "$APK_CERT" =~ ^[0-9A-F]{64}$ || "$APK_CERT" != "$EXPECTED_CERT_HEX" ]]; then
             echo '::error::签名后 APK 证书指纹不符合内置可信指纹'
             exit 1
           fi
