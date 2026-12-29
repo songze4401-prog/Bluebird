@@ -21,6 +21,7 @@ import {
   type V9MainPageId,
 } from '../../app/v9/navigation';
 import { V9_UI_MANIFEST } from '../../app/v9/ui-manifest';
+import * as AvatarStorage from '../../app/v9/avatar-storage';
 import { V9_CONNECTIONS, V9_METRICS } from '../../app/v9/data/settings-mock';
 import { V9_WORKSPACE_FILES } from '../../app/v9/data/tasks-files-mock';
 
@@ -661,12 +662,14 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
       // 点编辑页头像应直接打开相册，不再跳到"更换头像"页。
       const permission = jest.spyOn(ImagePicker, 'requestMediaLibraryPermissionsAsync').mockResolvedValue({ granted: true } as never);
       const launch = jest.spyOn(ImagePicker, 'launchImageLibraryAsync').mockResolvedValue({ canceled: false, assets: [{ uri: 'avatar://picked' }] } as never);
+      const persist = jest.spyOn(AvatarStorage, 'persistAvatarImage').mockResolvedValue('file:///app/avatar.jpg');
       try {
         await press(utils, 'settings:profile:avatar');
         expect(launch).toHaveBeenCalled();
         expect(utils.queryByTestId('settings:avatar:screen')).toBeNull();
         expectToast(utils, '头像已更新');
       } finally {
+        persist.mockRestore();
         permission.mockRestore();
         launch.mockRestore();
       }
@@ -699,11 +702,13 @@ async function runFunction(check: FunctionCheck, utils: Utils) {
     case 'avatar.upload': {
       const permission = jest.spyOn(ImagePicker, 'requestMediaLibraryPermissionsAsync').mockResolvedValue({ granted: true } as never);
       const launch = jest.spyOn(ImagePicker, 'launchImageLibraryAsync').mockResolvedValue({ canceled: false, assets: [{ uri: 'avatar://picked' }] } as never);
+      const persist = jest.spyOn(AvatarStorage, 'persistAvatarImage').mockResolvedValue('file:///app/avatar.jpg');
       try {
         await press(utils, 'settings:avatar:upload');
         expect(launch).toHaveBeenCalled();
         expectToast(utils, '头像已更新');
       } finally {
+        persist.mockRestore();
         permission.mockRestore();
         launch.mockRestore();
       }

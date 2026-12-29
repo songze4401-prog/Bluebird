@@ -36,6 +36,11 @@ import {
   type V9ThemePreference,
   type V9WallpaperId,
 } from './theme';
+import {
+  clearAvatarImage,
+  persistAvatarImage,
+  restoreAvatarImage,
+} from './avatar-storage';
 
 /**
  * 桌面左栏发出的聊天指令：新建对话 / 打开指定会话。
@@ -80,7 +85,7 @@ export interface V9UiStore extends V9UiSnapshot {
   setThemePreference: (theme: V9ThemePreference) => void;
   setAccent: (accent: V9AccentId) => void;
   setFontSize: (fontSize: V9FontSize) => void;
-  setAvatarUri: (uri: string | null) => void;
+  setAvatarUri: (uri: string | null) => Promise<void>;
   setPageTransition: (transition: V9PageTransitionMode) => void;
   finishTransition: () => void;
   setKeyboardOpen: (open: boolean) => void;
@@ -164,6 +169,21 @@ export function V9Provider({
   initialMessages?: V9ChatMessage[];
 }) {
   const [state, setState] = useState<V9UiSnapshot>({ ...INITIAL_STATE, ...initialState });
+  const avatarMutationRevision = useRef(0);
+  const avatarWriteQueue = useRef<Promise<void>>(Promise.resolve());
+  const hasExplicitInitialAvatar = useRef(initialState?.avatarUri !== undefined);
+  useEffect(() => {
+    if (hasExplicitInitialAvatar.current) return;
+    let active = true;
+    const revision = avatarMutationRevision.current;
+    void restoreAvatarImage().then((avatarUri) => {
+      if (!active || !avatarUri || revision !== avatarMutationRevision.current) return;
+      setState((previous) => previous.avatarUri === avatarUri
+        ? previous
+        : { ...previous, avatarUri });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
   const colorScheme = useColorScheme();
   const toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [historyDrawerProgress] = useState(() => new Animated.Value(0));
@@ -350,7 +370,14 @@ export function V9Provider({
   }, []);
 
   const setAvatarUri = useCallback((uri: string | null) => {
-    setState((previous) => ({ ...previous, avatarUri: uri }));
+    const revision = ++avatarMutationRevision.current;
+    const update = avatarWriteQueue.current.then(async () => {
+      const avatarUri = uri === null ? await clearAvatarImage() : await persistAvatarImage(uri);
+      if (revision !== avatarMutationRevision.current) return;
+      setState((previous) => ({ ...previous, avatarUri }));
+    });
+    avatarWriteQueue.current = update.then(() => undefined, () => undefined);
+    return update;
   }, []);
 
   const setPageTransition = useCallback((pageTransition: V9PageTransitionMode) => {
