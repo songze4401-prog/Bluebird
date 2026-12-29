@@ -52,6 +52,8 @@
 
 工作流 `.github/workflows/android-release.yml` 在推送 `android-v*` 标签或手动触发时，只构建未签名 APK，不注入签名凭据。成功构建后，`.github/workflows/android-release-signing.yml` 从默认分支读取可信工作流定义，下载指定构建运行的 artifact，并在 `android-release-signing` 环境审批通过后签名、校验证书并上传正式 APK 与 `.sha256` artifact。它不发布 GitHub Release。
 
+此签名作业与 Environment 的 `main`-only 部署规则兼容：GitHub 的 `workflow_run` 下游运行使用默认分支作为 `GITHUB_REF`（本仓库为 `main`），而上游分支或 tag 名保存在 `workflow_run.head_branch`，供作业条件验证 `android-v*` 标签。参见[官方 workflow_run 事件说明](https://docs.github.com/actions/using-workflows/events-that-trigger-workflows#workflow_run)和[GitHub Community 对 tag/head_branch 的说明](https://github.com/orgs/community/discussions/158805)。
+
 ### 场外签名（仅在签名环境尚未配置时）
 
 使用 JDK 与 Android build-tools（`zipalign`、`apksigner`）：
