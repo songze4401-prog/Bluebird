@@ -150,9 +150,12 @@ describe('Android cleartext 构建策略', () => {
     expect(expo.android.package).toBe('com.songze.bluebird');
     expect(Number.isInteger(expo.android.versionCode)).toBe(true);
     expect(expo.android.versionCode).toBeGreaterThan(0);
+    expect(expo.icon).toBe('./assets/icon.png');
+    expect(expo.ios.icon).toBe('./assets/icon-ios-legacy.png');
     expect(expo.android.adaptiveIcon.foregroundImage).toBe('./assets/android-icon-foreground.png');
-    expect(expo.android.adaptiveIcon.backgroundImage).toBe('./assets/android-icon-background.png');
-    expect(expo.android.adaptiveIcon.monochromeImage).toBe('./assets/android-icon-monochrome.png');
+    expect(expo.android.adaptiveIcon.backgroundColor).toBe('#FFFFFF');
+    expect(expo.android.adaptiveIcon.backgroundImage).toBeUndefined();
+    expect(expo.android.adaptiveIcon.monochromeImage).toBeUndefined();
 
     const splash = (expo.plugins as unknown[]).find(
       (plugin): plugin is [string, Record<string, unknown>] => Array.isArray(plugin) && plugin[0] === 'expo-splash-screen'
@@ -161,9 +164,8 @@ describe('Android cleartext 构建策略', () => {
     expect(splash?.[1].backgroundColor).toBe('#E6F4FE');
     for (const relative of [
       expo.icon,
+      expo.ios.icon,
       expo.android.adaptiveIcon.foregroundImage,
-      expo.android.adaptiveIcon.backgroundImage,
-      expo.android.adaptiveIcon.monochromeImage,
       splash?.[1].image,
     ]) {
       expect(fs.existsSync(path.resolve(root, String(relative)))).toBe(true);
