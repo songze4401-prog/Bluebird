@@ -71,20 +71,50 @@ const CALENDAR_EVENTS = 12;
 const CONTACTS_LIMIT = 40;
 const FILES_LIMIT = 30;
 
-// 意图触发：只有用户这句话确实在问设备相关的事，才去读对应数据。
-// 启发式匹配，不追求全，宁可漏判也不要把每条消息都变成一次定位请求。
-const DEVICE_INTENT_PATTERNS: { kind: DeviceKind; pattern: RegExp }[] = [
-  { kind: 'calendar', pattern: /日程|安排|会议|日历|议程|行程|约了|有空|提醒/ },
-  { kind: 'contacts', pattern: /联系人|通讯录|电话|手机号|号码|联系方式|打给/ },
-  { kind: 'location', pattern: /在哪|位置|定位|附近|周边|离我多远|坐标/ },
-  { kind: 'files', pattern: /文件|文档|目录|pdf|表格|excel|word/i },
+// 位置不是由“在哪 / 附近 / 定位”等孤立词触发：必须有用户本人位置请求、
+// 以用户为中心的附近查询，或“最近的 + 实体地点”查询。无法确认时不读位置。
+const LOCATION_POI_PATTERN =
+  /加油站|充电(?:站|桩)|便利店|超市|饭店|餐厅|咖啡(?:店|馆)|药店|医院|诊所|银行|邮局|书店|商场|购物中心|车站|地铁站|公交站|停车场|公园|景点|景区|厕所|酒店|旅馆|宾馆|机场|博物馆|图书馆|学校|市场|商店|服务区|维修点/;
+const WHERE_QUERY_PATTERN = /(?:什么地方|哪里|哪儿|哪)(?!个|些|种|本|件|项|页|行)/;
+const SELF_WHERE_PATTERN = new RegExp(
+  `(?:我|本人)(?:(?:现在|当前|此刻|具体|究竟|到底))*在${WHERE_QUERY_PATTERN.source}`
+);
+const SELF_POSITION_PATTERN = /(?:我|本人)(?:的)?(?:(?:当前|现在|此刻|实时|所在)(?:的)?|(?:地理)?)(?:位置|地点|坐标|定位)/;
+const SELF_NEARBY_PATTERN = /(?:我|本人)(?:这边|这里|这儿)?(?:附近|周边|周围)/;
+const LOCATION_QUERY_PATTERN = new RegExp(
+  `(?:查|找|搜|推荐|导航|路线|怎么走|怎么去|多远|距离|${WHERE_QUERY_PATTERN.source}|有(?:什么|哪些))`
+);
+const NEAREST_LOCAL_PLACE_PATTERN = new RegExp(
+  `(?:最近的|离我最近的)(?:那家|那个|一家)?(?:${LOCATION_POI_PATTERN.source})(?:[^。！？?!]{0,12})(?:${WHERE_QUERY_PATTERN.source}|怎么走|路线)`
+);
+
+function hasLocationIntent(text: string): boolean {
+  const clauses = text
+    .replace(/\s+/g, '')
+    .split(/[，,。！？?!;；\n]+/)
+    .filter(Boolean);
+
+  return clauses.some(clause => {
+    if (SELF_WHERE_PATTERN.test(clause)) return true;
+    if (SELF_POSITION_PATTERN.test(clause) && LOCATION_QUERY_PATTERN.test(clause)) return true;
+    if (SELF_NEARBY_PATTERN.test(clause) && LOCATION_QUERY_PATTERN.test(clause)) return true;
+    return NEAREST_LOCAL_PLACE_PATTERN.test(clause);
+  });
+}
+
+// 其他设备类型沿用原有匹配方式；位置单独采用上述更严格的语义框架。
+const DEVICE_INTENT_PATTERNS: { kind: DeviceKind; matches: (text: string) => boolean }[] = [
+  { kind: 'calendar', matches: text => /日程|安排|会议|日历|议程|行程|约了|有空|提醒/.test(text) },
+  { kind: 'contacts', matches: text => /联系人|通讯录|电话|手机号|号码|联系方式|打给/.test(text) },
+  { kind: 'location', matches: hasLocationIntent },
+  { kind: 'files', matches: text => /文件|文档|目录|pdf|表格|excel|word/i.test(text) },
 ];
 
 /** 返回这句话命中的设备能力；空数组表示不需要读任何设备数据。 */
 export function detectDeviceIntent(text: string): DeviceKind[] {
   const input = String(text || '').trim();
   if (!input) return [];
-  return DEVICE_INTENT_PATTERNS.filter(item => item.pattern.test(input)).map(item => item.kind);
+  return DEVICE_INTENT_PATTERNS.filter(item => item.matches(input)).map(item => item.kind);
 }
 
 function isGranted(status: { granted?: boolean; status?: string } | null | undefined): boolean {
@@ -282,14 +312,15 @@ function readFilesSection(state: DeviceConnectionState): string {
 
 /**
  * 汇总设备上下文。未连接的项、权限被系统撤销的项都直接跳过；
- * `kinds` 非空时只读这几项（意图触发），避免一次普通聊天去定位、读通讯录。
+ * `kinds` 已提供时只读其中项目（空数组表示不读取任何设备）；只有省略时才读取所有已连接项。
+ * 聊天意图触发路径只会传入命中的项目，避免一次普通聊天去定位、读通讯录。
  * 总长度封顶 4000 字，避免把整本通讯录塞进 prompt。
  */
 export async function collectDeviceContext(
   state: DeviceConnections,
   kinds?: DeviceKind[]
 ): Promise<string> {
-  const only = kinds && kinds.length > 0 ? new Set(kinds) : null;
+  const only = kinds === undefined ? null : new Set(kinds);
   const want = (kind: DeviceKind) => Boolean(state[kind]?.connected) && (!only || only.has(kind));
   const tasks: Promise<string>[] = [];
 
