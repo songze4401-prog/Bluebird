@@ -37,3 +37,13 @@ server/data/voice-audio/
 # 阶段 6B+1 预览原型：本地临时产物（CLI 输出、离线引擎包），不入库
 .tmp/
 vendor/office-preview/
+
+# Expo CNG：android/ 与 ios/ 原生工程由 `npx expo prebuild` 生成，不入库
+/android/
+/ios/
+
+# Android 签名材料绝不入库
+*.jks
+*.keystore
+*.p12
+android-signing/

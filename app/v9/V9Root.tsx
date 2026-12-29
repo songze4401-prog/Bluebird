@@ -15,6 +15,7 @@ export function V9Root({
   initialMessages,
   historySource,
   appInfoSource,
+  serverConnected,
 }: {
   renderPage: (id: V9MainPageId) => React.ReactNode;
   overlay?: React.ReactNode;
@@ -25,6 +26,8 @@ export function V9Root({
   historySource?: V9HistorySource;
   /** 桌面左栏品牌头部的后端版本号。 */
   appInfoSource?: V9AppInfoSource;
+  /** Android 手机壳：是否已连接真实后端；false 时显示演示数据提示与连接入口。 */
+  serverConnected?: boolean;
 }) {
   // 桌面壳（Electron / ?desktop=1）走两栏布局，其余仍是手机壳。
   const desktop = isV9DesktopLayout();
@@ -43,7 +46,7 @@ export function V9Root({
           appInfoSource={appInfoSource}
         />
       ) : (
-        <V9Shell renderPage={renderPage} overlay={overlay} />
+        <V9Shell renderPage={renderPage} overlay={overlay} serverConnected={serverConnected} />
       )}
     </V9Provider>
   );

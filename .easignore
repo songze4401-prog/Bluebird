@@ -1,0 +1,34 @@
+# EAS Build 上传上下文（存在 .easignore 时替代 .gitignore 生效）。
+# 只保留打包 Expo 应用所需的源码、资源、依赖清单与配置。
+node_modules/
+.expo/
+dist/
+android/
+ios/
+.env
+.env.*
+!.env.example
+*.swp
+.DS_Store
+.tmp/
+.eval-data/
+*.jks
+*.keystore
+*.p12
+android-signing/
+
+# 与移动端打包无关的大目录 / 本机数据
+artifacts/
+eval-baselines/
+documents/
+desktop/
+desktop-win/
+server/
+tests/
+docs/
+evidence*/
+.github/
+audit-agent-e2e.json
+*.md
+LICENSE
+HEALTH_DASHBOARD.html

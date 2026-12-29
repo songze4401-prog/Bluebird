@@ -100,30 +100,73 @@ describe('Android cleartext 构建策略', () => {
   it('Android 原生配置默认及 production profile 关闭 cleartext，仅 development profile 开启', () => {
     const originalProfile = process.env.EAS_BUILD_PROFILE;
     const originalVariant = process.env.APP_VARIANT;
-    const appConfig = require('../../app.config.js') as (input?: { config: { android?: object } }) => {
-      android: { usesCleartextTraffic: boolean };
+    type ResolvedConfig = {
+      android: { usesCleartextTraffic?: boolean };
+      plugins?: Array<string | [string, { android?: { usesCleartextTraffic?: boolean; buildArchs?: string[] } }]>;
     };
-    const staticExpoConfig = (require('../../app.json') as { expo: { android?: object } }).expo;
+    const appConfig = require('../../app.config.js') as (input?: { config: unknown }) => ResolvedConfig;
+    const staticExpoConfig = (require('../../app.json') as { expo: Record<string, unknown> }).expo;
     const resolveConfig = () => appConfig({ config: staticExpoConfig });
+    const buildProperties = (resolved: ResolvedConfig) => {
+      const entry = (resolved.plugins ?? []).find(
+        (plugin): plugin is [string, { android?: { usesCleartextTraffic?: boolean; buildArchs?: string[] } }] =>
+          Array.isArray(plugin) && plugin[0] === 'expo-build-properties'
+      );
+      return entry?.[1].android ?? {};
+    };
 
     try {
       delete process.env.EAS_BUILD_PROFILE;
       delete process.env.APP_VARIANT;
-      expect(resolveConfig().android.usesCleartextTraffic).toBe(false);
+      // app.json 的 android.usesCleartextTraffic 不是 SDK 58 合法字段，必须由插件写入 manifest。
+      expect(resolveConfig().android.usesCleartextTraffic).toBeUndefined();
+      expect(buildProperties(resolveConfig()).usesCleartextTraffic).toBe(false);
 
       process.env.EAS_BUILD_PROFILE = 'production';
-      expect(resolveConfig().android.usesCleartextTraffic).toBe(false);
+      expect(buildProperties(resolveConfig()).usesCleartextTraffic).toBe(false);
 
       process.env.APP_VARIANT = 'development';
-      expect(resolveConfig().android.usesCleartextTraffic).toBe(false);
+      expect(buildProperties(resolveConfig()).usesCleartextTraffic).toBe(false);
 
       process.env.EAS_BUILD_PROFILE = 'development';
-      expect(resolveConfig().android.usesCleartextTraffic).toBe(true);
+      expect(buildProperties(resolveConfig()).usesCleartextTraffic).toBe(true);
+      expect(buildProperties(resolveConfig()).buildArchs).toContain('arm64-v8a');
     } finally {
       if (originalProfile === undefined) delete process.env.EAS_BUILD_PROFILE;
       else process.env.EAS_BUILD_PROFILE = originalProfile;
       if (originalVariant === undefined) delete process.env.APP_VARIANT;
       else process.env.APP_VARIANT = originalVariant;
+    }
+  });
+
+  it('Android 独立安装包具备包名、递增版本号、品牌图标与启动屏配置', () => {
+    const fs = require('node:fs') as typeof import('node:fs');
+    const path = require('node:path') as typeof import('node:path');
+    const root = path.resolve(__dirname, '../..');
+    const expo = (require('../../app.json') as { expo: Record<string, any> }).expo;
+
+    expect(expo.name).toBe('Bluebird');
+    expect(expo.version).toBe('0.5.6');
+    expect(expo.android.package).toBe('com.songze.bluebird');
+    expect(Number.isInteger(expo.android.versionCode)).toBe(true);
+    expect(expo.android.versionCode).toBeGreaterThan(0);
+    expect(expo.android.adaptiveIcon.foregroundImage).toBe('./assets/android-icon-foreground.png');
+    expect(expo.android.adaptiveIcon.backgroundImage).toBe('./assets/android-icon-background.png');
+    expect(expo.android.adaptiveIcon.monochromeImage).toBe('./assets/android-icon-monochrome.png');
+
+    const splash = (expo.plugins as unknown[]).find(
+      (plugin): plugin is [string, Record<string, unknown>] => Array.isArray(plugin) && plugin[0] === 'expo-splash-screen'
+    );
+    expect(splash?.[1].image).toBe('./assets/splash-icon.png');
+    expect(splash?.[1].backgroundColor).toBe('#E6F4FE');
+    for (const relative of [
+      expo.icon,
+      expo.android.adaptiveIcon.foregroundImage,
+      expo.android.adaptiveIcon.backgroundImage,
+      expo.android.adaptiveIcon.monochromeImage,
+      splash?.[1].image,
+    ]) {
+      expect(fs.existsSync(path.resolve(root, String(relative)))).toBe(true);
     }
   });
 });
@@ -278,6 +321,21 @@ describe('Android 连接配置安全与生命周期', () => {
       configured: true,
     });
     expect(JSON.stringify(await AsyncStorage.getAllKeys())).not.toContain('do-not-expose');
+  });
+
+  it('切换到新地址且未提供新令牌时不会复用或发送旧服务器令牌', async () => {
+    await saveServerConnection('https://old.example.test', 'old-secret');
+    const fetchMock = global.fetch as unknown as jest.Mock;
+    fetchMock.mockClear();
+
+    await expect(saveServerConnection('https://new.example.test', '')).rejects.toThrow('token_required');
+    await expect(testServerConnection('https://new.example.test', '')).resolves.toMatchObject({
+      ok: false,
+      kind: 'authentication',
+    });
+    expect(fetchMock).not.toHaveBeenCalled();
+    await expect(AsyncStorage.getItem('bluebird.remote-server.url.v1')).resolves.toBe('https://old.example.test');
+    expect(getApiRuntimeConfig()).toEqual({ baseUrl: 'https://old.example.test', token: 'old-secret' });
   });
 
   it('启动时恢复 SecureStore 令牌和服务器地址到运行时配置', async () => {

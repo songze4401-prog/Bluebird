@@ -107,6 +107,8 @@ function RootApplication() {
         historySource: sources.historySource,
         // 左栏品牌头部的小版本号来自后端根接口。
         appInfoSource: sources.appInfoSource,
+        // 未配置/未保存远程服务器时各页回落演示数据：Android 壳据此显示连接引导。
+        serverConnected: Boolean(sources.chatSource),
       })
     )
   );

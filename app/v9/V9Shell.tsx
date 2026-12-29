@@ -7,6 +7,7 @@ import { V9BottomNav } from './components/primitives/BottomNav';
 import { V9BlurTargetProvider } from './components/primitives/GlassSurface';
 import { V9PageTransition } from './components/primitives/PageTransition';
 import { V9Toast } from './components/primitives/Toast';
+import { ServerConnectionBanner } from './components/ServerConnectionBanner';
 import { V9Wallpaper } from './components/primitives/Wallpaper';
 import type { V9MainPageId } from './navigation';
 import { useV9 } from './V9Provider';
@@ -14,9 +15,11 @@ import { useV9 } from './V9Provider';
 export function V9Shell({
   renderPage,
   overlay,
+  serverConnected = true,
 }: {
   renderPage: (id: V9MainPageId) => React.ReactNode;
   overlay?: React.ReactNode;
+  serverConnected?: boolean;
 }) {
   const {
     view,
@@ -47,6 +50,7 @@ export function V9Shell({
         </BlurTargetView>
         <View style={[styles.content, { paddingTop: insets.top }]}>
           <View testID="v9-app" style={styles.app}>
+            <ServerConnectionBanner connected={serverConnected} />
             <V9PageTransition
               pageId={view}
               previousId={transitionFrom}

@@ -8,6 +8,7 @@ export type V9SettingsSection =
   | 'skills'
   | 'usage'
   | 'connections'
+  | 'server-connection'
   | 'profile'
   | 'devices'
   | 'wallpaper'
