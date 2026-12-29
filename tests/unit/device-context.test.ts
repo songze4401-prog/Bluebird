@@ -67,6 +67,40 @@ test('意图识别：只有问到设备相关的事才需要读取', () => {
   expect(detectDeviceIntent('')).toEqual([]);
 });
 
+test.each([
+  ['你在哪', false],
+  ['你不在服务器，那你在哪', false],
+  ['服务器在哪', false],
+  ['文件保存在哪', false],
+  ['定位一下这个问题', false],
+  ['北京附近有什么景点', false],
+  ['我附近有一家店，服务器在哪', false],
+  ['我当前的位置，文件保存在哪', false],
+  ['我在哪', true],
+  ['我附近有什么饭店', true],
+  ['查一下我当前的位置', true],
+  ['最近的加油站在哪', true],
+])('定位回归：%s 是否读取定位为 %s', async (text, shouldReadLocation) => {
+  const intent = detectDeviceIntent(text);
+  await collectDeviceContext({ location: { connected: true } }, intent);
+
+  expect(Location.getForegroundPermissionsAsync).toHaveBeenCalledTimes(shouldReadLocation ? 1 : 0);
+  expect(Location.getCurrentPositionAsync).toHaveBeenCalledTimes(shouldReadLocation ? 1 : 0);
+});
+
+test('显式空设备意图表示不读任何设备数据', async () => {
+  const state: DeviceConnections = {
+    calendar: { connected: true },
+    contacts: { connected: true },
+    location: { connected: true },
+    files: { connected: true, files: ['private.pdf'] },
+  };
+
+  await expect(collectDeviceContext(state, [])).resolves.toBe('');
+  expect(Contacts.getPermissionsAsync).not.toHaveBeenCalled();
+  expect(Location.getForegroundPermissionsAsync).not.toHaveBeenCalled();
+});
+
 test('只读意图命中的项：只问日程时不碰通讯录', async () => {
   jest.mocked(Contacts.getContactsAsync).mockResolvedValue({
     data: [{ name: '张三', phoneNumbers: [{ number: '13800000000' }] }],
