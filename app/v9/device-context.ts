@@ -75,12 +75,17 @@ const FILES_LIMIT = 30;
 // 以用户为中心的附近查询，或“最近的 + 实体地点”查询。无法确认时不读位置。
 const LOCATION_POI_PATTERN =
   /加油站|充电(?:站|桩)|便利店|超市|饭店|餐厅|咖啡(?:店|馆)|药店|医院|诊所|银行|邮局|书店|商场|购物中心|车站|地铁站|公交站|停车场|公园|景点|景区|厕所|酒店|旅馆|宾馆|机场|博物馆|图书馆|学校|市场|商店|服务区|维修点/;
-const SELF_WHERE_PATTERN = /(?:我|本人)(?:(?:现在|当前|此刻|具体|究竟|到底))*在(?:什么地方|哪里|哪儿|哪)(?!个|些|种|本|件|项|页|行)/;
+const WHERE_QUERY_PATTERN = /(?:什么地方|哪里|哪儿|哪)(?!个|些|种|本|件|项|页|行)/;
+const SELF_WHERE_PATTERN = new RegExp(
+  `(?:我|本人)(?:(?:现在|当前|此刻|具体|究竟|到底))*在${WHERE_QUERY_PATTERN.source}`
+);
 const SELF_POSITION_PATTERN = /(?:我|本人)(?:的)?(?:(?:当前|现在|此刻|实时|所在)(?:的)?|(?:地理)?)(?:位置|地点|坐标|定位)/;
 const SELF_NEARBY_PATTERN = /(?:我|本人)(?:这边|这里|这儿)?(?:附近|周边|周围)/;
-const LOCATION_QUERY_PATTERN = /(?:查|找|搜|推荐|导航|路线|怎么走|怎么去|多远|距离|在哪|哪里|哪儿|什么地方|有(?:什么|哪些))/;
+const LOCATION_QUERY_PATTERN = new RegExp(
+  `(?:查|找|搜|推荐|导航|路线|怎么走|怎么去|多远|距离|${WHERE_QUERY_PATTERN.source}|有(?:什么|哪些))`
+);
 const NEAREST_LOCAL_PLACE_PATTERN = new RegExp(
-  `(?:最近的|离我最近的)(?:那家|那个|一家)?(?:${LOCATION_POI_PATTERN.source})(?:[^。！？?!]{0,12})(?:在哪|在哪里|哪儿|怎么走|路线)`
+  `(?:最近的|离我最近的)(?:那家|那个|一家)?(?:${LOCATION_POI_PATTERN.source})(?:[^。！？?!]{0,12})(?:${WHERE_QUERY_PATTERN.source}|怎么走|路线)`
 );
 
 function hasLocationIntent(text: string): boolean {
