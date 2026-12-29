@@ -182,18 +182,20 @@ jobs:
             --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
             --out "$OUT_DIR/$APK_NAME" "$SIGN_DIR/aligned.apk"
 
-          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$OUT_DIR/$APK_NAME" > "$SIGN_DIR/verify.txt" 2>&1
-          mapfile -t APK_CERT_LINES < <(grep -E '^[[:space:]]*Signer #[0-9]+ certificate SHA-256 digest:' "$SIGN_DIR/verify.txt" || true)
-          EXPECTED_CERT_HEX=$(printf '%s' "$EXPECTED_CERT" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')
-          if [[ ! "$EXPECTED_CERT_HEX" =~ ^[0-9A-F]{64}$ || "${#APK_CERT_LINES[@]}" -ne 1 ]]; then
-            echo '::error::无法从 apksigner 输出中提取唯一有效的 SHA-256 证书指纹'
-            grep -E '^[[:space:]]*Signer #[0-9]+ certificate' "$SIGN_DIR/verify.txt" || true
+          "$BUILD_TOOLS/apksigner" verify --print-certs-pem "$OUT_DIR/$APK_NAME" > "$SIGN_DIR/verify-certs.txt" 2>&1
+          CERT_COUNT=$(grep -c -- '-----BEGIN CERTIFICATE-----' "$SIGN_DIR/verify-certs.txt" || true)
+          if [[ "$CERT_COUNT" -ne 1 ]]; then
+            echo '::error::apksigner 未返回唯一签名证书 PEM；中止上传'
+            grep -E 'BEGIN CERTIFICATE|Signer #[0-9]+ certificate' "$SIGN_DIR/verify-certs.txt" || true
             exit 1
           fi
-          APK_CERT=$(printf '%s\n' "${APK_CERT_LINES[0]}" | sed -E 's/^[[:space:]]*Signer #[0-9]+ certificate SHA-256 digest:[[:space:]]*//' | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')
-          if [[ ! "$APK_CERT" =~ ^[0-9A-F]{64}$ ]]; then
-            echo '::error::apksigner 输出的 SHA-256 证书指纹格式无效'
-            printf 'apksigner SHA-256 line: %s\n' "${APK_CERT_LINES[0]}"
+          awk '/-----BEGIN CERTIFICATE-----/ { capture=1 } capture { print } capture && /-----END CERTIFICATE-----/ { found=1; exit } END { if (!found) exit 1 }' \
+            "$SIGN_DIR/verify-certs.txt" > "$SIGN_DIR/apk-cert.pem"
+          APK_CERT=$(openssl x509 -in "$SIGN_DIR/apk-cert.pem" -noout -fingerprint -sha256 \
+            | awk -F= 'NF > 1 { print $NF; exit }' | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')
+          EXPECTED_CERT_HEX=$(printf '%s' "$EXPECTED_CERT" | tr -d '[:space:]:' | tr '[:lower:]' '[:upper:]')
+          if [[ ! "$EXPECTED_CERT_HEX" =~ ^[0-9A-F]{64}$ || ! "$APK_CERT" =~ ^[0-9A-F]{64}$ ]]; then
+            echo '::error::APK 或内置可信证书 SHA-256 指纹格式无效'
             exit 1
           fi
           if [[ "$APK_CERT" != "$EXPECTED_CERT_HEX" ]]; then
