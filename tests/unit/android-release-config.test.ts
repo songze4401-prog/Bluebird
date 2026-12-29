@@ -4,6 +4,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { applyReleaseSigning } = require('../../plugins/withAndroidReleaseSigning.js');
+const { parseAndroidUpdateManifest, isSafeAndroidApkFileName } = require('../../lib/updates/manifest');
+const { ANDROID_SIGNING_CERT_SHA256 } = require('../../lib/updates/constants');
 
 const TEMPLATE = `android {
     signingConfigs {
@@ -28,7 +30,29 @@ const TEMPLATE = `android {
 }
 `;
 
-test('release 构建不再回落到 debug 签名，改为环境变量驱动的正式签名', () => {
+function makeManifest(fileName = 'Bluebird-v0.5.6-android-arm64-v8a.apk') {
+  return {
+    schemaVersion: 1,
+    package: 'com.songze.bluebird',
+    versionCode: 2,
+    versionName: '0.5.6',
+    releaseNotes: '测试更新',
+    publishedAt: '2026-12-29T10:00:00.000Z',
+    apk: {
+      fileName,
+      size: 1024,
+      sha256: 'a'.repeat(64),
+      downloadUrl: `https://github.com/songze4401-prog/Bluebird/releases/download/android-v0.5.6-build2/${encodeURIComponent(fileName)}`,
+      mirrorUrl: '',
+    },
+    signing: {
+      certificateSha256: ANDROID_SIGNING_CERT_SHA256,
+      signatureAlgorithms: ['v1', 'v2', 'v3'],
+    },
+  };
+}
+
+test('Android Release 使用正式签名配置并拒绝危险 APK 路径', () => {
   const output = applyReleaseSigning(TEMPLATE);
 
   expect(output).toContain("System.getenv('BLUEBIRD_ANDROID_KEYSTORE_FILE')");
@@ -40,6 +64,27 @@ test('release 构建不再回落到 debug 签名，改为环境变量驱动的�
   const releaseBlock = output.slice(output.indexOf('        release {\n            // Caution'));
   expect(releaseBlock).not.toContain('signingConfig signingConfigs.debug');
   expect(releaseBlock).toContain('signingConfig signingConfigs.release');
+
+  const valid = makeManifest();
+  expect(parseAndroidUpdateManifest(valid)?.apk.fileName).toBe(valid.apk.fileName);
+  expect(isSafeAndroidApkFileName(valid.apk.fileName, valid.versionName)).toBe(true);
+  for (const fileName of [
+    '../Bluebird-v0.5.6-android-arm64-v8a.apk',
+    '../../outside.apk',
+    '/tmp/Bluebird-v0.5.6-android-arm64-v8a.apk',
+    'C:\\temp\\Bluebird-v0.5.6-android-arm64-v8a.apk',
+    'Bluebird-v0.5.6/../../outside.apk',
+    'Bluebird-v0.5.6-android-arm64-v8a.apk?download=1',
+    'Bluebird-v0.5.7-android-arm64-v8a.apk',
+  ]) {
+    expect(isSafeAndroidApkFileName(fileName, valid.versionName)).toBe(false);
+    expect(parseAndroidUpdateManifest({ ...valid, apk: { ...valid.apk, fileName } })).toBeNull();
+  }
+  expect(parseAndroidUpdateManifest({
+    ...valid,
+    versionName: '../0.5.6',
+    apk: { ...valid.apk, fileName: '../0.5.6-android-arm64-v8a.apk' },
+  })).toBeNull();
 });
 
 test('app.config.js 将 release 签名插件注册进 prebuild 插件链', () => {
