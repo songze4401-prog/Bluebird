@@ -199,8 +199,7 @@ function normalizeCandidate(raw, options = {}) {
     persistentIntent,
     uncertainty:
       source.uncertainty === 'source_hedged' ||
-      hasHedge(sourceQuote) ||
-      hasHedge(userText)
+      hasHedge(sourceQuote)
         ? 'source_hedged'
         : cleanText(source.uncertainty),
     explicitCorrection,

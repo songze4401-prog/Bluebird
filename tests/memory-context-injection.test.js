@@ -260,6 +260,8 @@ describe('注入结构不变量（buildMemoryContext）', { concurrency: 1 }, ()
                       type: 'preference',
                       keywords: ['黑色'],
                       confidence: 0.95,
+                      provenance: 'user_asserted',
+                      uncertainty: 'none',
                       sourceQuote: '我喜欢黑色',
                     }),
                   },

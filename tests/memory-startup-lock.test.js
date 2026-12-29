@@ -441,6 +441,8 @@ const client = {
               type: 'preference',
               keywords: ['偏好', '蓝色'],
               confidence: 0.95,
+              provenance: 'user_asserted',
+              uncertainty: 'none',
               sourceQuote: '我的偏好是蓝色',
             }),
           },

@@ -33,6 +33,9 @@ const DATA_DIR = TMP_DIR;
 const MEMORY_FILE = path.join(DATA_DIR, 'memory.json');
 
 const memory = require(path.join(SERVER_DIR, 'memory.js'));
+const {
+  withExplicitMemoryExtractionDefaults,
+} = require('./helpers/explicit-memory-extraction-client');
 
 function seed(items) {
   fs.mkdirSync(DATA_DIR, { recursive: true });
@@ -57,7 +60,7 @@ function fakeClient(replyContent) {
       },
     },
   };
-  return { client, state };
+  return { client: withExplicitMemoryExtractionDefaults(client), state };
 }
 
 /** 构造一条能通过所有校验的模型返回 */
@@ -722,7 +725,7 @@ describe('抽取瞬态重试（B3）', SERIAL, () => {
         },
       },
     };
-    return { client, state };
+    return { client: withExplicitMemoryExtractionDefaults(client), state };
   }
 
   test('connection 类瞬态错误重试一次后成功写入', async () => {
