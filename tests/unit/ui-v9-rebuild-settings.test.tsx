@@ -2,9 +2,12 @@
 
 import React from 'react';
 import { Animated } from 'react-native';
-import { act, fireEvent, render } from '@testing-library/react-native';
+import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import { SettingsScreen } from '../../app/v9/screens/settings/SettingsScreen';
+import { ModelPage } from '../../app/v9/screens/settings/ModelPages';
+import type { V9ModelSource } from '../../app/v9/backend/types';
+import type { V9Model } from '../../app/v9/data/settings-mock';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { V9Provider } from '../../app/v9/V9Provider';
 
@@ -164,5 +167,72 @@ describe('v9 设置主页面', () => {
     await fireEvent.press(utils.getByTestId('settings:profile'));
     await fireEvent.press(utils.getByTestId('settings:profile:save'));
     expect(utils.getByTestId('settings:main-screen')).toBeTruthy();
+  });
+});
+
+describe('v9 模型视觉能力开关', () => {
+  it('手动切换视觉输入会保存来源并在重载后保持', async () => {
+    let models: V9Model[] = [{
+      id: 'custom-image-model',
+      name: '自定义图像模型',
+      description: 'OpenAI 兼容',
+      providerId: 'custom-provider',
+      providerName: '自定义供应商',
+      capabilities: { vision: false, tools: false, reasoning: false },
+    }];
+    const source = {
+      list: jest.fn(async () => models),
+      getDefault: jest.fn(async () => ({ providerId: 'custom-provider', modelId: 'custom-image-model' })),
+      update: jest.fn(async (_providerId: string, input: { models?: V9Model[] }) => {
+        models = (input.models ?? []).map((model) => ({
+          ...(models.find((existing) => existing.id === model.id) ?? {}),
+          ...model,
+          description: 'OpenAI 兼容',
+          providerId: 'custom-provider',
+          providerName: '自定义供应商',
+        }));
+        return { providerId: 'custom-provider' };
+      }),
+    } as unknown as V9ModelSource;
+    const utils = await render(
+      <V9Provider>
+        <ModelPage onBack={() => undefined} onCustom={() => undefined} modelSource={source} />
+      </V9Provider>
+    );
+
+    await waitFor(() => expect(utils.getByTestId('settings:provider-card:custom-provider')).toBeTruthy());
+    await fireEvent.press(utils.getByTestId('settings:provider-card:custom-provider'));
+    await fireEvent.press(utils.getByTestId('settings:model-menu-button:custom-image-model'));
+    expect(utils.getByTestId('settings:model-vision-row:custom-image-model')).toBeTruthy();
+    await fireEvent.press(utils.getByTestId('settings:model-vision:custom-image-model'));
+
+    await waitFor(() => expect(source.update).toHaveBeenCalledTimes(1));
+    const submitted = (source.update as jest.Mock).mock.calls[0][1];
+    expect(submitted.models).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'custom-image-model',
+        capabilities: expect.objectContaining({ vision: true }),
+        visionCapabilitySource: 'manual',
+      }),
+    ]));
+    await waitFor(() => expect(models[0]).toMatchObject({
+      capabilities: { vision: true, tools: false, reasoning: false },
+      visionCapabilitySource: 'manual',
+    }));
+
+    await fireEvent.press(utils.getByTestId('settings:model-tools:custom-image-model'));
+    await waitFor(() => expect(source.update).toHaveBeenCalledTimes(2));
+    const toolsSubmitted = (source.update as jest.Mock).mock.calls[1][1];
+    expect(toolsSubmitted.models).toEqual(expect.arrayContaining([
+      expect.objectContaining({
+        id: 'custom-image-model',
+        capabilities: expect.objectContaining({ tools: true }),
+        toolsCapabilitySource: 'manual',
+      }),
+    ]));
+    await waitFor(() => expect(models[0]).toMatchObject({
+      capabilities: { vision: true, tools: true, reasoning: false },
+      toolsCapabilitySource: 'manual',
+    }));
   });
 });

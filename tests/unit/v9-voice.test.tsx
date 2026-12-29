@@ -490,7 +490,7 @@ describe('v9 契约修复（P3-2 / P3-3 / P3-4）', () => {
     await fireEvent.changeText(utils.getByTestId('chat:input'), '你好');
     await fireEvent.press(utils.getByTestId('chat:send-button'));
 
-    await waitFor(() => expect(utils.getByText(/服务商侧限流了/)).toBeTruthy());
+    await waitFor(() => expect(utils.getAllByText(/服务商侧限流了/).length).toBeGreaterThan(0));
   });
 });
 

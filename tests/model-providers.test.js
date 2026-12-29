@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 云岫 Bluebird — 多服务商 / 多模型管理测试（model-providers.test.js）
  *
  * 独立脚本（非 node:test）：与 tests/multimodal.test.js 同款极简 runner。
@@ -211,6 +211,7 @@ stubModule('emotion.js', {
 // ---- 本地 mock 服务商（OpenAI Chat Completions 兼容） ----
 const mockState = {
   modelsStatus: 200,
+  modelsPayload: null,
   modelsDelayMs: 0,
   modelsExtraBytes: 0,
   chatStatus: 200,
@@ -245,7 +246,7 @@ const mockServer = http.createServer((req, res) => {
           res.end(JSON.stringify({ error: { message: 'mock models error' } }));
           return;
         }
-        let payload = JSON.stringify({
+        let payload = JSON.stringify(mockState.modelsPayload || {
           object: 'list',
           data: [{ id: 'mock-model', object: 'model' }],
         });
@@ -1466,6 +1467,32 @@ async function main() {
     check('非正数或非数值的窗口按未声明处理', byId.get('w6') === null && byId.get('w7') === null && byId.get('w8') === null);
     check('缺少 id 的条目被丢弃', !windows.some(item => item.id === undefined));
 
+    const capabilities = unit.adapter.extractModelWindows({
+      data: [
+        { id: 'declared-vision', capabilities: { vision: true }, input_modalities: ['text'] },
+        { id: 'top-level-vision', supports_vision: true },
+        { id: 'input-image', input_modalities: ['text', 'image'] },
+        { id: 'architecture-image', architecture: { input_modalities: ['text', 'image_url'] } },
+        { id: 'text-only', input_modalities: ['text'] },
+        { id: 'unspecified' },
+      ],
+    });
+    const capabilityById = new Map(capabilities.map(item => [item.id, item.capabilities]));
+    check(
+      '明确能力与 image 输入模态可识别视觉模型',
+      capabilityById.get('declared-vision').vision === true &&
+        capabilityById.get('top-level-vision').vision === true &&
+        capabilityById.get('input-image').vision === true &&
+        capabilityById.get('architecture-image').vision === true,
+      JSON.stringify(Object.fromEntries(capabilityById))
+    );
+    check(
+      '文本模型与未声明模型不会被误判为支持视觉',
+      capabilityById.get('text-only').vision === false &&
+        capabilityById.get('unspecified') === undefined,
+      JSON.stringify(Object.fromEntries(capabilityById))
+    );
+
     const created = unit.configs.addModelProvider({
       name: '窗口同步测试',
       baseUrl: MOCK_BASE,
@@ -1542,6 +1569,38 @@ async function main() {
     );
 
     unit.configs.deleteModelProvider(created.provider.id);
+
+    const aliases = unit.configs.BUILTIN_FLASH_ALIASES;
+    for (const alias of aliases) {
+      const target = unit.adapter.resolveTarget({
+        providerId: unit.configs.BUILTIN_PROVIDER_ID,
+        modelId: alias,
+        wantVision: true,
+      });
+      check(
+        `DeepSeek 旧 alias ${alias} 仍可作为视觉模型路由`,
+        target.modelId === alias && target.model.capabilities.vision === true,
+        JSON.stringify({ modelId: target.modelId, vision: target.model.capabilities.vision })
+      );
+    }
+    const aliasDefault = unit.configs.setDefaultModel({
+      providerId: unit.configs.BUILTIN_PROVIDER_ID,
+      modelId: aliases[0],
+    });
+    check(
+      '将旧 DeepSeek alias 设为默认时归一化到 deepseek-flash',
+      aliasDefault.defaults.modelId === unit.configs.BUILTIN_VISION_MODEL,
+      JSON.stringify(aliasDefault)
+    );
+    const saved = JSON.parse(fs.readFileSync(unit.configs.CONFIG_FILE, 'utf8'));
+    saved.defaults = { providerId: unit.configs.BUILTIN_PROVIDER_ID, modelId: aliases[1] };
+    fs.writeFileSync(unit.configs.CONFIG_FILE, JSON.stringify(saved, null, 2));
+    const legacyReload = reloadConfigModules().configs.getDefaults();
+    check(
+      '历史配置中的 DeepSeek 旧 alias 重载后归一化到当前模型 ID',
+      legacyReload.modelId === unit.configs.BUILTIN_VISION_MODEL,
+      JSON.stringify(legacyReload)
+    );
   }
 
   // 放在文件末尾：独立的读取接口模型分组。
@@ -1552,6 +1611,15 @@ async function main() {
   // 此时供应商数量已逼近上限，不能再新建——复用一个既有非内置供应商，
   // 用 PATCH 把它的地址/密钥/模型重置到 mock 状态后再同步。
   mockState.modelsStatus = 200;
+  mockState.modelsPayload = {
+    object: 'list',
+    data: [
+      { id: 'mock-model', input_modalities: ['text', 'image'] },
+      { id: 'upstream-text', input_modalities: ['text'] },
+      { id: 'upstream-capability', capabilities: { vision: true, tools: false } },
+      { id: 'upstream-unspecified' },
+    ],
+  };
   const providerList = await req('/model-providers');
   const reusable = (providerList.json.providers || []).find((p) => !p.builtin);
   check('末尾存在可复用的非内置供应商', !!reusable, 'list 为空');
@@ -1562,6 +1630,100 @@ async function main() {
   const syncRoute = await req(`/model-providers/${reusable.id}/models/sync`, { method: 'POST', body: {} });
   check('同步接口返回 ok', syncRoute.status === 200 && syncRoute.json.ok === true, `status=${syncRoute.status} body=${JSON.stringify(syncRoute.json)}`);
   check('同步接口返回模型列表', Array.isArray(syncRoute.json.models) && syncRoute.json.models.some((m) => m.id === 'mock-model'), 'missing mock-model');
+  const syncedById = new Map((syncRoute.json.models || []).map(model => [model.id, model]));
+  check(
+    '上游同步更新旧模型并新增明确声明视觉能力的模型',
+    syncedById.get('mock-model')?.capabilities?.vision === true &&
+      syncedById.get('upstream-capability')?.capabilities?.vision === true &&
+      syncedById.get('mock-model')?.visionCapabilitySource === 'provider_models',
+    JSON.stringify(Object.fromEntries(syncedById))
+  );
+  check(
+    '上游文本模型为非视觉，未声明模型不会被强制标记为视觉',
+    syncedById.get('upstream-text')?.capabilities?.vision === false &&
+      syncedById.get('upstream-unspecified')?.capabilities?.vision !== true,
+    JSON.stringify(Object.fromEntries(syncedById))
+  );
+
+  mockState.requests.length = 0;
+  const syncedImageOnly = await req('/chat', {
+    method: 'POST',
+    body: {
+      message: '',
+      sessionId,
+      attachmentIds: [imageId],
+      providerId: reusable.id,
+      modelId: 'mock-model',
+    },
+  });
+  const syncedImageOnlyRequest = mockState.requests.filter(r => r.url.startsWith('/chat/completions')).pop();
+  const syncedImageOnlyUser = syncedImageOnlyRequest?.body.messages.at(-1);
+  check(
+    '同步视觉模型接受纯图片并发送 image_url block',
+    syncedImageOnly.status === 200 &&
+      syncedImageOnlyRequest?.body.model === 'mock-model' &&
+      Array.isArray(syncedImageOnlyUser?.content) &&
+      syncedImageOnlyUser.content.length === 1 &&
+      syncedImageOnlyUser.content[0].type === 'image_url',
+    `status=${syncedImageOnly.status} request=${JSON.stringify(syncedImageOnlyUser)}`
+  );
+
+  mockState.requests.length = 0;
+  const syncedMixed = await req('/chat', {
+    method: 'POST',
+    body: {
+      message: '请描述图片',
+      sessionId,
+      attachmentIds: [imageId],
+      providerId: reusable.id,
+      modelId: 'mock-model',
+    },
+  });
+  const syncedMixedRequest = mockState.requests.filter(r => r.url.startsWith('/chat/completions')).pop();
+  const syncedMixedUser = syncedMixedRequest?.body.messages.at(-1);
+  check(
+    '同步视觉模型接受图文混合并同时发送文本与图片 blocks',
+    syncedMixed.status === 200 &&
+      Array.isArray(syncedMixedUser?.content) &&
+      syncedMixedUser.content.some(block => block.type === 'text' && block.text === '请描述图片') &&
+      syncedMixedUser.content.some(block => block.type === 'image_url'),
+    `status=${syncedMixed.status} request=${JSON.stringify(syncedMixedUser)}`
+  );
+
+  const upstreamCapabilityUpdate = configs.addProviderModelsFromUpstream(reusable.id, [
+    { id: 'upstream-capability', capabilities: { vision: true, tools: true } },
+  ]);
+  const upstreamCapabilityModel = configs.getModelProvider(reusable.id).models.find(model => model.id === 'upstream-capability');
+  check(
+    '后续同步可更新仍标记为上游来源的能力',
+    upstreamCapabilityUpdate.updated.some(item => item.id === 'upstream-capability') &&
+      upstreamCapabilityModel.capabilities.tools === true &&
+      upstreamCapabilityModel.toolsCapabilitySource === 'provider_models',
+    JSON.stringify({ upstreamCapabilityUpdate, upstreamCapabilityModel })
+  );
+
+  const beforeManual = configs.getModelProvider(reusable.id).models;
+  const manualUpdate = configs.updateModelProvider(reusable.id, {
+    models: beforeManual.map(model => model.id === 'mock-model'
+      ? {
+          ...model,
+          capabilities: { ...model.capabilities, vision: false, tools: false },
+          visionCapabilitySource: 'manual',
+          toolsCapabilitySource: 'manual',
+        }
+      : model),
+  });
+  const attemptedOverwrite = configs.addProviderModelsFromUpstream(reusable.id, [
+    { id: 'mock-model', input_modalities: ['text', 'image'], capabilities: { vision: true, tools: true } },
+  ]);
+  const manualModel = configs.getModelProvider(reusable.id).models.find(model => model.id === 'mock-model');
+  check(
+    '手动关闭视觉与工具能力后续不被上游同步覆盖',
+    !!manualUpdate.provider && attemptedOverwrite.error === null &&
+      manualModel.capabilities.vision === false && manualModel.visionCapabilitySource === 'manual' &&
+      manualModel.capabilities.tools === false && manualModel.toolsCapabilitySource === 'manual',
+    JSON.stringify({ attemptedOverwrite, manualModel })
+  );
 
   // 合并语义（直连 configs）：只新增缺失项，已有模型与窗口元数据不动。
   const before = configs.getModelProvider(reusable.id).models.map((m) => m.id);
@@ -1599,6 +1761,7 @@ async function main() {
   );
   const missingGuard = configs.addProviderModelsFromUpstream('no-such-provider', [{ id: 'x' }]);
   check('不存在的供应商返回 provider_not_found', missingGuard.error === 'provider_not_found', `error=${missingGuard.error}`);
+  mockState.modelsPayload = null;
 
   ORIG_LOG(`\n结果：${passed} 通过，${failed} 失败`);
   if (failures.length) {

@@ -206,15 +206,60 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
             tools: item.id === model.id ? nextTools : item.capabilities?.tools === true,
             reasoning: item.capabilities?.reasoning === true,
           },
+          ...(item.visionCapabilitySource ? { visionCapabilitySource: item.visionCapabilitySource } : {}),
+          toolsCapabilitySource: item.id === model.id ? 'manual' : item.toolsCapabilitySource,
+          reasoningCapabilitySource: item.reasoningCapabilitySource,
         })),
       });
       await reload();
       setSheetModel((previous) =>
         previous && previous.id === model.id
-          ? { ...previous, capabilities: { ...(previous.capabilities ?? {}), tools: nextTools } }
+          ? {
+              ...previous,
+              capabilities: { ...(previous.capabilities ?? {}), tools: nextTools },
+              toolsCapabilitySource: 'manual',
+            }
           : previous
       );
       showToast(nextTools ? '已开启工具调用' : '已关闭工具调用');
+    } catch (error) {
+      showToast(error instanceof Error ? error.message : '保存模型能力失败');
+    }
+  }
+
+  /** 手动开关视觉输入；该来源会阻止后续上游同步覆盖用户选择。 */
+  async function toggleModelVision(model: V9Model) {
+    if (!modelSource?.update || !model.providerId) return;
+    const nextVision = model.capabilities?.vision !== true;
+    const siblings = models.filter(
+      (item) => (item.providerId ?? 'local') === (model.providerId ?? 'local')
+    );
+    try {
+      await modelSource.update(model.providerId, {
+        models: siblings.map((item) => ({
+          id: item.id,
+          name: item.name,
+          capabilities: {
+            vision: item.id === model.id ? nextVision : item.capabilities?.vision === true,
+            tools: item.capabilities?.tools === true,
+            reasoning: item.capabilities?.reasoning === true,
+          },
+          visionCapabilitySource: item.id === model.id ? 'manual' : item.visionCapabilitySource,
+          toolsCapabilitySource: item.toolsCapabilitySource,
+          reasoningCapabilitySource: item.reasoningCapabilitySource,
+        })),
+      });
+      await reload();
+      setSheetModel((previous) =>
+        previous && previous.id === model.id
+          ? {
+              ...previous,
+              capabilities: { ...(previous.capabilities ?? {}), vision: nextVision },
+              visionCapabilitySource: 'manual',
+            }
+          : previous
+      );
+      showToast(nextVision ? '已开启视觉输入' : '已关闭视觉输入');
     } catch (error) {
       showToast(error instanceof Error ? error.message : '保存模型能力失败');
     }
@@ -255,6 +300,7 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
     && !!modelSource?.update
     && !!sheetModel.providerId
     && sheetModel.providerId !== BUILTIN_PROVIDER_ID;
+  const sheetCanEditVision = sheetCanEditTools;
 
   return (
     <SettingsPage
@@ -283,6 +329,20 @@ export function ModelPage({ onBack, onCustom, modelSource }: { onBack: () => voi
                     label={`${sheetModel.name} 工具调用`}
                     value={sheetModel.capabilities?.tools === true}
                     onChange={() => void toggleModelTools(sheetModel)}
+                  />
+                </View>
+              )}
+              {sheetCanEditVision && (
+                <View testID={`settings:model-vision-row:${sheetModel.id}`} style={[styles.sheetToolsRow, { backgroundColor: colors.soft }]}>
+                  <View style={styles.sheetToolsCopy}>
+                    <Text style={[styles.sheetToolsTitle, { color: colors.ink }]}>视觉输入</Text>
+                    <Text style={[styles.sheetToolsHint, { color: colors.mut }]}>允许该模型处理随消息上传的图片</Text>
+                  </View>
+                  <SettingsToggle
+                    testID={`settings:model-vision:${sheetModel.id}`}
+                    label={`${sheetModel.name} 视觉输入`}
+                    value={sheetModel.capabilities?.vision === true}
+                    onChange={() => void toggleModelVision(sheetModel)}
                   />
                 </View>
               )}
