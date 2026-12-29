@@ -16,15 +16,81 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  sign-apk:
-    name: 审批后签名 Android Release APK
+  verify_release_tag:
+    name: 验证上游构建对应正式 tag
     if: >-
       ${{
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
+        github.event.workflow_run.event == 'push' &&
+        startsWith(github.event.workflow_run.head_branch, 'android-v')
+      }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      verified: ${{ steps.tag.outputs.verified }}
+    steps:
+      - name: 确认上游 run 对应真实 release tag
+        id: tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPOSITORY: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+          SOURCE_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$RELEASE_TAG" =~ ^android-v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+            echo '::error::上游 ref 不是允许的 Android release tag 名称'
+            exit 1
+          fi
+          if [[ ! "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo '::error::上游构建 commit SHA 格式无效'
+            exit 1
+          fi
+
+          TAG_REF="$(gh api "repos/${GH_REPOSITORY}/git/ref/tags/${RELEASE_TAG}")"
+          TAG_OBJECT_TYPE="$(jq -r '.object.type // empty' <<<"$TAG_REF")"
+          TAG_OBJECT_SHA="$(jq -r '.object.sha // empty' <<<"$TAG_REF")"
+          for _ in 1 2 3 4 5; do
+            if [[ "$TAG_OBJECT_TYPE" == 'commit' ]]; then
+              break
+            fi
+            if [[ "$TAG_OBJECT_TYPE" != 'tag' ]]; then
+              echo '::error::release tag 未解析到 commit'
+              exit 1
+            fi
+            TAG_OBJECT="$(gh api "repos/${GH_REPOSITORY}/git/tags/${TAG_OBJECT_SHA}")"
+            TAG_OBJECT_TYPE="$(jq -r '.object.type // empty' <<<"$TAG_OBJECT")"
+            TAG_OBJECT_SHA="$(jq -r '.object.sha // empty' <<<"$TAG_OBJECT")"
+          done
+          if [[ "$TAG_OBJECT_TYPE" != 'commit' || "$TAG_OBJECT_SHA" != "$SOURCE_SHA" ]]; then
+            echo '::error::release tag 未指向触发上游构建的 commit'
+            exit 1
+          fi
+          echo 'verified=true' >> "$GITHUB_OUTPUT"
+
+  sign-apk:
+    name: 审批后签名 Android Release APK
+    needs: verify_release_tag
+    if: >-
+      ${{
+        always() &&
+        github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository &&
         (
-          (github.event.workflow_run.event == 'push' && startsWith(github.event.workflow_run.head_branch, 'android-v')) ||
-          (github.event.workflow_run.event == 'workflow_dispatch' && github.event.workflow_run.head_branch == 'main')
+          (
+            github.event.workflow_run.event == 'push' &&
+            startsWith(github.event.workflow_run.head_branch, 'android-v') &&
+            needs.verify_release_tag.result == 'success' &&
+            needs.verify_release_tag.outputs.verified == 'true'
+          ) ||
+          (
+            github.event.workflow_run.event == 'workflow_dispatch' &&
+            github.event.workflow_run.head_branch == 'main' &&
+            needs.verify_release_tag.result == 'skipped'
+          )
         )
       }}
     runs-on: ubuntu-24.04
