@@ -32,6 +32,7 @@ const NAV_GROUPS: {
       // 联网搜索单独成页：导航只显示「搜索」，避免和其它入口挤在一起。
       { section: 'search-mcp', label: '搜索', icon: 'search' },
       { section: 'memory', label: '记忆', icon: 'memory' },
+      { section: 'autonomy', label: '自主执行', icon: 'system' },
       { section: 'voice', label: '语音', icon: 'wave' },
       { section: 'skills', label: '技能', icon: 'grid' },
       // 用量用条形图图标，和「系统」的折线区分开。

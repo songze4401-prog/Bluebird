@@ -8,6 +8,7 @@ import { parseChatReply } from '../../app/v9/backend/chat-reply';
 import type { V9ChatSource } from '../../app/v9/backend/types';
 import { AgentStepsList } from '../../app/v9/components/chat/AgentSteps';
 import { ChatScreen } from '../../app/v9/screens/ChatScreen';
+import { ChatThread } from '../../app/v9/screens/chat/ChatThread';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { V9Provider } from '../../app/v9/V9Provider';
 
@@ -129,7 +130,7 @@ describe('Agent 工作流程：历史消息展开', () => {
     expect(utils.queryByTestId('chat:steps-list:m-ok')).toBeNull();
   });
 
-  it('存在失败步骤时默认展开，让用户直接看到哪步失败', async () => {
+  it('存在失败步骤时默认折叠，点击后显示失败详情', async () => {
     const source = emptySource({
       loadHistoryPage: jest.fn().mockResolvedValue({
         messages: [
@@ -153,9 +154,65 @@ describe('Agent 工作流程：历史消息展开', () => {
       await Promise.resolve();
     });
 
+    expect(utils.queryByTestId('chat:steps-list:m-fail')).toBeNull();
+    expect(utils.getByText(/1 步 · 1 失败/)).toBeTruthy();
+
+    await fireEvent.press(utils.getByTestId('chat:steps-toggle:m-fail'));
     expect(utils.getByTestId('chat:steps-list:m-fail')).toBeTruthy();
     expect(utils.getByText('写入被拒绝')).toBeTruthy();
-    expect(utils.getByText(/1 步 · 1 失败/)).toBeTruthy();
+  });
+});
+
+describe('Agent 工作流程：实时详情折叠', () => {
+  it('只显示当前简洁状态，点击后展开实时步骤详情', async () => {
+    const props: React.ComponentProps<typeof ChatThread> = {
+      scrollRef: { current: null },
+      messages: [],
+      typing: true,
+      hasMoreHistory: false,
+      loadingOlder: false,
+      loadOlderMessages: () => undefined,
+      officeDeliveries: [],
+      officeNextCursor: null,
+      officeLoadingMore: false,
+      loadMoreOfficeDeliveries: () => undefined,
+      refreshOfficeDeliveries: () => undefined,
+      revealed: true,
+      desktop: false,
+      paddingTop: 0,
+      showScrollBottom: false,
+      showScrollBottomRef: { current: false },
+      setShowScrollBottom: () => undefined,
+      scrollToBottom: () => undefined,
+      openMessageActions: () => undefined,
+      openImagePreview: () => undefined,
+      retryMessage: () => undefined,
+      resolvePending: () => undefined,
+      openStepIds: {},
+      setOpenStepIds: () => undefined,
+      toolOpen: false,
+      setToolOpen: () => undefined,
+      pendingBusyId: null,
+      resolvedPending: {},
+      hideVoiceText: false,
+      liveSteps: [
+        { name: 'system_info', ok: false, summary: 'Linux · 4 CPU', running: true },
+      ],
+      showToast: () => undefined,
+    };
+
+    const utils = await render(
+      <V9Provider>
+        <ChatThread {...props} />
+      </V9Provider>
+    );
+
+    expect(utils.getByText('正在查看系统信息…')).toBeTruthy();
+    expect(utils.queryByTestId('chat:live-steps')).toBeNull();
+
+    await fireEvent.press(utils.getByTestId('chat:live-steps-toggle'));
+    expect(utils.getByTestId('chat:live-steps')).toBeTruthy();
+    expect(utils.getByText('Linux · 4 CPU')).toBeTruthy();
   });
 });
 
@@ -271,6 +328,51 @@ describe('Agent 工作流程：待确认步骤的确认与取消（P3）', () =>
     });
   }
 
+  it('折叠摘要同时保留失败和待确认状态', async () => {
+    const source = emptySource({
+      loadHistoryPage: jest.fn().mockResolvedValue({
+        messages: [
+          {
+            id: 'm-mixed',
+            role: 'assistant',
+            text: '一项失败，另一项需要确认。',
+            time: '14:40',
+            steps: [
+              { name: 'workspace_read', ok: false, summary: '读取失败' },
+              {
+                name: 'workspace_edit',
+                ok: false,
+                summary: '等待确认：notes.md',
+                pendingConfirmation: {
+                  id: 'wsw_mixed',
+                  op: 'edit',
+                  path: 'notes.md',
+                  mode: 'edit',
+                  bytes: 128,
+                },
+              },
+            ],
+          },
+        ],
+        hasMore: false,
+        nextCursor: null,
+      }),
+    });
+
+    const utils = await renderWithSource(source);
+    await act(async () => {
+      await Promise.resolve();
+    });
+
+    expect(utils.getByTestId('chat:steps-list:m-mixed')).toBeTruthy();
+    expect(utils.getByText('2 步 · 1 失败 · 1 待确认')).toBeTruthy();
+
+    await fireEvent.press(utils.getByTestId('chat:steps-toggle:m-mixed'));
+
+    expect(utils.queryByTestId('chat:steps-list:m-mixed')).toBeNull();
+    expect(utils.getByText('2 步 · 1 失败 · 1 待确认')).toBeTruthy();
+  });
+
   it('待确认行渲染确认 / 取消按钮；确认后调数据源、按钮消失、文案改为已确认执行', async () => {
     const resolvePendingWrite = jest.fn().mockResolvedValue(undefined);
     const utils = await renderWithSource(pendingSource({ resolvePendingWrite }));
@@ -278,6 +380,7 @@ describe('Agent 工作流程：待确认步骤的确认与取消（P3）', () =>
       await Promise.resolve();
     });
 
+    expect(utils.getByTestId('chat:steps-list:m-pending')).toBeTruthy();
     expect(utils.getByTestId('chat:steps-pending-confirm:wsw_test')).toBeTruthy();
     expect(utils.getByTestId('chat:steps-pending-reject:wsw_test')).toBeTruthy();
 

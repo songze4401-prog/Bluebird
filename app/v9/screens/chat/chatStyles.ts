@@ -131,6 +131,15 @@ export const chatStyles = StyleSheet.create({
     gap: 4,
     marginTop: 8,
   },
+  liveStepsToggle: {
+    alignSelf: 'flex-start',
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+  },
+  liveStepsToggleText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+  },
   typingText: {
     fontSize: 11,
   },

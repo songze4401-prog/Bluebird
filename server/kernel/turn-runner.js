@@ -219,11 +219,19 @@ function ensureReadBackReceipt(rawReply, ctx, toolSteps) {
   return '本轮未调用读取/核对工具，无法确认实际内容。';
 }
 
-async function reconcileAgentClaim({ ctx, rawReply, toolSteps, abortSignal, round }) {
+async function reconcileAgentClaim({
+  ctx,
+  rawReply,
+  toolSteps,
+  abortSignal,
+  round,
+  orchestrationDispatched = false,
+}) {
   return claimGuard.reconcileClaim({
     reply: rawReply,
     toolSteps,
     userText: ctx.userText,
+    orchestrationDispatched,
     sessionId: ctx.sessionId,
     retry: async correctionInstruction => {
       const messages = [
@@ -481,6 +489,7 @@ async function executeTurn(turn, hooks = {}) {
         toolSteps: Array.isArray(toolSteps) ? toolSteps : [],
         abortSignal,
         round: outcome.rounds || 1,
+        orchestrationDispatched: Boolean(wired.orchestration),
       });
       rawReply = reconciled.reply;
       if (reconciled.retried) rounds += 1;
@@ -495,6 +504,7 @@ async function executeTurn(turn, hooks = {}) {
         toolSteps: Array.isArray(toolSteps) ? toolSteps : [],
         abortSignal,
         round: outcome.rounds || 1,
+        orchestrationDispatched: Boolean(wired.orchestration),
       });
       rawReply = reconciled.reply;
       if (reconciled.retried) rounds += 1;
@@ -583,6 +593,7 @@ async function executeTurn(turn, hooks = {}) {
     completion,
     toolSteps,
     agentOutcome,
+    orchestrationDispatched: Boolean(turn && turn.orchestrationMeta),
     agentReachedMaxRounds,
     upstreamModel,
     rounds,

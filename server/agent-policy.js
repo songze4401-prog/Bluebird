@@ -71,6 +71,10 @@ const DEFAULTS = Object.freeze({
     enabled: false,
     maxNodes: 8,
   }),
+  // 默认沿用既有行为：read 风险工具可自动执行；关闭后由 runtime 双重门控。
+  autonomy: Object.freeze({
+    autoRunLowRisk: true,
+  }),
 });
 
 const LIMITS = Object.freeze({
@@ -93,11 +97,20 @@ const TIER_KEYS = new Set(['fileDelivery', 'complex']);
 const FILE_TIER_KEYS = new Set(['maxRounds', 'maxToolCalls', 'maxTotalMs']);
 const COMPLEX_TIER_KEYS = new Set(['enabled', 'maxRounds', 'maxToolCalls', 'maxTotalMs']);
 
-const TOP_KEYS = new Set(['schemaVersion', 'mode', 'planning', 'tools', 'budgets', 'orchestration']);
+const TOP_KEYS = new Set([
+  'schemaVersion',
+  'mode',
+  'planning',
+  'tools',
+  'budgets',
+  'orchestration',
+  'autonomy',
+]);
 const PLANNING_KEYS = new Set(['generatePlan', 'stagedExecution', 'resultSummary']);
 const TOOL_KEYS = new Set(['allowedTools', 'maxToolCalls', 'maxReadOnlyRetries']);
 const BUDGET_KEYS = new Set(['maxRounds', 'maxTotalMs', 'tiers']);
 const ORCHESTRATION_KEYS = new Set(['enabled', 'maxNodes']);
+const AUTONOMY_KEYS = new Set(['autoRunLowRisk']);
 
 let cache = null;
 let lastRecovery = null;
@@ -252,7 +265,7 @@ function validateBudgetTiers(raw, errors) {
   return result;
 }
 
-function validatePolicy(input) {
+function validatePolicy(input, { allowLegacyMissingAutonomy = false } = {}) {
   if (!isPlainObject(input)) {
     return { ok: false, errors: ['策略必须是对象'] };
   }
@@ -375,6 +388,26 @@ function validatePolicy(input) {
     }
   }
 
+  // 新策略必须提供完整 autonomy 块。仅旧持久化读取显式启用迁移选项，
+  // 缺块时归一为原有默认行为；提供该块时一律严格校验。
+  let autonomy = clone(DEFAULTS.autonomy);
+  if (input.autonomy === undefined) {
+    if (!allowLegacyMissingAutonomy) errors.push('缺少字段：autonomy');
+  } else {
+    if (!isPlainObject(input.autonomy)) {
+      errors.push('autonomy 必须是对象');
+    } else {
+      for (const key of unknownKeys(input.autonomy, AUTONOMY_KEYS)) {
+        errors.push(`未知字段：autonomy.${key}`);
+      }
+      if (typeof input.autonomy.autoRunLowRisk !== 'boolean') {
+        errors.push('autonomy.autoRunLowRisk 必须是布尔值');
+      } else {
+        autonomy = { autoRunLowRisk: input.autonomy.autoRunLowRisk };
+      }
+    }
+  }
+
   if (errors.length) return { ok: false, errors };
 
   return {
@@ -400,12 +433,13 @@ function validatePolicy(input) {
         tiers: budgetTiers,
       },
       orchestration,
+      autonomy,
     },
   };
 }
 
-function normalizePolicy(input) {
-  const checked = validatePolicy(input);
+function normalizePolicy(input, options = {}) {
+  const checked = validatePolicy(input, options);
   return checked.ok ? checked.policy : clone(DEFAULTS);
 }
 
@@ -423,7 +457,7 @@ registerCorruptionHandler('agent-policy', {
     if (
       !isPlainObject(parsed) ||
       parsed.schemaVersion !== SCHEMA_VERSION ||
-      !validatePolicy(parsed.policy).ok
+      !validatePolicy(parsed.policy, { allowLegacyMissingAutonomy: true }).ok
     ) {
       return { corrupt: true, reason: 'invalid_shape' };
     }
@@ -486,7 +520,7 @@ function load() {
 
   const parsed = outcome.parsed;
   cache = {
-    policy: normalizePolicy(parsed.policy),
+    policy: normalizePolicy(parsed.policy, { allowLegacyMissingAutonomy: true }),
     revision: Number.isInteger(parsed.revision) && parsed.revision >= 1 ? parsed.revision : 1,
     updatedAt:
       typeof parsed.updatedAt === 'string' && Number.isFinite(Date.parse(parsed.updatedAt))

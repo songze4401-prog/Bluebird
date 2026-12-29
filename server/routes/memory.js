@@ -40,10 +40,11 @@ function createMemoryRouter(deps) {
     resolveUserId,
     auditAction,
     clearGuardError,
-    // 会话回执注入（可选）：确认发生在对话之外，不回填会话的话模型下一轮
-    // 仍只看到 pending，会反复发起同一操作。测试/独立挂载可不传。
+    // 确认后的自然语言结果回填（可选）：确认发生在对话之外，先自动整理结果，
+    // 再写入 assistant 消息；测试/独立挂载可省略模型回调。
     appendSessionMessages = null,
     getSessionMessages = null,
+    summarizeWorkspaceResult = null,
   } = deps;
 
   const router = express.Router();
@@ -404,10 +405,21 @@ router.post('/workspace/pending/:id/confirm', requireAuth, async (req, res) => {
         reason: result.code,
       });
     }
-    const receipt = appendWorkspaceReceipt(
-      sessionId,
-      workspacePending.buildConfirmReceipt(record, result)
+    let naturalLanguageSummary = '';
+    if (typeof summarizeWorkspaceResult === 'function') {
+      try {
+        const generated = await summarizeWorkspaceResult({ record, result });
+        if (typeof generated === 'string') naturalLanguageSummary = generated;
+      } catch (_) {
+        // 操作已执行；模型总结失败时仍返回简短状态，不把原始执行数据发进聊天。
+      }
+    }
+    const assistantMessage = workspacePending.buildConfirmReceipt(
+      record,
+      result,
+      naturalLanguageSummary
     );
+    const receipt = appendWorkspaceReceipt(sessionId, assistantMessage);
     return res.json({
       ok: true,
       id: record.id,
@@ -419,7 +431,7 @@ router.post('/workspace/pending/:id/confirm', requireAuth, async (req, res) => {
       ...(result.from ? { from: result.from } : {}),
       ...(result.to ? { to: result.to } : {}),
       ...(result.trashPath ? { trashPath: result.trashPath } : {}),
-      summary: result.summary,
+      summary: receipt ? receipt.content : assistantMessage && assistantMessage.content,
       receipt: receipt || null,
     });
   } catch (error) {

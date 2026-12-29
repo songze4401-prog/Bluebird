@@ -1,9 +1,10 @@
-import React, { Fragment, useCallback, useMemo } from 'react';
+import React, { Fragment, useCallback, useMemo, useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import type { ImageSourcePropType } from 'react-native';
 import type { RefObject } from 'react';
 
 import { AgentStepsList } from '../../components/chat/AgentSteps';
+import { agentStepLabel, stepsOverview } from '../../data/agent-steps';
 import { ChatMessageBubble } from '../../components/chat/ChatMessageBubble';
 import { OfficeDeliveryCard } from '../../components/chat/OfficeDeliveryCard';
 import { V9Icon } from '../../assets/icons';
@@ -14,6 +15,48 @@ import type { V9ChatMessage } from '../../data/chat-mock';
 import type { V9OfficeDeliveryView, V9OfficeSource, V9VoiceSource } from '../../backend/types';
 import type { ThreadRow } from './chatTypes';
 import { chatStyles as styles } from './chatStyles';
+
+function LiveTyping({ steps }: { steps: V9AgentStep[] }) {
+  const { colors } = useV9();
+  const [stepsOpen, setStepsOpen] = useState(false);
+  const overview = stepsOverview(steps);
+  const activeStep = steps.findLast((step) => step.running === true);
+  const liveStatus = activeStep
+    ? `正在${agentStepLabel(activeStep.name)}…`
+    : overview.pending > 0
+      ? `${overview.total - overview.pending} 步已完成 · ${overview.pending} 待确认`
+      : overview.failed > 0
+        ? `已处理 ${overview.total} 步 · ${overview.failed} 失败`
+        : `已完成 ${overview.total} 步`;
+  const liveStatusColor = activeStep || overview.pending > 0
+    ? colors.warn
+    : overview.failed > 0
+      ? colors.down
+      : colors.up;
+
+  return (
+    <View testID="chat:typing" style={styles.liveTyping}>
+      <Text style={[styles.typingText, { color: colors.mut }]}>正在处理</Text>
+      <Pressable
+        testID="chat:live-steps-toggle"
+        accessibilityRole="button"
+        accessibilityState={{ expanded: stepsOpen }}
+        accessibilityLabel={`${liveStatus}，点击${stepsOpen ? '收起' : '展开'}执行详情`}
+        onPress={() => setStepsOpen((open) => !open)}
+        style={styles.liveStepsToggle}
+      >
+        <Text style={[styles.liveStepsToggleText, { color: liveStatusColor }]}>{liveStatus}</Text>
+      </Pressable>
+      {stepsOpen && (
+        <AgentStepsList
+          steps={steps}
+          listTestID="chat:live-steps"
+          stepTestID={(index) => `chat:live-step:${index}`}
+        />
+      )}
+    </View>
+  );
+}
 
 /** 聊天消息流：反向 FlatList、行渲染、回到最新按钮与加载占位。 */
 export function ChatThread({
@@ -189,16 +232,7 @@ export function ChatThread({
 
   function renderThreadRow({ item }: { item: ThreadRow }) {
     if (item.kind === 'typing') {
-      return liveSteps.length > 0 ? (
-        <View testID="chat:typing" style={styles.liveTyping}>
-          <Text style={[styles.typingText, { color: colors.mut }]}>正在处理</Text>
-          <AgentStepsList
-            steps={liveSteps}
-            listTestID="chat:live-steps"
-            stepTestID={(index) => `chat:live-step:${index}`}
-          />
-        </View>
-      ) : (
+      return liveSteps.length > 0 ? <LiveTyping steps={liveSteps} /> : (
         <View testID="chat:typing" style={styles.typing}>
           <Text style={[styles.typingText, { color: colors.mut }]}>正在回复</Text>
           <View style={[styles.dot, { backgroundColor: colors.mut }]} />
@@ -292,12 +326,13 @@ export function ChatThread({
       resolvedSteps && resolvedSteps !== message.steps
         ? { ...message, steps: resolvedSteps }
         : message;
-    // 有失败或待确认步骤时默认展开一次，让用户不用点就能看到异常。
+    // 执行详情默认折叠；尚未解决的审批单独保持展开，避免隐藏确认 / 取消入口。
     const stepsDefaultOpen =
-      message.steps?.some(
+      resolvedSteps?.some(
         (step) =>
           step.running !== true &&
-          (step.pendingConfirmation !== undefined || step.ok !== true)
+          step.pendingConfirmation !== undefined &&
+          !step.resolved
       ) ?? false;
     const stepsOpen = openStepIds[message.id] ?? stepsDefaultOpen;
     const content = (

@@ -32,6 +32,7 @@ describe('agent-steps 数据层', () => {
   it('未知工具保留原始标识，不隐藏', () => {
     expect(agentStepLabel('web_search')).toBe('搜索网页');
     expect(agentStepLabel('delegate_to_bot')).toBe('派发子代理');
+    expect(agentStepLabel('system_info')).toBe('查看系统信息');
     expect(agentStepLabel('brand_new_tool')).toBe('brand_new_tool');
   });
 

@@ -6,7 +6,7 @@ import { MemoryPage } from './MemoryPage';
 import { VoicePage } from './VoicePage';
 import { WechatClawBotPage } from './WechatPage';
 import { ServerConnectionPage } from './ServerConnectionPage';
-import type { V9AppInfoSource, V9DeviceSource, V9MemorySource, V9ModelSource, V9MonitoringSource, V9ProfileSource, V9SavedServerConnection, V9ServerConnectionSource, V9UsageSource, V9VoiceSource, V9WechatSource, V9WechatStatus } from '../../backend/types';
+import type { V9AgentPolicyConfig, V9AgentPolicySource, V9AppInfoSource, V9DeviceSource, V9MemorySource, V9ModelSource, V9MonitoringSource, V9ProfileSource, V9SavedServerConnection, V9ServerConnectionSource, V9UsageSource, V9VoiceSource, V9WechatSource, V9WechatStatus } from '../../backend/types';
 import { SystemPage } from './MemorySystemPages';
 import { CustomModelPage, ModelPage, SearchMcpPage } from './ModelPages';
 import {
@@ -73,7 +73,72 @@ function applyDeviceState(list: V9Connection[], state: DeviceConnections): V9Con
   });
 }
 
-export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource, wechatSource, monitoringSource, usageSource, appInfoSource, serverConnectionSource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource; wechatSource?: V9WechatSource; monitoringSource?: V9MonitoringSource; usageSource?: V9UsageSource; appInfoSource?: V9AppInfoSource; serverConnectionSource?: V9ServerConnectionSource }) {
+function AutonomySettingsPage({ onBack, source }: { onBack: () => void; source?: V9AgentPolicySource }) {
+  const { colors } = useV9();
+  const [policy, setPolicy] = useState<V9AgentPolicyConfig | null>(null);
+  const [loading, setLoading] = useState(Boolean(source));
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(source ? null : '未连接：缺少 Agent 策略数据源，设置不可读取或保存。');
+
+  useEffect(() => {
+    let active = true;
+    if (!source) return () => { active = false; };
+    source.get().then((value) => {
+      if (!active) return;
+      setPolicy(value);
+      setLoading(false);
+    }).catch(() => {
+      if (!active) return;
+      setPolicy(null);
+      setLoading(false);
+      setError('连接或读取不可用，无法加载自主执行策略。');
+    });
+    return () => { active = false; };
+  }, [source]);
+
+  async function toggleAutoRunLowRisk() {
+    if (!source || !policy || loading || saving) return;
+    const enabled = !policy.autonomy.autoRunLowRisk;
+    const next: V9AgentPolicyConfig = { ...policy, autonomy: { ...policy.autonomy, autoRunLowRisk: enabled } };
+    setSaving(true);
+    setError(null);
+    try {
+      const saved = await source.save(next);
+      if (saved.autonomy.autoRunLowRisk !== enabled) throw new Error('Policy value was not persisted');
+      setPolicy(saved);
+    } catch {
+      setError('保存失败，当前设置未更改，请检查服务连接后重试。');
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <SettingsPage testID="settings:autonomy:screen" title="自主执行模式" subtitle="管理低风险操作的自动执行范围。" onBack={onBack}>
+      <SettingsCard testID="settings:autonomy:card" style={styles.groupCard}>
+        <SettingsRow
+          testID="settings:autonomy:row"
+          label="低风险操作自动执行"
+          right={<SettingsToggle
+            testID="settings:autonomy:toggle"
+            label="低风险操作自动执行"
+            value={policy?.autonomy.autoRunLowRisk ?? false}
+            disabled={!source || !policy || loading || saving}
+            onChange={toggleAutoRunLowRisk}
+          />}
+        />
+        <Text testID="settings:autonomy:description" style={[styles.autonomyDescription, { color: colors.mut }]}>
+          开启后，低风险操作可自动执行；关闭后，低风险操作会暂停自动执行。高风险操作仍会单独请求确认。
+        </Text>
+        {loading && <Text testID="settings:autonomy:status" accessibilityRole="text" style={[styles.autonomyStatus, { color: colors.mut }]}>正在读取策略…</Text>}
+        {saving && <Text testID="settings:autonomy:saving" accessibilityRole="text" style={[styles.autonomyStatus, { color: colors.mut }]}>正在保存…</Text>}
+        {!!error && <Text testID="settings:autonomy:error" accessibilityRole="alert" style={[styles.autonomyStatus, { color: colors.down }]}>{error}</Text>}
+      </SettingsCard>
+    </SettingsPage>
+  );
+}
+
+export function SettingsScreen({ memorySource, modelSource, profileSource, voiceSource, deviceSource, wechatSource, monitoringSource, usageSource, appInfoSource, serverConnectionSource, agentPolicySource }: { memorySource?: V9MemorySource; modelSource?: V9ModelSource; profileSource?: V9ProfileSource; voiceSource?: V9VoiceSource; deviceSource?: V9DeviceSource; wechatSource?: V9WechatSource; monitoringSource?: V9MonitoringSource; usageSource?: V9UsageSource; appInfoSource?: V9AppInfoSource; serverConnectionSource?: V9ServerConnectionSource; agentPolicySource?: V9AgentPolicySource }) {
   const {
     colors,
     resolvedTheme,
@@ -291,6 +356,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
     if (section === 'custom-model') return <CustomModelPage onBack={back} modelSource={modelSource} />;
     if (section === 'search-mcp') return <SearchMcpPage onBack={back} modelSource={modelSource} />;
     if (section === 'memory') return <MemoryPage onBack={back} memorySource={memorySource} profileSource={profileSource} />;
+    if (section === 'autonomy') return <AutonomySettingsPage onBack={back} source={agentPolicySource} />;
     if (section === 'system') return <SystemPage onBack={back} notify={notify} onToggleNotify={() => setNotify((value) => !value)} monitoringSource={monitoringSource} />;
     if (section === 'skills') return <SkillsPage onBack={back} />;
     if (section === 'connections') return <ConnectionsPage onBack={back} connections={connections} onOpen={setConnectionId} onToggle={toggleConnection} onAdd={() => showToast('添加连接（演示）')} busyId={connectingId} onOpenServer={serverConnectionSource ? () => setServerConnectionOpen(true) : undefined} serverConfigured={savedServer?.configured ?? false} serverLabel={savedServer?.configured ? '已保存' : undefined} />;
@@ -359,6 +425,7 @@ export function SettingsScreen({ memorySource, modelSource, profileSource, voice
         <SettingsRow testID="settings:model" label="模型" icon="system" onPress={() => openSection('model')} />
         <SettingsRow testID="settings:search-mcp" label="搜索" icon="search" onPress={() => openSection('search-mcp')} />
         <SettingsRow testID="settings:memory" label="记忆" icon="memory" onPress={() => openSection('memory')} />
+        <SettingsRow testID="settings:autonomy" label="自主执行模式" icon="system" onPress={() => openSection('autonomy')} />
         <SettingsRow testID="settings:monitoring" label="系统" icon="system" onPress={() => openSection('system')} />
         <SettingsRow testID="settings:skills" label="技能" icon="grid" onPress={() => openSection('skills')} />
         <SettingsRow testID="settings:connections" label="连接" icon="connect" onPress={() => openSection('connections')} />
@@ -390,6 +457,8 @@ const styles = StyleSheet.create({
   profileAvatarText: { fontSize: 18, fontWeight: '700' },
   profileName: { fontSize: 16, fontWeight: '600' },
   groupCard: { marginBottom: 12 },
+  autonomyDescription: { paddingHorizontal: 14, paddingBottom: 13, fontSize: 12, lineHeight: 18 },
+  autonomyStatus: { paddingHorizontal: 14, paddingBottom: 12, fontSize: 12, lineHeight: 18 },
   swatches: { flexDirection: 'row', gap: 10, paddingHorizontal: 14, paddingVertical: 12 },
   swatch: { width: 24, height: 24, borderRadius: 12 },
   swatchActive: { borderWidth: 2 },

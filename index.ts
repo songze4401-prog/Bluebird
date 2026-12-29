@@ -53,6 +53,7 @@ function renderPage(id: V9MainPageId, sources: LiveSources) {
       voiceSource: sources.voiceSource,
       deviceSource: sources.deviceSource,
       wechatSource: sources.wechatSource,
+      agentPolicySource: sources.agentPolicySource,
       // 关于页的版本号取后端根接口，和左栏版本号同源。
       appInfoSource: sources.appInfoSource,
       serverConnectionSource: sources.serverConnectionSource,
