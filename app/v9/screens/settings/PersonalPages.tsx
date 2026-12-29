@@ -37,7 +37,7 @@ export function SkillsPage({ onBack }: { onBack: () => void }) {
 
 /** 头像入口：直接打开系统相册，选完回调新 URI；失败给 toast，不跳转页面。 */
 async function pickAvatarImage(
-  onPicked: (uri: string) => void,
+  onPicked: (uri: string) => void | Promise<void>,
   showToast: (message: string) => void
 ) {
   try {
@@ -55,7 +55,7 @@ async function pickAvatarImage(
     if (result.canceled) return;
     const uri = result.assets?.[0]?.uri;
     if (!uri) return;
-    onPicked(uri);
+    await onPicked(uri);
     showToast('头像已更新');
   } catch {
     showToast('选择头像失败，请重试');
@@ -73,7 +73,7 @@ export function ProfilePage({
   onOpenAvatar: () => void;
   onSaved: () => void;
   avatarUri?: string | null;
-  onAvatarPicked?: (uri: string) => void;
+  onAvatarPicked?: (uri: string) => void | Promise<void>;
 }) {
   const styles = useStyles();
   const { colors, showToast } = useV9();
@@ -242,7 +242,7 @@ export function AvatarPage({
 }: {
   onBack: () => void;
   avatarUri?: string | null;
-  onAvatarPicked?: (uri: string) => void;
+  onAvatarPicked?: (uri: string) => void | Promise<void>;
 }) {
   const styles = useStyles();
   const { colors, showToast } = useV9();

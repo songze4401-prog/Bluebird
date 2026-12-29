@@ -4,8 +4,8 @@
   "backendTotal": 4727,
   "nodeTestSuiteTotal": 286,
   "frontend": {
-    "suites": 74,
-    "tests": 915
+    "suites": 75,
+    "tests": 916
   },
   "nodeTestSuiteFiles": [
     "memory",
