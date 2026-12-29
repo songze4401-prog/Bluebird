@@ -139,6 +139,7 @@ const mockServer = http.createServer((req, res) => {
         keywords: ['咖啡', '燕麦拿铁'],
         confidence: 0.95,
         inferred: false,
+        provenance: 'user_asserted',
         uncertainty: 'none',
         sourceQuote: userText,
       });

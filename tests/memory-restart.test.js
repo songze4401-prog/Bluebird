@@ -281,6 +281,8 @@ const CORRECTION = {
     type: 'fact',
     keywords: ['生日'],
     confidence: 0.95,
+    provenance: 'user_asserted',
+    uncertainty: 'none',
     sourceQuote: '我的生日改为6月20日',
   },
 };

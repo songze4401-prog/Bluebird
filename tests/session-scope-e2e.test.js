@@ -217,6 +217,8 @@ async function main() {
                   type: 'fact',
                   keywords: ['测试'],
                   confidence: 0.95,
+                  provenance: 'user_asserted',
+                  uncertainty: 'none',
                   sourceQuote: quote,
                 });
 

@@ -6,8 +6,8 @@
  */
 const { DECISION, TEMPORARY_RE, isDurablePreference } = require('./memory-decision');
 
-const POLICY_VERSION = 'p2.0';
-const DECISION_VERSION = 'p2.0';
+const POLICY_VERSION = 'p2.1';
+const DECISION_VERSION = 'p2.1';
 // S9：反馈纠正路径（user_correction 重写记忆）使用的版本。它与首次写入的
 // POLICY_VERSION / DECISION_VERSION 分开治理；值固定为 'p5.0' 以兼容已存数据。
 const FEEDBACK_POLICY_VERSION = 'p5.0';
@@ -73,6 +73,15 @@ const PENDING_CONFIDENCE = Object.freeze({
   [CATEGORY.BEHAVIOR_PATTERN]: 0.6,
   [CATEGORY.MODEL_INFERENCE]: 0.55,
   [CATEGORY.LEGACY]: 0.65,
+});
+// Confidence is one admission signal, not a universal write gate. For stable facts,
+// preferences, and project decisions, a lower category-specific floor is available
+// only when a grounded direct user quote is backed by durable intent or independent
+// user-session corroboration. Inferences and hedged behavior get no such discount.
+const PENDING_EVIDENCE_PATHS = Object.freeze({
+  [CATEGORY.STABLE_FACT]: Object.freeze({ explicitIntent: 0.47, corroborated: 0.45 }),
+  [CATEGORY.LONG_TERM_PREFERENCE]: Object.freeze({ explicitIntent: 0.54, corroborated: 0.52 }),
+  [CATEGORY.PROJECT_DECISION]: Object.freeze({ explicitIntent: 0.50, corroborated: 0.48 }),
 });
 
 function normalizeText(value) {
@@ -169,8 +178,7 @@ function classifyCategory(candidate = {}, provenance) {
 
   if (
     hasHedge(text) ||
-    hasHedge(candidate.sourceQuote) ||
-    hasHedge(candidate.userText)
+    hasHedge(candidate.sourceQuote)
   ) {
     return CATEGORY.BEHAVIOR_PATTERN;
   }
@@ -385,6 +393,38 @@ function needsReview(decision, reason) {
     : pending(decision, reason);
 }
 
+function hasGroundedUserQuote(candidate, evidence) {
+  return (
+    candidate.provenance === PROVENANCE.USER_ASSERTED &&
+    candidate.sourceType === 'user' &&
+    evidence.quoteGrounded === true &&
+    evidence.directness >= 0.9 &&
+    evidence.sourceReliability >= 0.95
+  );
+}
+
+function passesCategoryAdmission(candidate, evidence, confidence) {
+  const baseFloor = PENDING_CONFIDENCE[candidate.category] || 0.65;
+  if (confidence >= baseFloor) return true;
+
+  const paths = PENDING_EVIDENCE_PATHS[candidate.category];
+  if (!paths || !hasGroundedUserQuote(candidate, evidence)) return false;
+
+  if (
+    evidence.persistentIntent === true &&
+    confidence >= paths.explicitIntent
+  ) {
+    return true;
+  }
+
+  return (
+    evidence.independentSessions >= 2 &&
+    evidence.consistency >= 0.9 &&
+    evidence.recency >= 0.5 &&
+    confidence >= paths.corroborated
+  );
+}
+
 function applyEvidencePolicy({
   candidate,
   decision,
@@ -409,10 +449,7 @@ function applyEvidencePolicy({
     return reject(decision, 'weak_source_evidence');
   }
   const confidence = Number(evidence.modelConfidence);
-  const categoryFloor = PENDING_CONFIDENCE[candidate.category] || 0.65;
-  const repetitionCredit = evidence.independentSessions >= 2 ? 0.1 : 0;
-  const intentCredit = evidence.persistentIntent ? 0.08 : 0;
-  if (confidence + repetitionCredit + intentCredit < categoryFloor) {
+  if (!passesCategoryAdmission(candidate, evidence, confidence)) {
     return reject(decision, 'low_confidence');
   }
   if (candidate.requiresConfirmation) {

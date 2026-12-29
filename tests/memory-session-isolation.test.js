@@ -18,6 +18,7 @@ const assert = require('node:assert/strict');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { withExplicitMemoryExtractionDefaults } = require('./helpers/explicit-memory-extraction-client');
 
 console.log = () => {};
 console.error = () => {};
@@ -79,7 +80,7 @@ function unattributed(content, sourceQuote, extra = {}) {
 }
 
 function fakeClient(entry) {
-  return {
+  return withExplicitMemoryExtractionDefaults({
     chat: {
       completions: {
         create: async () => ({
@@ -87,7 +88,7 @@ function fakeClient(entry) {
         }),
       },
     },
-  };
+  });
 }
 
 const COFFEE_QUERY = '我喝咖啡选什么';

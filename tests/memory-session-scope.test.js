@@ -56,6 +56,8 @@ function fakeClient() {
     type: 'identity',
     keywords: ['名字', '宋泽'],
     confidence: 0.95,
+    provenance: 'user_asserted',
+    uncertainty: 'none',
     sourceQuote: '我叫宋泽',
   });
 

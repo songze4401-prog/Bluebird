@@ -395,6 +395,49 @@ function parseModelJson(text) {
   }
 }
 
+// Accept normalized model quotes, but persist the exact contiguous slice from the
+// user's message. This keeps whitespace/punctuation and avoids storing a paraphrase
+// as if it were the user's original wording.
+function resolveSourceQuote(message, proposedQuote) {
+  const text = String(message || '');
+  const quote = String(proposedQuote || '').trim();
+  if (!text || !quote) return null;
+
+  const exactIndex = text.indexOf(quote);
+  if (exactIndex >= 0) return text.slice(exactIndex, exactIndex + quote.length);
+
+  const target = normalize(quote);
+  if (!target) return null;
+
+  const normalizedParts = [];
+  const sourceSpans = [];
+  let rawOffset = 0;
+  for (const character of text) {
+    const rawLength = character.length;
+    const normalizedCharacter = character
+      .toLowerCase()
+      .replace(/\s+/g, '')
+      .replace(/[\p{P}\p{S}]/gu, '');
+    for (const normalizedCodePoint of normalizedCharacter) {
+      normalizedParts.push(normalizedCodePoint);
+      sourceSpans.push({ start: rawOffset, end: rawOffset + rawLength });
+    }
+    rawOffset += rawLength;
+  }
+
+  const normalizedText = normalizedParts.join('');
+  const normalizedIndex = normalizedText.indexOf(target);
+  if (normalizedIndex < 0) return null;
+
+  const startIndex = Array.from(normalizedText.slice(0, normalizedIndex)).length;
+  const targetLength = Array.from(target).length;
+  const start = sourceSpans[startIndex];
+  const end = sourceSpans[startIndex + targetLength - 1];
+  if (!start || !end) return null;
+
+  return text.slice(start.start, end.end);
+}
+
 async function extractMemory(client, message, force = false, sessionId = null, options = {}) {
   try {
     // force=true 表示上一条留下了待记忆意图，本条即使没有触发词也要尝试提取
@@ -421,9 +464,9 @@ async function extractMemory(client, message, force = false, sessionId = null, o
         content: `
 你是一个长期记忆提取器。当前阶段提出可能值得跨会话保留的候选；后续证据策略会决定存储、待确认或拒绝，不要只因为置信度不高就隐去有价值候选。
 优先提取清晰、稳定、具体的信息；不要把临时情绪、一次性状态、玩笑、假设或反问当作长期事实。
-sourceQuote 必须逐字引用用户当前消息中的连续原文，不得润色、改写或合并不同片段。
+sourceQuote 必须逐字引用用户当前消息中的连续原文，不得润色、改写或合并不同片段；引用要保留原文中的犹豫词。
 content 应忠实表达原话。若原话含“可能、也许、似乎、大概、不确定、好像”等犹豫语气，content 必须保留同等不确定性，不能改成确定事实。
-只有当结论不是用户直接说出的内容时才标记 inferred=true；模型推断必须显式标记，且不得伪装成用户直述。
+只有当结论确实是用户直接表达或忠实转述、没有加入新结论时，才标记 provenance="user_asserted"；只要加入了推断、概括性判断或因果结论，就标记 provenance="model_inferred"。来源归属缺失或含糊时按 model_inferred 处理，不得伪装成用户直述。
 可以提出需要确认的推断或模糊候选，但必须保留来源与不确定性。
 不要保存密码、密钥、验证码、银行卡、身份证等敏感信息。
 
@@ -436,8 +479,8 @@ content 应忠实表达原话。若原话含“可能、也许、似乎、大概
   "type": "identity|preference|fact|goal|relationship|rule",
   "keywords": ["关键词1", "关键词2", "关键词3"],
   "confidence": 0.0,
-  "inferred": false,
-  "uncertainty": "none|source_hedged",
+  "provenance": "user_asserted|model_inferred",
+  "uncertainty": "none|source_hedged|unspecified",
   "sourceQuote": "用户原话中的连续片段"
 }
 
@@ -446,7 +489,7 @@ type=rule 只用于用户明确要求长期遵守的规则或禁忌（例如「�
 content 不要超过 100 个字符。
 keywords 提取 3-5 个与这条记忆直接相关的具体关键词或同义词。
 不要使用“什么”“应该”“这个”“那个”“以后”等低信息量词。
-uncertainty 在原话有犹豫表达时必须为 source_hedged，否则为 none。
+uncertainty 只描述 sourceQuote 所对应主张的原话状态，不要用同一消息里无关句子的犹豫词污染它；原话明确犹豫时为 source_hedged，明确无犹豫时为 none，无法判断时为 unspecified。
 `.trim(),
       },
       { role: 'user', content: message },
@@ -537,7 +580,7 @@ uncertainty 在原话有犹豫表达时必须为 source_hedged，否则为 none�
             .trim()
         : '';
 
-    const sourceQuote =
+    let sourceQuote =
       typeof candidate.sourceQuote === 'string'
         ? candidate.sourceQuote.trim()
         : '';
@@ -553,15 +596,22 @@ uncertainty 在原话有犹豫表达时必须为 source_hedged，否则为 none�
       : [];
 
     const normalizedMessage = normalize(message);
-    const normalizedQuote = normalize(sourceQuote);
 
     if (!content || !sourceQuote) return skip('no_content');
 
+    const originalSourceQuote = resolveSourceQuote(message, sourceQuote);
+    if (!originalSourceQuote) return skip('quote_not_grounded');
+    sourceQuote = originalSourceQuote;
+
     const sourceHedged =
-      hasHedge(message) ||
       hasHedge(sourceQuote) ||
+      hasHedge(content) ||
       candidate.uncertainty === 'source_hedged';
-    const uncertainty = sourceHedged ? 'source_hedged' : 'none';
+    const uncertainty = sourceHedged
+      ? 'source_hedged'
+      : candidate.uncertainty === 'none'
+        ? 'none'
+        : 'unspecified';
     // 模型漏掉语气词时用显式说明补回语义，且策略会把此条限制在待确认状态。
     if (sourceHedged && !hasHedge(content)) {
       content = `${HEDGE_PENDING_MARK}${content}`;
@@ -579,13 +629,6 @@ uncertainty 在原话有犹豫表达时必须为 source_hedged，否则为 none�
 
     if (isSensitive(content) || isSensitive(sourceQuote)) {
       return skip('sensitive_output');
-    }
-
-    if (
-      !normalizedQuote ||
-      !normalizedMessage.includes(normalizedQuote)
-    ) {
-      return skip('quote_not_grounded');
     }
 
     // 正文必须接地于用户原话，否则视为模型自己编的。接地有两条路，任一成立即可：
@@ -611,7 +654,12 @@ uncertainty 在原话有犹豫表达时必须为 source_hedged，否则为 none�
       });
     }
 
-    const inferred = candidate.inferred === true;
+    const declaredProvenance = candidate.provenance;
+    const explicitlyDirect = declaredProvenance === PROVENANCE.USER_ASSERTED;
+    const inferred =
+      declaredProvenance === PROVENANCE.MODEL_INFERRED ||
+      candidate.inferred === true ||
+      !explicitlyDirect;
     const provenance = inferred
       ? PROVENANCE.MODEL_INFERRED
       : PROVENANCE.USER_ASSERTED;
@@ -652,7 +700,14 @@ uncertainty 在原话有犹豫表达时必须为 source_hedged，否则为 none�
         targetId: cleanText(options.targetId),
         eventAt: cleanText(options.eventAt),
         condition: cleanText(options.condition),
-        requiresConfirmation: options.requiresConfirmation === true,
+        requiresConfirmation:
+          options.requiresConfirmation === true ||
+          candidate.requiresConfirmation === true ||
+          uncertainty === 'unspecified',
+        confirmationReason:
+          cleanText(options.confirmationReason) ||
+          cleanText(candidate.confirmationReason) ||
+          (uncertainty === 'unspecified' ? 'uncertainty_unverified' : null),
       },
       reason: null,
       anchorScore,
@@ -685,6 +740,7 @@ module.exports = {
   MEMORY_SKIP_REASONS,
   reportSkip,
   keywordGrounding,
+  resolveSourceQuote,
   normalizeContribution,
   normalizeEntry,
   ensureUniqueIds,
