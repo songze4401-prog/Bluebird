@@ -823,6 +823,29 @@ function buildUploadedFilesNote({ storedItems, currentFiles, docLibrary: library
 app.use(createUploadsRouter({ requireAuth, auditAction, docLibrary }));
 app.use(createModelProvidersRouter({ requireAuth, auditAction, ensureWebTools }));
 app.use(createSearchMcpRouter({ requireAuth, auditAction, refreshWebTools, searchMcpConfig, searchMcpClient }));
+async function summarizeWorkspaceConfirmation({ result }) {
+  const target = resolveTarget({});
+  const summaryInput = workspacePending.buildConfirmSummaryInput(result);
+  const completion = await createChatCompletion({
+    providerId: target.providerId,
+    modelId: target.modelId,
+    temperature: 0.2,
+    maxTokens: 300,
+    timeout: 30_000,
+    messages: [
+      {
+        role: 'system',
+        content:
+          '你是 Bluebird 的对话助手。用户刚确认了一项操作。输入只包含 success 布尔值；请只据此用简洁自然的中文说明操作已成功或未成功，不要推断操作细节，不要展示原始命令、JSON、退出码、工作区回执或内部工具名称，不要输出代码块，也不要建议重复执行。',
+      },
+      { role: 'user', content: JSON.stringify(summaryInput) },
+    ],
+  });
+  const text = completion && completion.choices && completion.choices[0] &&
+    completion.choices[0].message && completion.choices[0].message.content;
+  return typeof text === 'string' ? text.trim().slice(0, 1200) : '';
+}
+
 app.use(createMemoryRouter({
   requireAuth,
   resolveUserId,
@@ -831,6 +854,7 @@ app.use(createMemoryRouter({
   // 工作区确认回执回填会话：模型下一轮才能看到真实执行结果，不再重复发起。
   appendSessionMessages: appendMessagesDetailed,
   getSessionMessages: getMessages,
+  summarizeWorkspaceResult: summarizeWorkspaceConfirmation,
 }));
 // 设备中心：心跳登记 + 列表；只看本人设备，状态由服务端按心跳计算。
 app.use(createDevicesRouter({ requireAuth, resolveUserId, auditAction }));
@@ -849,6 +873,7 @@ app.use('/call', createCallRouter({
     resolveCallModel,
     prepareChatRequest,
     prepareTurn,
+    getAgentPolicy,
     executeTurn,
     sanitizeReply,
     completeChatTurn,
@@ -1906,6 +1931,7 @@ function completeChatTurn({
   toolSteps,
   webSources = [],
   receiptStatus = null,
+  orchestrationDispatched = false,
 }) {
   const { sessionId, userText, userMessageId, attachments, files = [], personaConfig } = ctx;
 
@@ -1914,7 +1940,7 @@ function completeChatTurn({
   const deliveryMismatch = claimGuard.detectClaimMismatch(
     rawReply,
     Array.isArray(toolSteps) ? toolSteps : [],
-    { userText }
+    { userText, orchestrationDispatched }
   );
   if (claimGuard.claimGuardEnabled() && deliveryMismatch) {
     monitoring.recordEvent({
@@ -2451,6 +2477,7 @@ app.post('/chat', requireAuth, async (req, res) => {
       ...(toolSteps ? { toolSteps } : {}),
       webSources: outcome.webSources || [],
       receiptStatus: receiptStatusFor(agentOn, toolSteps),
+      orchestrationDispatched: Boolean(outcome.orchestrationDispatched),
     });
 
     // 非 Agent 路径的 trace 收尾（无工具调用，同样输出结构化 trace）
@@ -2971,6 +2998,7 @@ app.post('/chat/stream', requireAuth, async (req, res) => {
       ...(toolSteps ? { toolSteps } : {}),
       webSources: streamOutcome && streamOutcome.webSources ? streamOutcome.webSources : [],
       receiptStatus: receiptStatusFor(agentOn, toolSteps),
+      orchestrationDispatched: Boolean(streamOutcome && streamOutcome.orchestrationDispatched),
     });
   } catch (error) {
     rejectIdem(error);

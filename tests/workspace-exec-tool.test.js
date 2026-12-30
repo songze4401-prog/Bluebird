@@ -80,6 +80,7 @@ function sideEffectStub() {
 
 // ---- 轻量 HTTP：挂 memory 路由的 confirm/reject（与 ops 测试同口径） ----
 const receiptSink = [];
+const summarizedResults = [];
 const app = express();
 app.use(express.json());
 app.use(
@@ -94,6 +95,13 @@ app.use(
       return messages;
     },
     getSessionMessages: () => [],
+    summarizeWorkspaceResult: async ({ record, result }) => {
+      summarizedResults.push({
+        op: record.op,
+        summaryInput: workspacePending.buildConfirmSummaryInput(result),
+      });
+      return '命令已完成，操作结果已整理。';
+    },
   })
 );
 
@@ -260,7 +268,17 @@ test('k. 主聊 pending：只建记录不启动进程，confirm 后执行，reje
   assert.equal(fs.existsSync(wsPath('marker-k.txt')), true, 'confirm 后必须真的执行');
   assert.ok(confirmed.json.receipt, '确认响应必须带会话回执');
   assert.match(confirmed.json.receipt.id, /^workspace-result-wsw_/);
-  assert.match(confirmed.json.receipt.content, /退出码/);
+  assert.equal(confirmed.json.receipt.content, '命令已完成，操作结果已整理。');
+  assert.doesNotMatch(confirmed.json.receipt.content, /退出码|marker-k|require\('fs'\)/);
+  assert.deepEqual(summarizedResults.at(-1), { op: 'exec', summaryInput: { success: true } });
+  const privacySentinel = workspacePending.buildConfirmSummaryInput({
+    ok: false,
+    path: '/private/workspace/secret.txt',
+    stdout: 'private-output-sentinel@example.test',
+    stderr: 'private-error-sentinel',
+  });
+  assert.deepEqual(privacySentinel, { success: false });
+  assert.doesNotMatch(JSON.stringify(privacySentinel), /private|secret\.txt/);
   assert.ok(
     receiptSink.some(entry =>
       entry.messages.some(message => message.id === confirmed.json.receipt.id)
@@ -281,6 +299,7 @@ test('k. 主聊 pending：只建记录不启动进程，confirm 后执行，reje
   assert.equal(fs.existsSync(wsPath('marker-reject.txt')), false, 'reject 后不得执行');
   assert.ok(rejected.json.receipt, '取消也要写回执，避免模型下一轮自动重试');
   assert.match(rejected.json.receipt.id, /^workspace-cancel-wsw_/);
+  assert.equal(rejected.json.receipt.content, '操作已取消，没有执行。');
 });
 
 test('l. 任务侧未授权：confirmation_required 且不启动进程', async () => {

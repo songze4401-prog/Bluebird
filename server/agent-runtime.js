@@ -37,6 +37,7 @@ const monitoring = require('./monitoring');
 const memorySearchTool = require('./tool-memory-search');
 const memoryRememberTool = require('./tool-memory-remember');
 const knowledgeSearchTool = require('./tool-knowledge-search');
+const systemInfoTool = require('./tool-system-info');
 const delegateToBotTool = require('./tool-dispatch-bot');
 const taskStatusTool = require('./tool-task-status');
 const cancelBotTaskTool = require('./tool-cancel-bot-task');
@@ -269,6 +270,11 @@ function policyAllowsTool(policy, name) {
   return allowed === null || allowed === undefined || allowed.includes(name);
 }
 
+function autoRunLowRiskEnabled(policy) {
+  const effectivePolicy = policy || agentPolicy.getPolicy();
+  return !effectivePolicy.autonomy || effectivePolicy.autonomy.autoRunLowRisk !== false;
+}
+
 // 转成 OpenAI Chat Completions 的 tools 入参格式。
 // 传入策略时只暴露服务端已注册且被策略允许的工具；不能靠策略注册新工具。
 function listToolSpecs(policy = null) {
@@ -281,6 +287,7 @@ function listToolSpecs(policy = null) {
         !def.callOnly ||
         (Array.isArray(explicitlyAllowed) && explicitlyAllowed.includes(def.name))
     )
+    .filter(def => def.risk !== 'read' || autoRunLowRiskEnabled(policy))
     .map(def => ({
       type: 'function',
       function: {
@@ -307,6 +314,7 @@ function listToolMetadata({ includeCallOnly = false } = {}) {
 registerTool(memorySearchTool.definition);
 registerTool(memoryRememberTool.definition);
 registerTool(knowledgeSearchTool.definition);
+registerTool(systemInfoTool.definition);
 registerTool(delegateToBotTool.definition);
 registerTool(taskStatusTool.definition);
 registerTool(cancelBotTaskTool.definition);
@@ -658,6 +666,20 @@ async function executeToolCall(name, rawArgs, context) {
       executed: false,
     });
     return { ok: false, code: 'unknown_tool', error: `未注册的工具：${name}` };
+  }
+
+  if (def.risk === 'read' && !autoRunLowRiskEnabled(policy)) {
+    monitor.complete({
+      ok: false,
+      code: 'autonomy_low_risk_disabled',
+      durationMs: Date.now() - startedAt,
+      executed: false,
+    });
+    return {
+      ok: false,
+      code: 'autonomy_low_risk_disabled',
+      error: '当前策略已关闭低风险工具的自动执行',
+    };
   }
 
   // 通话专用工具的二次防线：即使模型凭空说出名字，非通话策略也不执行。

@@ -171,7 +171,10 @@ const NO_RECEIPT_PATTERNS = Object.freeze([
   { group: 'task', operation: 'status', pattern: TASK_STATUS_SUCCESS_RE },
 ]);
 
-function detectNoReceiptClaim(reply, { userText = '' } = {}) {
+function detectNoReceiptClaim(
+  reply,
+  { userText = '', orchestrationDispatched = false } = {}
+) {
   const text = typeof reply === 'string' ? reply.slice(0, 12000) : '';
   if (!text) return null;
   const memoryContext =
@@ -183,6 +186,9 @@ function detectNoReceiptClaim(reply, { userText = '' } = {}) {
 
   for (const item of NO_RECEIPT_PATTERNS) {
     if (item.group === 'memory' && !memoryContext) continue;
+    // 服务端已成功编译并派发计划时，编排回执是委派声明的真实证据；
+    // 只豁免 delegation，不豁免文件、邮件、搜索等其它操作声明。
+    if (orchestrationDispatched && item.group === 'delegation') continue;
     if (clauses.some(clause => !PENDING_CLAIM_RE.test(clause) && item.pattern.test(clause))) {
       return {
         aType: 'success_claim',
@@ -276,7 +282,11 @@ function detectMemorySuccessClaim(reply, { userText = '' } = {}) {
     );
 }
 
-function detectClaimMismatch(reply, toolSteps, { userText = '' } = {}) {
+function detectClaimMismatch(
+  reply,
+  toolSteps,
+  { userText = '', orchestrationDispatched = false } = {}
+) {
   if (typeof reply !== 'string') return null;
   const steps = Array.isArray(toolSteps) ? toolSteps : [];
   // 服务端已按本轮真实回执追加【工具回执】事实段（agent-delivery-guard）时，
@@ -293,7 +303,9 @@ function detectClaimMismatch(reply, toolSteps, { userText = '' } = {}) {
     }
   }
   // W2：没有工具调用也必须核对完成声明，不能因为 toolSteps=[] 就跳过。
-  if (!steps.length) return detectNoReceiptClaim(reply, { userText });
+  if (!steps.length) {
+    return detectNoReceiptClaim(reply, { userText, orchestrationDispatched });
+  }
   const memoryContext =
     detectExplicitMemoryIntent(userText) || detectMemoryCorrectionIntent(userText);
   const clauses = reply
@@ -347,7 +359,7 @@ function detectClaimMismatch(reply, toolSteps, { userText = '' } = {}) {
 
   // 混合工具轮：有 toolSteps，但没有“被声明的那类操作”的回执。
   // 例如只调了 memory_search 却声称文件已创建——仍属无回执。
-  const missing = detectNoReceiptClaim(reply, { userText });
+  const missing = detectNoReceiptClaim(reply, { userText, orchestrationDispatched });
   if (missing) {
     const hasOperation = steps.some(step => {
       const info = getToolInfo(step);
@@ -399,12 +411,13 @@ async function reconcileClaim({
   reply,
   toolSteps,
   userText = '',
+  orchestrationDispatched = false,
   enabled = claimGuardEnabled(),
   retry,
   sessionId = null,
 } = {}) {
   if (!enabled) return { reply, mismatch: null, retried: false, retrySucceeded: false };
-  const mismatch = detectClaimMismatch(reply, toolSteps, { userText });
+  const mismatch = detectClaimMismatch(reply, toolSteps, { userText, orchestrationDispatched });
   if (!mismatch) return { reply, mismatch: null, retried: false, retrySucceeded: false };
 
   let correctedReply = null;
@@ -416,7 +429,7 @@ async function reconcileClaim({
       retrySucceeded =
         typeof correctedReply === 'string' &&
         correctedReply.trim().length > 0 &&
-        detectClaimMismatch(correctedReply, toolSteps, { userText }) === null;
+        detectClaimMismatch(correctedReply, toolSteps, { userText, orchestrationDispatched }) === null;
     }
   } catch (_) {
     // Guard 失败不应把聊天变成 500；使用原回复并追加核对说明。

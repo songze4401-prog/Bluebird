@@ -6,6 +6,7 @@
  */
 import type {
   V9AppInfoSource,
+  V9AgentPolicySource,
   V9ApprovalSource,
   V9CallSource,
   V9ChatSource,
@@ -25,6 +26,7 @@ import type {
 } from '../../app/v9/backend/types';
 
 import { createAppInfoSource } from './app-info';
+import { createAgentPolicySource } from './agent-policy';
 import { createCallSource } from './call';
 import { createChatSource } from './chat';
 import { createDeviceSource } from './devices';
@@ -43,6 +45,7 @@ import { createWechatSource } from './wechat';
 
 export type LiveSources = {
   appInfoSource?: V9AppInfoSource;
+  agentPolicySource?: V9AgentPolicySource;
   memorySource?: V9MemorySource;
   modelSource?: V9ModelSource;
   monitoringSource?: V9MonitoringSource;
@@ -64,6 +67,7 @@ export type LiveSources = {
 export function createLiveSources(): LiveSources {
   return {
     appInfoSource: createAppInfoSource(),
+    agentPolicySource: createAgentPolicySource(),
     memorySource: createMemorySource(),
     modelSource: createModelSource(),
     monitoringSource: createMonitoringSource(),
@@ -85,6 +89,7 @@ export function createLiveSources(): LiveSources {
 
 // 纯映射函数与工厂一并导出：单测直接验证规则，不需要装配整个 Root。
 export { createAppInfoSource, readServerVersion } from './app-info';
+export { createAgentPolicySource } from './agent-policy';
 export { createCallSource } from './call';
 export { createChatSource, toHistoryPage } from './chat';
 export {

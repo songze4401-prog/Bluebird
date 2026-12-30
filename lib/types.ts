@@ -174,6 +174,9 @@ export type AgentPolicyConfig = {
     maxToolCalls: number;
     maxReadOnlyRetries: number;
   };
+  autonomy: {
+    autoRunLowRisk: boolean;
+  };
   budgets: {
     maxRounds: number;
     maxTotalMs: number;

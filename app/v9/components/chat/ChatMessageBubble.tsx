@@ -109,10 +109,12 @@ export function ChatMessageBubble({
   const overview = stepsOverview(steps);
   const stepsRunning = overview.running > 0;
   const stepsFailed = !stepsRunning && overview.failed > 0;
-  const stepsPending = !stepsRunning && !stepsFailed && overview.pending > 0;
+  const stepsPending = !stepsRunning && overview.pending > 0;
   const stepsLabel = stepsRunning
     ? `执行中 ${overview.total - overview.running}/${overview.total}`
-    : stepsFailed
+    : stepsFailed && stepsPending
+      ? `${overview.total} 步 · ${overview.failed} 失败 · ${overview.pending} 待确认`
+      : stepsFailed
       ? `${overview.total} 步 · ${overview.failed} 失败`
       : stepsPending
         ? `${overview.total} 步 · ${overview.pending} 待确认`

@@ -318,9 +318,11 @@
         {
           "name": "读取 / 保存 / 重置策略",
           "probe": "API_PATHS.agentPolicy",
-          "ui": false,
-          "consumers": [],
-          "note": "旧壳控制面板/工具页删除后暂无界面消费者；策略由服务端与 Agent 工具层使用。"
+          "ui": true,
+          "consumers": [
+            "lib/adapters/agent-policy.ts"
+          ],
+          "note": "自主执行设置通过策略适配器读取并保存低风险自动执行开关。"
         }
       ]
     },

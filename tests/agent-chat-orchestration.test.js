@@ -166,6 +166,7 @@ function fullPolicy(orchestration) {
     planning: { generatePlan: false, stagedExecution: false, resultSummary: false },
     tools: { allowedTools: null, maxToolCalls: 12, maxReadOnlyRetries: 0 },
     budgets: { maxRounds: 3, maxTotalMs: 90000 },
+    autonomy: { autoRunLowRisk: true },
     orchestration,
   };
 }
@@ -215,7 +216,10 @@ test('c2. 开关开启：/chat 计划块 → 派发 + 回执 + 剥块', { timeou
   assert.equal(chat.json.orchestration.nodeCount, 2);
   assert.ok(chat.json.orchestration.planId.startsWith('plan_pc_'));
   assert.ok(!chat.json.reply.includes('bluebird-plan'), '计划块必须从用户可见回复剥离');
-  assert.ok(chat.json.reply.includes('[已编排]'), '回复必须带派发回执');
+  assert.ok(
+    chat.json.reply.includes('[已编排]'),
+    `回复必须带派发回执：${JSON.stringify({ reply: chat.json.reply, orchestration: chat.json.orchestration })}`
+  );
   assert.ok(chat.json.reply.includes('直接回答') || chat.json.reply.length > 0);
   // 编排真实落库：两节点分别落在解析出的执行者上。
   const record = orchestrationEngine.getOrchestration(chat.json.orchestration.planId);

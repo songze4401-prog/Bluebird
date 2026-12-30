@@ -10,15 +10,26 @@ import type { V9ModelSource } from '../../app/v9/backend/types';
 import type { V9Model } from '../../app/v9/data/settings-mock';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { V9Provider } from '../../app/v9/V9Provider';
+import type { V9AgentPolicySource } from '../../app/v9/backend/types';
+import type { AgentPolicyConfig } from '../../lib/types';
 
 jest.mock('react-native-safe-area-context', () =>
   jest.requireActual('react-native-safe-area-context/jest/mock').default
 );
 
-async function renderSettings() {
+const policy = {
+  schemaVersion: 1,
+  mode: 'bounded_autonomy',
+  planning: { generatePlan: false, stagedExecution: false, resultSummary: false },
+  tools: { allowedTools: null, maxToolCalls: 12, maxReadOnlyRetries: 0 },
+  budgets: { maxRounds: 3, maxTotalMs: 90000, tiers: null },
+  autonomy: { autoRunLowRisk: false },
+} as AgentPolicyConfig;
+
+async function renderSettings(agentPolicySource?: V9AgentPolicySource) {
   return render(
     <V9Provider>
-      <SettingsScreen />
+      <SettingsScreen agentPolicySource={agentPolicySource} />
       <V9Toast />
     </V9Provider>
   );
@@ -49,6 +60,7 @@ describe('v9 设置主页面', () => {
     expect(utils.getByTestId('settings:group-model')).toBeTruthy();
     expect(utils.getByTestId('settings:group-appearance')).toBeTruthy();
     expect(utils.getByTestId('settings:group-personal')).toBeTruthy();
+    expect(utils.getByTestId('settings:autonomy')).toBeTruthy();
     expect(utils.getAllByTestId(/settings:accent-swatch:/)).toHaveLength(6);
   });
 
@@ -57,6 +69,7 @@ describe('v9 设置主页面', () => {
     ['devices', 'settings:devices'],
     ['model', 'settings:model'],
     ['memory', 'settings:memory'],
+    ['autonomy', 'settings:autonomy'],
     ['system', 'settings:monitoring'],
     ['skills', 'settings:skills'],
     ['connections', 'settings:connections'],
@@ -167,6 +180,65 @@ describe('v9 设置主页面', () => {
     await fireEvent.press(utils.getByTestId('settings:profile'));
     await fireEvent.press(utils.getByTestId('settings:profile:save'));
     expect(utils.getByTestId('settings:main-screen')).toBeTruthy();
+  });
+
+  it('读取已保存的自主执行模式，并将切换通过 source 持久化', async () => {
+    const save = jest.fn(async (next: AgentPolicyConfig) => next);
+    const source = {
+      get: jest.fn(async () => policy),
+      save,
+    } as unknown as V9AgentPolicySource;
+    const utils = await renderSettings(source);
+    await fireEvent.press(utils.getByTestId('settings:autonomy'));
+    await act(async () => { await Promise.resolve(); });
+
+    const toggle = utils.getByTestId('settings:autonomy:toggle');
+    expect(source.get).toHaveBeenCalledTimes(1);
+    expect(toggle.props.accessibilityRole).toBe('switch');
+    expect(toggle.props.accessibilityState.checked).toBe(false);
+    expect(toggle.props.accessibilityState.disabled).toBe(false);
+
+    await act(async () => { await fireEvent.press(toggle); });
+    expect(save).toHaveBeenCalledWith({ ...policy, autonomy: { autoRunLowRisk: true } });
+    expect(utils.getByTestId('settings:autonomy:toggle').props.accessibilityState.checked).toBe(true);
+    expect(utils.getByTestId('settings:autonomy:description').props.children).toContain('高风险操作仍会单独请求确认');
+  });
+
+  it('没有 Agent policy source 时明确提示不可用并禁用开关', async () => {
+    const utils = await renderSettings();
+    await fireEvent.press(utils.getByTestId('settings:autonomy'));
+
+    expect(utils.getByTestId('settings:autonomy:error').props.children).toContain('未连接');
+    expect(utils.getByTestId('settings:autonomy:toggle').props.accessibilityState.disabled).toBe(true);
+    await fireEvent.press(utils.getByTestId('settings:autonomy:toggle'));
+    expect(utils.getByTestId('settings:autonomy:toggle').props.accessibilityState.checked).toBe(false);
+  });
+
+  it('读取失败时显示不可用并禁用开关', async () => {
+    const source = {
+      get: jest.fn(async () => { throw new Error('unavailable'); }),
+      save: jest.fn(),
+    } as unknown as V9AgentPolicySource;
+    const utils = await renderSettings(source);
+    await fireEvent.press(utils.getByTestId('settings:autonomy'));
+    await act(async () => { await Promise.resolve(); });
+
+    expect(utils.getByTestId('settings:autonomy:error').props.children).toContain('连接或读取不可用');
+    expect(utils.getByTestId('settings:autonomy:toggle').props.accessibilityState.disabled).toBe(true);
+  });
+
+  it('保存失败时保留旧状态并显示错误', async () => {
+    const source = {
+      get: jest.fn(async () => policy),
+      save: jest.fn(async () => { throw new Error('save failed'); }),
+    } as unknown as V9AgentPolicySource;
+    const utils = await renderSettings(source);
+    await fireEvent.press(utils.getByTestId('settings:autonomy'));
+    await act(async () => { await Promise.resolve(); });
+    await act(async () => { await fireEvent.press(utils.getByTestId('settings:autonomy:toggle')); });
+
+    expect(utils.getByTestId('settings:autonomy:toggle').props.accessibilityState.checked).toBe(false);
+    expect(utils.getByTestId('settings:autonomy:error').props.children).toContain('保存失败');
   });
 });
 

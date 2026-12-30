@@ -10,6 +10,7 @@
  */
 const fs = require('fs');
 const path = require('path');
+const os = require('os');
 const backup = require('../backup');
 const metrics = require('./metrics');
 const store = require('./store');
@@ -160,7 +161,7 @@ function getHealth({ now = Date.now() } = {}) {
     enabled: config ? true : false,
     version: 'v1',
     schema_version: 1,
-    uptime_seconds: Math.round(process.uptime()),
+    uptime_seconds: Math.round(os.uptime()),
     environment: process.env.NODE_ENV || 'unknown',
     data_freshness_seconds: freshnessSeconds,
     last_event_at: latestEvent ? latestEvent.occurred_at : null,
