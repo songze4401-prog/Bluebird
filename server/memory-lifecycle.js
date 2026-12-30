@@ -1,4 +1,5 @@
 /* 记忆生命周期状态与时间窗口规则（纯函数，不含 IO） */
+const { expiry } = require('./memory-time');
 const STATUS_ACTIVE = 'active';
 const STATUS_PENDING = 'pending';
 const STATUS_CONTESTED = 'contested';
@@ -48,7 +49,7 @@ function isEffectiveAt(item, at = Date.now()) {
   const from = parseTimestamp(item.validFrom);
   if (from !== null && from > at) return false;
 
-  const to = parseTimestamp(item.validTo);
+  const to = parseTimestamp(expiry(item));
   if (to !== null && to <= at) return false;
 
   return true;
@@ -88,7 +89,7 @@ function classifyIneffective(item, at = Date.now()) {
   const from = parseTimestamp(item.validFrom);
   if (from !== null && from > at) return INEFFECTIVE_REASONS.NOT_YET_VALID;
 
-  const to = parseTimestamp(item.validTo);
+  const to = parseTimestamp(expiry(item));
   if (to !== null && to <= at) return INEFFECTIVE_REASONS.EXPIRED;
 
   return null;
@@ -112,7 +113,7 @@ function isHistoricalAt(item, at = Date.now()) {
   const from = parseTimestamp(item.validFrom);
   if (from !== null && from > at) return false;
 
-  const to = parseTimestamp(item.validTo);
+  const to = parseTimestamp(expiry(item));
   if (to !== null && to <= at) return false;
 
   return true;

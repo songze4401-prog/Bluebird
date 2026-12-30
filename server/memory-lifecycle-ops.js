@@ -86,6 +86,8 @@ function archiveContestedForConfirmation(list, contestedIds, now) {
   });
 }
 
+const { expiry } = require('./memory-time');
+
 async function confirmPending(id, userId = null, options = {}) {
   const targetId = cleanText(id);
   const owner = cleanText(userId);
@@ -218,7 +220,7 @@ async function confirmPending(id, userId = null, options = {}) {
         type: item.type,
         keywords: item.keywords,
         confidence: item.confidence,
-        validTo: item.validTo || null,
+        validTo: expiry(item) || expiry(target),
         supersededBy: null,
         contributions: mergeContributions(
           target.contributions,

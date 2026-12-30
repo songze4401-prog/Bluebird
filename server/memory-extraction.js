@@ -637,7 +637,9 @@ uncertainty 只描述 sourceQuote 所对应主张的原话状态，不要用同�
     //      且至少一半有效关键词能在原话里逐字找到。
     // 旧实现只有第 1 条，「我把猫的名字从小雪改成糯糯了」→「用户的猫名字叫糯糯，两岁」
     // 这类改写（相似度 0.095）被静默丢弃，更正永远写不进库。
-    const anchorScore = similarity(content, sourceQuote);
+    const anchorScore = require('./memory-naming').groundedName(content, message, sourceQuote)
+      ? 1
+      : similarity(content, sourceQuote);
     const grounding = keywordGrounding(keywords, normalizedMessage);
 
     if (

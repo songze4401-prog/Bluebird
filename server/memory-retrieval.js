@@ -183,6 +183,8 @@ function checkMemoryOwnership(id, userId) {
 
 // 当前作用域可用的候选池：先按状态与时间窗口过滤（被更正、归档、过期、
 // 未到生效时间的旧条目不再对外生效），再按作用域过滤。
+const { calendarView, expiry } = require('./memory-time');
+
 function visiblePool(rawScope, list = null) {
   const scope = normalizeScopeInput(rawScope);
   if (!list) list = memoryCore().getMemoryList();
@@ -235,7 +237,7 @@ function buildMemoryContext(message, scope = null) {
 
     // 小记忆集不再无条件全量注入：相关性过滤对每条都执行，
     // identity 由 rankMemories 的类型保底规则保留，其余事实仍须命中查询。
-    const ranked = rankMemories(pool, current, INJECT_CAP, {
+    const ranked = rankMemories(calendarView(pool), current, INJECT_CAP, {
       now: Date.now(),
     });
 
@@ -444,7 +446,7 @@ function selectSearchCandidates({
   }
 
   return {
-    pool: filtered,
+    pool: history || pendingRequested ? filtered : calendarView(filtered),
     exclusions,
     visibilityReasons,
     storeTotal: all.length,
@@ -695,7 +697,7 @@ function searchMemories({
       status: item.status || STATUS_ACTIVE,
       confidence: item.confidence,
       validFrom: item.validFrom,
-      validTo: item.validTo || null,
+      validTo: expiry(item),
       supersededBy: item.supersededBy || null,
       updatedAt: item.updatedAt || null,
       relevance: +entry.relevance.toFixed(6),
