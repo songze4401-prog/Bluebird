@@ -79,6 +79,7 @@ const deps = {
   auditAction: () => {},
   resolveCallModel: () => ({ providerId: 'p-qwen', modelId: 'Qwen' }),
   prepareChatRequest: async () => ({ ctx }),
+  getAgentPolicy: () => ({ autonomy: { autoRunLowRisk: false } }),
   prepareTurn: (input, { path }) => {
     state.turnPolicy = input.agentPolicy;
     state.turnPath = path;
@@ -158,6 +159,7 @@ test('通话回合：策略固定 6 个工具、路径为 call、回复与语音
   assert.equal(state.turnPath, 'call');
   assert.deepEqual([...state.turnPolicy.tools.allowedTools].sort(), [...CALL_TOOL_NAMES].sort());
   assert.equal(state.turnPolicy.tools.maxToolCalls, 3);
+  assert.equal(state.turnPolicy.autonomy.autoRunLowRisk, false);
   assert.equal(state.voiceCalls, 1);
   assert.equal(state.voiceUpdates[0].messageId, 'm2');
 });

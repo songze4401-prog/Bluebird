@@ -49,6 +49,19 @@ test('混合工具轮（只有 web_search）也算无回执', () => {
   assert.ok(verdict);
   assert.equal(verdict.toolGroup, 'file');
   assert.equal(verdict.bType, 'no_receipt');
+
+  const delegatedReply = '任务已派发给执行器。';
+  assert.equal(
+    detectClaimMismatch(delegatedReply, steps, { userText: '请处理' }).toolGroup,
+    'delegation'
+  );
+  assert.equal(
+    detectClaimMismatch(delegatedReply, steps, {
+      userText: '请处理',
+      orchestrationDispatched: true,
+    }),
+    null
+  );
 });
 
 test('有成功的 workspace_write 回执时不误报', () => {

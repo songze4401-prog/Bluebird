@@ -304,13 +304,6 @@ function toolStoreError(code, error) {
 }
 
 const RECEIPT_TEXT_MAX = 1200;
-const OP_LABELS = Object.freeze({
-  exec: '命令执行',
-  write: '写入',
-  edit: '编辑',
-  move: '移动',
-  delete: '删除',
-});
 
 function clipReceiptText(value, max = RECEIPT_TEXT_MAX) {
   const text = String(value || '').replace(/\r\n/g, '\n').trim();
@@ -321,50 +314,38 @@ function clipReceiptText(value, max = RECEIPT_TEXT_MAX) {
 }
 
 /**
- * 确认成功后写入会话的工作区回执（纯函数）。
+ * 确认成功后写入会话的自然语言结果（纯函数）。
  *
- * 主聊确认发生在对话之外：若只把结果返回给确认请求，模型下一轮仍然只看到
- * 「pending 待确认」，会误以为没执行而重复发起，于是每点一次确认就再弹一条。
- * 回执以 assistant 消息落库，下一轮模型能在历史里看到真实结果。
+ * 原始执行数据只留在后台审计和工具运行记录；消息正文仅放模型整理后的结论，
+ * 这样当前聊天可立即显示结果，下一轮模型也能看到操作已经完成。
  */
-function buildConfirmReceipt(record, result = {}) {
+function buildConfirmSummaryInput(result = {}) {
+  return { success: Boolean(result && result.ok === true) };
+}
+
+function buildConfirmReceipt(record, result = {}, naturalLanguageSummary = '') {
   if (!record || typeof record.id !== 'string' || !record.id) return null;
-  const op = OPS.includes(record.op) ? record.op : 'write';
-  const label = OP_LABELS[op] || '操作';
-  const lines = [`【工作区回执】${label}已执行`];
-  if (op === 'exec') {
-    const args = Array.isArray(record.args) ? record.args.map(String) : [];
-    lines.push(`命令：${record.command || ''}${args.length ? ` ${args.join(' ')}` : ''}`);
-    lines.push(`退出码：${Number.isInteger(result.exitCode) ? result.exitCode : 0}`);
-    const stdout = clipReceiptText(result.stdout);
-    const stderr = clipReceiptText(result.stderr);
-    if (stdout) lines.push(`标准输出：\n${stdout}`);
-    if (stderr) lines.push(`标准错误：\n${stderr}`);
-    if (!stdout && !stderr) lines.push('输出：空');
-    if (result.truncated) lines.push('（输出已截断）');
-  } else {
-    if (result.summary) lines.push(String(result.summary));
-    if (result.path) lines.push(`路径：${result.path}`);
-    if (Number.isFinite(result.bytes)) lines.push(`字节：${result.bytes}`);
-  }
-  lines.push('以上为服务端执行回执，不需要再次发起同一操作。');
+  const text = clipReceiptText(naturalLanguageSummary);
+  const startsWithRawPayload = /^\s*(?:```|[\[{])/.test(text);
+  const containsReceiptFields = /(?:^|\n)\s*(?:命令|退出码|标准输出|标准错误)\s*[:：]/i.test(text);
+  const fallback = record.op === 'exec' || result.exitCode !== undefined
+    ? '操作已完成，结果暂时无法整理。'
+    : '操作已完成。';
   return {
     id: `workspace-result-${record.id}`,
     role: 'assistant',
-    content: lines.join('\n'),
+    content: !text || startsWithRawPayload || containsReceiptFields ? fallback : text,
     createdAt: new Date().toISOString(),
   };
 }
 
-/** 用户取消后的会话回执：避免模型下一轮把「没执行」当成「还没确认」而自动重试。 */
+/** 用户取消后的自然语言状态，避免下一轮模型误以为操作仍待确认。 */
 function buildCancelReceipt(record) {
   if (!record || typeof record.id !== 'string' || !record.id) return null;
-  const op = OPS.includes(record.op) ? record.op : 'write';
-  const label = OP_LABELS[op] || '操作';
   return {
     id: `workspace-cancel-${record.id}`,
     role: 'assistant',
-    content: `【工作区回执】用户已取消${label}（${record.id}）。不要自动重试；只有用户再次明确要求时才重新发起。`,
+    content: '操作已取消，没有执行。',
     createdAt: new Date().toISOString(),
   };
 }
@@ -381,6 +362,7 @@ module.exports = {
   consumePendingWrite,
   cancelPendingWrite,
   listPendingWrites,
+  buildConfirmSummaryInput,
   buildConfirmReceipt,
   buildCancelReceipt,
 };

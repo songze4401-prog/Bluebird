@@ -4,6 +4,7 @@ export type V9SettingsSection =
   | 'custom-model'
   | 'search-mcp'
   | 'memory'
+  | 'autonomy'
   | 'system'
   | 'skills'
   | 'usage'

@@ -56,6 +56,7 @@ const TOOL_LABELS: Record<string, string> = {
   workspace_delete: '删除文件',
   workspace_exec: '执行命令',
   workspace_git: '查看版本',
+  system_info: '查看系统信息',
   mail_list: '查看邮件',
   mail_search: '搜索邮件',
   mail_read: '读取邮件',

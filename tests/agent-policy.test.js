@@ -190,6 +190,7 @@ function defaultPolicy(overrides = {}) {
     planning: { generatePlan: false, stagedExecution: false, resultSummary: false },
     tools: { allowedTools: null, maxToolCalls: 12, maxReadOnlyRetries: 0 },
     budgets: { maxRounds: 3, maxTotalMs: 90000 },
+    autonomy: { autoRunLowRisk: true },
   };
   return {
     ...base,
@@ -197,6 +198,7 @@ function defaultPolicy(overrides = {}) {
     planning: { ...base.planning, ...(overrides.planning || {}) },
     tools: { ...base.tools, ...(overrides.tools || {}) },
     budgets: { ...base.budgets, ...(overrides.budgets || {}) },
+    autonomy: { ...base.autonomy, ...(overrides.autonomy || {}) },
   };
 }
 
@@ -249,6 +251,21 @@ async function main() {
 
   ORIG_LOG('\nA. schema 与默认值');
   check('默认策略通过严格校验', agentPolicy.validatePolicy(agentPolicy.DEFAULTS).ok === true);
+  check('autonomy.autoRunLowRisk 默认 true', agentPolicy.DEFAULTS.autonomy.autoRunLowRisk === true);
+  const legacyPolicy = defaultPolicy();
+  delete legacyPolicy.autonomy;
+  check(
+    '严格策略 schema 拒绝缺少 autonomy 的新输入',
+    agentPolicy.validatePolicy(legacyPolicy).ok === false
+  );
+  check(
+    'autonomy.autoRunLowRisk 拒绝非布尔值',
+    agentPolicy.validatePolicy(defaultPolicy({ autonomy: { autoRunLowRisk: 'false' } })).ok === false
+  );
+  check(
+    'autonomy 未知字段被严格拒绝',
+    agentPolicy.validatePolicy(defaultPolicy({ autonomy: { extra: true } })).ok === false
+  );
   check('未知顶层字段被拒绝', agentPolicy.validatePolicy({ ...defaultPolicy(), extra: 1 }).ok === false);
   check('非法 mode 被拒绝', agentPolicy.validatePolicy(defaultPolicy({ mode: 'yolo' })).ok === false);
   check('maxRounds 越界被拒绝', agentPolicy.validatePolicy(defaultPolicy({ budgets: { maxRounds: 1 } })).ok === false);
@@ -266,8 +283,17 @@ async function main() {
 
   const initial = await (await fetch(`${BASE}/agent-policy`, { headers: AUTH })).json();
   check('默认读取为 bounded_autonomy', initial.policy.mode === 'bounded_autonomy');
+  check('默认持久化读取允许低风险自动运行', initial.policy.autonomy.autoRunLowRisk === true);
   check('默认 revision 为 0', initial.meta.revision === 0);
   check('读取返回已注册工具元数据', initial.availableTools.some(tool => tool.name === 'echo_test'));
+  check(
+    'system_info 在 Agent 工具注册完成后可用',
+    agentRuntime.listToolSpecs(defaultPolicy()).some(tool => tool.function.name === 'system_info')
+  );
+  check(
+    'system_info 被注册为 read 风险只读工具',
+    agentRuntime.listToolMetadata().some(tool => tool.name === 'system_info' && tool.readOnly && tool.risk === 'read')
+  );
   check(
     '读取返回只读运行时开关，前端不能据此改写服务端配置',
     initial.runtime &&
@@ -282,6 +308,29 @@ async function main() {
   check('合法策略保存成功', saved.status === 200 && saved.json.policy.mode === 'plan_then_act');
   check('保存后 revision 递增', saved.json.meta.revision === 1);
   check('保存文件可被独立进程读回', childPolicy(DATA_DIR, 'process.stdout.write(JSON.stringify(p.getPolicy()))').mode === 'plan_then_act');
+
+  const disabledSaved = await putPolicy(defaultPolicy({ autonomy: { autoRunLowRisk: false } }));
+  check(
+    '关闭低风险自动运行策略保存成功',
+    disabledSaved.status === 200 && disabledSaved.json.policy.autonomy.autoRunLowRisk === false
+  );
+  check(
+    '关闭开关跨进程持久化读回',
+    childPolicy(DATA_DIR, 'process.stdout.write(JSON.stringify(p.getPolicy()))').autonomy.autoRunLowRisk === false
+  );
+
+  const legacyDir = path.join(TMP_ROOT, 'legacy-policy-data');
+  fs.mkdirSync(legacyDir, { recursive: true });
+  const legacyFilePolicy = defaultPolicy();
+  delete legacyFilePolicy.autonomy;
+  const legacyFileRead = childPolicy(
+    legacyDir,
+    `require('fs').writeFileSync(${JSON.stringify(path.join(legacyDir, 'agent-policy.json'))}, JSON.stringify({schemaVersion:1,revision:7,updatedAt:new Date().toISOString(),policy:${JSON.stringify(legacyFilePolicy)}})); process.stdout.write(JSON.stringify({policy:p.getPolicy(),meta:p.getMeta()}))`
+  );
+  check(
+    '缺少新字段的旧持久化策略安全读取并归一为 true',
+    legacyFileRead.policy.autonomy.autoRunLowRisk === true && legacyFileRead.meta.revision === 7
+  );
 
   const invalid = await putPolicy({ ...defaultPolicy(), unknown: true });
   check('未知字段 PUT 返回 400', invalid.status === 400 && invalid.json.code === 'invalid_policy');
@@ -360,6 +409,29 @@ async function main() {
     )
   );
 
+  const lowRiskDisabled = await putPolicy(defaultPolicy({ autonomy: { autoRunLowRisk: false } }));
+  check('autonomy 关闭策略保存成功', lowRiskDisabled.status === 200);
+  resetScript([{ content: '低风险自动执行已关闭' }]);
+  const lowRiskDisabledChat = await chat('策略测试：关闭低风险自动执行');
+  const exposedNames = (captured[0] && captured[0].tools || []).map(tool => tool.function.name);
+  check('关闭时 Agent 对话仍可正常回答', lowRiskDisabledChat.status === 200);
+  check(
+    '关闭时 read 风险工具不暴露给模型',
+    captured.length === 1 && !exposedNames.includes('echo_test') && !exposedNames.includes('system_info')
+  );
+  check('关闭开关不隐藏 high_risk 工具路径', exposedNames.includes('high_risk_test'));
+  const echoCountBeforeDenied = echoCalls;
+  const lowRiskDenied = await agentRuntime.executeToolCall(
+    'echo_test',
+    { value: 'must-not-run' },
+    { policy: lowRiskDisabled.json.policy }
+  );
+  check(
+    '运行时对关闭的 read 工具返回安全拒绝',
+    lowRiskDenied.ok === false && lowRiskDenied.code === 'autonomy_low_risk_disabled'
+  );
+  check('read 工具安全拒绝时 handler 未执行', echoCalls === echoCountBeforeDenied);
+
   ORIG_LOG('\nD. 工具调用预算与 trace');
   await putPolicy(
     defaultPolicy({
@@ -417,7 +489,7 @@ async function main() {
       sessionId: 'policy-session',
       userText: '测试',
       cache: new Map(),
-      policy: defaultPolicy(),
+      policy: defaultPolicy({ autonomy: { autoRunLowRisk: false } }),
     }
   );
   check('高风险工具返回 confirmation_required', highRisk.ok === false && highRisk.code === 'confirmation_required');

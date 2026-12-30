@@ -29,6 +29,7 @@ function createCallRouter(deps) {
     resolveCallModel,
     prepareChatRequest,
     prepareTurn,
+    getAgentPolicy,
     executeTurn,
     sanitizeReply,
     completeChatTurn,
@@ -181,9 +182,14 @@ function createCallRouter(deps) {
       }
       idemTx = idempotency.begin(clientMessageId, idemFingerprint);
 
-      // 通话策略：固定白名单、收紧轮数与工具次数；不改全局 agent policy。
+      // 通话策略保留专用白名单与预算，同时遵循全局自主执行开关。
+      const globalPolicy = typeof getAgentPolicy === 'function' ? getAgentPolicy() : null;
       ctx.agentPolicy = {
         mode: 'bounded_autonomy',
+        autonomy: {
+          autoRunLowRisk: !globalPolicy || !globalPolicy.autonomy ||
+            globalPolicy.autonomy.autoRunLowRisk !== false,
+        },
         tools: {
           allowedTools: [...CALL_TOOL_NAMES],
           maxToolCalls: 3,

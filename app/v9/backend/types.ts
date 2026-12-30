@@ -2,6 +2,18 @@ import type { V9Memory, V9Model } from '../data/settings-mock';
 import type { V9ChatMessage } from '../data/chat-mock';
 import type { V9AgentStep, V9ToolStreamEvent } from '../data/agent-steps';
 
+/** Agent 工作策略数据源：服务端为唯一持久化来源。 */
+export interface V9AgentPolicyConfig {
+  autonomy: { autoRunLowRisk: boolean };
+  /** 保留服务端策略的其它字段，更新 autonomy 时原样回送。 */
+  [key: string]: unknown;
+}
+
+export interface V9AgentPolicySource {
+  get(): Promise<V9AgentPolicyConfig>;
+  save(policy: V9AgentPolicyConfig): Promise<V9AgentPolicyConfig>;
+}
+
 /**
  * 记忆页数据源契约。
  * 未注入时 MemoryPage 保持冻结的 mock 数据，verify:v9 零回归。

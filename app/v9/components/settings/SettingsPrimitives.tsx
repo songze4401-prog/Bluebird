@@ -207,21 +207,24 @@ export function SettingsToggle({
   onChange,
   label,
   testID,
+  disabled = false,
 }: {
   value: boolean;
   onChange: () => void;
   label: string;
   testID?: string;
+  disabled?: boolean;
 }) {
   const { colors } = useV9();
   return (
     <Pressable
       testID={testID}
-      accessibilityRole="button"
+      accessibilityRole="switch"
       accessibilityLabel={label}
-      accessibilityState={{ checked: value }}
+      accessibilityState={{ checked: value, disabled }}
+      disabled={disabled}
       onPress={onChange}
-      style={[styles.toggle, { backgroundColor: value ? colors.ink : colors.soft }]}
+      style={[styles.toggle, { backgroundColor: value ? colors.ink : colors.soft }, disabled && { opacity: 0.45 }]}
     >
       <View style={[styles.toggleKnob, { backgroundColor: value ? colors.bg : colors.surface, transform: [{ translateX: value ? 14 : 0 }] }]} />
     </Pressable>
