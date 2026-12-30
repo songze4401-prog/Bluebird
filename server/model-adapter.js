@@ -42,6 +42,8 @@ const {
   getProviderKey,
   getDefaults,
   BUILTIN_PROVIDER_ID,
+  BUILTIN_VISION_MODEL,
+  BUILTIN_FLASH_ALIASES,
 } = require('./api-configs');
 
 // ---- 错误分类 ----
@@ -416,7 +418,13 @@ function resolveTarget({ providerId, modelId, wantVision = false, keyOverride = 
   }
 
   const mid = modelId || defaults.modelId;
-  const model = provider.models.find(m => m.id === mid);
+  const storedModel = provider.models.find(m => m.id === mid);
+  const isBuiltinFlashAlias =
+    provider.id === BUILTIN_PROVIDER_ID && BUILTIN_FLASH_ALIASES.includes(mid);
+  const canonicalFlash = isBuiltinFlashAlias
+    ? provider.models.find(m => m.id === BUILTIN_VISION_MODEL)
+    : null;
+  const model = storedModel || (canonicalFlash ? { ...canonicalFlash, id: mid } : null);
 
   if (!model) throw new ModelCallError('model_not_found', `模型不存在：${pid}/${mid}`);
   if (model.enabled === false) {
@@ -1224,6 +1232,37 @@ const CONTEXT_WINDOW_KEYS = Object.freeze([
   'context_length',
 ]);
 
+function extractModelCapabilities(item) {
+  const model = item && typeof item === 'object' ? item : {};
+  const declared = model.capabilities && typeof model.capabilities === 'object'
+    ? model.capabilities
+    : {};
+  const capabilities = {};
+
+  for (const key of ['vision', 'tools', 'reasoning']) {
+    if (typeof declared[key] === 'boolean') capabilities[key] = declared[key];
+  }
+
+  if (typeof model.vision === 'boolean' && capabilities.vision === undefined) {
+    capabilities.vision = model.vision;
+  } else if (typeof model.supports_vision === 'boolean' && capabilities.vision === undefined) {
+    capabilities.vision = model.supports_vision;
+  }
+
+  const inputModalities = Array.isArray(model.input_modalities)
+    ? model.input_modalities
+    : Array.isArray(model.architecture?.input_modalities)
+      ? model.architecture.input_modalities
+      : null;
+  if (inputModalities && capabilities.vision === undefined) {
+    capabilities.vision = inputModalities.some(value =>
+      ['image', 'images', 'image_url'].includes(String(value).trim().toLowerCase())
+    );
+  }
+
+  return Object.keys(capabilities).length ? capabilities : null;
+}
+
 function extractModelWindows(payload) {
   const list = payload && Array.isArray(payload.data) ? payload.data : [];
   const out = [];
@@ -1238,7 +1277,8 @@ function extractModelWindows(payload) {
         break;
       }
     }
-    out.push({ id, contextWindow });
+    const capabilities = extractModelCapabilities(item);
+    out.push({ id, contextWindow, ...(capabilities ? { capabilities } : {}) });
   }
   return out;
 }

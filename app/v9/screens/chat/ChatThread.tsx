@@ -372,7 +372,11 @@ export function ChatThread({
             onPress={() => retryMessage(message)}
             style={styles.retryRow}
           >
-            <Text style={[styles.retryText, { color: colors.mut }]}>发送失败 · 点击重试</Text>
+            <Text testID={`chat:retry-reason:${message.id}`} style={[styles.retryText, { color: colors.mut }]}>
+              {message.failureReason
+                ? `发送失败：${message.failureReason} · 点击重试`
+                : '发送失败 · 点击重试'}
+            </Text>
           </Pressable>
         )}
         {message.id === 'm-assistant-1' && toolOpen && (

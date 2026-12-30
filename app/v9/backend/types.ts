@@ -91,7 +91,14 @@ export interface V9ModelSource {
     name?: string;
     baseUrl?: string;
     apiKey?: string | null;
-    models?: { id: string; name?: string; capabilities?: V9ModelCapabilities }[];
+    models?: {
+      id: string;
+      name?: string;
+      capabilities?: V9ModelCapabilities;
+      visionCapabilitySource?: 'provider_models' | 'manual';
+      toolsCapabilitySource?: 'provider_models' | 'manual';
+      reasoningCapabilitySource?: 'provider_models' | 'manual';
+    }[];
   }): Promise<{ providerId: string }>;
   /** 真实连通性测试；返回是否可用。 */
   test(providerId: string): Promise<boolean>;

@@ -64,6 +64,8 @@ export interface V9ChatMessage {
   videoContext?: string;
   /** 服务端未确认这条消息；界面显示「重试」。 */
   failed?: boolean;
+  /** 最近一次发送失败的具体用户可见原因，保留在消息上供重试前查看。 */
+  failureReason?: string;
 }
 
 export interface V9ChatAttachment {

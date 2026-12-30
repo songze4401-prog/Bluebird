@@ -39,6 +39,11 @@ const BUILTIN_PROVIDER_ID = 'deepseek';
 const BUILTIN_BASE_URL = 'https://api.deepseek.com';
 const BUILTIN_TEXT_MODEL = 'deepseek-chat';
 const BUILTIN_VISION_MODEL = 'deepseek-flash';
+// DeepSeek 官方仍接受这两个旧 ID，并将它们路由到 V4.1-Flash-1214。
+const BUILTIN_FLASH_ALIASES = Object.freeze([
+  'deepseek-v4-flash',
+  'deepseek-v4-flash-vision-exp',
+]);
 
 // 规模上限：服务商与模型数量做硬顶，防止配置文件被刷爆
 const MAX_PROVIDERS = 20;
@@ -217,7 +222,12 @@ function loadConfigs() {
   // 默认值引用的服务商/模型已不存在：回退到内置默认（不自动改用户文件，
   // 下次成功写入时自然修正；此处保证运行期始终有可用默认）
   const defProvider = findProvider(state.defaults.providerId);
-  if (!defProvider || !defProvider.models.some(m => m.id === state.defaults.modelId && m.enabled)) {
+  const isLegacyBuiltinFlashAlias =
+    state.defaults.providerId === BUILTIN_PROVIDER_ID &&
+    BUILTIN_FLASH_ALIASES.includes(state.defaults.modelId);
+  if (isLegacyBuiltinFlashAlias) {
+    state.defaults.modelId = BUILTIN_VISION_MODEL;
+  } else if (!defProvider || !defProvider.models.some(m => m.id === state.defaults.modelId && m.enabled)) {
     state.defaults = {
       providerId: BUILTIN_PROVIDER_ID,
       modelId: BUILTIN_TEXT_MODEL,
@@ -323,6 +333,18 @@ function normalizeModel(m, previous = null) {
     m.capabilities && typeof m.capabilities === 'object'
       ? m.capabilities
       : previousCaps;
+  function normalizeCapabilitySource(key) {
+    const field = `${key}CapabilitySource`;
+    if (m[field] === 'manual' || m[field] === 'provider_models') return m[field];
+    if (previous && (previous[field] === 'manual' || previous[field] === 'provider_models')) {
+      return previous[field];
+    }
+    // 旧配置中已保存的能力值没有来源字段，视为本地设置以免同步悄然改写。
+    return m.capabilities && typeof m.capabilities[key] === 'boolean' ? 'manual' : undefined;
+  }
+  const visionCapabilitySource = normalizeCapabilitySource('vision');
+  const toolsCapabilitySource = normalizeCapabilitySource('tools');
+  const reasoningCapabilitySource = normalizeCapabilitySource('reasoning');
 
   // 上下文窗口：只接受有限正整数；PATCH 未提交时保留上一次的值与来源/时间，
   // 否则用户改一次名字就把已同步的窗口元数据丢了，退化成保守护栏。
@@ -364,6 +386,9 @@ function normalizeModel(m, previous = null) {
       tools: caps.tools === true || (caps.tools === undefined && DEFAULT_TOOLS),
       reasoning: caps.reasoning === true,
     },
+    ...(visionCapabilitySource ? { visionCapabilitySource } : {}),
+    ...(toolsCapabilitySource ? { toolsCapabilitySource } : {}),
+    ...(reasoningCapabilitySource ? { reasoningCapabilitySource } : {}),
     ...(contextWindow ? { contextWindow } : {}),
     ...(contextWindowSource ? { contextWindowSource } : {}),
     ...(contextWindow && previous && previous.contextWindowSyncedAt
@@ -733,28 +758,85 @@ function addProviderModelsFromUpstream(id, upstreamModels) {
   const target = String(id || '');
   if (!Array.isArray(upstreamModels)) return { error: 'invalid_models', added: [] };
 
+  function explicitCapabilities(item) {
+    const raw = item && item.capabilities && typeof item.capabilities === 'object'
+      ? item.capabilities
+      : {};
+    const result = {};
+    for (const key of ['vision', 'tools', 'reasoning']) {
+      if (typeof raw[key] === 'boolean') result[key] = raw[key];
+    }
+    return Object.keys(result).length ? result : null;
+  }
+
+  function mergeCapabilities(model, incoming) {
+    if (!incoming) return false;
+    if (!model.capabilities || typeof model.capabilities !== 'object') model.capabilities = {};
+    let changed = false;
+    for (const key of ['vision', 'tools', 'reasoning']) {
+      if (typeof incoming[key] !== 'boolean') continue;
+      const sourceField = `${key}CapabilitySource`;
+      if (model[sourceField] === 'manual') continue;
+      if (model.capabilities[key] !== incoming[key]) {
+        model.capabilities[key] = incoming[key];
+        changed = true;
+      }
+      if (model[sourceField] !== 'provider_models') {
+        model[sourceField] = 'provider_models';
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function newModel(item, capabilities) {
+    return normalizeModel({
+      id: item.id,
+      name: item.name || item.id,
+      enabled: true,
+      ...(capabilities ? { capabilities } : {}),
+      ...(capabilities && typeof capabilities.vision === 'boolean'
+        ? { visionCapabilitySource: 'provider_models' }
+        : {}),
+      ...(capabilities && typeof capabilities.tools === 'boolean'
+        ? { toolsCapabilitySource: 'provider_models' }
+        : {}),
+      ...(capabilities && typeof capabilities.reasoning === 'boolean'
+        ? { reasoningCapabilitySource: 'provider_models' }
+        : {}),
+    });
+  }
+
   // 内置服务商：只允许「读取上游新增」，不允许删除/改名写死的两个模型。
   // 新增条目持久化在 state.builtinModels，重启后仍存在。
   if (target === BUILTIN_PROVIDER_ID) {
     const known = new Set([
       BUILTIN_TEXT_MODEL,
       BUILTIN_VISION_MODEL,
+      ...BUILTIN_FLASH_ALIASES,
       ...(state.builtinModels || []).map(model => model.id),
     ]);
     const added = [];
+    const updated = [];
     for (const item of upstreamModels) {
       if (!item || typeof item.id !== 'string' || !MODEL_ID_RE.test(item.id)) continue;
+      const capabilities = explicitCapabilities(item);
+      const existing = (state.builtinModels || []).find(model => model.id === item.id);
+      if (existing) {
+        if (mergeCapabilities(existing, capabilities)) updated.push({ id: item.id });
+        continue;
+      }
       if (known.has(item.id)) continue;
       if (2 + (state.builtinModels || []).length >= MAX_MODELS_PER_PROVIDER) break;
-      const model = normalizeModel({ id: item.id, name: item.name || item.id, enabled: true });
+      const model = newModel(item, capabilities);
       if (!model) continue;
       if (!Array.isArray(state.builtinModels)) state.builtinModels = [];
       state.builtinModels.push(model);
       added.push({ id: item.id });
       known.add(item.id);
     }
-    if (added.length) saveConfigs();
-    return { error: null, added };
+    if (added.length || updated.length) saveConfigs();
+    return { error: null, added, updated };
   }
 
   const provider = state.providers.find(p => p.id === target);
@@ -762,20 +844,29 @@ function addProviderModelsFromUpstream(id, upstreamModels) {
 
   const known = new Set(provider.models.map(m => m.id));
   const added = [];
+  const updated = [];
   for (const item of upstreamModels) {
     if (!item || typeof item.id !== 'string' || !MODEL_ID_RE.test(item.id)) continue;
+    const capabilities = explicitCapabilities(item);
+    const existing = provider.models.find(model => model.id === item.id);
+    if (existing) {
+      if (mergeCapabilities(existing, capabilities)) updated.push({ id: item.id });
+      continue;
+    }
     if (known.has(item.id)) continue;
     if (provider.models.length >= MAX_MODELS_PER_PROVIDER) break;
-    provider.models.push({ id: item.id, name: item.name || item.id, enabled: true });
+    const model = newModel(item, capabilities);
+    if (!model) continue;
+    provider.models.push(model);
     added.push({ id: item.id });
     known.add(item.id);
   }
 
-  if (added.length) {
+  if (added.length || updated.length) {
     provider.updatedAt = new Date().toISOString();
     saveConfigs();
   }
-  return { error: null, added };
+  return { error: null, added, updated };
 }
 
 function deleteModelProvider(id) {
@@ -847,7 +938,10 @@ function setDefaultModel(input) {
   if (!provider) return { error: '服务商不存在' };
   if (provider.enabled === false) return { error: '服务商已禁用' };
 
-  const model = provider.models.find(m => m.id === modelId);
+  const legacyFlashAlias =
+    provider.id === BUILTIN_PROVIDER_ID && BUILTIN_FLASH_ALIASES.includes(modelId);
+  const model = provider.models.find(m => m.id === modelId) ||
+    (legacyFlashAlias ? provider.models.find(m => m.id === BUILTIN_VISION_MODEL) : null);
   if (!model) return { error: '模型不存在' };
   if (model.enabled === false) return { error: '模型已禁用' };
 
@@ -886,6 +980,7 @@ module.exports = {
   BUILTIN_BASE_URL,
   BUILTIN_TEXT_MODEL,
   BUILTIN_VISION_MODEL,
+  BUILTIN_FLASH_ALIASES,
   CONFIG_FILE,
   KEYS_FILE,
   builtinProvider,

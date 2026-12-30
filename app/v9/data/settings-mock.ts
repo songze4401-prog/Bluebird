@@ -42,6 +42,12 @@ export interface V9Model {
   isDefault?: boolean;
   /** 服务端声明的模型能力；缺省按不支持处理。 */
   capabilities?: { vision?: boolean; tools?: boolean; reasoning?: boolean };
+  /** 视觉能力由上游同步或用户手动设置；手动值优先于后续同步。 */
+  visionCapabilitySource?: 'provider_models' | 'manual';
+  /** 工具调用能力由上游同步或用户手动设置；手动值优先于后续同步。 */
+  toolsCapabilitySource?: 'provider_models' | 'manual';
+  /** 推理能力来源；保留已保存的手动值并记录上游同步值。 */
+  reasoningCapabilitySource?: 'provider_models' | 'manual';
   /** 服务商声明的真实上下文窗口（tokens）；未声明时为 undefined。 */
   contextWindow?: number;
 }

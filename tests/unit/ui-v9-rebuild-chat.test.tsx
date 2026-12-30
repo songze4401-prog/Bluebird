@@ -5,6 +5,7 @@ import { Animated, Pressable, StyleSheet, Text } from 'react-native';
 import { act, fireEvent, render, waitFor } from '@testing-library/react-native';
 
 import type { V9ChatSource } from '../../app/v9/backend/types';
+import { ApiError } from '../../app/v9/backend/errors';
 import { ChatScreen } from '../../app/v9/screens/ChatScreen';
 import { V9Toast } from '../../app/v9/components/primitives/Toast';
 import { V9Provider } from '../../app/v9/V9Provider';
@@ -477,5 +478,44 @@ describe('真实会话请求归属', () => {
     await fireEvent.press(u.getByTestId('chat:recall-confirm-button'));
     expect(u.getByText('撤回被拒绝')).toBeTruthy();
     expect(u.getByTestId('chat:message:m-history-1')).toBeTruthy();
+  });
+
+  it('失败重试保留具体原因、图片附件 ID 与同一幂等键', async () => {
+    const source = makeChatSource();
+    const userMessage = {
+      id: 'm-failed-image',
+      role: 'user' as const,
+      text: '请看这张图',
+      time: '12:00',
+      failed: true,
+      clientMessageId: 'retry-stable-client-id',
+      attachmentIds: ['uploaded-image-stable-id'],
+    };
+    (source.loadHistoryPage as jest.Mock).mockResolvedValue({
+      messages: [userMessage],
+      hasMore: false,
+      nextCursor: null,
+    });
+    (source.send as jest.Mock)
+      .mockRejectedValueOnce(new ApiError('模型明确拒绝图像输入', { status: 400, code: 'capability' }))
+      .mockResolvedValueOnce({ id: 'assistant-after-retry', text: '图片已处理' });
+
+    const u = await live(source);
+    await waitFor(() => expect(u.getByTestId('chat:retry:m-failed-image')).toBeTruthy());
+    await fireEvent.press(u.getByTestId('chat:retry:m-failed-image'));
+    await waitFor(() => {
+      const reason = u.getByTestId('chat:retry-reason:m-failed-image').props.children;
+      expect(reason).toContain('模型明确拒绝图像输入');
+      expect(reason).toContain('当前模型不支持这项能力');
+    });
+
+    await fireEvent.press(u.getByTestId('chat:retry:m-failed-image'));
+    await waitFor(() => expect(u.getByTestId('chat:message:assistant-after-retry')).toBeTruthy());
+    const calls = (source.send as jest.Mock).mock.calls;
+    expect(calls).toHaveLength(2);
+    expect(calls[0][2]).toEqual(['uploaded-image-stable-id']);
+    expect(calls[0][3]).toBe('retry-stable-client-id');
+    expect(calls[1][2]).toEqual(calls[0][2]);
+    expect(calls[1][3]).toBe(calls[0][3]);
   });
 });
