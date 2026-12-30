@@ -102,6 +102,12 @@ async function main() {
   const titleIntent = guard.detectDeliveryIntent(titlePrompt);
   check('中文书名号内含空格的完整目标被识别', titleIntent.pathHints.includes(fullTitle), JSON.stringify(titleIntent.pathHints));
   evidence.push({ case: '书名号完整目标', before: '仅识别到后缀片段，错名仍判 delivered', hint: titleIntent.pathHints });
+  const plainCreateIntent = guard.detectDeliveryIntent('再建一个 dropped.md');
+  check(
+    '明确新建 Markdown 文件保留工作区写入意图',
+    plainCreateIntent.kind === 'workspaceFile' && plainCreateIntent.pathHints.includes('dropped.md'),
+    JSON.stringify(plainCreateIntent)
+  );
 
   const backtickIntent = guard.detectDeliveryIntent(`请保存到工作区 \`${fullTitle}\``);
   check('反引号内含空格的完整目标被识别', backtickIntent.pathHints.includes(fullTitle), JSON.stringify(backtickIntent.pathHints));
