@@ -80,6 +80,33 @@ function completion(content, toolCalls = null) {
   };
 }
 
+function streamCompletion(content, toolCalls = null) {
+  const pieces = [];
+  if (Array.isArray(toolCalls)) {
+    toolCalls.forEach((call, index) => {
+      pieces.push({
+        delta: {
+          tool_calls: [{
+            index,
+            id: call.id,
+            type: 'function',
+            function: call.function,
+          }],
+        },
+      });
+    });
+  } else if (typeof content === 'string' && content) {
+    pieces.push({ delta: { content } });
+  }
+  const finishReason = Array.isArray(toolCalls) ? 'tool_calls' : 'stop';
+  return (async function* emit() {
+    for (const piece of pieces) {
+      yield { model: 'office-chat-model', choices: [{ index: 0, ...piece, finish_reason: null }] };
+    }
+    yield { model: 'office-chat-model', choices: [{ index: 0, delta: {}, finish_reason: finishReason }] };
+  })();
+}
+
 // 在 require server/index 之前替换 openai 模块（与现有 context-engine-e2e 同法）。
 const openaiTarget = require.resolve('openai', { paths: [SERVER] });
 require.cache[openaiTarget] = {
@@ -177,6 +204,18 @@ require.cache[openaiTarget] = {
             if (toolNames.includes('office_generate')) {
               // executor（Action Bot）的工具轮次
               if (!hasToolResult) {
+                if (stubMode === 'consult_direct_misdispatch') {
+                  return completion(null, [
+                    {
+                      id: 'call_consult_direct_office',
+                      type: 'function',
+                      function: {
+                        name: 'office_generate',
+                        arguments: JSON.stringify({ files: [] }),
+                      },
+                    },
+                  ]);
+                }
                 if (executorGate) {
                   const gate = executorGate;
                   executorGate = null;
@@ -241,6 +280,24 @@ require.cache[openaiTarget] = {
             if (toolNames.includes('delegate_to_bot')) {
               // 主控轮次：必须先派发，不能自己生成文件
               if (!hasToolResult) {
+                if (stubMode === 'consult_delegate_misdispatch') {
+                  const call = {
+                    id: 'call_consult_delegate_office',
+                    type: 'function',
+                    function: {
+                      name: 'delegate_to_bot',
+                      arguments: JSON.stringify({
+                        botId: 'executor',
+                        taskType: 'office.file.generate',
+                        goal: '生成PDF文件',
+                        allowedTools: ['office_generate'],
+                      }),
+                    },
+                  };
+                  return args.stream
+                    ? streamCompletion(null, [call])
+                    : completion(null, [call]);
+                }
                 if (stubMode === 'unrelated_delegate') {
                   return completion(null, [
                     {
@@ -312,6 +369,10 @@ require.cache[openaiTarget] = {
                 gate.mark();
                 await gate.released;
               }
+              if (stubMode === 'consult_delegate_misdispatch') {
+                const reply = '可以生成 PDF 文档；如果你需要生成，请告诉我具体内容。';
+                return args.stream ? streamCompletion(reply) : completion(reply);
+              }
               return completion('已经派发给执行 Agent，任务完成后会把结果发回本会话。');
             }
 
@@ -329,6 +390,9 @@ const credentials = require(path.join(SERVER, 'agents/credentials'));
 const tasks = require(path.join(SERVER, 'agents/tasks'));
 const sessions = require(path.join(SERVER, 'sessions'));
 const officeService = require(path.join(SERVER, 'office/service'));
+const officeGenerateTool = require(path.join(SERVER, 'tool-office-generate')).definition;
+const agentRuntime = require(path.join(SERVER, 'agent-runtime'));
+const agentPolicy = require(path.join(SERVER, 'agent-policy'));
 const blobStore = require(path.join(SERVER, 'office/blob-store'));
 const officeRenderers = require(path.join(SERVER, 'office/renderers'));
 
@@ -452,6 +516,20 @@ function get(urlPath) {
   return httpRequest('GET', urlPath);
 }
 
+function parseSseDone(text) {
+  for (const event of String(text || '').split(/\r?\n\r?\n/)) {
+    const dataLine = event.split(/\r?\n/).find(line => line.startsWith('data: '));
+    if (!dataLine) continue;
+    try {
+      const payload = JSON.parse(dataLine.slice(6));
+      if (payload && payload.type === 'done') return payload;
+    } catch (_) {
+      /* Ignore non-JSON SSE frames. */
+    }
+  }
+  return null;
+}
+
 async function waitForTerminal(id, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
@@ -548,6 +626,87 @@ async function main() {
   const meta = await fetch(`${base}/`).then((res) => res.json());
   check('GET / 暴露服务端能力开关', meta && typeof meta.capabilities === 'object');
   check('officeTools 开关为 true（BLUEBIRD_OFFICE_TOOLS=1）', meta?.capabilities?.officeTools === true);
+
+  // ---- 0. 纯能力咨询：即使模型误派办公任务，流式与非流式都必须零任务、零产物 ----
+  const consultCases = [
+    { text: '你现在能生成PDF吗', streaming: false },
+    { text: '你能生成PDF吗，先别动手', streaming: true },
+    { text: '你会做Excel吗', streaming: false },
+    { text: 'PDF怎么生成', streaming: true },
+    { text: '只问能不能做PPT，不要生成', streaming: false },
+  ];
+  for (let index = 0; index < consultCases.length; index += 1) {
+    const item = consultCases[index];
+    const consultSession = await post('/sessions', { title: `office-consult-${index + 1}` });
+    const consultSessionId = consultSession.json?.session?.id || null;
+    stubMode = 'consult_delegate_misdispatch';
+    const response = await post(item.streaming ? '/chat/stream' : '/chat', {
+      sessionId: consultSessionId,
+      message: item.text,
+    });
+    const chatResult = item.streaming ? parseSseDone(response.text) : response.json;
+    const consultTasks = tasks.listTasksScoped({ parentSessionId: consultSessionId });
+    check(
+      `咨询回归 ${index + 1}（${item.streaming ? '流式' : '非流式'}）不创建后台任务`,
+      !!consultSessionId && response.status === 200 && consultTasks.length === 0,
+      JSON.stringify({ status: response.status, tasks: consultTasks.length, text: response.text.slice(-300) })
+    );
+    check(
+      `咨询回归 ${index + 1} 未触发缺交付纠偏并正常回答`,
+      !!chatResult &&
+        typeof chatResult.reply === 'string' &&
+        chatResult.reply.includes('可以生成 PDF') &&
+        chatResult.delivery?.required !== true &&
+        !JSON.stringify(chatResult).includes('office_delivery_missing'),
+      JSON.stringify(chatResult && {
+        reply: chatResult.reply,
+        delivery: chatResult.delivery,
+      })
+    );
+  }
+  stubMode = 'consult_direct_misdispatch';
+  const directRuntimeResults = [];
+  const directRuntimePolicy = agentPolicy.getPolicy();
+  directRuntimePolicy.tools.allowedTools = ['office_generate'];
+  const directRuntime = await agentRuntime.runAgentTurn({
+    providerId: added.provider.id,
+    modelId: 'office-chat-model',
+    messages: [{ role: 'user', content: '你能生成PDF吗，先别动手' }],
+    sessionId: 'office-consult-direct-runtime',
+    userText: '你能生成PDF吗，先别动手',
+    policy: directRuntimePolicy,
+    onToolResult: result => directRuntimeResults.push(result),
+  });
+  check(
+    'runtime 直接 office_generate 误调在工具执行前被阻断，且不启用文件交付预算',
+    directRuntimeResults.length === 1 &&
+      directRuntimeResults[0].ok === false &&
+      directRuntimeResults[0].result?.code === 'file_execution_not_requested' &&
+      directRuntime.delivery?.required !== true &&
+      directRuntime.tier === 'standard' &&
+      directRuntime.budget?.tier === 'standard',
+    JSON.stringify({
+      results: directRuntimeResults,
+      delivery: directRuntime.delivery,
+      tier: directRuntime.tier,
+      budgetTier: directRuntime.budget?.tier,
+    })
+  );
+  const directHandlerResult = await officeGenerateTool.handler(
+    { files: [] },
+    {
+      userText: '你能生成PDF吗，先别动手',
+      taskType: 'action.execute',
+      taskId: 'consult-direct-handler-no-artifact',
+    }
+  );
+  check(
+    'office_generate handler 原文复核拒绝咨询轮直接生成',
+    directHandlerResult.code === 'file_execution_not_requested' &&
+      !officeService.manifestForTask('consult-direct-handler-no-artifact'),
+    JSON.stringify(directHandlerResult)
+  );
+  stubMode = 'office';
 
   // ---- 1. /chat 真实入口：主控调用派发工具，任务与原会话/原消息绑定 ----
   // 三审时序 A：任务先完成后主控回复，HTTP 必须如实报告 delivered。

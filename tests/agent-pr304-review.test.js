@@ -102,6 +102,12 @@ async function main() {
   const titleIntent = guard.detectDeliveryIntent(titlePrompt);
   check('中文书名号内含空格的完整目标被识别', titleIntent.pathHints.includes(fullTitle), JSON.stringify(titleIntent.pathHints));
   evidence.push({ case: '书名号完整目标', before: '仅识别到后缀片段，错名仍判 delivered', hint: titleIntent.pathHints });
+  const plainCreateIntent = guard.detectDeliveryIntent('再建一个 dropped.md');
+  check(
+    '明确新建 Markdown 文件保留工作区写入意图',
+    plainCreateIntent.kind === 'workspaceFile' && plainCreateIntent.pathHints.includes('dropped.md'),
+    JSON.stringify(plainCreateIntent)
+  );
 
   const backtickIntent = guard.detectDeliveryIntent(`请保存到工作区 \`${fullTitle}\``);
   check('反引号内含空格的完整目标被识别', backtickIntent.pathHints.includes(fullTitle), JSON.stringify(backtickIntent.pathHints));
@@ -470,6 +476,11 @@ async function main() {
     { text: '总结这个 PDF', expected: 'none' },
     { text: '不要生成 PDF 文件', expected: 'draftOnly' },
     { text: '能生成 PDF 吗', expected: 'none' },
+    { text: '你现在能生成PDF吗', expected: 'none' },
+    { text: '你能生成PDF吗，先别动手', expected: 'none' },
+    { text: '你会做Excel吗', expected: 'none' },
+    { text: 'PDF怎么生成', expected: 'none' },
+    { text: '只问能不能做PPT，不要生成', expected: 'none' },
     { text: '只给我文字', expected: 'draftOnly' },
   ];
   for (const item of nonDeliveryCases) {
@@ -485,6 +496,27 @@ async function main() {
     '带能力词的交付请求不被误判为能力问句',
     politeRequest.kind === 'officeAttachment' && politeRequest.officeFormats.includes('pdf'),
     JSON.stringify({ kind: politeRequest.kind, reason: politeRequest.reason })
+  );
+  const attachedDocumentConvert = guard.detectDeliveryIntent('能帮我把这份文档转成PDF吗？');
+  check(
+    '已有附件的明确转换问句保留办公交付流程',
+    attachedDocumentConvert.kind === 'officeAttachment' &&
+      attachedDocumentConvert.officeDeliveryRequested === true &&
+      attachedDocumentConvert.officeFormats.includes('pdf'),
+    JSON.stringify({
+      kind: attachedDocumentConvert.kind,
+      officeDeliveryRequested: attachedDocumentConvert.officeDeliveryRequested,
+      formats: attachedDocumentConvert.officeFormats,
+    })
+  );
+  check(
+    '纯咨询和说明性问题在执行入口判定为禁写',
+    nonDeliveryCases.slice(2, 7).every(item => guard.isFileExecutionForbidden(item.text))
+  );
+  check(
+    '明确生成请求不会被执行入口拦截',
+    !guard.isFileExecutionForbidden('帮我生成一份PDF') &&
+      !guard.isFileExecutionForbidden('能帮我把这份文档转成PDF吗？')
   );
   const existingDoc = guard.detectDeliveryIntent('帮我总结这个 PDF 文件');
   check(

@@ -1347,6 +1347,8 @@ async function runAgentTurn({
     env: process.env,
   });
   const intent = budget.intent;
+  // 工具执行兜底始终按本轮用户原文判断，不采用模型工具参数反推用户授权。
+  const sourceIntent = deliveryGuard.detectDeliveryIntent(userText);
   const tier = budget.tier;
   const deliveryRequired = Boolean(intent && intent.required);
   const maxRounds = budget.maxRounds;
@@ -1640,13 +1642,33 @@ async function runAgentTurn({
       writeAuthorization,
     };
     const toolDef = tools.get(toolName);
+    const boundTaskType = taskType || (boundTask && boundTask.taskType) || null;
+    const hasBoundTaskContext = Boolean(taskId && boundTaskType);
+    const isBoundOfficeTask = Boolean(taskId && boundTaskType === 'office.file.generate');
+    const blockFileSideEffect =
+      !hasBoundTaskContext &&
+      ((toolName === 'delegate_to_bot' && deliveryGuard.isFileExecutionForbidden(userText)) ||
+        (toolName === 'delegate_to_bot' &&
+          rawArgs &&
+          rawArgs.taskType === 'office.file.generate' &&
+          sourceIntent.officeDeliveryRequested !== true) ||
+        (toolName === 'office_generate' &&
+          !isBoundOfficeTask &&
+          sourceIntent.officeDeliveryRequested !== true) ||
+        (toolName === 'workspace_write' && sourceIntent.kind !== 'workspaceFile'));
     const pathFromArgs =
       rawArgs && typeof rawArgs === 'object' && typeof rawArgs.path === 'string'
         ? deliveryGuard.normalizePath(rawArgs.path).toLowerCase()
         : null;
     let result;
+    if (blockFileSideEffect) {
+      result = {
+        ok: false,
+        code: 'file_execution_not_requested',
+        error: '本轮原文没有授权文件交付或后台派发；请直接回答用户，不得创建任务或文件。',
+      };
     // 写入结果不明（例如超时可能已在后台完成）：先查证，不盲目重试或覆盖同一路径。
-    if (toolDef && toolDef.readOnly === false && pathFromArgs && uncertainWrites.has(pathFromArgs)) {
+    } else if (toolDef && toolDef.readOnly === false && pathFromArgs && uncertainWrites.has(pathFromArgs)) {
       result = {
         ok: false,
         code: 'write_outcome_unknown',

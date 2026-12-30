@@ -21,6 +21,7 @@ const spec = require('./office/spec');
 const plan = require('./office/plan');
 const documentSpec = require('./office/document-spec');
 const { resolveSoffice } = require('./office/preview/libreoffice');
+const deliveryGuard = require('./agent-delivery-guard');
 
 const MAX_FILES = spec.LIMITS.maxFiles;
 // 当前可生成的格式（排除测试格式）：PDF 额外要求本机存在引擎路径。
@@ -278,6 +279,27 @@ const definition = Object.freeze({
   validate,
   async handler(args, context = {}) {
     const taskId = context && context.taskId ? String(context.taskId) : '';
+    const sourceText = context && typeof context.userText === 'string' ? context.userText : '';
+    const sourceIntent = deliveryGuard.detectDeliveryIntent(sourceText);
+    const executionForbidden = deliveryGuard.isFileExecutionForbidden(sourceText);
+    if (
+      sourceText &&
+      (executionForbidden ||
+        (!taskId &&
+          context.taskType !== 'office.file.generate' &&
+          sourceIntent.officeDeliveryRequested !== true))
+    ) {
+      return {
+        ok: false,
+        code: executionForbidden ? 'file_execution_not_requested' : 'office_delivery_not_requested',
+        error: executionForbidden
+          ? '本轮原文为能力咨询或明确禁止执行，拒绝创建办公文件。'
+          : '本轮原文没有明确要求生成或转换办公文件，拒绝创建交付产物。',
+        summary: executionForbidden
+          ? '原文禁止办公文件生成'
+          : '原文未授权办公文件生成',
+      };
+    }
     if (!taskId) {
       return {
         ok: false,
