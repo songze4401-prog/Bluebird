@@ -788,7 +788,7 @@ test('P1 复现二：工具参数错误后模型仍声称已生成 → 不得 co
 test('办公交付任务类型：契约由服务端注入，模型遗漏也不静默降级', async () => {
   // 模型只派发任务类型，不带 expectedDeliverables：契约仍然存在。
   const { taskId } = await dispatchTask(
-    'OFFICE_E2E 类型化交付',
+    'OFFICE_E2E 请生成办公文件附件：会议纪要.md 和 行动项.csv',
     ['office_generate'],
     null,
     'office.file.generate'

@@ -470,6 +470,11 @@ async function main() {
     { text: '总结这个 PDF', expected: 'none' },
     { text: '不要生成 PDF 文件', expected: 'draftOnly' },
     { text: '能生成 PDF 吗', expected: 'none' },
+    { text: '你现在能生成PDF吗', expected: 'none' },
+    { text: '你能生成PDF吗，先别动手', expected: 'none' },
+    { text: '你会做Excel吗', expected: 'none' },
+    { text: 'PDF怎么生成', expected: 'none' },
+    { text: '只问能不能做PPT，不要生成', expected: 'none' },
     { text: '只给我文字', expected: 'draftOnly' },
   ];
   for (const item of nonDeliveryCases) {
@@ -485,6 +490,27 @@ async function main() {
     '带能力词的交付请求不被误判为能力问句',
     politeRequest.kind === 'officeAttachment' && politeRequest.officeFormats.includes('pdf'),
     JSON.stringify({ kind: politeRequest.kind, reason: politeRequest.reason })
+  );
+  const attachedDocumentConvert = guard.detectDeliveryIntent('能帮我把这份文档转成PDF吗？');
+  check(
+    '已有附件的明确转换问句保留办公交付流程',
+    attachedDocumentConvert.kind === 'officeAttachment' &&
+      attachedDocumentConvert.officeDeliveryRequested === true &&
+      attachedDocumentConvert.officeFormats.includes('pdf'),
+    JSON.stringify({
+      kind: attachedDocumentConvert.kind,
+      officeDeliveryRequested: attachedDocumentConvert.officeDeliveryRequested,
+      formats: attachedDocumentConvert.officeFormats,
+    })
+  );
+  check(
+    '纯咨询和说明性问题在执行入口判定为禁写',
+    nonDeliveryCases.slice(2, 7).every(item => guard.isFileExecutionForbidden(item.text))
+  );
+  check(
+    '明确生成请求不会被执行入口拦截',
+    !guard.isFileExecutionForbidden('帮我生成一份PDF') &&
+      !guard.isFileExecutionForbidden('能帮我把这份文档转成PDF吗？')
   );
   const existingDoc = guard.detectDeliveryIntent('帮我总结这个 PDF 文件');
   check(

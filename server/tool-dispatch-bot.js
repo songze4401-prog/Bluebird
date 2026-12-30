@@ -15,6 +15,7 @@ const { publicConfig } = require('./agents/config');
 const orchestrator = require('./agents/orchestrator');
 const mainSessions = require('./sessions');
 const { textLength } = require('./text-utils');
+const deliveryGuard = require('./agent-delivery-guard');
 // 阶段 5B P1：开关关闭时不向模型推荐未启用的办公工具/交付契约。
 const officeGenerate = require('./tool-office-generate');
 const OFFICE_ENABLED = officeGenerate.isEnabled();
@@ -300,6 +301,29 @@ const definition = Object.freeze({
     }
     // 使用校验后的规范参数：botId/goal 已 trim，allowedTools 已去重。
     const normalized = checked.args;
+    const hasBoundTaskContext = Boolean(
+      context && context.taskId && context.taskType
+    );
+    const sourceText = context && typeof context.userText === 'string' ? context.userText : '';
+    const sourceIntent = deliveryGuard.detectDeliveryIntent(sourceText);
+    if (!hasBoundTaskContext && deliveryGuard.isFileExecutionForbidden(sourceText)) {
+      return {
+        ok: false,
+        code: 'file_execution_not_requested',
+        error: '本轮原文仅为能力咨询、说明或明确暂不执行；不得创建后台任务。',
+      };
+    }
+    if (
+      !hasBoundTaskContext &&
+      normalized.taskType === OFFICE_TASK_TYPE &&
+      sourceIntent.officeDeliveryRequested !== true
+    ) {
+      return {
+        ok: false,
+        code: 'office_delivery_not_requested',
+        error: '本轮原文没有明确要求生成或转换办公文件，不得派发办公交付任务。',
+      };
+    }
     const target = getManifest(normalized.botId);
     const mainSessionId =
       context && typeof context.sessionId === 'string' ? context.sessionId.trim() : '';

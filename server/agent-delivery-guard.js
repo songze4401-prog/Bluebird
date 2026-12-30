@@ -82,16 +82,33 @@ const OFFICE_FORMAT_GIVE_RE = new RegExp(
   'i'
 );
 
-// 能力问句（“能生成 PDF 吗”“PDF 能导出吗”）只回答能力，不自动派发任务；
-// 句首/句尾的疑问标记都要有，避免把“帮我生成一份 PDF，好吗？”误判成问句。
-const CAPABILITY_QUESTION_HEAD_RE = new RegExp(
-  '^(?:请问|想问一下|想问下|问一下)?\\s*(?:你|你们)?\\s*(?:能不能|能否|可不可以|可以|能|会)' +
-    '[^。！？\\n]{0,20}(?:生成|制作|导出|创建|输出|做|出)[^。！？\\n]{0,12}' +
-    '(?:文件|文档|表格|附件|pdf|word|excel|docx|xlsx|pptx|ppt)[^。！？\\n]{0,6}(?:吗|呢|么|？|\\?)$',
-  'i'
-);
-const CAPABILITY_QUESTION_TAIL_RE =
-  /(?:word|docx|excel|xlsx|pptx|ppt|pdf|文件|文档|表格|附件)[^。！？\n]{0,10}(?:能|可以|能否)(?:生成|制作|导出|创建|输出|做)?[^。！？\n]{0,4}(?:吗|呢|么|？|\?)$/i;
+// 明确暂停整项执行（而非只排除某一种格式）。格式级否定仍交给
+// parseOfficeOutput 处理，避免“生成 PDF，不要 Word”误伤仍然明确的 PDF 请求。
+const EXPLICIT_EXECUTION_PAUSE_RE =
+  /(?:先别|先不要|暂时不要|暂不|不要再|别再|不要|别) *(?:现在|立刻|马上)? *(?:帮我)? *(?:动手|执行|开始(?:生成|制作|创建|导出)|进行(?:生成|制作|创建|导出))/i;
+const ONLY_ASK_RE = /(?:^|[，,。；; 　])(?:我)?(?:只是|只)问(?:一下|下)?/i;
+const CAPABILITY_QUESTION_RE =
+  /(?:你|你们|系统|工具)? *(?:现在|目前|是否)? *(?:能不能|能否|可不可以|可以|能|会|支持)[^。！？]{0,16}(?:生成|制作|导出|创建|输出|做|出|转换|转成|编辑|读取|打开)?[^。！？]{0,12}(?:word|docx|excel|xlsx|pptx|ppt|pdf|文件|文档|表格|附件|演示文稿|幻灯片)[^。！？]{0,6}[吗呢么？?]|(?:word|docx|excel|xlsx|pptx|ppt|pdf|文件|文档|表格|附件)[^。！？]{0,8}(?:能|可以|能否|会)(?:生成|制作|导出|创建|输出|做)?[^。！？]{0,6}[吗呢么？?]/i;
+// 明确要求采取动作的问句仍是任务，例如“能帮我把这份文档转成 PDF 吗？”。
+const EXPLICIT_TASK_ACTION_RE =
+  /(?:帮(?:我|我们|忙) *[^。！？]{0,14}(?:生成|制作|导出|创建|转换|转成|整理成|做成|查|搜索|检索|研究|分析)|(?:替我|为我) *(?:生成|制作|导出|创建|转换|转成|整理成|做成)|请 *(?:你 *)?(?:帮我 *)?(?:生成|制作|导出|创建|转换|转成|整理成|做成)|(?:把|将)[^。！？]{0,32}(?:转换|转成|整理成|做成|生成|制作|导出|创建)|(?:生成|制作|导出|创建|转换|转成|整理成|做成)[^。！？]{0,12}(?:给我|发我|发给我))/i;
+
+function noExecutionQuestionReason(text) {
+  if (EXPLICIT_EXECUTION_PAUSE_RE.test(text)) return 'explicit_no_execution';
+  const explicitAction = EXPLICIT_TASK_ACTION_RE.test(text);
+  if (ONLY_ASK_RE.test(text) && !explicitAction) return 'explicit_no_execution';
+  if (!explicitAction && CAPABILITY_QUESTION_RE.test(text)) {
+    return 'ambiguous_capability_question';
+  }
+  if (!explicitAction && HOW_TO_QUESTION_RE.test(text)) return 'ambiguous_how_to_question';
+  return null;
+}
+
+function isFileExecutionForbidden(userText) {
+  const text = normalizeText(userText);
+  if (!text) return false;
+  return Boolean(noExecutionQuestionReason(text) || parseOfficeOutput(text).draftOnly);
+}
 
 
 const CLAIM_SAVED_RE =
@@ -331,8 +348,9 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
 
   if (!text) return emptyIntent();
 
-  if (HOW_TO_QUESTION_RE.test(text)) {
-    return { ...emptyIntent(), reason: 'ambiguous_how_to_question' };
+  const noExecutionReason = noExecutionQuestionReason(text);
+  if (noExecutionReason) {
+    return { ...emptyIntent(), reason: noExecutionReason };
   }
 
   if (officeOutput.draftOnly) {
@@ -348,11 +366,6 @@ function detectDeliveryIntent(userText, { taskType = null } = {}) {
       officeDeliveryRequested: false,
       reason: 'draft_only_or_refused_save',
     }, { ...targets, pathHints: [], outputTargets: [] });
-  }
-
-  // 能力问句先于格式交付判断：问“能不能生成 PDF”只回答能力，不自动派发。
-  if (CAPABILITY_QUESTION_HEAD_RE.test(text) || CAPABILITY_QUESTION_TAIL_RE.test(text)) {
-    return { ...emptyIntent(), reason: 'ambiguous_capability_question' };
   }
 
   const pathHints = targets.pathHints;
@@ -1440,6 +1453,7 @@ module.exports = {
   CLAIM_SAVED_RE,
   CLAIM_OFFICE_DONE_RE,
   detectDeliveryIntent,
+  isFileExecutionForbidden,
   verifyDelivery,
   buildCorrectiveInstruction,
   buildBudgetReminder,
