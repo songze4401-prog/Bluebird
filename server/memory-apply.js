@@ -82,12 +82,16 @@ const ARCHIVED_HISTORY = 20;
 // identity 类记忆的显式配额：超过就淘汰最旧的，不再假装「identity 永不淘汰」。
 const IDENTITY_QUOTA = 20;
 
+const { groundedName, assistantName } = require('./memory-naming');
+const { expiry, schedule } = require('./memory-time');
+
 function candidateContentGrounded(content, sourceQuote, userText, keywords) {
   const normalizedUser = normalize(userText || '');
   const normalizedQuote = normalize(sourceQuote || '');
   if (!normalizedUser) return false;
   if (normalizedQuote && !normalizedUser.includes(normalizedQuote)) return false;
 
+  if (groundedName(content, userText, sourceQuote)) return true;
   const supportText = sourceQuote || userText;
   const anchorScore = similarity(content, supportText);
   const grounding = keywordGrounding(keywords, userText);
@@ -292,7 +296,9 @@ function candidateValidationError(candidate, options = {}) {
     if (!userText) return 'ungrounded_source';
 
     if (normalizedQuote && userText.includes(normalizedQuote)) {
-      const anchorScore = similarity(candidate.content, quote);
+      const anchorScore = groundedName(candidate.content, options.userText, quote)
+        ? 1
+        : similarity(candidate.content, quote);
       const grounding = keywordGrounding(candidate.keywords, userText);
 
       if (
@@ -403,6 +409,9 @@ function findPendingCandidateForPromotion(
 ) {
   const matches = current.filter(item => {
     if (!item || item.status !== STATUS_PENDING) return false;
+    if (Date.parse(expiry(item)) <= Date.now()) return false;
+    const day = schedule(item)?.iso;
+    if (day && schedule(candidate)?.iso && day !== schedule(candidate).iso) return false;
 
     // hedged 直述（「我好像挺喜欢…」）统一归 behavior_pattern 类（classifyCategory），
     // 但 provenance 仍是 user_asserted——用户自己的原话，跨会话重复应当并入
@@ -621,6 +630,16 @@ async function applyCandidate(raw, options = {}) {
       };
     }
 
+    candidate.validTo = expiry(candidate);
+    const timing = schedule(candidate);
+    const key = !candidate.condition && timing?.key;
+    const sameActivity = item => key && !item.condition &&
+      scopeOf(item, writeScope) === 'primary' && item.type === candidate.type &&
+      (item.eventAt || null) === candidate.eventAt && schedule(item)?.key === key;
+    if (key && options.messageId && effective.some(item =>
+      sameActivity(item) && item.contributions?.some(c => c.messageId === options.messageId)
+    )) return { ...base, reason: 'duplicate_source', decision: DECISION.REJECT };
+
     let target = null;
 
     if (candidate.targetId) {
@@ -645,6 +664,20 @@ async function applyCandidate(raw, options = {}) {
       }
     }
 
+    // Bind only one visible prior assistant name. Keep it until confirmation.
+    const names = groundedName(candidate.content, options.userText, candidate.contributions[0]?.sourceQuote)
+      ? effective.filter(item => scopeOf(item, writeScope) === 'primary' &&
+          !item.condition && assistantName(item.content))
+      : [];
+    const rename = names.length === 1 && (!target || target === names[0]) &&
+      assistantName(names[0].content) !== assistantName(candidate.content);
+    if (rename) {
+      target = names[0];
+      candidate.targetId = target.id;
+      candidate.requiresConfirmation = true;
+      candidate.confirmationReason = 'mutation_requires_confirmation';
+    }
+
     // 用户级作用域下，其他用户的条目连候选都不算：既不能 merge，
     // 也不能参与冲突判断，更不能被本次写入复活。
     const matches = effective
@@ -655,12 +688,14 @@ async function applyCandidate(raw, options = {}) {
       )
       .map(item => ({
       item,
-      similarity: similarity(item.content, candidate.content),
+      similarity: sameActivity(item) ? 1 : similarity(item.content, candidate.content),
       sameType: item.type === candidate.type,
       sharedKeyword: shareKeyword(item.keywords, candidate.keywords),
       visible: scopeOf(item, writeScope) !== 'excluded',
       contextConflict:
         (() => {
+          const day = timing?.iso && schedule(item)?.iso;
+          if (day && day !== timing.iso) return true;
           const currentEvent = Date.parse(candidate.eventAt || '');
           const existingEvent = Date.parse(item.eventAt || '');
 
@@ -681,6 +716,8 @@ async function applyCandidate(raw, options = {}) {
     }));
 
     const candidateRules = rulesForCandidate(candidate);
+    const correction = rename || (target && detectExplicitCorrection(options.userText) &&
+      candidate.type === target.type && candidate.content !== target.content);
     const evaluatedDecision = decide({
       candidate,
       matches,
@@ -868,7 +905,7 @@ async function applyCandidate(raw, options = {}) {
         pendingReason: 'mutation_requires_confirmation',
         pendingAt: nowIso,
         pendingTargetId,
-        pendingMutation: decision.decision,
+        pendingMutation: correction ? DECISION.SUPERSEDE : decision.decision,
         lastDecision: record('needs_confirmation', 'mutation_requires_confirmation'),
       });
 
@@ -951,7 +988,7 @@ async function applyCandidate(raw, options = {}) {
         pendingReason: finalDecision.reason,
         pendingAt: nowIso,
         pendingTargetId,
-        pendingMutation: mutationDecisions.has(decision.decision)
+        pendingMutation: correction ? DECISION.SUPERSEDE : mutationDecisions.has(decision.decision)
           ? decision.decision
           : null,
         ...(contestedIds.length ? { contestedIds } : {}),
@@ -1041,7 +1078,7 @@ async function applyCandidate(raw, options = {}) {
           ? {
               ...existing,
               status: STATUS_ACTIVE,
-              validTo: null,
+              validTo: expiry(existing),
               supersededBy: null,
               contributions,
               evidence: mergedEvidence,
@@ -1053,7 +1090,7 @@ async function applyCandidate(raw, options = {}) {
               status: STATUS_ACTIVE,
               createdAt: existing.createdAt || candidate.createdAt,
               validFrom: existing.validFrom || candidate.validFrom,
-              validTo: null,
+              validTo: expiry(existing) || candidate.validTo,
               supersededBy: null,
               contributions,
               evidence: mergedEvidence,

@@ -1,6 +1,7 @@
 'use strict';
 
 // 常驻记忆只读选择器：不做关键词/语义匹配，也不写入记忆库。
+const { calendarView } = require('../memory-time');
 const memory = require('../memory');
 const { memoryCore } = require('../memory-core');
 const { scopeOf, visiblePool } = require('../memory-retrieval');
@@ -120,7 +121,7 @@ function selectCoreMemories({ userId, sessionId } = {}) {
   }
 
   // 第二段：普通记忆，沿用原预算。
-  const others = eligible.filter(item => item.type !== 'rule');
+  const others = calendarView(eligible.filter(item => item.type !== 'rule'));
   let codePoints = 0;
   let otherCount = 0;
   for (let index = 0; index < others.length; index += 1) {

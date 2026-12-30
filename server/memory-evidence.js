@@ -168,6 +168,8 @@ function resolveProvenance(candidate = {}, options = {}) {
   }
 }
 
+const { oneOffTask } = require('./memory-time');
+
 function classifyCategory(candidate = {}, provenance) {
   const text = String(candidate.content || '');
   const type = candidate.type;
@@ -182,6 +184,7 @@ function classifyCategory(candidate = {}, provenance) {
   ) {
     return CATEGORY.BEHAVIOR_PATTERN;
   }
+  if (oneOffTask(candidate)) return CATEGORY.TEMPORARY_STATE;
   if (type !== 'rule' && MOOD_RE.test(text)) return CATEGORY.TEMPORARY_STATE;
   if (candidate.explicitCorrection === true) {
     if (type === 'identity' || type === 'relationship') return CATEGORY.STABLE_FACT;
