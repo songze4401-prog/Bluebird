@@ -1,3 +1,6 @@
+import { DiaryPage } from './DiaryPage';
+import { isV9DesktopLayout } from '../../desktop/detect';
+import { isLive } from '../../../../lib/adapters/live';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { memorySharedStyles } from './memorySharedStyles';
@@ -91,6 +94,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
   const styles = useStyles();
   const { colors, showToast } = useV9();
   const [tab, setTab] = useState<(typeof MEMORY_TABS)[number]['id']>('overview');
+  const [diary, setDiary] = useState(false);
   const [query, setQuery] = useState('');
   const [status, setStatus] = useState<string>('all');
   const [type, setType] = useState<string>('all');
@@ -412,6 +416,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
   );
 
   return (
+    diary && !isV9DesktopLayout() ? <DiaryPage onBack={() => setDiary(false)} /> :
     <SettingsPage testID="settings:memory:screen" title="记忆" subtitle="长期记忆、画像与写入记录" onBack={onBack} overlay={memoryOverlay}>
       <SettingsSegment testID="settings:memory:tabs" options={MEMORY_TABS} value={tab} onChange={setTab} />
       {tab === 'overview' && (
@@ -423,6 +428,7 @@ export function MemoryPage({ onBack, memorySource, profileSource }: { onBack: ()
               {[['活跃', activeCount], ['待确认', pendingItems.length], ['冲突', items.filter((memory) => memory.status === '冲突待裁决').length], ['已归档', items.filter((memory) => memory.status === '已归档').length]].map(([label, value]) => <View key={String(label)} style={styles.stat}><Text style={styles.statLabel}>{label}</Text><Text style={styles.statValue}>{value}</Text></View>)}
             </View>
           </SettingsCard>
+          {!isV9DesktopLayout() && isLive() && <SettingsCard><SettingsRow testID="settings:memory:diary" label="每日日记" value="按日期查看" onPress={() => setDiary(true)} /></SettingsCard>}
           {memoryState === 'loading' && <SettingsCard testID="settings:memory:loading" style={styles.memoryList}><Text style={styles.empty}>正在加载记忆…</Text></SettingsCard>}
           {memoryState === 'error' && <SettingsCard testID="settings:memory:load-error" style={styles.memoryList}>
             <Text style={styles.empty}>记忆加载失败，页面不会显示示例事实。</Text>

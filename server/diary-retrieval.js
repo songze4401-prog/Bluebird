@@ -73,7 +73,7 @@ async function searchDiary(args, context, limits) {
     if (!content) break;
     const row = { id: entry.id, type: 'diary', day, content, createdAt: entry.createdAt,
       eventAt: entry.eventAt, sessionId: entry.sessionId, messageId: entry.messageId,
-      trimmed: entry.trimmed, contentTruncated: content !== safe };
+      trimmed: entry.trimmed, edited: Boolean(entry.editVersion), contentTruncated: content !== safe };
     // Include provenance overhead to avoid an externalized tool-result copy.
     if (textLength(JSON.stringify([...results, row])) > TOOL_RESULT_MAX - 512) break;
     chars += textLength(content);
