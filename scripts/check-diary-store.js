@@ -107,3 +107,31 @@ test('failed session commit keeps original diary generation and source', () => {
   s = reload();
   assert.equal(read()[0].messageId, 'a');
 });
+
+test('failed cleanup is excluded from backup and retried without losing live entries', () => {
+  const backup = require('../server/backup');
+  const store = require('../server/diary-store');
+  const stale = setup();
+  stale.put();
+  const rm = fs.rmSync;
+  try {
+    fs.rmSync = () => { throw new Error('cleanup failed'); };
+    assert.ok(s.replaceMessages(stale.sessionId, [], { clearDiary: true }));
+  } finally { fs.rmSync = rm; }
+  const live = setup();
+  live.put();
+  const files = () => backup.collectEntries(dir).files.filter(f => f.startsWith('diary/'));
+  const jobs = path.join(dir, 'diary-cleanup');
+  const before = files();
+  assert.ok(fs.readdirSync(jobs).length >= 1);
+  assert.ok(!backup.collectEntries(dir).files.some(f => f.startsWith('diary-cleanup/')));
+  const disk = () => fs.readdirSync(path.join(dir, 'diary'), { recursive: true })
+    .filter(f => f.endsWith('.json')).length;
+  assert.ok(disk() > before.length);
+  store.retryCleanup();
+  store.retryCleanup();
+  assert.equal(disk(), before.length);
+  assert.deepEqual(files(), before);
+  assert.equal(fs.readdirSync(jobs).length, 0);
+  assert.equal(live.read().length, 1);
+});
