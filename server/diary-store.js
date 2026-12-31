@@ -66,7 +66,7 @@ function createDiary(resolve) {
     return state;
   }
 
-  function put({ userId, sessionId, messageId, text, eventAt = null }) {
+  function put({ userId, sessionId, messageId, text, eventAt = null, expectedSource = null }) {
     const { meta, messages } = owned(userId, sessionId);
     const matches = messages.filter(m => m.id === messageId);
     if (typeof messageId !== 'string' || !messageId || matches.length !== 1 ||
@@ -76,6 +76,9 @@ function createDiary(resolve) {
       throw new Error('invalid diary entry');
     }
     const m = matches[0];
+    if (expectedSource && fingerprint(m) !== fingerprint(expectedSource)) {
+      throw new Error('diary source changed');
+    }
     const day = dayOf(m.createdAt);
     const file = shard(meta, day);
     const entries = load(file, meta, day).filter(e => live(e, messages));
@@ -84,6 +87,7 @@ function createDiary(resolve) {
     const entry = { id, messageId, digest, role: m.role, createdAt: m.createdAt,
       eventAt, text: text.trim(), trimmed: false };
     const index = entries.findIndex(e => e.id === id);
+    if (expectedSource && index >= 0) return { id, day, existing: true };
     if (index < 0) entries.push(entry);
     else entries[index] = entry;
     save(file, meta, day, entries);

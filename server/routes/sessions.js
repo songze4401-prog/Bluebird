@@ -17,7 +17,7 @@ const {
   replaceMessages,
   deleteSession,
 } = require('../sessions');
-const { recallMemoryBySourceQuote, verifyStoreConsistency } = require('../memory');
+const { clearSessionMemories, recallMemoryBySourceQuote, verifyStoreConsistency } = require('../memory');
 const { resetSessionWait, forgetSession } = require('../presence');
 const { KIND_STICKER } = require('../uploads');
 const { getSticker } = require('../sticker-repo');
@@ -105,7 +105,7 @@ router.get('/sessions/:id', requireAuth, (req, res) => {
 
 // 删除指定会话：元信息与消息一并移除；跨会话共享的长期记忆与全局情绪不受影响。
 // default 被删时会立即重建为空会话（sessions.js 的不变量），客户端可安全切回。
-router.delete('/sessions/:id', requireAuth, (req, res) => {
+router.delete('/sessions/:id', requireAuth, async (req, res) => {
   try {
     // 归属校验：不存在与无权都回 404，不泄露会话是否存在。
     const access = checkSessionOwnership(req.params.id, resolveUserId(req));
@@ -139,6 +139,7 @@ router.delete('/sessions/:id', requireAuth, (req, res) => {
       return storeUnavailable(res, '删除失败：聊天存储当前不可写');
     }
 
+    await clearSessionMemories(req.params.id, resolveUserId(req), { diaryPendingOnly: true });
     auditAction(req, 'session.delete', {
       target: 'session',
       sessionId: req.params.id,
@@ -237,7 +238,7 @@ router.get('/history', requireAuth, (req, res) => {
 });
 
 // 清空指定会话的消息，互不影响其他会话
-router.post('/history/clear', requireAuth, (req, res) => {
+router.post('/history/clear', requireAuth, async (req, res) => {
   const guard = clearGuardError(req);
 
   if (guard) {
@@ -264,6 +265,7 @@ router.post('/history/clear', requireAuth, (req, res) => {
       return storeUnavailable(res, '清理失败：聊天存储当前不可写');
     }
 
+    await clearSessionMemories(sessionId, resolveUserId(req), { diaryPendingOnly: true });
     // 消息已清空：回收本会话图片附件中不再被其他消息引用的文件
     releaseOrphanAttachments(stale.map(item => item && item.attachments));
 

@@ -592,6 +592,10 @@ async function applyCandidate(raw, options = {}) {
       return abortedResult();
     }
 
+    // Revalidate after queueing, since recall may have won the race.
+    if (typeof options.sourceStillPresent === 'function' && !options.sourceStillPresent()) {
+      return { ...base, reason: 'source_removed', decision: DECISION.REJECT };
+    }
     const current = Array.isArray(memoryCore().getMemoryList()) ? memoryCore().getMemoryList() : [];
     const next = current.map(cloneEntry);
     const persist = async () => {
