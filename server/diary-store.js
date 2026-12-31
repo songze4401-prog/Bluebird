@@ -106,7 +106,7 @@ function createDiary(resolve) {
 
 // Only after successful session commit. Retention eviction is not a recall.
 // If cleanup fails, live checks and rotated epochs still block stale reads.
-function afterCommit(meta, removed, action) {
+function afterCommit(meta, removed, action, retry = false) {
   try {
     if (action === 'clear') return fs.rmSync(folder(meta), { recursive: true, force: true });
     if (!removed.length || !fs.existsSync(folder(meta))) return;
@@ -127,7 +127,76 @@ function afterCommit(meta, removed, action) {
     }
   } catch {
     console.error('Diary cleanup failed after session commit', action);
+    if (retry) throw new Error('cleanup deferred');
+    if (action === 'trim') return;
+    try {
+      const job = {
+        meta: { id: meta.id, userId: meta.userId, createdAt: meta.createdAt, diaryEpoch: meta.diaryEpoch },
+        action, removed: removed.map(m => ({ day: dayOf(m.createdAt), digest: fingerprint(m) })),
+      };
+      fs.mkdirSync(queue, { recursive: true, mode: 0o700 });
+      writeFileAtomicSync(path.join(queue, hash(job) + '.json'), JSON.stringify(job));
+    } catch {
+      console.error('Diary cleanup queue unavailable');
+    }
   }
 }
 
-module.exports = { createDiary, afterCommit };
+
+const queue = path.join(DATA_DIR, 'diary-cleanup');
+
+// Replay only exact failed operations. Never infer a deletion from a missing
+// or corrupt session database. Jobs contain no message or diary text.
+function retryCleanup() {
+  if (!fs.existsSync(queue)) return;
+  for (const name of fs.readdirSync(queue)) {
+    if (!/^[a-f0-9]{64}\.json$/.test(name)) continue;
+    const file = path.join(queue, name);
+    try {
+      const job = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (hash(job) + '.json' !== name) throw new Error('invalid job');
+      if (job.action === 'clear') {
+        afterCommit(job.meta, [], 'clear', true);
+      } else if (job.action === 'recall') {
+        for (const { day, digest } of job.removed) {
+          const target = shard(job.meta, day);
+          const rows = load(target, job.meta, day);
+          if (rows.some(e => e.digest === digest)) {
+            save(target, job.meta, day, rows.filter(e => e.digest !== digest));
+          }
+        }
+      } else throw new Error('unknown action');
+      fs.unlinkSync(file);
+    } catch {
+      console.error('Diary cleanup still pending');
+    }
+  }
+}
+
+// Backups may run in another process or against a restored data directory.
+// Fail closed on unverifiable shards, without mutating the source.
+function backupFilter(root) {
+  let index;
+  return file => {
+    try {
+      index ||= JSON.parse(fs.readFileSync(path.join(root, 'sessions.json'), 'utf8'));
+      const name = path.basename(path.dirname(file));
+      const meta = index.sessions.find(m => path.basename(folder(m)) === name);
+      if (!meta) return false;
+      const day = path.basename(file, '.json');
+      if (path.basename(shard(meta, day)) !== path.basename(file)) return false;
+      let messages = index.messages?.[meta.id];
+      if (index.storage === 'split') {
+        const prefix = createHash('sha256').update(meta.id).digest('hex');
+        const part = index.messageFiles?.[meta.id] ?? prefix + '.json';
+        if (!part.startsWith(prefix) || !/^(-[a-f0-9]{32})?\.json$/.test(part.slice(64))) return false;
+        messages = JSON.parse(fs.readFileSync(path.join(root, 'sessions', part), 'utf8')).messages;
+      }
+      return Array.isArray(messages) && load(file, meta, day).every(e => live(e, messages));
+    } catch {
+      return false;
+    }
+  };
+}
+
+module.exports = { createDiary, afterCommit, retryCleanup, backupFilter };
