@@ -10,6 +10,7 @@ const { getInstanceUserId } = require('./user-scope');
 const { sanitizeToolEvidence } = require('./tool-step');
 
 // 数据目录统一由 server/data-dir.js 解析：BLUEBIRD_DATA_DIR 优先，否则 server/data。
+const { createDiary, afterCommit: syncDiary } = require('./diary-store');
 const { DATA_DIR } = require('./data-dir');
 
 const STORE_FILE = path.join(DATA_DIR, 'sessions.json');
@@ -104,6 +105,7 @@ function sanitizeStore(parsed) {
 
       next.sessions.push({
         id: item.id,
+        ...(typeof item.diaryEpoch === 'string' ? { diaryEpoch: item.diaryEpoch } : {}),
         title:
           typeof item.title === 'string' && item.title.trim()
             ? item.title.trim()
@@ -1066,6 +1068,7 @@ function appendMessagesDetailed(sessionId, messages) {
     return { messages: null, trimmed: [] };
   }
 
+  if (trimmed.length) syncDiary(meta, trimmed, 'trim');
   return { messages: stamped, trimmed };
 }
 
@@ -1105,10 +1108,13 @@ function appendMessages(sessionId, messages) {
 
 // 用给定数组整体替换某会话消息（撤回/清理用）。刻意不改 updatedAt：
 // updatedAt 语义是"最后一条消息时间"，只由 appendMessages 推进。
-function replaceMessages(sessionId, messages) {
+function replaceMessages(sessionId, messages, { clearDiary = false } = {}) {
   const current = loadStore();
 
-  if (!findMeta(sessionId)) return false;
+  const meta = findMeta(sessionId);
+  if (!meta) return false;
+  const before = { ...meta };
+  if (clearDiary) meta.diaryEpoch = crypto.randomUUID();
 
   const prev = current.messages[sessionId] || [];
 
@@ -1117,9 +1123,18 @@ function replaceMessages(sessionId, messages) {
   if (!saveStore({ dirtySessionId: sessionId })) {
     // 落盘失败：回滚内存，避免撤回/清空只在内存里生效
     current.messages[sessionId] = prev;
+    if (clearDiary) Object.assign(meta, { diaryEpoch: before.diaryEpoch });
     return false;
   }
 
+  if (clearDiary) syncDiary(before, [], 'clear');
+  else {
+    const kept = new Map(current.messages[sessionId].map(m => [m.id, m]));
+    syncDiary(before, prev.filter(m => {
+      const next = kept.get(m.id);
+      return !next || next.content !== m.content || next.createdAt !== m.createdAt || next.role !== m.role;
+    }), 'recall');
+  }
   return true;
 }
 
@@ -1164,10 +1179,18 @@ function deleteSession(sessionId) {
     return false;
   }
 
+  syncDiary(removedMeta, [], 'clear');
   return true;
 }
 
+const diary = createDiary(sessionId => {
+  const current = loadStore();
+  const meta = findMeta(sessionId);
+  return meta && { meta, messages: current.messages[sessionId] || [] };
+});
+
 module.exports = {
+  diary,
   DEFAULT_SESSION_ID,
   DEFAULT_SESSION_TITLE,
   NEW_SESSION_TITLE,

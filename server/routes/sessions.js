@@ -260,7 +260,7 @@ router.post('/history/clear', requireAuth, (req, res) => {
     // 先取旧消息：清理后它们就没了，但附件回收需要知道删过哪些图
     const stale = getMessages(sessionId) || [];
 
-    if (!replaceMessages(sessionId, [])) {
+    if (!replaceMessages(sessionId, [], { clearDiary: true })) {
       return storeUnavailable(res, '清理失败：聊天存储当前不可写');
     }
 
@@ -326,7 +326,8 @@ router.post('/history/recall', requireAuth, async (req, res) => {
     const removedIds = new Set(removed.map(item => item.id));
     const saved = replaceMessages(
       sessionId,
-      history.filter(m => m && !removedIds.has(m.id))
+      history.filter(m => m && !removedIds.has(m.id)),
+      { clearDiary: false }
     );
 
     // 落盘失败就不动记忆：消息没删成，记忆也不该删
