@@ -57,7 +57,7 @@ flowchart LR
 | 层 | 模块 | 职责 | 当前状态 |
 |---|---|---|---|
 | API | `server/index.js` | 路由、鉴权、限流、聊天、域服务、监控挂载 | 已验证（鉴权/限流先于 body 解析、未匹配路由统一 JSON 404） |
-| 编排 | `server/context/*` | 历史选择、摘要、记忆/知识检索、常驻记忆选择与去重（默认开启，`BLUEBIRD_CORE_MEMORY=0` 关闭）、上下文构建、输入保护 | 已验证 |
+| 编排 | `server/context/*` | 历史选择、摘要、知识检索、长期记忆及日记仅按需读取、上下文构建、输入保护 | 已验证 |
 | Agent | `server/agent-runtime.js`, `agent-policy.js`, `tool-*.js`, `textual-tool-calls.js`, `task-claim-guard.js`, `claim-guard.js`, `tool-postcondition.js`, `tool-step.js` | 工具注册、策略、预算、执行、结果归一化、正文工具调用解析、回复任务声明核对、完成声明与工具回执核对（默认开启，`BLUEBIRD_CLAIM_GUARD=0` 关闭）、读回/委派意图判定与工具强制（`tool-postcondition.js`）、结构化回执白名单（`tool-step.js`） | 已验证 |
 | 子 Agent | `server/agents/*` | Bot registry/config/vault/sessions/tasks/approvals/result delivery | 已实现；记忆 scope 与父会话对齐（P0-01 已闭合） |
 | 记忆 | `server/memory*.js` | 搜索、候选、生命周期、贡献、落盘 | 已验证；作用域见 §6 第 4 条，merge 口径见 `docs/p0-blocker-memory-ownership.md` §2.5 |
@@ -68,7 +68,7 @@ flowchart LR
 
 ## 4. 核心数据流
 
-- **记忆注入**：`prepareChatRequest` → `runContextRuntime` → `retrieveMemory` → `memory.searchMemories`（带服务端可信 `userId`，即用户级作用域；无身份时 fail-closed 退回会话级）→ `buildContext` → 模型。
+- **按需记忆** 由主控调用 `memory_search`，current/history 查询长期事实，diary 按记录日查询本人日记。首次请求不预载两层正文。当前会话历史和摘要照常使用。
 - **外部知识**：`retrieveKnowledge` → `retrieval.searchForContext` → 只注入 document/web/code；memory/conversation 走独立记忆通道。
 - **主控工具**：`runAgentTurn` → `executeToolCall` → `memory_search`/`memory_remember`/`knowledge_search`/`delegate_to_bot`。
 - **委派**：`delegate_to_bot`（`botId` 必填，可派给任意已注册小 Agent）→ Router（`parentUserId` = 调用方上下文身份，缺省落回实例用户）→ Bot 会话 + task → queue → Bot Runtime → tools → result delivery → 父会话。记忆的查/写由主控直接调用，不委派。

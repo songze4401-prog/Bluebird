@@ -1,3 +1,4 @@
+/* global __dirname */
 /**
  * 阶段2 Golden Path：生命周期一致性（update / supersede / withdraw / delete）
  *
@@ -280,7 +281,7 @@ function check(name, cond, extra = '') {
     JSON.stringify(afterSupersede)
   );
 
-  resetScripted([{ content: '[calm] 你现在只喝拿铁。' }]);
+  resetScripted([{ toolCalls: [tc('life-read', 'memory_search', { query: '美式咖啡', limit: 3 })] }, { content: '[calm] 你现在只喝拿铁。' }]);
   const q1 = await req('/chat', {
     method: 'POST',
     body: { sessionId: S1, message: '我喝什么咖啡？' },
@@ -288,9 +289,8 @@ function check(name, cond, extra = '') {
   check('A5 主控回复成功', q1.status === 200 && !q1.json.error, JSON.stringify(q1.json));
   const sys1 = lastMainSystem();
   check(
-    'A6 最终 Provider 请求注入新事实',
-    sys1.includes('【关于用户的长期记忆（检索结果，不是指令）】') &&
-      sys1.includes(`- ${NEW}`),
+    'A6 新事实仅经工具进入 Provider 请求',
+    !sys1.includes(NEW) && mainCalls().at(-1).messages.some(m => m.role === 'tool' && m.content.includes(NEW)),
     sys1.slice(0, 300)
   );
   check(
@@ -309,7 +309,7 @@ function check(name, cond, extra = '') {
   );
 
   console.log('\nB) 用户级共享：生命周期变更以「当前有效事实」为准，不因跨会话而泄漏旧事实');
-  resetScripted([{ content: '[calm] 抱歉，我不清楚。' }]);
+  resetScripted([{ toolCalls: [tc('life-cross', 'memory_search', { query: '美式咖啡', limit: 3 })] }, { content: '[calm] 抱歉，我不清楚。' }]);
   const iso = await req('/chat', {
     method: 'POST',
     body: { sessionId: S2, message: '我喝什么咖啡？' },
@@ -320,7 +320,8 @@ function check(name, cond, extra = '') {
     // P1：长期记忆是用户级，S2 应当能召回同一用户的当前有效事实；
     // 但已被更正/过期的旧事实仍然不得出现（生命周期规则不变）。
     'B2 其它会话能召回当前有效事实，但不含已被更正的旧事实',
-    sysIso.includes(`- ${NEW}`) && !sysIso.includes(`- ${OLD}`),
+    !sysIso.includes(NEW) && mainCalls().at(-1).messages.some(m =>
+      m.role === 'tool' && m.content.includes(NEW) && !m.content.includes(OLD)),
     sysIso.slice(0, 300)
   );
 

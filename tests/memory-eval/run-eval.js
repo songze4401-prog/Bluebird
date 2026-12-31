@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-/* eslint-env node */
+/* global __dirname */
 /**
  * 云岫 Bluebird — 记忆系统评测基线（阶段 0 建立，P0–P3 改造后继续作为验收尺子）
  *
@@ -1142,6 +1142,7 @@ async function runPhase4() {
   const query = '我喝咖啡选什么';
   const scoped = scopedRetrieve(query, fixtures.SESSIONS.main);
   const engineOut = await engine.runContextRuntime({
+    injected: { retrieveMemory: true },
     task: query,
     sessionId: fixtures.SESSIONS.main,
     projectedMessages: [],
@@ -1223,6 +1224,7 @@ async function runPhase4() {
   const duplicateQuery = '我用什么编辑器写代码';
   const duplicateScoped = scopedRetrieve(duplicateQuery, fixtures.SESSIONS.main);
   const duplicateEngineOut = await engine.runContextRuntime({
+    injected: { retrieveMemory: true },
     task: duplicateQuery,
     sessionId: fixtures.SESSIONS.main,
     projectedMessages: [],

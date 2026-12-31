@@ -307,7 +307,6 @@ const {
   clearMemories,
   clearSessionMemories,
   recallMemoryBySourceQuote,
-  getMemoriesForUser,
   getPendingMemoriesForUser,
   confirmPending,
   rejectPending,
@@ -540,7 +539,7 @@ const {
 
 // Context Runtime v3：唯一上下文链路（无兼容双路径）。
 const { runContextRuntime } = require('./context/engine');
-const { resolveUserId, getInstanceUserId } = require('./user-scope');
+const { resolveUserId } = require('./user-scope');
 const {
   projectStoredMessages,
 } = require('./context/projection');
@@ -3104,7 +3103,7 @@ app.use((error, req, res, next) => {
 // 没有推送通道，不主动通知手机（B 案后续再上）。
 const REMIND_SYSTEM_PROMPT = [
   '你是 Bluebird，正在给主人发一条主动消息。',
-  '这是主人之前交代你在指定时间做的事。结合下面的近期上下文和长期记忆，用自然的口吻把这件事回应好。',
+  '这是主人之前交代你在指定时间做的事。结合下面的近期上下文，用自然的口吻把这件事回应好。',
   '如果从上下文看这件事已经作废（比如主人说取消了/不用了），只输出 [skip]，不要输出任何其他文字。',
   '不要输出 [mood:] 或 [remind:] 标签。只输出要发给主人的消息正文。',
 ].join('\n');
@@ -3114,18 +3113,6 @@ proactiveReminders.setFireHandler(async (record) => {
   const contextLines = recent
     .map((m) => `${m.role === 'user' ? '主人' : '你'}：${String(m.content || '').slice(0, 160)}`)
     .join('\n');
-
-  let memoryLines = '';
-  try {
-    const memories = await getMemoriesForUser(getInstanceUserId());
-    memoryLines = (memories || [])
-      .filter((m) => m && m.status !== 'archived' && m.content)
-      .slice(-8)
-      .map((m) => `- ${String(m.content).slice(0, 120)}`)
-      .join('\n');
-  } catch (_) {
-    // 记忆不可用不影响主动消息生成
-  }
 
   const target = resolveTarget({});
   const response = await createChatCompletion({
@@ -3138,7 +3125,6 @@ proactiveReminders.setFireHandler(async (record) => {
         content: [
           `要处理的事：${record.task}`,
           contextLines ? `\n近期对话：\n${contextLines}` : '',
-          memoryLines ? `\n长期记忆摘要：\n${memoryLines}` : '',
         ].filter(Boolean).join('\n'),
       },
     ],

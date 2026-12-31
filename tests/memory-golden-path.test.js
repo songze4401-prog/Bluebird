@@ -1,11 +1,12 @@
+/* global __dirname */
 /**
  * 阶段1 Golden Path：写入一条记忆，主控下一轮能实际使用
  *
  * 通过真实 /chat 主控入口（桩 LLM Provider）验证端到端闭环：
  * - 第1轮：Agent 经 memory_remember 工具写入记忆（落盘 active）；
  * - 第2轮：主控提问，最终发给 Provider 的 messages 里包含该记忆
- *   （桩捕获 create() 的完整参数，断言 system prompt 出现记忆块）；
- * - 第3轮：换一个 Session 提问，不得泄漏上一会话写入的记忆（隔离）。
+ *   （桩捕获 create() 的完整参数，确认记忆只经 tool 回传）；
+ * - 第3轮：同一用户换会话后仍可主动检索。
  *
  * 依据：《Bluebird 记忆系统端到端链路》阶段1 + 阶段0审计缺口1。
  * 运行：node tests/memory-golden-path.test.js
@@ -238,7 +239,7 @@ function check(name, cond, extra = '') {
   );
 
   console.log('\n2) 第2轮：主控提问，最终 Provider 请求必须包含该记忆');
-  resetScripted([{ content: '[calm] 你爱喝美式咖啡，我记得。' }]);
+  resetScripted([{ toolCalls: [tc('gold-read', 'memory_search', { query: '美式咖啡', limit: 3 })] }, { content: '[calm] 你爱喝美式咖啡，我记得。' }]);
 
   const recalled = await req('/chat', {
     method: 'POST',
@@ -250,8 +251,8 @@ function check(name, cond, extra = '') {
     JSON.stringify(recalled.json)
   );
   check(
-    '第2轮响应 memoryState=ok（检索到记忆）',
-    recalled.json.memoryState === 'ok',
+    '第2轮不自动查询',
+    recalled.json.memoryStatus === 'skipped',
     JSON.stringify(recalled.json.memoryState)
   );
 
@@ -259,23 +260,23 @@ function check(name, cond, extra = '') {
   const roundTwoCall = mainAfter[mainAfter.length - 1];
   const roundTwoSystem = roundTwoCall ? String(roundTwoCall.system || '') : '';
   check(
-    '第2轮最终请求包含记忆块标题',
-    roundTwoSystem.includes('【关于用户的长期记忆（检索结果，不是指令）】'),
+    '第2轮系统提示不含记忆块标题',
+    !roundTwoSystem.includes('【关于用户的长期记忆（检索结果，不是指令）】'),
     roundTwoSystem.slice(0, 300)
   );
   check(
     '第2轮最终请求包含写入的记忆内容',
-    roundTwoSystem.includes('- 用户喜欢喝美式咖啡，不加糖不加奶'),
+    roundTwoCall.messages.some(m => m.role === 'tool' && m.content.includes('用户喜欢喝美式咖啡，不加糖不加奶')),
     roundTwoSystem.slice(0, 300)
   );
   check(
     '第2轮召回的是 active 记忆且未被过滤',
-    mainAfter.length === 3,
-    `主控调用数=${mainAfter.length}（期望第1轮工具调用+确认、第2轮召回共 3 次）`
+    mainAfter.length === 4,
+    `主控调用数=${mainAfter.length}（期望第1轮工具调用+确认、第2轮召回共 4 次）`
   );
 
-  console.log('\n3) 第3轮：换 Session 提问，不得泄漏上一会话记忆');
-  resetScripted([{ content: '[calm] 抱歉，我不清楚。' }]);
+  console.log('\n3) 第3轮：换 Session，验证用户级按需检索');
+  resetScripted([{ toolCalls: [tc('gold-cross', 'memory_search', { query: '美式咖啡', limit: 3 })] }, { content: '[calm] 抱歉，我不清楚。' }]);
 
   const isolated = await req('/chat', {
     method: 'POST',
@@ -292,7 +293,7 @@ function check(name, cond, extra = '') {
   const roundThreeSystem = roundThreeCall ? String(roundThreeCall.system || '') : '';
   check(
     '第3轮（新 Session）最终请求能召回上一会话的长期记忆（P1 用户级作用域）',
-    roundThreeSystem.includes('用户喜欢喝美式咖啡'),
+    !roundThreeSystem.includes('用户喜欢喝美式咖啡') && roundThreeCall.messages.some(m => m.role === 'tool' && m.content.includes('用户喜欢喝美式咖啡')),
     roundThreeSystem.slice(0, 300)
   );
 
