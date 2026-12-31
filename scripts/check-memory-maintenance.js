@@ -101,3 +101,56 @@ test('nightly retry never overwrites a curated entry', () => {
   assert.equal(result.existing, true);
   assert.equal(read(result.day).find(e => e.messageId === source.id).text, 'curated');
 });
+
+test('sensitive daily sources are not copied into either layer', () => {
+  for (const text of [
+    '今天体检查出高血压', '记住，我对花生过敏', '今天确诊了抑郁症',
+    '今天我在人民路１２３号', '今天在31.123456,121.45678等你',
+    '记住我的护 照号是G12345678', '今天换了驾驶证', '记住我的生 日是五月一日',
+    '今天是我女儿的生日', '今天去复诊', '今天的生日派对', '记住我的出生日期',
+  ]) assert.equal(extract(msg('privacy', text)), null);
+  assert.ok(extract(msg('safe', '今天完成日记回归测试')));
+});
+
+test('committed clear/delete return success and deferred cleanup is ID scoped', async () => {
+  const express = require('express');
+  const app = express();
+  const { createSessionsRouter } = require('../server/routes/sessions');
+  const noop = () => {};
+  app.use(createSessionsRouter({
+    requireAuth: (_req, _res, next) => next(),
+    resolveSessionId: req => req.query.id, auditAction: noop, clearGuardError: noop,
+    releaseOrphanAttachments: noop, storeUnavailable: res => res.sendStatus(503),
+  }));
+  const server = app.listen(0, '127.0.0.1');
+  await require('events').once(server, 'listening');
+  const clear = memory.clearSessionMemories;
+  const pending = memory.getPendingMemoriesForUser;
+  let id;
+  try {
+    memory.getPendingMemoriesForUser = () => [{
+      id: 'old', pendingReason: 'diary_preference', contributions: [{ sessionId: id }],
+    }];
+    memory.clearSessionMemories = async () => { throw new Error('disk full'); };
+    for (const method of ['POST', 'DELETE']) {
+      id = sessions.createSession({ userId }).id;
+      sessions.appendMessages(id, [msg('old', 'hello')]);
+      const route = method === 'POST' ? '/history/clear?id=' : '/sessions/';
+      const response = await fetch('http://127.0.0.1:' + server.address().port + route + id, { method });
+      assert.equal(response.status, 200);
+      const body = await response.json();
+      assert.equal(body.ok, true);
+      assert.equal(body.diaryCleanup, 'pending');
+      assert.deepEqual(sessions.getMessages(id), method === 'POST' ? [] : null);
+    }
+    const calls = [];
+    memory.clearSessionMemories = async (_id, _owner, options) => calls.push(options.pendingIds);
+    await require('../server/diary-pending-cleanup').retry();
+    await require('../server/diary-pending-cleanup').retry();
+    assert.deepEqual(calls, [['old'], ['old']]);
+  } finally {
+    server.close();
+    memory.clearSessionMemories = clear;
+    memory.getPendingMemoriesForUser = pending;
+  }
+});

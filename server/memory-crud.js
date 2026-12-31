@@ -55,7 +55,7 @@ async function clearMemories(userId = null) {
 // 按会话清理：只摘掉登记在该会话名下的贡献，贡献被摘空的条目整条删除。
 // 别的会话说过的同一事实（还有其它贡献）必须留着 —— 与撤回同一条规则，
 // 否则"删掉我这个会话的记忆"会把别人的会话记录一并抹掉。
-async function clearSessionMemories(sessionId, userId = null, { diaryPendingOnly = false } = {}) {
+async function clearSessionMemories(sessionId, userId = null, { diaryPendingOnly = false, pendingIds = null } = {}) {
   const target = cleanText(sessionId);
   const owner = cleanText(userId);
 
@@ -81,7 +81,7 @@ async function clearSessionMemories(sessionId, userId = null, { diaryPendingOnly
 
     for (const item of current) {
       // 不属于该用户的条目一律原样保留（多用户下不能借 sessionId 越界删除）。
-      if (diaryPendingOnly && (item.status !== 'pending' || item.pendingReason !== 'diary_preference')) {
+      if (diaryPendingOnly && ((pendingIds && !pendingIds.includes(item.id)) || item.status !== 'pending' || item.pendingReason !== 'diary_preference')) {
         remaining.push(item);
         continue;
       }

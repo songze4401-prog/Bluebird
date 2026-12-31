@@ -17,7 +17,8 @@ const {
   replaceMessages,
   deleteSession,
 } = require('../sessions');
-const { clearSessionMemories, recallMemoryBySourceQuote, verifyStoreConsistency } = require('../memory');
+const { cleanup: cleanupDiaryPending } = require('../diary-pending-cleanup');
+const { recallMemoryBySourceQuote, verifyStoreConsistency } = require('../memory');
 const { resetSessionWait, forgetSession } = require('../presence');
 const { KIND_STICKER } = require('../uploads');
 const { getSticker } = require('../sticker-repo');
@@ -139,7 +140,7 @@ router.delete('/sessions/:id', requireAuth, async (req, res) => {
       return storeUnavailable(res, '删除失败：聊天存储当前不可写');
     }
 
-    await clearSessionMemories(req.params.id, resolveUserId(req), { diaryPendingOnly: true });
+    const cleanupStatus = await cleanupDiaryPending(req.params.id, resolveUserId(req));
     auditAction(req, 'session.delete', {
       target: 'session',
       sessionId: req.params.id,
@@ -171,7 +172,7 @@ router.delete('/sessions/:id', requireAuth, async (req, res) => {
       console.error('Session index cleanup error:', error);
     }
 
-    res.json({ ok: true, sessionId: req.params.id, message: '会话已删除' });
+    res.json({ ok: true, ...cleanupStatus, sessionId: req.params.id, message: '会话已删除' });
   } catch (error) {
     console.error('Session delete error:', error);
     auditAction(req, 'session.delete', {
@@ -265,7 +266,7 @@ router.post('/history/clear', requireAuth, async (req, res) => {
       return storeUnavailable(res, '清理失败：聊天存储当前不可写');
     }
 
-    await clearSessionMemories(sessionId, resolveUserId(req), { diaryPendingOnly: true });
+    const cleanupStatus = await cleanupDiaryPending(sessionId, resolveUserId(req));
     // 消息已清空：回收本会话图片附件中不再被其他消息引用的文件
     releaseOrphanAttachments(stale.map(item => item && item.attachments));
 
@@ -277,7 +278,7 @@ router.post('/history/clear', requireAuth, async (req, res) => {
     }
 
     auditAction(req, 'history.clear', { target: 'history', sessionId });
-    res.json({ ok: true, sessionId, message: '聊天记录已清理' });
+    res.json({ ok: true, ...cleanupStatus, sessionId, message: '聊天记录已清理' });
   } catch (error) {
     console.error('History clear error:', error);
     auditAction(req, 'history.clear', {
