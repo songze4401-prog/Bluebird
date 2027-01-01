@@ -96,7 +96,9 @@ function createDiary(resolve) {
 
   function readDay({ userId, sessionId, day }) {
     const { meta, messages } = owned(userId, sessionId);
-    return load(shard(meta, day), meta, day)
+    const file = shard(meta, day);
+    if (!fs.existsSync(file)) return [];
+    return load(file, meta, day)
       .filter(e => live(e, messages))
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
       .map(e => ({ ...e, sessionId }));
