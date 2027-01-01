@@ -1,4 +1,5 @@
 /* global __dirname */
+const { Buffer } = require('node:buffer');
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
@@ -3288,9 +3289,13 @@ console.log(
 );
 
 const bindHost = process.env.BLUEBIRD_BIND_HOST === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0';
+let stopDiary = () => {};
 const server = app.listen(PORT, bindHost, () => {
   // PORT 为 0 时由操作系统分配空闲端口，日志回显真实端口
   console.log(`Bluebird API running on port ${server.address().port}`);
+
+  stopDiary = require('./memory-maintenance').start();
+  server.once('close', stopDiary);
 
   // 已绑定微信账号时启动长轮询；测试可通过 BLUEBIRD_WECHAT_MONITOR=0 关闭。
   if (process.env.BLUEBIRD_WECHAT_MONITOR !== '0') {
@@ -3322,6 +3327,7 @@ const callStream = createCallStream({ server });
 
 installShutdownHooks(server, {
   onShutdown: () => {
+    stopDiary();
     callStream.close();
     proactiveReminders.stop();
     wechatMonitor.stop();
