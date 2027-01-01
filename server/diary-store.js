@@ -58,6 +58,8 @@ function live(entry, messages) {
   return matches.length === 1 && entry.digest === fingerprint(matches[0]);
 }
 
+const revisionOf = e => hash([e.id, e.text, e.editVersion || 0]);
+
 function createDiary(resolve) {
   function owned(userId, sessionId) {
     if (typeof userId !== 'string' || !userId.trim()) throw new Error('diary unavailable');
@@ -103,7 +105,19 @@ function createDiary(resolve) {
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
       .map(e => ({ ...e, sessionId }));
   }
-  return { put, readDay };
+  function edit({ userId, sessionId, day, id, revision, text }) {
+    const { meta, messages } = owned(userId, sessionId);
+    const file = shard(meta, day);
+    const entries = load(file, meta, day);
+    const row = entries.find(e => e.id === id && e.role === 'user');
+    if (!row || !live(row, messages) || revisionOf(row) !== revision) return false;
+    if (typeof text !== 'string' || !text.trim() || text.length > 2000) return false;
+    row.text = text.trim();
+    row.editVersion = (row.editVersion || 0) + 1;
+    save(file, meta, day, entries);
+    return true;
+  }
+  return { put, readDay, edit, revisionOf };
 }
 
 // Only after successful session commit. Retention eviction is not a recall.

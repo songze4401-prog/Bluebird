@@ -163,6 +163,7 @@ export const API_PATHS = {
 
   // 记忆
   memory: '/memory',
+  memoryDiary: '/memory/diary',
   // 只读审计视图：包含 pending / archived / superseded，供 Memory Center 使用
   memoryAll: '/memory?scope=all',
   memoryDelete: '/memory/delete',

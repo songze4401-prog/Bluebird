@@ -23,7 +23,7 @@ function cutoff(now) {
   return Math.floor((now + 4 * hour) / day) * day - 8 * hour;
 }
 
-function extract(message) {
+function screenedText(message) {
   if (message.role !== 'user' || typeof message.content !== 'string') return null;
   const text = message.content.trim();
   if (!text || text.length > 300 || isSensitive(text) ||
@@ -36,6 +36,12 @@ function extract(message) {
       /生日|生辰|出生|诞辰|生于|寿辰|生的|证件|证号|证书编号|护照|身份证|身分證|驾照|驾驶证|通行证|社保|学号|军官证|居住证|签证|户口|户籍|passport|birthday|birthdate|dateofbirth/i.test(compact) ||
       /\d{5}|[a-z]{1,3}\d{4}|token|password|cookie|密钥|令牌|授权码|不要记录|别记录/i.test(compact) ||
       /[-+]?\d{1,3}[.]\d{3,}/.test(text.normalize('NFKC'))) return null;
+  return text;
+}
+
+function extract(message) {
+  const text = screenedText(message);
+  if (!text) return null;
   const explicit = detectExplicitMemoryIntent(text);
   const summary = explicit ? text.replace(/^(请)?(记住|记下|记一下)[，,:： ]*/, '') : text;
   const stable = explicit && !hasHedge(text) &&
@@ -154,4 +160,14 @@ function start() {
   return () => { stopped = true; clearTimeout(timer); };
 }
 
-module.exports = { runDaily, start, extract, cutoff };
+function latestRun(userId) {
+  if (userId !== owner) return null;
+  const { end, stats } = readState(cutoff(Date.now()));
+  if (!stats) return null;
+  const { written, pending, failed } = stats;
+  if (![written, pending, failed].every(Number.isSafeInteger)) return null;
+  return { through: end ? new Date(end - 1 + 8 * hour).toISOString().slice(0, 10) : null,
+    written, pending, failed };
+}
+
+module.exports = { screenedText, latestRun, runDaily, start, extract, cutoff };
