@@ -41,6 +41,7 @@ import {
   persistAvatarImage,
   restoreAvatarImage,
 } from './avatar-storage';
+import { persistThemePreference, restoreThemePreference } from './theme-preference-storage';
 
 /**
  * 桌面左栏发出的聊天指令：新建对话 / 打开指定会话。
@@ -168,10 +169,18 @@ export function V9Provider({
    */
   initialMessages?: V9ChatMessage[];
 }) {
-  const [state, setState] = useState<V9UiSnapshot>({ ...INITIAL_STATE, ...initialState });
+  // 桌面默认深色；未显式指定的主题偏好可在挂载后由本机存储恢复。
+  const [state, setState] = useState<V9UiSnapshot>(() => ({
+    ...INITIAL_STATE,
+    ...(isV9DesktopLayout() ? { themePreference: 'dark' } : {}),
+    ...initialState,
+  }));
   const avatarMutationRevision = useRef(0);
   const avatarWriteQueue = useRef<Promise<void>>(Promise.resolve());
   const hasExplicitInitialAvatar = useRef(initialState?.avatarUri !== undefined);
+  const themePreferenceMutationRevision = useRef(0);
+  const themePreferenceWriteQueue = useRef<Promise<void>>(Promise.resolve());
+  const hasExplicitInitialThemePreference = useRef(initialState?.themePreference !== undefined);
   useEffect(() => {
     if (hasExplicitInitialAvatar.current) return;
     let active = true;
@@ -181,6 +190,18 @@ export function V9Provider({
       setState((previous) => previous.avatarUri === avatarUri
         ? previous
         : { ...previous, avatarUri });
+    }).catch(() => undefined);
+    return () => { active = false; };
+  }, []);
+  useEffect(() => {
+    if (hasExplicitInitialThemePreference.current) return;
+    let active = true;
+    const revision = themePreferenceMutationRevision.current;
+    void restoreThemePreference().then((themePreference) => {
+      if (!active || !themePreference || revision !== themePreferenceMutationRevision.current) return;
+      setState((previous) => previous.themePreference === themePreference
+        ? previous
+        : { ...previous, themePreference });
     }).catch(() => undefined);
     return () => { active = false; };
   }, []);
@@ -358,7 +379,11 @@ export function V9Provider({
   }, []);
 
   const setThemePreference = useCallback((themePreference: V9ThemePreference) => {
+    themePreferenceMutationRevision.current += 1;
     setState((previous) => ({ ...previous, themePreference }));
+    const update = themePreferenceWriteQueue.current.then(() => persistThemePreference(themePreference));
+    themePreferenceWriteQueue.current = update.then(() => undefined, () => undefined);
+    void update.catch(() => undefined);
   }, []);
 
   const setAccent = useCallback((accent: V9AccentId) => {
