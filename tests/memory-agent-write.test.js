@@ -12,7 +12,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const http = require('http');
+/* global __dirname */
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'bluebird-agent-write-'));
 const DATA_DIR = path.join(TMP, 'data');
@@ -28,7 +28,7 @@ const SERVER = path.join(__dirname, '..', 'server');
 const scripted = [];
 let callIndex = 0;
 
-const RealOpenAI = require('openai');
+require('openai');
 const openaiTarget = require.resolve('openai', { paths: [SERVER] });
 
 require.cache[openaiTarget] = {
@@ -251,7 +251,7 @@ function check(name, cond, extra = '') {
   check(
     '普通陈述即使无引文且高置信也只进入 pending',
     ordinaryStatement.status === 200 &&
-      ordinaryStatement.json.toolSteps[0].summary.includes('等待用户确认') &&
+      ordinaryStatement.json.toolSteps[0].summary.includes('观察候选，待确认，尚未生效') &&
       statementCandidate &&
       statementCandidate.status === 'pending' &&
       !diskMemory().some(
@@ -281,7 +281,7 @@ function check(name, cond, extra = '') {
   check(
     '“不要记住”不能授权直接激活',
     negatedIntent.status === 200 &&
-      negatedIntent.json.toolSteps[0].summary.includes('等待用户确认') &&
+      negatedIntent.json.toolSteps[0].summary.includes('观察候选，待确认，尚未生效') &&
       diskMemory().some(
         item => item.content === '用户喜欢喝拿铁' && item.status === 'pending'
       ) &&
@@ -312,7 +312,7 @@ function check(name, cond, extra = '') {
   check(
     '假设条件不能授权直接激活',
     hypotheticalIntent.status === 200 &&
-      hypotheticalIntent.json.toolSteps[0].summary.includes('等待用户确认') &&
+      hypotheticalIntent.json.toolSteps[0].summary.includes('观察候选，待确认，尚未生效') &&
       diskMemory().some(
         item => item.content === '用户可能喜欢喝拿铁' && item.status === 'pending'
       ) &&
@@ -343,7 +343,7 @@ function check(name, cond, extra = '') {
   check(
     '无引文且内容不受当前消息支持时只进入 pending',
     unsupportedSummary.status === 200 &&
-      unsupportedSummary.json.toolSteps[0].summary.includes('等待用户确认') &&
+      unsupportedSummary.json.toolSteps[0].summary.includes('观察候选，待确认，尚未生效') &&
       diskMemory().some(
         item =>
           item.content === '用户常用的代码编辑器是 Vim' && item.status === 'pending'
@@ -377,7 +377,7 @@ function check(name, cond, extra = '') {
   check(
     '原话接地只证明内容来源，不代表同意保存',
     quotedStatement.status === 200 &&
-      quotedStatement.json.toolSteps[0].summary.includes('等待用户确认') &&
+      quotedStatement.json.toolSteps[0].summary.includes('观察候选，待确认，尚未生效') &&
       diskMemory().some(
         item => item.content === '用户喜欢喝绿茶' && item.status === 'pending'
       ) &&
@@ -409,7 +409,7 @@ function check(name, cond, extra = '') {
   check(
     '引用的保存指令即使带真实原话也只能进入 pending',
     reportedIntent.status === 200 &&
-      reportedIntent.json.toolSteps[0].summary.includes('等待用户确认') &&
+      reportedIntent.json.toolSteps[0].summary.includes('观察候选，待确认，尚未生效') &&
       diskMemory().some(
         item => item.content === '用户喜欢做陶艺' && item.status === 'pending'
       ) &&

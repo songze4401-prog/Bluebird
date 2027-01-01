@@ -31,7 +31,7 @@ test('sensitive, opt-out, assistant, question, temporary preference', () => {
   assert.equal(extract(msg('a', '记住我最近喜欢茶')).preference, false);
 });
 
-test('same run coalesces, filters owner and time, preference is pending only', async () => {
+test('same run coalesces, filters owner and time, explicit preference becomes active', async () => {
   const other = sessions.createSession({ userId: 'other' }).id;
   sessions.appendMessages(other, [msg('x', '今天搬家')]);
   sessions.appendMessages(sessionId, [
@@ -41,14 +41,12 @@ test('same run coalesces, filters owner and time, preference is pending only', a
   ]);
   const first = runDaily(boundary);
   assert.equal(first, runDaily(boundary));
-  assert.deepEqual(await first, { written: 2, pending: 1, failed: 0 });
+  assert.deepEqual(await first, { written: 2, pending: 0, failed: 0 });
   assert.equal(read('2026-12-31').length, 2);
   assert.deepEqual(read('2027-01-01'), []);
   assert.deepEqual(sessions.diary.readDay({ userId: 'other', sessionId: other, day: '2026-12-31' }), []);
-  assert.deepEqual(memory.getMemories(), []);
-  const pending = memory.getPendingMemoriesForUser(userId);
-  assert.equal(pending[0].pendingReason, 'diary_preference');
-  assert.equal(pending[0].contributions[0].messageId, 'b');
+  assert.equal(memory.getPendingMemoriesForUser(userId).length, 0);
+  assert.equal(memory.getMemories()[0].contributions[0].messageId, 'b');
   assert.equal((await runDaily(boundary + 100)).skipped, true);
 });
 
