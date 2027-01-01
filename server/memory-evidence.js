@@ -441,7 +441,7 @@ function applyEvidencePolicy({
   }
   if (evidence.recency < 0.25) return reject(decision, 'stale_evidence');
   if (evidence.utility < 0.3) return reject(decision, 'low_utility');
-  if (evidence.specificity < 0.18) {
+  if (!candidate.exactAssertion && evidence.specificity < 0.18) {
     return reject(decision, 'insufficient_specificity');
   }
   if (
@@ -452,7 +452,7 @@ function applyEvidencePolicy({
     return reject(decision, 'weak_source_evidence');
   }
   const confidence = Number(evidence.modelConfidence);
-  if (!passesCategoryAdmission(candidate, evidence, confidence)) {
+  if (!candidate.exactAssertion && !passesCategoryAdmission(candidate, evidence, confidence)) {
     return reject(decision, 'low_confidence');
   }
   if (candidate.requiresConfirmation) {
@@ -472,6 +472,12 @@ function applyEvidencePolicy({
     return pending(decision, 'user_hedged_requires_confirmation');
   }
   if (decision.decision === DECISION.NEEDS_CONFIRMATION) return decision;
+
+  // Exact low-risk assertions are verified against the whole current turn.
+  // Never override a conflict, a mutation gate, a hedge or an inference.
+  if (candidate.exactAssertion && decision.decision === DECISION.CREATE &&
+      (candidate.explicitMemoryIntent || candidate.persistentIntent) &&
+      evidence.quoteGrounded) return decision;
 
   const directUserEvidence =
     candidate.provenance === PROVENANCE.USER_ASSERTED &&
