@@ -3305,6 +3305,17 @@ const server = app.listen(PORT, bindHost, () => {
   }
 });
 
+server.once('listening', () => {
+  const retryDiary = () => {
+    try { require('./diary-store').retryCleanup(); }
+    catch { console.error('Diary cleanup queue unavailable'); }
+  };
+  retryDiary();
+  const diaryTimer = setInterval(retryDiary, 3600000);
+  diaryTimer.unref();
+  server.once('close', () => clearInterval(diaryTimer));
+});
+
 // 通话实时识别：WebSocket 上行 PCM，桥接 DashScope 流式转写。
 // 与 /call/asr 的整段上传并存，后者保留给旧客户端与降级路径。
 const callStream = createCallStream({ server });

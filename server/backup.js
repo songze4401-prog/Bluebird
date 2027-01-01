@@ -24,6 +24,7 @@
  */
 
 const crypto = require('crypto');
+const { Buffer } = require('node:buffer');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -261,6 +262,7 @@ function drillLogPath(outRoot) {
  *          相对路径，POSIX 分隔符
  */
 function collectEntries(dataDir, opts = {}) {
+  const diaryAllowed = require('./diary-store').backupFilter(dataDir);
   const excludeSecrets = opts.excludeSecrets !== false;
   const files = [];
   const dirs = [];
@@ -278,6 +280,8 @@ function collectEntries(dataDir, opts = {}) {
         : entry.name;
 
       if (
+        relPath === 'diary-cleanup' ||
+        (entry.isFile() && relPath.startsWith('diary/') && !diaryAllowed(path.join(absDir, entry.name))) ||
         isRuntimeArtifact(entry.name) ||
         isOfficeStagingPath(relPath) ||
         isPreviewCachePath(relPath)
