@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import { Image, Pressable, StyleSheet, Text, TextInput, View } from 'react-native';
 import * as ImagePicker from 'expo-image-picker';
 
+import { ANDROID_APP_VERSION_NAME } from '../../updates/constants';
 import { V9Icon, type V9IconName } from '../../assets/icons';
+import { AndroidUpdatePanel } from '../../components/settings/AndroidUpdates';
 import { SettingsCard, SettingsPage, SettingsRow, SettingsToggle } from '../../components/settings/SettingsPrimitives';
 import { createDarkStyleSheet, useLegacyStyles } from '../../components/settings/legacyStyles';
 import { isV9DesktopLayout } from '../../desktop/detect';
@@ -394,9 +396,12 @@ export function AboutPage({
       <View testID="settings:about:card" style={styles.aboutCard}>
         <View style={styles.aboutMark}><V9Icon name="bird" size={30} color={colors.on} /></View>
         <Text testID="settings:about:version" style={[styles.aboutTitle, { color: colors.ink }]}>
-          {serverVersion ? `Bluebird v${serverVersion}` : 'Bluebird'}
+          Bluebird
         </Text>
+        <Text testID="settings:about:app-version" style={{ color: colors.sec, fontSize: 12 }}>版本 {ANDROID_APP_VERSION_NAME}</Text>
+        {serverVersion && <Text style={{ color: colors.sec, fontSize: 11, marginTop: 4 }}>服务端 v{serverVersion}</Text>}
       </View>
+      <AndroidUpdatePanel />
     </SettingsPage>
   );
 }

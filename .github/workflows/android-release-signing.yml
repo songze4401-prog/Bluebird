@@ -152,7 +152,7 @@ jobs:
           printf '%s' "$BLUEBIRD_ANDROID_KEY_PASSWORD" > "$SIGN_DIR/key-password"
           chmod 600 "$SIGN_DIR/release.keystore" "$SIGN_DIR/store-password" "$SIGN_DIR/key-password"
 
-          EXPECTED_CERT=$(sed -n "s/^export const ANDROID_SIGNING_CERT_SHA256 = '\\([^']*\\)';$/\\1/p" lib/updates/constants.ts)
+          EXPECTED_CERT=$(sed -n "s/^export const ANDROID_SIGNING_CERT_SHA256 = '\\([^']*\\)';$/\\1/p" app/v9/updates/constants.ts)
           KEY_CERT=$(keytool -exportcert -keystore "$SIGN_DIR/release.keystore" -storetype PKCS12 \
             -alias "$BLUEBIRD_ANDROID_KEY_ALIAS" -storepass:env BLUEBIRD_ANDROID_KEYSTORE_PASSWORD \
             | openssl dgst -sha256 | awk '{print toupper($NF)}' | sed 's/../&:/g; s/:$//')
@@ -167,9 +167,14 @@ jobs:
             exit 1
           fi
 
-          VERSION_NAME=$(node -p "require('./app.json').expo.version")
+          PACKAGE_LINE=$("$BUILD_TOOLS/aapt2" dump badging "$UNSIGNED_APK" | sed -n '1p')
+          read -r APK_PACKAGE VERSION_CODE VERSION_NAME <<< "$(printf '%s\n' "$PACKAGE_LINE" | awk -F"'" '{ print $2, $4, $6 }')"
+          if [[ "$APK_PACKAGE" != 'com.songze.bluebird' || ! "$VERSION_CODE" =~ ^[1-9][0-9]*$ ]]; then
+            echo '::error::未签名 APK 的 package 或 versionCode 无效'
+            exit 1
+          fi
           if [[ ! "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo '::error::app.json 的 Android versionName 格式不符合签名文件名策略'
+            echo '::error::APK 的 versionName 格式不符合签名文件名策略'
             exit 1
           fi
           APK_NAME="Bluebird-v${VERSION_NAME}-android-arm64-v8a.apk"
@@ -204,6 +209,23 @@ jobs:
           fi
           "$BUILD_TOOLS/aapt2" dump badging "$OUT_DIR/$APK_NAME" | grep -E '^(package|sdkVersion|targetSdkVersion|native-code)'
           (cd "$OUT_DIR" && sha256sum "$APK_NAME" > "$APK_NAME.sha256")
+          export APK_NAME APK_PACKAGE VERSION_CODE VERSION_NAME EXPECTED_CERT
+          python3 - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          metadata = {
+              'package': os.environ['APK_PACKAGE'],
+              'versionCode': int(os.environ['VERSION_CODE']),
+              'versionName': os.environ['VERSION_NAME'],
+              'apkFileName': os.environ['APK_NAME'],
+              'certificateSha256': os.environ['EXPECTED_CERT'],
+          }
+          Path(os.environ['RUNNER_TEMP'], 'bluebird-signed', 'android-release-metadata.json').write_text(
+              json.dumps(metadata, indent=2) + '\n', encoding='utf-8'
+          )
+          PY
 
       - uses: actions/upload-artifact@v7
         with:
@@ -211,5 +233,108 @@ jobs:
           path: |
             ${{ runner.temp }}/bluebird-signed/*.apk
             ${{ runner.temp }}/bluebird-signed/*.sha256
+            ${{ runner.temp }}/bluebird-signed/android-release-metadata.json
           if-no-files-found: error
           retention-days: 30
+
+  publish-android-release:
+    name: 发布可更新的 Android Release
+    needs: sign-apk
+    if: >-
+      ${{
+        needs.sign-apk.result == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        startsWith(github.event.workflow_run.head_branch, 'android-v')
+      }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: bluebird-android-signed-${{ github.event.workflow_run.run_number }}
+          path: ${{ runner.temp }}/bluebird-signed
+
+      - name: 生成 Android 更新清单
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+          RELEASE_NOTES: ${{ github.event.workflow_run.head_commit.message }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/bluebird-signed"
+          METADATA="$OUT_DIR/android-release-metadata.json"
+          VERSION_NAME=$(jq -er '.versionName' "$METADATA")
+          VERSION_CODE=$(jq -er '.versionCode' "$METADATA")
+          APK_PACKAGE=$(jq -er '.package' "$METADATA")
+          APK_NAME=$(jq -er '.apkFileName' "$METADATA")
+          CERTIFICATE_SHA256=$(jq -er '.certificateSha256' "$METADATA")
+          APK="$OUT_DIR/$APK_NAME"
+          if [[ "$APK_PACKAGE" != 'com.songze.bluebird' || ! "$VERSION_CODE" =~ ^[1-9][0-9]*$ || \
+                ! "$VERSION_NAME" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ || \
+                "$APK_NAME" != "Bluebird-v${VERSION_NAME}-android-arm64-v8a.apk" || ! -f "$APK" ]]; then
+            echo '::error::签名 APK 元数据与 APK 文件名不一致'
+            exit 1
+          fi
+          export APK_PATH="$APK"
+          export RELEASE_TAG VERSION_NAME VERSION_CODE CERTIFICATE_SHA256 RELEASE_NOTES
+          export METADATA_PATH="$METADATA"
+          python3 - <<'PY'
+          import datetime
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+
+          apk_path = Path(os.environ['APK_PATH'])
+          metadata = json.loads(Path(os.environ['METADATA_PATH']).read_text(encoding='utf-8'))
+          apk_name = apk_path.name
+          with apk_path.open('rb') as apk_file:
+              digest = hashlib.file_digest(apk_file, 'sha256').hexdigest()
+          release_notes = os.environ['RELEASE_NOTES'][:8000] or f"Bluebird Android v{metadata['versionName']} 正式更新"
+          manifest = {
+              'schemaVersion': 1,
+              'package': metadata['package'],
+              'versionCode': metadata['versionCode'],
+              'versionName': metadata['versionName'],
+              'releaseNotes': release_notes,
+              'publishedAt': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
+              'apk': {
+                  'fileName': apk_name,
+                  'size': apk_path.stat().st_size,
+                  'sha256': digest,
+                  'downloadUrl': f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{os.environ['RELEASE_TAG']}/{apk_name}",
+                  'mirrorUrl': '',
+              },
+              'signing': {
+                  'certificateSha256': metadata['certificateSha256'],
+                  'signatureAlgorithms': ['v1', 'v2', 'v3'],
+              },
+          }
+          out_path = apk_path.parent / 'android-update-manifest.json'
+          out_path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+          print(f'Generated {out_path.name} for {manifest["versionName"]} ({manifest["versionCode"]})')
+          PY
+
+      - name: 发布 Android Release 更新资产
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ github.event.workflow_run.head_branch }}
+          RELEASE_NOTES: ${{ github.event.workflow_run.head_commit.message }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="$RUNNER_TEMP/bluebird-signed"
+          VERSION_NAME=$(jq -er '.versionName' "$OUT_DIR/android-release-metadata.json")
+          APK_NAME=$(jq -er '.apkFileName' "$OUT_DIR/android-release-metadata.json")
+          if [ -z "${RELEASE_NOTES:-}" ]; then
+            RELEASE_NOTES="Bluebird Android v${VERSION_NAME} 正式更新"
+          fi
+          gh release create "$RELEASE_TAG" \
+            "$OUT_DIR/$APK_NAME" \
+            "$OUT_DIR/$APK_NAME.sha256" \
+            "$OUT_DIR/android-update-manifest.json" \
+            --verify-tag \
+            --title "Bluebird v${VERSION_NAME}" \
+            --notes "$RELEASE_NOTES" \
+            --latest=true
