@@ -77,18 +77,18 @@ const EXTRA_SEEDS = [
   },
   {
     id: 'M25',
-    content: '用户计划明年喝咖啡',
+    content: '用户计划在 2099 年喝咖啡',
     type: 'goal',
     keywords: ['咖啡'],
     confidence: 0.9,
     status: 'active',
-    validFrom: '2027-01-01T00:00:00.000Z',
+    validFrom: '2099-01-01T00:00:00.000Z',
     createdAt: '2026-10-20T00:00:00.000Z',
     updatedAt: '2026-10-20T00:00:00.000Z',
     contributions: [
       {
         sessionId: MAIN,
-        sourceQuote: '我计划明年喝咖啡',
+        sourceQuote: '我计划在 2099 年喝咖啡',
         createdAt: '2026-10-20T00:00:00.000Z',
         sourceType: 'user',
       },
