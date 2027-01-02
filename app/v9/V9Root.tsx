@@ -32,13 +32,8 @@ export function V9Root({
   // 桌面壳（Electron / ?desktop=1）走两栏布局，其余仍是手机壳。
   const desktop = isV9DesktopLayout();
 
-  // 桌面端默认黑色主题；壁纸固定为原生壁纸，不再提供切换入口。
-  const desktopInitialState: Partial<V9UiSnapshot> | undefined = desktop
-    ? { themePreference: 'dark', ...initialState }
-    : initialState;
-
   return (
-    <V9Provider initialState={desktopInitialState} initialMessages={initialMessages}>
+    <V9Provider initialState={initialState} initialMessages={initialMessages}>
       {desktop ? (
         <V9DesktopShell
           renderPage={renderPage}
