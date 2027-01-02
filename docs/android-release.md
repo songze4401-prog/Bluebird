@@ -10,7 +10,7 @@
   - `usesCleartextTraffic: isDevelopmentBuild()`：**Release 包 manifest 为 `false`**（强制 HTTPS），仅 `EAS_BUILD_PROFILE=development` 的开发构建开启（JS 侧仍只允许本机/私网 HTTP）。
   - `buildArchs: ['arm64-v8a']`：只打包 64 位 ARM（任务要求至少 arm64-v8a）。
 - 默认原生工具链（Expo SDK 58 默认值，未覆盖）：`minSdkVersion 24`（Android 7.0+）、`compileSdkVersion 37`、`targetSdkVersion 36`、`buildToolsVersion 37.0.0`、NDK 27.1.12297006、Gradle 9.4.1。
-- 权限：`RECORD_AUDIO`、`MODIFY_AUDIO_SETTINGS`、`FOREGROUND_SERVICE(_MEDIA_PLAYBACK)`（语音/通话）、`READ/WRITE_CALENDAR`、`READ/WRITE_CONTACTS`、`ACCESS_FINE/COARSE_LOCATION`（设备上下文与连接页系统权限）、`READ/WRITE_EXTERNAL_STORAGE`（`maxSdkVersion 32`，旧系统文件访问）、`INTERNET`；`SYSTEM_ALERT_WINDOW` 已通过 `android.blockedPermissions` 屏蔽。
+- 权限：`REQUEST_INSTALL_PACKAGES`（由用户确认的 APK 覆盖更新）、`RECORD_AUDIO`、`MODIFY_AUDIO_SETTINGS`、`FOREGROUND_SERVICE(_MEDIA_PLAYBACK)`（语音/通话）、`READ/WRITE_CALENDAR`、`READ/WRITE_CONTACTS`、`ACCESS_FINE/COARSE_LOCATION`（设备上下文与连接页系统权限）、`READ/WRITE_EXTERNAL_STORAGE`（`maxSdkVersion 32`，旧系统文件访问）、`INTERNET`；`SYSTEM_ALERT_WINDOW` 已通过 `android.blockedPermissions` 屏蔽。
 - 网络安全：`BYPASS`/自定义 TrustManager 均无；系统 TLS 校验保持不变。
 - `eas.json` 提供 `development` / `preview` / `production` 三个 `android.buildType: "apk"` profile；`.easignore` 限制上传上下文并排除密钥文件。
 
@@ -50,7 +50,9 @@
 
 ### GitHub Actions（当前主路径，免费）
 
-工作流 `.github/workflows/android-release.yml` 在推送 `android-v*` 标签或手动触发时，只构建未签名 APK，不注入签名凭据。成功构建后，`.github/workflows/android-release-signing.yml` 从默认分支读取可信工作流定义，下载指定构建运行的 artifact，并在 `android-release-signing` 环境审批通过后签名、校验证书并上传正式 APK 与 `.sha256` artifact。它不发布 GitHub Release。
+工作流 `.github/workflows/android-release.yml` 在推送 `android-v*` 标签或手动触发时，只构建未签名 APK，不注入签名凭据。成功构建后，`.github/workflows/android-release-signing.yml` 从默认分支读取可信工作流定义，下载指定构建运行的 artifact，并在 `android-release-signing` 环境审批通过后签名、校验证书并上传正式 APK 与 `.sha256` artifact。对于正式 `android-v*` tag，后续独立的发布任务会读取已签 APK 的实际版本元数据，发布 APK、校验和与 `android-update-manifest.json`；它使用 `contents: write`，不接触签名 secrets。手动触发的构建仍只上传 artifact，不发布更新。
+
+手机端从 `https://github.com/songze4401-prog/Bluebird/releases/latest/download/android-update-manifest.json` 检查更新，并只接受正式包名、固定签名证书和更高 `versionCode`。APK 下载到应用缓存后会核对清单中的文件大小与 SHA-256，再交给 Android 系统安装器；系统会要求用户确认安装，应用不会静默安装。
 
 此签名作业与 Environment 的 `main`-only 部署规则兼容：GitHub 的 `workflow_run` 下游运行使用默认分支作为 `GITHUB_REF`（本仓库为 `main`），而上游分支或 tag 名保存在 `workflow_run.head_branch`，供作业条件验证 `android-v*` 标签。参见[官方 workflow_run 事件说明](https://docs.github.com/actions/using-workflows/events-that-trigger-workflows#workflow_run)和[GitHub Community 对 tag/head_branch 的说明](https://github.com/orgs/community/discussions/158805)。
 
@@ -81,7 +83,7 @@ BLUEBIRD_ANDROID_KEY_PASSWORD=... \
 
 ## 4. 首次安装与连接
 
-1. 将 APK 传到 Android 真机（Android 7.0 及以上、arm64-v8a），允许「安装未知来源应用」后安装。
+1. 将 APK 传到 Android 真机（Android 7.0 及以上、arm64-v8a），允许「安装未知来源应用」后安装；首次使用应用内更新时，Android 可能要求允许 Bluebird 安装应用。
 2. 首次打开：应用未内置服务器地址与令牌，页面顶部显示「尚未连接 Bluebird 服务器，当前显示演示数据」，点「去连接」（或进入「设置 → 连接 → 服务器连接」）。
 3. 服务器地址填 `https://1.94.219.121`（或自有域名），粘贴 Bearer 令牌（与后端的 `BLUEBIRD_API_TOKEN` 对应）。
 4. 点「测试连接」：先匿名校验根接口身份/版本，再验证 `/sessions` 鉴权；通过后出现「保存并连接」。
@@ -89,11 +91,13 @@ BLUEBIRD_ANDROID_KEY_PASSWORD=... \
 6. 更换服务器：进入同一页面填新地址与新令牌并测试保存；旧服务器缓存与在途请求会被清理，旧令牌不会发往新地址。正式包只允许 HTTPS。
 7. 「断开连接」会删除本机保存的地址与令牌并回到演示数据状态。
 
+安装包含更新功能的版本后，进入「设置 → 关于」可以手动检查更新、打开 GitHub 官方发布页或查看 Android 版本记录。开启「自动更新」后，应用在前台运行且连接 Wi‑Fi 时会自动检查并下载；下载完成会询问是否打开系统安装器。手动下载也在同一页提供。系统若提示安装来源权限，按 Android 提示允许 Bluebird 后再确认安装。
+
 ## 5. 后续版本与覆盖升级
 
-1. 发布提交按既有版本策略同步 `package.json`、`app.json`（`version` 与 `android.versionCode`）、`lib/constants.ts`（`APP_VERSION`）与 lockfile；**`android.versionCode` 必须严格递增**（当前为 `1`）。
-2. 打新标签（如 `android-v0.5.7-build1`）触发 `Android Release APK` 工作流生成未签名 APK；`Android Release Signing` 仅在 `android-release-signing` 环境完成 reviewer 审批后，使用环境级 secrets 签名。缺少受保护环境配置时签名会失败关闭；不要使用仓库级签名 secrets。
-3. 只要包名仍为 `com.songze.bluebird`、证书指纹一致且 `versionCode` 大于已安装版本，新版 APK 可直接覆盖安装，本机聊天记录、设置与安全存储中的服务器令牌保留。
+1. 发布提交按既有版本策略同步 `package.json`、`app.json`（`version` 与 `android.versionCode`）、`lib/constants.ts`（`APP_VERSION`）与 lockfile；**`android.versionCode` 必须严格递增**（当前为 `1`，下一次可覆盖更新的 APK 至少应为 `2`）。
+2. 打新标签（如 `android-v0.5.7-build1`）触发 `Android Release APK` 工作流生成未签名 APK；`Android Release Signing` 仅在 `android-release-signing` 环境完成 reviewer 审批后，使用环境级 secrets 签名。缺少受保护环境配置时签名会失败关闭；不要使用仓库级签名 secrets。正式 tag 成功签名后，Release 会自动附上 APK、SHA-256 文件与更新清单，最新清单供应用内检查使用。
+3. 要首次启用应用内更新，先安装一个包含更新功能且 `versionCode` 已递增的新 APK。之后只要包名仍为 `com.songze.bluebird`、证书指纹一致且 `versionCode` 大于已安装版本，新版 APK 可直接覆盖安装，本机聊天记录、设置与安全存储中的服务器令牌保留。
 4. 若更换签名密钥将无法覆盖升级；不要更换。
 
 ## 6. 验证说明

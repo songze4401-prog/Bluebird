@@ -4,8 +4,8 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { applyReleaseSigning } = require('../../plugins/withAndroidReleaseSigning.js');
-const { parseAndroidUpdateManifest, isSafeAndroidApkFileName } = require('../../lib/updates/manifest');
-const { ANDROID_SIGNING_CERT_SHA256 } = require('../../lib/updates/constants');
+const { parseAndroidUpdateManifest, isSafeAndroidApkFileName } = require('../../app/v9/updates/manifest');
+const { ANDROID_SIGNING_CERT_SHA256 } = require('../../app/v9/updates/constants');
 
 const TEMPLATE = `android {
     signingConfigs {

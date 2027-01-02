@@ -20,6 +20,17 @@ export function isSafeAndroidApkFileName(value: unknown, versionName: unknown): 
   return value === `Bluebird-v${versionName}-android-arm64-v8a.apk`;
 }
 
+export function isOfficialAndroidReleaseAssetUrl(value: unknown): value is string {
+  if (typeof value !== 'string') return false;
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && url.hostname === 'github.com' &&
+      url.pathname.startsWith('/songze4401-prog/Bluebird/releases/download/');
+  } catch {
+    return false;
+  }
+}
+
 function normalizeCertificateFingerprint(value: string): string {
   const compact = value.replace(/[\s:]/g, '').toUpperCase();
   if (compact.length !== 64 || !/^[0-9A-F]{64}$/.test(compact)) return '';
@@ -42,8 +53,9 @@ export function parseAndroidUpdateManifest(raw: unknown): AndroidUpdateManifest 
   if (!isSafeAndroidApkFileName(apkRecord.fileName, manifest.versionName)) return null;
   if (!Number.isSafeInteger(apkRecord.size) || (apkRecord.size as number) <= 0) return null;
   if (typeof apkRecord.sha256 !== 'string' || !SHA256_HEX.test(apkRecord.sha256.trim())) return null;
-  if (typeof apkRecord.downloadUrl !== 'string' || !apkRecord.downloadUrl.startsWith('https://')) return null;
-  if (typeof apkRecord.mirrorUrl !== 'string') return null;
+  if (!isOfficialAndroidReleaseAssetUrl(apkRecord.downloadUrl)) return null;
+  if (typeof apkRecord.mirrorUrl !== 'string' ||
+      (apkRecord.mirrorUrl !== '' && !isOfficialAndroidReleaseAssetUrl(apkRecord.mirrorUrl))) return null;
 
   const signing = manifest.signing;
   if (!signing || typeof signing !== 'object' || Array.isArray(signing)) return null;

@@ -7,6 +7,7 @@ import { V9BottomNav } from './components/primitives/BottomNav';
 import { V9BlurTargetProvider } from './components/primitives/GlassSurface';
 import { V9PageTransition } from './components/primitives/PageTransition';
 import { V9Toast } from './components/primitives/Toast';
+import { AndroidAutoUpdateManager } from './components/settings/AndroidUpdates';
 import { ServerConnectionBanner } from './components/ServerConnectionBanner';
 import { V9Wallpaper } from './components/primitives/Wallpaper';
 import type { V9MainPageId } from './navigation';
@@ -72,6 +73,7 @@ export function V9Shell({
         </View>
         {overlay}
         <V9Toast />
+        <AndroidAutoUpdateManager />
       </View>
     </V9BlurTargetProvider>
   );
