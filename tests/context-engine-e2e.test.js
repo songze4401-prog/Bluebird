@@ -81,7 +81,7 @@ require.cache[openaiTarget] = {
               };
             }
 
-            stubCalls.push(args);
+            stubCalls.push({ ...args, messages: args.messages.map(m => ({ ...m })) });
             const step = scripted[callIndex] || { content: '[calm] 默认回复' };
             callIndex += 1;
 
@@ -324,6 +324,11 @@ async function main() {
   ORIG_LOG('\n[E2E-D] Agent 工具结果回传与多轮 sent trace');
   resetGroups();
   process.env.BLUEBIRD_AGENT_TOOLS = '1';
+  const origin = await newSession('diary-origin');
+  const marker = 'DIARY-CANARY-482107';
+  sessions.appendMessages(origin, [{ id: 'src', role: 'user', content: marker }]);
+  const { day } = sessions.diary.put({ userId: process.env.BLUEBIRD_USER_ID,
+    sessionId: origin, messageId: 'src', text: '咖啡 ' + marker });
   scripted.push({
     content: null,
     toolCalls: [
@@ -332,7 +337,7 @@ async function main() {
         type: 'function',
         function: {
           name: 'memory_search',
-          arguments: JSON.stringify({ query: '咖啡', limit: 3 }),
+          arguments: JSON.stringify({ query: '咖啡', mode: 'diary', dayFrom: day, limit: 3 }),
         },
       },
     ],
@@ -349,7 +354,10 @@ async function main() {
     'D4: 工具结果确实进入下一轮模型请求',
     !!secondCall &&
       Array.isArray(secondCall.messages) &&
-      secondCall.messages.some(message => message.role === 'tool' && message.tool_call_id === 'call-1')
+      !JSON.stringify(stubCalls[0].messages).includes(marker) &&
+      !JSON.stringify(traceD).includes(marker) &&
+      secondCall.messages.some(message => message.role === 'tool' &&
+        message.tool_call_id === 'call-1' && message.content.includes(marker))
   );
   check(
     'D5: Agent 输入预算包含工具预留',
@@ -443,7 +451,7 @@ async function main() {
   scripted.push({ content: '[calm] 默认开启' });
   await post('/chat', { message: '没有检索相关记忆的问题', sessionId: defaultCoreSession });
   const defaultCoreCall = stubCalls[stubCalls.length - 1];
-  check('I1: 默认开启注入常驻记忆', !!defaultCoreCall && String(defaultCoreCall.messages[0].content).includes('用户偏好：回答请使用简体中文'));
+  check('I1: 默认不注入常驻记忆', !!defaultCoreCall && !String(defaultCoreCall.messages[0].content).includes('用户偏好：回答请使用简体中文'));
 
   process.env.BLUEBIRD_CORE_MEMORY = '0';
   const disabledCoreSession = await newSession('ctx-core-disabled');
@@ -459,8 +467,8 @@ async function main() {
   const enabledCoreCall = stubCalls[stubCalls.length - 1];
   const coreSystem = enabledCoreCall ? String(enabledCoreCall.messages[0].content || '') : '';
   const coreTrace = traces().pop();
-  check('I3: 不依赖检索命中仍注入跨会话长期偏好', coreSystem.includes('用户偏好：回答请使用简体中文') && coreSystem.includes('避免繁体字'));
-  check('I4: trace 只记录常驻选择计数，不含记忆正文', !!coreTrace && coreTrace.coreMemory.selected === 1 && !JSON.stringify(coreTrace).includes('避免繁体字'));
+  check('I3: 旧开关不能恢复自动注入', !!enabledCoreCall && !coreSystem.includes('用户偏好：回答请使用简体中文') && !coreSystem.includes('避免繁体字'));
+  check('I4: trace 只记录常驻选择计数，不含记忆正文', !!coreTrace && coreTrace.coreMemory.selected === 0 && !JSON.stringify(coreTrace).includes('避免繁体字'));
   process.env.BLUEBIRD_CORE_MEMORY = '0';
   memoryCore().setMemoryList([]);
 

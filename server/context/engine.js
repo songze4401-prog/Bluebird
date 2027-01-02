@@ -24,7 +24,7 @@ const { fitRequest, deriveBudgets } = require('./input-guard');
 const modelCalibration = require('../model-calibration');
 const { createTrace } = require('./trace');
 const { planContext, applyPlanToConfig } = require('./orchestrator');
-const { selectCoreMemories } = require('./core-memory');
+const { MEMORY_ENABLED } = require('../memory');
 
 // 记忆状态标准化：把内部检索状态映射为对外契约状态。
 // - ok → ok（检索成功且有结果）
@@ -223,37 +223,20 @@ async function runContextRuntime({
 
   trace.recordHistory(selection, summary);
 
-  // 2026-11-23：常驻记忆默认开启；只有显式 BLUEBIRD_CORE_MEMORY=0 才关闭。
-  const coreMemoryEnabled =
-    String(process.env.BLUEBIRD_CORE_MEMORY || '1').trim() !== '0';
-  let coreMemorySelection = { items: [], truncated: 0 };
-  if (coreMemoryEnabled) {
+  // Production chat never reads either store implicitly. Only explicitly
+  // supplied in-process context fixtures use the budget/trace rendering path.
+  const coreMemorySelection = { items: injected.coreMemory || [], truncated: 0 };
+  let retrieval = {
+    status: MEMORY_ENABLED ? 'skipped' : 'source_unavailable',
+    count: 0, items: [],
+    reason: MEMORY_ENABLED ? 'on_demand' : 'memory_disabled',
+  };
+  if (injected.memory?.length || injected.retrieveMemory === true) {
     try {
-      coreMemorySelection = selectCoreMemories({ userId, sessionId });
-    } catch (_) {
-      // 增强项失败不能把聊天变成 500：本轮按无常驻记忆继续。
-      coreMemorySelection = { items: [], truncated: 0 };
+      retrieval = await retrieveMemory({ task, sessionId, userId, injected, config: effectiveConfig, plan, now });
+    } catch (error) {
+      retrieval = { status: 'retrieval_error', count: 0, items: [], error: error.message };
     }
-  }
-
-  let retrieval;
-  try {
-    retrieval = await retrieveMemory({
-      task,
-      sessionId,
-      userId,
-      injected,
-      config: effectiveConfig,
-      plan,
-      now,
-    });
-  } catch (error) {
-    retrieval = {
-      status: 'retrieval_error',
-      count: 0,
-      items: [],
-      error: error && error.message ? error.message : '记忆检索异常',
-    };
   }
 
   let knowledge;

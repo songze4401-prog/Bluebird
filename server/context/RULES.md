@@ -102,7 +102,22 @@ review 使用 episodic only；fact_query 使用 document/web 且无答案阈值 
 - 同一主题出现不同数值/否定时保留所有记录并标记 `conflicts`，
   渲染提示“保留原始时间，不静默覆盖”。
 
-## 6. 记忆检索、覆盖去重与冲突
+## 6. 记忆按需检索
+
+生产聊天的首次请求和主动提醒不再自动读取常驻记忆、长期规则、检索记忆或日记。
+旧 BLUEBIRD_CORE_MEMORY 不再生效。当前会话历史、会话摘要和服务端授权策略保留。
+默认记忆状态为 skipped，未启用记忆时为 source_unavailable。该状态描述初始上下文，
+后续工具检索结果以工具回执为准。禁用工具或当前模型无法调用工具时没有自动回退。
+
+主控显式调用 memory_search，current/history 保留原行为。diary 要求服务端用户身份，
+查询本人跨会话用户日记。dayFrom/dayTo 为北京时间的记录日，含首尾，最多 31 天。
+单独给 dayFrom 查一天，默认近七天，支持 today 和 yesterday。query 为 * 或空格分隔的
+全部关键词。按新到旧返回，partial 表示部分来源不可读，trimmed 表示原文可能已裁剪。
+日记只覆盖已整理记录。需要原话时可另行调用 search_past_messages。
+
+### 显式传入上下文的离线评测
+
+以下预算、去重和冲突逻辑仅在内部显式传入检索或候选时应用，HTTP 参数不开放此入口。
 
 `server/context/retriever.js` 的唯一真实源是 `searchMemories()`
 （会话隔离、预算由配置传入）。旧 `user/doc/web/tool` 检索源已删除：

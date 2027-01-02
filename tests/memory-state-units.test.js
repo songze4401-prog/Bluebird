@@ -1,3 +1,4 @@
+/* global __dirname */
 /**
  * 阶段3 单元测试：记忆状态标准化与降级语义（引擎层）
  *
@@ -37,6 +38,7 @@ const { runContextRuntime, normalizeMemoryState } = require(path.join(SERVER, 'c
 
 function baseArgs(overrides = {}) {
   return {
+    injected: { retrieveMemory: true },
     task: '当前问题',
     sessionId: 's1',
     projectedMessages: [],

@@ -1,3 +1,4 @@
+/* global __dirname */
 /**
  * P3 调度与召回验收
  *
@@ -76,6 +77,7 @@ function render(message) {
 
 function runRuntime({ task, plan = null, sessionId = 's-p3' } = {}) {
   return runContextRuntime({
+    injected: { retrieveMemory: true },
     task,
     sessionId,
     userId: OWNER,

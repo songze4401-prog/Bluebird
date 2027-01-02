@@ -1,3 +1,4 @@
+/* global __dirname */
 /**
  * 云岫 Bluebird — Context Trace 可核对性（P2-5 / P2-6）
  *
@@ -240,13 +241,10 @@ async function main() {
     );
   });
 
-  check('检索漏斗字段存在，可回答「为什么没注入」', () => {
-    assert.ok(trace.retrieval, 'trace 必须包含检索段');
-    assert.ok(trace.retrieval.funnel, 'trace 必须包含检索漏斗');
-    assert.ok(
-      Number.isFinite(trace.retrieval.funnel.store_total),
-      '漏斗必须给出库总量'
-    );
+  check('按需模式不访问记忆库，追踪中没有记忆库统计', () => {
+    assert.equal(trace.retrieval.status, 'skipped');
+    assert.equal(trace.retrieval.candidates, 0);
+    assert.equal(trace.retrieval.funnel, null);
   });
 
   // 收尾：先断开 keep-alive 连接再等事件循环排空。强退（process.exit）会在

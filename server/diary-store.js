@@ -58,6 +58,8 @@ function live(entry, messages) {
   return matches.length === 1 && entry.digest === fingerprint(matches[0]);
 }
 
+const revisionOf = e => hash([e.id, e.text, e.editVersion || 0]);
+
 function createDiary(resolve) {
   function owned(userId, sessionId) {
     if (typeof userId !== 'string' || !userId.trim()) throw new Error('diary unavailable');
@@ -66,7 +68,7 @@ function createDiary(resolve) {
     return state;
   }
 
-  function put({ userId, sessionId, messageId, text, eventAt = null }) {
+  function put({ userId, sessionId, messageId, text, eventAt = null, expectedSource = null }) {
     const { meta, messages } = owned(userId, sessionId);
     const matches = messages.filter(m => m.id === messageId);
     if (typeof messageId !== 'string' || !messageId || matches.length !== 1 ||
@@ -76,6 +78,9 @@ function createDiary(resolve) {
       throw new Error('invalid diary entry');
     }
     const m = matches[0];
+    if (expectedSource && fingerprint(m) !== fingerprint(expectedSource)) {
+      throw new Error('diary source changed');
+    }
     const day = dayOf(m.createdAt);
     const file = shard(meta, day);
     const entries = load(file, meta, day).filter(e => live(e, messages));
@@ -84,6 +89,7 @@ function createDiary(resolve) {
     const entry = { id, messageId, digest, role: m.role, createdAt: m.createdAt,
       eventAt, text: text.trim(), trimmed: false };
     const index = entries.findIndex(e => e.id === id);
+    if (expectedSource && index >= 0) return { id, day, existing: true };
     if (index < 0) entries.push(entry);
     else entries[index] = entry;
     save(file, meta, day, entries);
@@ -92,12 +98,26 @@ function createDiary(resolve) {
 
   function readDay({ userId, sessionId, day }) {
     const { meta, messages } = owned(userId, sessionId);
-    return load(shard(meta, day), meta, day)
+    const file = shard(meta, day);
+    if (!fs.existsSync(file)) return [];
+    return load(file, meta, day)
       .filter(e => live(e, messages))
       .sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt))
       .map(e => ({ ...e, sessionId }));
   }
-  return { put, readDay };
+  function edit({ userId, sessionId, day, id, revision, text }) {
+    const { meta, messages } = owned(userId, sessionId);
+    const file = shard(meta, day);
+    const entries = load(file, meta, day);
+    const row = entries.find(e => e.id === id && e.role === 'user');
+    if (!row || !live(row, messages) || revisionOf(row) !== revision) return false;
+    if (typeof text !== 'string' || !text.trim() || text.length > 2000) return false;
+    row.text = text.trim();
+    row.editVersion = (row.editVersion || 0) + 1;
+    save(file, meta, day, entries);
+    return true;
+  }
+  return { put, readDay, edit, revisionOf };
 }
 
 // Only after successful session commit. Retention eviction is not a recall.

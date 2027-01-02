@@ -878,7 +878,7 @@ test('F13: 空库返回空集，不影响普通 runtime', async () => {
   assert.strictEqual(out.systemPrompt.includes('常驻记忆'), false);
 });
 
-test('F14: 默认开启；显式 0 关闭；启用后不依赖检索命中，且去重和 trace 计数正确', async () => {
+test('F14: 不自动读取常驻记忆，显式提供的上下文仍去重并计入预算', async () => {
   const oldFlag = process.env.BLUEBIRD_CORE_MEMORY;
   memoryCore().setMemoryList([
     coreEntry('preference', '用户偏好：回答时用简体中文，避免繁体字。', 'preference', 'user-a', 's1', CATEGORY.LONG_TERM_PREFERENCE),
@@ -886,8 +886,8 @@ test('F14: 默认开启；显式 0 关闭；启用后不依赖检索命中，且
   try {
     delete process.env.BLUEBIRD_CORE_MEMORY;
     const defaultOn = await runRuntime({ items: [], query: '请告诉我今天的天气', userId: 'user-a' });
-    assert.strictEqual(defaultOn.coreMemory.selected, 1);
-    assert.ok(defaultOn.systemPrompt.includes('避免繁体字'), '未设置开关时必须默认注入');
+    assert.strictEqual(defaultOn.coreMemory.selected, 0);
+    assert.ok(!defaultOn.systemPrompt.includes('避免繁体字'));
 
     process.env.BLUEBIRD_CORE_MEMORY = '0';
     const disabled = await runRuntime({ items: [], query: '请告诉我今天的天气', userId: 'user-a' });
@@ -897,7 +897,7 @@ test('F14: 默认开启；显式 0 关闭；启用后不依赖检索命中，且
     process.env.BLUEBIRD_CORE_MEMORY = '1';
     const enabled = await runRuntime({
       items: [], query: '天气如何？', userId: 'user-a',
-      injected: { memory: [
+      injected: { coreMemory: selectCoreMemories({ userId: 'user-a', sessionId: 's1' }).items, memory: [
         { id: 'preference', content: '同一条偏好不应重复。', type: 'preference' },
         { id: 'retrieved', content: '仅由现有检索找到的补充事实。', type: 'fact' },
       ] },
@@ -921,8 +921,8 @@ test('F14: 默认开启；显式 0 关闭；启用后不依赖检索命中，且
     assert.strictEqual(enabled.contextIds.filter(id => id === 'memory:preference').length, 1);
 
     const rephrased = await runRuntime({ items: [], query: '今天天气怎么样？', userId: 'user-a' });
-    assert.strictEqual(rephrased.coreMemory.selected, 1);
-    assert.ok(rephrased.systemPrompt.includes('避免繁体字'));
+    assert.strictEqual(rephrased.coreMemory.selected, 0);
+    assert.ok(!rephrased.systemPrompt.includes('避免繁体字'));
   } finally {
     // 恢复为本文件默认口径（显式关闭），避免影响后续用例。
     process.env.BLUEBIRD_CORE_MEMORY = oldFlag === undefined ? '0' : oldFlag;

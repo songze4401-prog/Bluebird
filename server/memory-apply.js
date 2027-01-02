@@ -101,6 +101,8 @@ function candidateContentGrounded(content, sourceQuote, userText, keywords) {
   );
 }
 
+const { assertion, canonical } = require('./memory-assertion');
+
 function normalizeCandidate(raw, options = {}) {
   const now = new Date().toISOString();
   const source = raw && typeof raw === 'object' ? raw : {};
@@ -112,7 +114,14 @@ function normalizeCandidate(raw, options = {}) {
     typeof source.content === 'string'
       ? source.content.replace(/\s+/g, ' ').trim()
       : '';
-  const sourceQuote =
+  const claim = assertion(options.userText);
+  const named = options.sourceType === 'agent' && ['identity', 'fact', 'relationship'].includes(source.type) &&
+    detectExplicitMemoryIntent(options.userText) && groundedName(content, options.userText, source.sourceQuote);
+  const verbatim = claim && claim.type === source.type && canonical(claim.text) === canonical(content);
+  const exact = Boolean((named || verbatim) && !source.targetId && !options.targetId &&
+    !source.eventAt && !source.condition && !source.validTo && !rawContributions.length &&
+    (options.sourceType === 'agent' || options.actor === 'diary'));
+  const sourceQuote = exact ? (named ? options.userText.trim() : claim.text) :
     typeof source.sourceQuote === 'string'
       ? source.sourceQuote.trim()
       : firstContribution
@@ -136,7 +145,7 @@ function normalizeCandidate(raw, options = {}) {
     : 'user';
   const provenance = resolveProvenance({ ...source, sourceType }, options);
   const userText = options.userText || source.userText || '';
-  const persistentIntent = detectPersistentIntent(userText);
+  const persistentIntent = detectPersistentIntent(userText) || (exact && detectExplicitMemoryIntent(userText));
   const explicitCorrection =
     options.intent === 'correction' || detectExplicitCorrection(userText);
   const category = classifyCategory(
@@ -161,7 +170,7 @@ function normalizeCandidate(raw, options = {}) {
   // 模型候选中的 intent / explicitMemoryIntent / contentGrounded 字段。
   const explicitMemoryIntent =
     sourceType === 'agent' && detectExplicitMemoryIntent(userText);
-  const contentGrounded =
+  const contentGrounded = exact ||
     sourceType === 'agent' &&
     candidateContentGrounded(content, sourceQuote, userText, keywords);
   const verifiedAgentIntent = explicitMemoryIntent && contentGrounded;
@@ -221,6 +230,7 @@ function normalizeCandidate(raw, options = {}) {
         : cleanText(options.intent) || cleanText(source.intent) || 'auto',
     explicitMemoryIntent,
     contentGrounded,
+    exactAssertion: exact,
     targetId: cleanText(options.targetId) || cleanText(source.targetId),
     eventAt: cleanText(source.eventAt),
     condition: cleanText(source.condition),
@@ -296,7 +306,7 @@ function candidateValidationError(candidate, options = {}) {
     if (!userText) return 'ungrounded_source';
 
     if (normalizedQuote && userText.includes(normalizedQuote)) {
-      const anchorScore = groundedName(candidate.content, options.userText, quote)
+      const anchorScore = candidate.exactAssertion || groundedName(candidate.content, options.userText, quote)
         ? 1
         : similarity(candidate.content, quote);
       const grounding = keywordGrounding(candidate.keywords, userText);
@@ -356,6 +366,7 @@ function logLifecycleRejection({ action, from, id, reason }) {
 function storedCandidate(candidate, extra = {}) {
   const {
     targetId,
+    exactAssertion,
     requiresConfirmation,
     confirmationReason,
     intent,
@@ -431,15 +442,19 @@ function findPendingCandidateForPromotion(
         candidate.category === CATEGORY.LONG_TERM_PREFERENCE);
 
     return (
-      eligibleReason &&
+      (eligibleReason || (candidate.exactAssertion && item.pendingReason === 'diary_preference')) &&
       scopeOf(item, writeScope) !== 'excluded' &&
       item.type === candidate.type &&
-      item.provenance === candidate.provenance &&
+      (candidate.exactAssertion
+        ? canonical(item.content) === canonical(candidate.content) &&
+          ['agent_observed', 'user_asserted'].includes(item.provenance) &&
+          !item.pendingTargetId && !item.pendingMutation && !item.condition && !item.eventAt && !item.validTo
+        : item.provenance === candidate.provenance) &&
       // 双侧剥掉 hedged 前缀再比对：库里的条目与后续候选都可能带「可能：」
-      similarity(
+      (candidate.exactAssertion || similarity(
         stripHedgePendingMark(item.content),
         stripHedgePendingMark(candidate.content)
-      ) >= PENDING_CANDIDATE_MATCH_MIN
+      ) >= PENDING_CANDIDATE_MATCH_MIN)
     );
   });
 
@@ -592,7 +607,16 @@ async function applyCandidate(raw, options = {}) {
       return abortedResult();
     }
 
+    // Revalidate after queueing, since recall may have won the race.
+    if (typeof options.sourceStillPresent === 'function' && !options.sourceStillPresent()) {
+      return { ...base, reason: 'source_removed', decision: DECISION.REJECT };
+    }
     const current = Array.isArray(memoryCore().getMemoryList()) ? memoryCore().getMemoryList() : [];
+    // Recheck capacity under the write lock. Nightly work must never evict a row.
+    if (options.actor === 'diary' && (current.length >= MEMORY_LIMIT ||
+        current.filter(r => r.status === STATUS_PENDING).length >= PENDING_LIMIT)) {
+      return { ...base, reason: 'capacity', decision: DECISION.REJECT };
+    }
     const next = current.map(cloneEntry);
     const persist = async () => {
       if (options.signal && options.signal.aborted) return false;
@@ -733,7 +757,9 @@ async function applyCandidate(raw, options = {}) {
         match.similarity >= candidateRules.duplicateMin
     );
     const pendingCandidate =
-      !hasExistingDuplicate && decision.decision === DECISION.CREATE
+      !hasExistingDuplicate && (decision.decision === DECISION.CREATE ||
+        (candidate.exactAssertion && decision.decision === DECISION.NEEDS_CONFIRMATION &&
+          ['diary_preference', 'user_save_intent_required'].includes(decision.reason)))
         ? findPendingCandidateForPromotion(
             next,
             candidate,
@@ -802,7 +828,7 @@ async function applyCandidate(raw, options = {}) {
         candidate.intent === 'explicit' &&
         candidate.explicitMemoryIntent === true &&
         candidate.contentGrounded === true &&
-        Number(candidate.confidence) >= 0.85;
+        (candidate.exactAssertion || Number(candidate.confidence) >= 0.85);
       const promote =
         (candidate.provenance === PROVENANCE.USER_ASSERTED ||
           explicitAgentConfirmation) &&

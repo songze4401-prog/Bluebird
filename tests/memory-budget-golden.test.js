@@ -1,3 +1,4 @@
+/* global __dirname */
 /**
  * 阶段4 Golden Path #9：预算裁剪进最终请求
  *
@@ -42,7 +43,7 @@ require.cache[openaiTarget] = {
                 ? String(args.messages[0].content || '')
                 : '';
             const isExtractor = system.includes('长期记忆提取器');
-            allCalls.push({ isExtractor, system });
+            allCalls.push({ isExtractor, system, messages: args.messages });
 
             if (isExtractor) {
               return {
@@ -235,7 +236,7 @@ function check(name, cond, extra = '') {
   );
 
   console.log('\n2) 查询：预算裁剪真实进入最终请求');
-  resetScripted([{ content: '[calm] 你爱喝咖啡，我记得。' }]);
+  resetScripted([{ toolCalls: [tc('budget-read', 'memory_search', { query: '美式咖啡', limit: 3 })] }, { content: '[calm] 你爱喝咖啡，我记得。' }]);
   const q = await req('/chat', {
     method: 'POST',
     body: { sessionId: S1, message: '我喝什么咖啡？' },
@@ -246,19 +247,21 @@ function check(name, cond, extra = '') {
     JSON.stringify(q.json)
   );
   check(
-    '响应 memoryState=ok',
-    q.json.memoryState === 'ok',
+    '初始请求跳过自动检索',
+    q.json.memoryStatus === 'skipped',
     JSON.stringify(q.json.memoryState)
   );
 
-  const lines = injectedMemoryLines(lastMainSystem());
+  const automatic = injectedMemoryLines(lastMainSystem());
+  const tool = allCalls.filter(c => !c.isExtractor).at(-1).messages.find(m => m.role === 'tool');
+  const lines = tool ? JSON.parse(tool.content).results.map(item => item.content) : [];
   check(
-    '最终请求注入的记忆条数在预算内（≤8）',
-    lines.length > 0 && lines.length <= 8,
+    '默认无注入，主动查询遵守 limit=3',
+    automatic.length === 0 && lines.length > 0 && lines.length <= 3,
     `lines=${lines.length}: ${lines.join(' / ')}`
   );
   check(
-    '裁剪真实生效（10 条中最多注入 8 条，未全部注入）',
+    '裁剪真实生效（10 条中最多返回 3 条，未全部注入）',
     lines.length < FACTS.length,
     `injected=${lines.length} total=${FACTS.length}`
   );

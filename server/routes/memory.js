@@ -34,6 +34,69 @@ toolWorkspaceExec.bindWorkspaceExec({
 });
 const workspacePending = require('../workspace-pending');
 
+function mountDiary(router, requireAuth, resolveUserId) {
+  const sessions = require('../sessions');
+  const memory = require('../memory');
+  const { latestRun, screenedText } = require('../memory-maintenance');
+
+  function scope(req, res, next) {
+    res.set('Cache-Control', 'no-store');
+    const userId = resolveUserId(req);
+    if (!memory.MEMORY_ENABLED || typeof userId !== 'string' || !userId.trim()) {
+      return res.sendStatus(403);
+    }
+    const day = req.query.day;
+    if (typeof day !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(day) ||
+        !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day) {
+      return res.sendStatus(400);
+    }
+    res.locals.diary = { day, userId };
+    next();
+  }
+
+  router.get('/memory/diary', requireAuth, scope, (req, res) => {
+    const key = res.locals.diary;
+    const { id, sessionId } = req.query;
+    if (id !== undefined || sessionId !== undefined) {
+      if (typeof sessionId !== 'string' || !sessions.getSessionForUser(sessionId, key.userId)) {
+        return res.sendStatus(404);
+      }
+      const entry = sessions.diary.readDay({ ...key, sessionId })
+        .find(e => e.role === 'user' && e.id === id && !e.trimmed);
+      if (!entry) return res.sendStatus(404);
+      const source = sessions.getMessages(sessionId).find(m => m.id === entry.messageId);
+      if (!source || source.role !== 'user' || typeof source.content !== 'string') return res.sendStatus(404);
+      return res.json({ content: source.content });
+    }
+    const offset = Number(req.query.offset ?? 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) return res.sendStatus(400);
+    const entries = [];
+    for (const session of sessions.listSessions(key.userId)) {
+      for (const e of sessions.diary.readDay({ ...key, sessionId: session.id })) {
+        if (e.role !== 'user') continue;
+        entries.push({ id: e.id, sessionId: session.id, title: session.title,
+          text: e.text, createdAt: e.createdAt, eventAt: e.eventAt, trimmed: e.trimmed,
+          edited: Boolean(e.editVersion), revision: sessions.diary.revisionOf(e) });
+      }
+    }
+    entries.sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt) || a.id.localeCompare(b.id));
+    res.json({ entries: entries.slice(offset, offset + 20), total: entries.length,
+      maintenance: latestRun(key.userId) });
+  });
+
+  router.post('/memory/diary', requireAuth, scope, (req, res) => {
+    const key = res.locals.diary;
+    const { id, sessionId, revision, text } = req.body || {};
+    if (typeof sessionId !== 'string' || !sessions.getSessionForUser(sessionId, key.userId)) {
+      return res.sendStatus(404);
+    }
+    // Apply the same privacy checks as nightly extraction before making an edit searchable.
+    if (!screenedText({ role: 'user', content: text })) return res.sendStatus(422);
+    if (!sessions.diary.edit({ ...key, sessionId, id, revision, text })) return res.sendStatus(409);
+    res.json({ ok: true });
+  });
+}
+
 function createMemoryRouter(deps) {
   const {
     requireAuth,
@@ -48,6 +111,7 @@ function createMemoryRouter(deps) {
   } = deps;
 
   const router = express.Router();
+  mountDiary(router, requireAuth, resolveUserId);
 
   // 追加一条幂等的工作区回执；失败只告警，不影响确认结果本身。
   const appendWorkspaceReceipt = (sessionId, receipt) => {

@@ -33,7 +33,7 @@ const definition = Object.freeze({
   name: 'memory_remember',
   description:
     '提交一条关于用户的候选长期记忆。只能用于用户明确说出、值得跨会话保留的事实/偏好；' +
-    '只有当前用户明确要求记住/保存时才可直接生效；其他情况仅待用户确认。' +
+    '只有当前用户明确要求记住/保存时才可直接生效；普通直述也请主动提交为观察候选，无需追问确认。' +
     '明确要求时可用你自己的话概括，但概括必须有当前消息支持。sourceQuote 可选：' +
     '若填写则必须是当前用户消息里的连续原话片段（用于审计，不能编造）；' +
     '不填也能写入。临时情绪、一次性状态、模型推测不要提交。' +
@@ -282,9 +282,9 @@ const definition = Object.freeze({
         decision: result.decision,
         reason: result.reason,
         entryId: result.id || null,
-        summary: '已提交，等待用户确认',
+        summary: '已记录为观察候选，待确认，尚未生效',
         deliveryState: 'pending',
-        deliveryText: '记忆更正待确认：尚未生效，确认后才会用于后续会话检索。',
+        deliveryText: '候选待确认，尚未生效。无需追问用户。',
       };
     }
 
